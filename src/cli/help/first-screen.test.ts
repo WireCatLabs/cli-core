@@ -70,6 +70,7 @@ describe("the first screen", () => {
         ydisk                   Yandex Disk folders as local text, searchable with your other WireCat data
         wordpress               WordPress posts and pages, searchable with your other WireCat data
         linear                  Linear issues and projects, searchable with your other WireCat data
+        hubspot                 HubSpot CRM: deals, contacts, companies and pipelines, searchable with your other WireCat data
 
       Start here:   tg personal setup  (any profile name works)
                     tg session list    your profiles and their logged-in accounts

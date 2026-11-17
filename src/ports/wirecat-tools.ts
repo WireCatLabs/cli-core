@@ -134,4 +134,11 @@ export const WIRECAT_TOOLS: readonly WireCatTool[] = [
     package: "@wirecat/linear-cli",
     does: "Linear issues and projects, searchable with your other WireCat data",
   },
+  {
+    command: "hubspot",
+    appName: "hubspot-cli",
+    envPrefix: "WCHUBSPOT",
+    package: "@wirecat/hubspot-cli",
+    does: "HubSpot CRM: deals, contacts, companies and pipelines, searchable with your other WireCat data",
+  },
 ]
