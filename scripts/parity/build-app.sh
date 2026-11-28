@@ -54,7 +54,9 @@ if [ -n "$pinned" ]; then
   exit 1
 fi
 # cli-dev bundle refuses a cli-core dependency that is not an exact version, since the bundle runs the installed one.
-# The override above keeps this tarball installed, so the manifest names its version, as a released pin does.
+# The override above keeps this tarball installed, so the manifest names its version, as a released pin does, for the
+# build only: a test that packs and installs the CLI must still find this tarball, not an unpublished version.
+cp package.json "${RUNNER_TEMP:-/tmp}/$app-package.json"
 node -e '
   const { readFileSync, writeFileSync } = require("node:fs")
   const [name, version] = process.argv.slice(1)
@@ -69,3 +71,4 @@ if ! pnpm build; then
     "$app-cli needs adoption work before this change can merge."
   exit 1
 fi
+cp "${RUNNER_TEMP:-/tmp}/$app-package.json" package.json
