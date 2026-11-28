@@ -53,6 +53,15 @@ if [ -n "$pinned" ]; then
   echo "::error title=$app-cli::$app-cli still resolves a released $name besides this checkout: $pinned"
   exit 1
 fi
+# cli-dev bundle refuses a cli-core dependency that is not an exact version, since the bundle runs the installed one.
+# The override above keeps this tarball installed, so the manifest names its version, as a released pin does.
+node -e '
+  const { readFileSync, writeFileSync } = require("node:fs")
+  const [name, version] = process.argv.slice(1)
+  const pkg = JSON.parse(readFileSync("package.json", "utf8"))
+  if (pkg.dependencies?.[name]) pkg.dependencies[name] = version
+  writeFileSync("package.json", `${JSON.stringify(pkg, null, 2)}\n`)
+' "$name" "$(tar -xzOf "$tarball" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version')"
 
 if ! pnpm build; then
   echo "::error title=$app-cli does not build against this cli-core::$app-cli $ref fails to compile with" \
