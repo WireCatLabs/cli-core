@@ -5,6 +5,15 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.1.0 — 29.11.2026
+
+### Fixed
+
+- **A fresh install is about 9 MB smaller: it downloads SQLite only for the system it runs on.**
+  `@wirecat/cli-core-sqlite` 1.2.0 keeps each system's library in its own package (`-darwin`, `-linux-x64-gnu`,
+  `-linux-arm64-gnu`, `-linux-x64-musl`, `-linux-arm64-musl`, `-win32-x64`), and the package manager installs the
+  one that matches. The SQLite version and the vector extension are the same as in 1.1.0.
+
 ## 3.0.0 — 28.11.2026
 
 ### Added
