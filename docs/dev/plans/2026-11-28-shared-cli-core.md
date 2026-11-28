@@ -1,12 +1,12 @@
 # Plan: one shared cli-core, not a private copy in every CLI
 
-Status: draft for the lead's review, 2026-11-28. Nothing here is built. A prototype was built and timed in a
-scratch folder (see [Measurements](#measurements)); it changed no repository.
+Status: built and shipped in cli-core 3.0.0 and cli-base 2.0.0 (2026-11-28); every CLI adopted it. Measured on the
+built packages: a warm `tg --help` is 27–31 ms slower than the private bundle, under the +50 ms gate; tg's own bundle
+went from 14.7 to 1.7 MB; one cli-core copy on disk under npm (local), pnpm, `pnpm add -g` and Bun (`npm -g` keeps one
+per tool, by npm's design); an upgrade under a running server works with the preload and fails without it.
 
-**Not verified:** npx; macOS and Windows; a server surviving (or failing) an upgrade under the new layout; that pnpm
-removes the old `.pnpm/@wirecat+cli-core@<old>` folder on an update (inferred from the Desktop plan); that fewer,
-larger chunks reach the +50 ms gate (decision 2 is a hypothesis until measured); a real `tsc` + `cli-dev bundle`
-build of a CLI (the prototype bundled tg's existing `dist`).
+**Поправка (2026-11-29):** the draft's "Not verified" list is answered by the line above, except npx, macOS and
+Windows, which were not measured by hand; CI builds and tests the CLIs there.
 
 ## Goal
 
@@ -177,7 +177,7 @@ Saved, assuming the cli-core bundle **replaces** its unbundled `dist/*.js` (keep
 
 **Go, with conditions.** The shared cli-core is about twice as fast as no bundle and removes ~93 % of each CLI's
 bundle. As prototyped it is **70–130 ms slower** than today on a warm start (shared3 against today). The release waits
-for the conditions in [Decisions](#decisions): fewer, larger cli-core chunks, cli-base pre-bundled, a preload for
+for the conditions in [Decisions](#decisions-proposed): fewer, larger cli-core chunks, cli-base pre-bundled, a preload for
 servers, and an install-size and start-time gate.
 
 ## What breaks, and the answer to each
