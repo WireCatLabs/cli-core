@@ -1,7 +1,27 @@
 # Plan: a smaller install
 
-Status: approved by the owner on 2026-11-26 (see [owner's decision](#owners-decision-2026-11-26)). Nothing here is
-built.
+Status: built (2026-11-29). A fresh install of `@wirecat/cli-core` takes **48.8 MB** on disk on a GitHub Linux x64
+runner, down from 280.4 MB before the plan; the release check fails above **52 MB**
+([`scripts/install-size.json`](../../../scripts/install-size.json)). See [Result](#result-2026-11-29).
+
+## Result (2026-11-29)
+
+Measured by `.github/workflows/install-size.yml` (`scripts/install-size.ts` on the tarball users get), Linux x64:
+
+| After | Install |
+|---|---|
+| Before the plan | 280.4 MB |
+| Charts bundled, Anthropic over `fetch`, no source maps, own Word reader (measured in #3426) | 178.3 MB |
+| Voice, meaning search and readers on first use (measured in #3434) | 152.6 MB |
+| Types and maps only in the `-dev` release, one bundled cli-core (measured in #3439) | 58.0 MB |
+| `@wirecat/cli-core-sqlite` 1.2.0, one system's library per install (#3450) | **48.8 MB** |
+
+The largest packages left: `@wirecat/cli-core` 17.2 MB, `@wirecat/cli-base` 4.1 MB, the keyring's native package
+3.3 MB, `valibot` 1.8 MB, the SQLite library 1.8 MB. Engines installed on first use land once in
+`<WireCat data>/engines` and are shared by every CLI, whatever installed them.
+
+Each release publishes two versions of the same package: `X.Y.Z` for users, without `.d.ts`, maps or `src`, and
+`X.Y.Z-dev` with all of them, for developing a CLI (`cli-dev adopt`, cli-base rule WC-TOOL-21).
 
 ## Goal
 
@@ -75,9 +95,11 @@ Run time is not the problem — the disk is. Every heavy library is already impo
 
 - `zod` (8 MB) comes with `@modelcontextprotocol/server`, which max-cli needs for `mcp`. It stays.
 - `optionalDependencies` do not help: npm installs them by default. Only an optional peer dependency, or a
-  download at first use, keeps a package off a default install.
+  download at first use, keeps a package off a default install. **Поправка (2026-11-29):** they do help for
+  packages that declare `os`, `cpu` or `libc`: npm, pnpm and Bun skip the ones for other systems. SQLite 1.2.0
+  uses that and saves about 9 MB.
 - `overrides` in a library's `package.json` do not reach the people who install it, so `sprintf-js` cannot be
-  replaced from here while `mammoth` needs it.
+  replaced from here while `mammoth` needs it. (No longer matters: `mammoth` is gone, #3424.)
 
 ## Options, per dependency
 
@@ -211,7 +233,16 @@ Each item is its own pull request and its own release note. Items 7 and 8 change
 - **Open question 3: yes.** The web-page and HTML readers become first-use installs (item 9). This replaces the
   2026-10-12 ruling that readers ship with the package; they move to the installer last, after voice and meaning
   search have run on it, and under the same installer cases above.
-- Open question 4 (the size ceiling) is not answered yet.
+- Open question 4 (the size ceiling), answered 2026-11-28: the ceiling is the measured size plus 5%, lowered after
+  each step.
+
+## Owner's decision (2026-11-28)
+
+- Types, maps and sources are not shipped to users, and not split into another package either: each release also
+  publishes `X.Y.Z-dev` with them, and the docs tell people and agents how to use it.
+- A live call to the Anthropic API passes before the release (done: `bin/live-anthropic`).
+- One shared, pre-bundled cli-core for all CLIs ships in 3.0
+  ([plan](2026-11-28-shared-cli-core.md)); cli-base and cli-core release first, then the CLIs.
 
 ## Open questions for the owner
 
