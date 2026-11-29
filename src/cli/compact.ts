@@ -330,12 +330,13 @@ const textOf = (item: Fields, shape: RowShape): string | undefined => {
 
 /**
  * A direct chat is titled by its one sender, and a mail's text opens with its subject: each is said once in a row.
- * The ref is never dropped.
+ * The ref, a date and a count are never dropped.
  */
 const sayOnce = (parts: (string | undefined)[], text: string | undefined, columns: readonly RowColumn[]) => {
   const seen = new Set<string>()
   const kept = parts.map((part, index) => {
-    if (index === 0 || part === undefined) return part
+    // A date or a count means something by its place, as a span's first and last day do.
+    if (index === 0 || part === undefined || (columns[index]?.as ?? "text") !== "text") return part
     if (seen.has(part)) return undefined
     seen.add(part)
     return part
