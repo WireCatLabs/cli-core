@@ -5,6 +5,55 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.4.0 — 29.11.2026
+
+### Added
+
+- **`syncMailServer` stores what the mail server's search finds**, for a host's `sync --query`: what the search did
+  before. It tags the finds by the owner's rules, stores a big find from its first bytes for the next sync to read
+  whole, and leaves the sync's position alone. `searchMailServer` takes an optional fifth argument, the strict query
+  to run over the scratch store, and returns `unstored`; a message hit has `ingested`.
+
+### Changed — experimental
+
+- **Someone who writes to you in a private chat you never answered is a stranger now**, as the owner ruled on
+  2026-11-29. The people list treats Telegram, WhatsApp and MAX private chats the way it already treats mail: a
+  private chat ties a person only once you wrote there, a deleted message too. Until then they leave the `person`
+  kind for `stranger` (`no-tie`), and come back with your first reply. A reply in any messenger, mail you wrote them,
+  a meeting, a CRM deal, the address book, a small group, a task, or a mark you set yourself keeps them a person. A
+  private chat with no message from them yet, as a messenger's chat list or a contact gives, still ties them. Bots
+  stay apart as before. Store version 80 adds triggers that rework a person's kind when their private chat gets
+  your first message or loses your last one, and when you set or remove an alias or a private note; it is additive,
+  `minCompatible` stays 79. Every stored kind is worked out again once on the first list after the upgrade.
+- **A new tie, `marked`: what you set on a contact yourself.** Your alias for them, a private note about them, or
+  "this is a person" (`people.moveToPerson`) keeps them out of strangers. It does not overrule a bot. A caller that
+  covers every value of `PERSON_TIES` or of a person's `ties` gets one more.
+
+### Fixed
+
+- **A mail `search messages` no longer writes the server's finds to the store** (owner's ruling, 2026-11-29;
+  [wirecat#928](https://github.com/WireCatLabs/wirecat/issues/928)). It declared itself a read and stored what the mail
+  server found. The mail the store already holds is decided by the strict query over the store, as before. The new
+  finds go into a scratch store, the same strict query decides them there, and the scratch store is deleted before the
+  answer. They come first on the page with `found_in: "server"` and `ingested: false`, without a `score` or people
+  `ref`s, and the terminal marks each one "on the mail server, not stored". A `mail.sync` next step
+  (`sync --query <query>`) stores them. `<PREFIX>_READ_ONLY` no longer turns the server search off, since it writes
+  nothing; `MailServerAccess.readOnly` is ignored ([query language](docs/search/query-language.md#почта)).
+
+### Security
+
+- **Searches no longer let ONNX Runtime report to Microsoft or keep a device id.** Microsoft's native ONNX Runtime
+  1.30.0, which runs the meaning models once `models download` placed it, turns on usage telemetry by default. On
+  Linux and macOS it wrote a device id and an event queue to `~/.cache/Microsoft/DeveloperTools/.onnxruntime/` (macOS:
+  `~/Library/Application Support/Microsoft/DeveloperTools/.onnxruntime/`) on every search, read `/etc/machine-id`, and
+  sent usage events to `mobile.events.data.microsoft.com`. On Windows it registers an ETW provider for Windows' own
+  diagnostic data. cli-core now sets `ORT_DISABLE_TELEMETRY=1` and `ORT_RUNNING_UNIT_TESTS=1` (the only switch the
+  Windows build reads, and in 1.30.0 it gates telemetry alone) before the native runtime loads, under Bun through
+  libc, because Bun keeps `process.env` writes inside JavaScript. When they cannot be set, the models stay on
+  WebAssembly, which has no telemetry. Child processes inherit both variables. A folder written before this release
+  stays until the user deletes it. Measured before and after in
+  [cli-testing](https://github.com/WireCatLabs/cli-testing/blob/main/performance/search/onnx-telemetry/README.md).
+
 ## 3.3.0 — 29.11.2026
 
 ### Added
