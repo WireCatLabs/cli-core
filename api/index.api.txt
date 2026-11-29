@@ -1723,9 +1723,12 @@ MessengerContext · interface · guard: SendGuard;
 MessengerContext · interface · withMessenger: <T>(work: (messenger: MessengerAdapter) => Promise<T>, options?: ConnectOptions) => Promise<T>;
 MessengerContext · interface · withStore: <T>(work: (store: MessageStore, account: AccountKey) => Promise<T>, options?: {
 MessengerContext · interface · name?: string;
+MessengerContext · interface · readOnly?: boolean;
 MessengerContext · interface · }) => Promise<T>;
-MessengerContext · interface · withServices: <T>(work: (services: Services, connect?: ReadConnection) => Promise<T>, options?: {
+MessengerContext · interface · withServices: <T>(work: (services: Services, connect?: ReadConnection) => Promise<T>,
+MessengerContext · interface · options?: {
 MessengerContext · interface · name?: string;
+MessengerContext · interface · readOnly?: boolean;
 MessengerContext · interface · }) => Promise<T>;
 MessengerContext · interface · }
 MessengerCore · interface · export interface MessengerCore {
@@ -4386,6 +4389,21 @@ nativeTerms · const · export declare const nativeTerms: (ast: QueryAst | undef
 newOperationId · const · export declare const newOperationId: typeof newSendId;
 newSendId · const · export declare const newSendId: () => string;
 normalizeTag · const · export declare const normalizeTag: (value: string) => string;
+notIndexedGap · const · export declare const notIndexedGap: (waiting: SearchAllFound["notIndexed"]) => {
+notIndexedGap · const · next: {
+notIndexedGap · const · kind: "command";
+notIndexedGap · const · step: string;
+notIndexedGap · const · command: string;
+notIndexedGap · const · args: {};
+notIndexedGap · const · line: string;
+notIndexedGap · const · why: string;
+notIndexedGap · const · safe_to_auto_execute: boolean;
+notIndexedGap · const · }[];
+notIndexedGap · const · missing: {
+notIndexedGap · const · field: string;
+notIndexedGap · const · why: string;
+notIndexedGap · const · }[];
+notIndexedGap · const · };
 observedCounters · const · export declare const observedCounters: (message: Message, observedAt: string, fields: readonly CounterField[], source?: CounterObservation["source"]) => Message;
 openAppStore · const · export declare const openAppStore: (env: NodeJS.ProcessEnv, { app, provider, readOnly, }: {
 openAppStore · const · app: Pick<AppIdentity, "command" | "version">;
@@ -4760,6 +4778,7 @@ statsCommand · const · export declare const statsCommand: (messenger: import("
 storageOf · const · export declare const storageOf: (raw: string) => TokenStorage;
 storeCommand · const · export declare const storeCommand: (messenger: import("./index.js").Messenger) => import("commander").Command;
 storeInfo · const · export declare const storeInfo: (env: NodeJS.ProcessEnv) => Promise<StoreInfo>;
+storeMigrateCommand · const · export declare const migrateCommand: (owner: StoreOwner) => Command;
 storePath · const · export declare const storePath: (env?: NodeJS.ProcessEnv) => string;
 storeSummary · const · export declare const storeSummary: (env: NodeJS.ProcessEnv, { deep, command, version }?: {
 storeSummary · const · deep?: boolean;
