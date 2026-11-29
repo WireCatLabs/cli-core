@@ -6,7 +6,7 @@
     them, `pricing OR refunds` finds either, and `"a phrase"` keeps its words in order.
   - `search meetings` takes wildcards as messages do: `budg*` finds the words it begins, and `*cast*` or `te?m` the
     words of the meetings the pattern matches. A regex is still refused.
-  - `memories search` takes OR, NOT and `-word` beside `scope:`, and `word*`.
+  - `memories search` takes OR, NOT and `-word` beside `scope:`, `"a phrase"` with its words in order, and `word*`.
   - `search all` leaves out the deals, leads, CRM files, tracker issues and business records holding a word after NOT
     or `-`, instead of skipping those sources with a refusal.
   - A deal or a lead is found by the start of a word from one letter when that word is the whole query, as every other

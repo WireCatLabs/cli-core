@@ -341,7 +341,8 @@ const addContentCommandsDefinition = (program: Command, options: ContentCommandO
         .argument(
           "<words...>",
           'every word must match, or any with OR; "a phrase", -word to leave posts out; three letters start words',
-        ),
+        )
+        .allowUnknownOption(),
     ),
     "posts search 'pricing -draft'",
   ).action(async (words: string[], opts: { limit: number; page: number }, command: Command) => {

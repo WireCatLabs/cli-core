@@ -105,6 +105,26 @@ it("**forgets the old text of an edited note and every text of a removed one**",
   database.close()
 })
 
+it("**takes the old trigrams of a document out when it is edited**, though documents no longer write them", async () => {
+  const path = fresh()
+  const store = await open(path)
+  const folder = await store.notes.addFolder({ name: "Vault" })
+  const save = (text: string, contentHash: string) =>
+    store.notes.saveFileNote({ folderId: folder.id, path: "a.md", title: "a", text, contentHash })
+  await save("KUBERNETES", "h1")
+  await drain(path)
+  const database = await openCache(path)
+  const id = Number(database.prepare("SELECT id FROM documents").get()?.id)
+  database.prepare("INSERT INTO document_trigrams (rowid, text) VALUES (?, ?)").run(id, "kubernetes")
+  database.close()
+  await save("Nomad", "h2")
+  await drain(path)
+
+  const after = await openCache(path)
+  expect(after.prepare("SELECT count(*) AS n FROM document_trigrams").get()?.n).toBe(0)
+  after.close()
+})
+
 it("**indexes notes stored before version 40**, and finds them meanwhile by their text", async () => {
   const path = fresh()
   const store = await open(path)

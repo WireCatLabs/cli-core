@@ -10,6 +10,8 @@ import { sampleMeeting } from "../meetings/testing/index.js"
 import { SEARCH_QUERY } from "../search/lucene/types.js"
 import { wordsQueryOf } from "../search/words-query.js"
 import { openCache } from "../store/open.js"
+import { CORPORA, drainCorpus } from "../store/sqlite/note-index.js"
+import { stemmerCache } from "../store/sqlite/stems.js"
 import { fillSourceTerms } from "../store/sqlite/words.js"
 import { type AccountKey, type MessageStore, openStore } from "../store/store.js"
 import { syncTracker } from "../tracker/index.js"
@@ -42,7 +44,8 @@ interface Doc {
   body: string
 }
 const ASIC: Doc = { title: "AsicMinerValue", body: "Quarterly report from Anastasia about Valencia" }
-const PLAN: Doc = { title: "Plan draft", body: "A draft about reports" }
+// "from" and "reports" both, apart, so a phrase is told from its words.
+const PLAN: Doc = { title: "Plan draft", body: "From the plan: a draft about reports" }
 
 /** Each feature's query, and which of the two records it must find. */
 const FEATURES: Record<Feature, { query: string; finds: ("asic" | "plan")[] }> = {
@@ -313,7 +316,7 @@ const recordsOf = (texts: string[]) =>
   [
     ...new Set(
       texts.flatMap((text) =>
-        /asicminer|anastasia|quarterly/iu.test(text) ? ["asic"] : /plan|draft/iu.test(text) ? ["plan"] : [],
+        /asicminer|anastasia|quarterly/iu.test(text) ? ["asic"] : /plan|draft/iu.test(text) ? ["plan"] : ["other"],
       ),
     ),
   ].sort()
@@ -325,10 +328,11 @@ for (const [name, source] of Object.entries(SOURCES))
       const path = join(mkdtempSync(join(tmpdir(), "parity-")), "store.db")
       store = await openStore({ path, now: () => NOW })
       await source.seed(store)
-      // What the background upkeep does after a sync: the index queues drained (a search still drains them), then the
-      // typo vocabulary filled from every source's words.
-      await source.find(store, "upkeep")
+      // What the background upkeep does after a sync, since a search writes nothing: the index queues drained, then
+      // the typo vocabulary filled from every source's words.
       const database = await openCache(path)
+      const stemmerFor = stemmerCache()
+      for (const corpus of Object.values(CORPORA)) drainCorpus(database, corpus, stemmerFor)
       fillSourceTerms(database)
       database.close()
     })

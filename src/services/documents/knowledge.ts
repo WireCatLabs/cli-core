@@ -64,7 +64,7 @@ export interface DocumentKnowledge {
     ref: string,
     query: string,
     scope?: Memory["scope"],
-    words?: { anyWord?: true; without?: string[] },
+    words?: { anyWord?: true; without?: string[]; words?: string[] },
   ): Promise<ListResult<Memory>>
   addFact(
     principal: string,

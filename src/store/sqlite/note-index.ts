@@ -293,7 +293,11 @@ const writer = (database: CacheDatabase, corpus: Corpus, stemmer: Stemmer) => {
   const statements = {
     dropWords: database.prepare(`DELETE FROM ${corpus.type}_words WHERE rowid = ?`),
     dropStems: database.prepare(`DELETE FROM ${corpus.type}_stems WHERE rowid = ?`),
-    dropTrigrams: hasTrigrams(corpus) ? database.prepare(`DELETE FROM ${corpus.type}_trigrams WHERE rowid = ?`) : null,
+    // Documents stored before this version still hold trigrams; an edit or a removal must take the old text out.
+    dropTrigrams:
+      corpus.type === "note" || corpus.type === "document"
+        ? database.prepare(`DELETE FROM ${corpus.type}_trigrams WHERE rowid = ?`)
+        : null,
     dropChunks: database.prepare("DELETE FROM chunks WHERE chunkable_type = ? AND chunkable_id = ?"),
     words: database.prepare(`INSERT INTO ${corpus.type}_words (rowid, normalized_text, scope) VALUES (?, ?, ?)`),
     stems: database.prepare(`INSERT INTO ${corpus.type}_stems (rowid, stems, scope) VALUES (?, ?, ?)`),

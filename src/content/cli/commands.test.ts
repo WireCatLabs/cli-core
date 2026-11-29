@@ -102,6 +102,7 @@ describe("content commands", () => {
     expect(ids(await cli("posts", "search", "pricing"))).toEqual(["11"])
     // "Draft about pricing": -draft leaves it out, as NOT does in every other search, never a match on "draft".
     expect(ids(await cli("posts", "search", "pricing -draft"))).toEqual([])
+    expect(ids(await cli("posts", "search", "pricing", "-draft"))).toEqual([])
     expect(ids(await cli("posts", "search", "pricing OR version")).sort()).toEqual(["10", "11"])
     expect(ids(await cli("tags", "list")).sort()).toEqual(["cat-1", "tag-7"])
     expect((await cli("channels", "list")).items[0]).toMatchObject({ network: "fake-blog" })

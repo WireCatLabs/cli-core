@@ -166,7 +166,7 @@ export const memoryItem = ({ body, ...memory }: Memory) => ({
  */
 export const memorySearch = (
   words: QueryWords,
-): { text: string; anyWord?: true; without?: string[]; scope?: Memory["scope"] } => {
+): { text: string; words: string[]; anyWord?: true; without?: string[]; scope?: Memory["scope"] } => {
   const command = "memories search"
   const context = { command, guide: LIST_QUERY_GUIDE }
   const ast = validateQuery(
@@ -193,6 +193,7 @@ export const memorySearch = (
   )
   return {
     text: query.words.join(" "),
+    words: query.words,
     ...(query.anyWord ? { anyWord: true as const } : {}),
     ...(query.without.length ? { without: query.without } : {}),
     ...(scope === undefined ? {} : { scope }),

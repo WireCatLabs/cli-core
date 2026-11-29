@@ -263,9 +263,15 @@ const filtersBeside = (text: string): string | undefined => {
 /** The single words of an all-words query, when it has two to eight of them; none for OR, fields or phrases. */
 const strictWords = (text: string): string[] => {
   try {
-    const { words, anyWord } = titleWords(text)
+    const { words, anyWord, without } = titleWords(text)
     const unique = [...new Set(words)]
-    return anyWord || unique.length < 2 || unique.length > 8 || unique.some((word) => /\s/u.test(word)) ? [] : unique
+    return anyWord ||
+      without.length ||
+      unique.length < 2 ||
+      unique.length > 8 ||
+      unique.some((word) => /\s/u.test(word))
+      ? []
+      : unique
   } catch (error) {
     if (error instanceof CliError) return []
     throw error

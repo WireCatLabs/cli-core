@@ -119,7 +119,7 @@ describe("free text with special characters", () => {
     if (record === null) {
       expect(found.skipped).toEqual(
         found.skipped.length
-          ? [expect.objectContaining({ resource: "crm", reason: expect.stringMatching(/title/) })]
+          ? [expect.objectContaining({ resource: "crm", reason: expect.stringMatching(/title|must not hold/) })]
           : [],
       )
       return
@@ -156,6 +156,9 @@ describe("free text with special characters", () => {
     expect(found.unmatched).toEqual(["xyzzy"])
     const some = await searchAll(store, ME, { text: "steering review", limit: 50 })
     expect(some.unmatched).toBeUndefined()
+    const without = await searchAll(store, ME, { text: "steering xyzzy -review", limit: 50 })
+    expect(without.items).toEqual([])
+    expect(without.unmatched).toBeUndefined()
   })
 
   it.each([" \t ", '""', "?", "🎉", "()"])(

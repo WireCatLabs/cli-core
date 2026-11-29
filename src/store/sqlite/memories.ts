@@ -119,6 +119,8 @@ export interface MemoriesStore {
       scope?: Memory["scope"]
       anyWord?: boolean
       without?: string[]
+      /** The words and phrases as parsed, in place of `text` split at its spaces, so a phrase keeps its order. */
+      words?: string[]
       limit?: number
       offset?: number
     },
@@ -319,7 +321,7 @@ const memoryMatch = async (
       "SELECT rowid, 1 FROM memory_words WHERE memory_words MATCH ?",
     ]
     params.push(`normalized_text : (${quoted(word)})`, `normalized_text : (${quoted(word)}*)`)
-    const stems = stemmer?.phrases(word)
+    const stems = word.includes(" ") ? undefined : stemmer?.phrases(word)
     if (stems) {
       selects.push("SELECT rowid, 2 FROM memory_stems WHERE memory_stems MATCH ?")
       params.push(`stems : (${stems})`)
@@ -583,7 +585,7 @@ export const memoriesStoreOver = (
     sources: async (reference) => evidenceSourcesOf(database, { type: "memory", id: Number(rowOf(reference).id) }),
     search: async (
       text,
-      { subject: subjectRef, scope, anyWord, without = [], limit: asked = 20, offset: from = 0 } = {},
+      { subject: subjectRef, scope, anyWord, without = [], words: parsed, limit: asked = 20, offset: from = 0 } = {},
     ) => {
       const subject = subjectRef === undefined ? undefined : requiredThing(database, subjectRef)
       drainCorpus(database, CORPORA.memory, stemmerFor)
@@ -591,13 +593,14 @@ export const memoriesStoreOver = (
         normalize(typed)
           .split(/\s+/)
           .filter((word) => /[\p{L}\p{N}]/u.test(word))
-      const words = wordsOf(text)
+      const phrases = (list: string[]) => list.map((one) => wordsOf(one).join(" ")).filter((one) => one !== "")
+      const words = parsed ? phrases(parsed) : wordsOf(text)
       if (words.length === 0) throw new CliError("validation_error", "say what to find in the memories")
       const limit = Math.min(Math.max(asked, 1), 200)
       const offset = Math.max(from, 0)
       const { sql: matched, params: matchParams } = await memoryMatch(context, words, stemmerFor, {
         ...(anyWord ? { anyWord } : {}),
-        without: without.flatMap(wordsOf),
+        without: parsed ? phrases(without) : without.flatMap(wordsOf),
       })
       const rows = database
         .prepare(
