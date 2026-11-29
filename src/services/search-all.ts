@@ -748,7 +748,9 @@ export const searchAll = async (
     ordered = done.items
     harder = done.harder
   }
-  const more = hasMore || ordered.length > window
+  // Meaning ranks every record, so a neighbour past the page is no sign of more: only a hit by words or title is.
+  const matched = (item: SearchAllItem) => item.foundBy?.some((by) => by !== "meaning") ?? true
+  const more = ordered.slice(window).some(matched) || (hasMore && ordered.slice(offset, window).every(matched))
   const { backend: _backend, server: _server, harder: _harder, ...local } = asked
   const unmatched = []
   if (!ordered.length && !offset && !discover)

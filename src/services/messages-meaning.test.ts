@@ -291,6 +291,18 @@ describe("search all by meaning", () => {
     expect(found.items[0]?.ref).toMatch(/\/1$/)
   })
 
+  it("**says there is more only when more records hold the words**, not for the next nearest in meaning", async () => {
+    download()
+    const { all, embeddings } = await setUp()
+    await embeddings.refresh({ threads: 1 })
+
+    const one = await all("cat", { limit: 1 })
+    expect(one.items.map(({ foundBy }) => foundBy)).toEqual([["words", "meaning"]])
+    expect(one).toMatchObject({ hasMore: false })
+    expect(one.nextOffset).toBeUndefined()
+    expect(await all("kitten", { limit: 1 })).toMatchObject({ hasMore: true, nextOffset: 1 })
+  })
+
   it("says which step is missing while the model or the vectors are", async () => {
     const { all } = await setUp()
     expect((await all("cat")).messages).toEqual({

@@ -321,11 +321,33 @@ const cellOf = (item: Fields, column: RowColumn, clock: Clock): Cell | undefined
   }
 }
 
-const textOf = (item: Fields, shape: RowShape, chars: number): string | undefined => {
+const textOf = (item: Fields, shape: RowShape): string | undefined => {
   const value = (shape.text ?? [])
     .map((field) => at(item, field))
     .find((one) => typeof one === "string" && present(one))
-  return typeof value === "string" ? cut(clean(value), chars) : undefined
+  return typeof value === "string" ? clean(value) : undefined
+}
+
+/**
+ * A direct chat is titled by its one sender, and a mail's text opens with its subject: each is said once in a row.
+ * The ref is never dropped.
+ */
+const sayOnce = (parts: (string | undefined)[], text: string | undefined, columns: readonly RowColumn[]) => {
+  const seen = new Set<string>()
+  const kept = parts.map((part, index) => {
+    if (index === 0 || part === undefined) return part
+    if (seen.has(part)) return undefined
+    seen.add(part)
+    return part
+  })
+  const title = kept.find(
+    (part, index) =>
+      index > 0 &&
+      part !== undefined &&
+      fieldsOfColumn(columns[index]?.field ?? []).some((field) => /title|subject/.test(field)) &&
+      text?.startsWith(`${part} `),
+  )
+  return { kept, text: title === undefined ? text : text?.slice(title.length + 1) }
 }
 
 // A line that starts with "# " is the answer's own; a row is shifted so that no item can pass for one.
@@ -383,7 +405,7 @@ const rowsOfItems = (items: readonly unknown[], shape: RowShape, clock: Clock, c
     if (!isFields(item)) return { cells: [], text: clean(String(item)) }
     const cells = shape.columns.map((column) => cellOf(item, column, clock))
     for (const cell of cells) if (cell?.date) dates.push(cell.date)
-    return { cells, text: textOf(item, shape, chars), item }
+    return { cells, text: textOf(item, shape), item }
   })
   const firstColumn = shape.columns[0]
   const refs = rows.map(({ item }) =>
@@ -410,7 +432,10 @@ const rowsOfItems = (items: readonly unknown[], shape: RowShape, clock: Clock, c
     }
     const shortened = prefix ? clean(prefix) : undefined
     if (shortened && parts[0]?.startsWith(shortened)) parts[0] = `#${parts[0].slice(shortened.length)}`
-    const shown = [...parts, text].filter((part): part is string => part !== undefined && part !== "")
+    const once = sayOnce(parts, text, shape.columns)
+    const shown = [...once.kept, once.text === undefined ? undefined : cut(once.text, chars)].filter(
+      (part): part is string => part !== undefined && part !== "",
+    )
     return [...dayLine, guarded(shown.length ? shown.join(" · ") : item ? blockLine(item, chars) : "")]
   })
   const header = [...(prefix ? [`ref: ${clean(prefix)}<id>`] : []), ...named]

@@ -478,13 +478,21 @@ const MAX_NOTES_OFFSET = 1000
 /** How deep each half is read before the two are merged. */
 const CANDIDATES = 50
 
+/** Front matter and headings say what the note is, which its title already shows; the excerpt is what it says. */
+const bodyLines = (lines: readonly string[]): string[] => {
+  const end = lines[0]?.trim() === "---" ? lines.findIndex((line, at) => at > 0 && line.trim() === "---") : -1
+  return lines.slice(end + 1).filter((line) => line.trim() !== "" && !/^#{1,6}\s/.test(line.trim()))
+}
+
 const firstLine = (text: string, query: string): string => {
   const words = query
     .toLowerCase()
     .split(/\s+/)
     .map((word) => word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""))
     .filter((word) => word.length > 2 && !["and", "or", "not"].includes(word))
-  const lines = text.split("\n")
+  const all = text.split("\n")
+  const body = bodyLines(all)
+  const lines = body.length ? body : all
   const found = lines.find((line) => words.some((word) => line.toLowerCase().includes(word)))
   return (found ?? lines.find((line) => line.trim() !== "") ?? "").trim().slice(0, MAX_LINE)
 }

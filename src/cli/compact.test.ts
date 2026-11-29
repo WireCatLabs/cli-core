@@ -51,6 +51,25 @@ describe("compactText", () => {
     ])
   })
 
+  it("says a sender who is the chat's title once, and drops a subject the text opens with", () => {
+    const hit: RowShape = {
+      columns: [{ field: "ref" }, { field: "kind" }, { field: "title" }, { field: "sender_name" }],
+      text: ["excerpt"],
+    }
+    const text = compactText(
+      list([
+        { ref: "msg:max/500/7/1", kind: "message", title: "Анна", sender_name: "Анна", excerpt: "Анна, привет" },
+        { ref: "msg:email/a/2/2", kind: "mail", title: "Релиз", sender_name: "Олег", excerpt: "Релиз Олег, ставим" },
+      ]),
+      hit,
+      zone,
+    )
+    expect(text.split("\n")).toEqual([
+      "msg:max/500/7/1 · message · Анна · Анна, привет",
+      "msg:email/a/2/2 · mail · Релиз · Олег · Олег, ставим",
+    ])
+  })
+
   it("prints whole refs when the rows come from different chats", () => {
     const text = compactText(
       list([

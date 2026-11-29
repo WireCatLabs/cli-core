@@ -159,3 +159,17 @@ describe("a 3+ letter piece inside a title (NEED-167 A)", () => {
     expect(await titles(store, "asicminervalue", { exact: true })).toEqual(["AsicMinerValue"])
   })
 })
+
+describe("a note hit's excerpt", () => {
+  it("is a line of the body, not the front matter or the heading the title repeats", async () => {
+    const { store } = await seeded([
+      { title: "Quokka export", text: "---\nauthor: A\n---\n# Quokka export\n\nAt most 2000 rows per file." },
+      { title: "Quokka retries", text: "# Quokka retries\nThree tries, then quokka gives up." },
+    ])
+    const hits = (await searchNotes(store, "quokka", { env })).items
+    expect(Object.fromEntries(hits.map(({ title, excerpt }) => [title, excerpt]))).toEqual({
+      "Quokka export": "At most 2000 rows per file.",
+      "Quokka retries": "Three tries, then quokka gives up.",
+    })
+  })
+})
