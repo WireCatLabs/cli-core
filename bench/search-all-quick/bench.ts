@@ -431,6 +431,7 @@ interface Sample {
   search: number
   total: number
   hits: number
+  kinds?: Record<string, number>
   error?: string
 }
 type Key = { layer: string; group: Group; mode: string; state: State; cache: "warm" | "cold" }
@@ -454,8 +455,8 @@ const coreSample = async (file: string, readOnly: boolean, text: string, mode: M
     const found = await search(store, text, mode.request)
     const t2 = performance.now()
     return [
-      { open: t1 - t0, search: t2 - t1, total: t2 - t0, hits: found.items.length },
-      { kinds: kindsOf(found.items), searched: found.searched, skipped: found.skipped, missing: found.missing },
+      { open: t1 - t0, search: t2 - t1, total: t2 - t0, hits: found.items.length, kinds: kindsOf(found.items) },
+      { searched: found.searched, skipped: found.skipped, missing: found.missing },
     ]
   } catch (error) {
     const t2 = performance.now()
@@ -535,7 +536,7 @@ const wcatSample = (entry: string, file: string, text: string, mode: Mode): [Sam
   try {
     const answer = JSON.parse(run.stdout || run.stderr.trim().split("\n")[0] || "")
     if (answer.error) return [{ open: 0, search: total, total, hits: 0, error: answer.error.reason ?? answer.error.code }, undefined]
-    return [{ open: 0, search: total, total, hits: answer.items.length }, { kinds: kindsOf(answer.items), missing: answer.missing }]
+    return [{ open: 0, search: total, total, hits: answer.items.length, kinds: kindsOf(answer.items) }, { missing: answer.missing }]
   } catch {
     return [{ open: 0, search: total, total, hits: 0, error: (run.stderr || "no JSON").slice(0, 160) }, undefined]
   }
@@ -621,7 +622,23 @@ const report = (environment: Record<string, unknown>) => {
           const hits = pct(ok.map(({ hits }) => hits), 50)
           return `${ms(pct(totals, 50))} / ${ms(pct(totals, 95))} (${hits})${failed.length ? `, ${failed.length} failed` : ""}`
         })
-        lines.push(`| ${group} (${QUERIES[group].length}) | ${mode.name} | ${cells.join(" | ")} |`)
+        const count = layer === "wcat" ? WCAT_QUERIES[group] : QUERIES[group].length
+        lines.push(`| ${group} (${count}) | ${mode.name} | ${cells.join(" | ")} |`)
+      }
+    lines.push("")
+  }
+  const warm = rows.filter(({ key }) => key.layer === "cli-core" && key.state === "read-only" && key.cache === "warm")
+  if (warm.length) {
+    lines.push("### cli-core, read-only, warm: hits by kind, summed over one round of each group's queries", "")
+    lines.push("| queries | mode | hits by kind |", "| --- | --- | --- |")
+    for (const mode of MODES)
+      for (const group of Object.keys(QUERIES) as Group[]) {
+        const row = warm.find(({ key }) => key.group === group && key.mode === mode.name)
+        const kinds: Record<string, number> = {}
+        for (const sample of row?.samples.slice(0, QUERIES[group].length) ?? [])
+          for (const [kind, n] of Object.entries(sample.kinds ?? {})) kinds[kind] = (kinds[kind] ?? 0) + n
+        const text = Object.entries(kinds).sort(([, a], [, b]) => b - a).map(([kind, n]) => `${kind} ${n}`).join(", ")
+        lines.push(`| ${group} (${QUERIES[group].length}) | ${mode.name} | ${text || "none"} |`)
       }
     lines.push("")
   }
