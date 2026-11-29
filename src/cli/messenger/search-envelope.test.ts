@@ -97,7 +97,7 @@ const setup = async () => {
   const tagged = await store.notes.addNote({ title: "Reading list", text: "the chapter to read next" })
   await store.notes.addNote({ title: "Other list", text: "another chapter" })
   await store.knowledge.addTags(account, { type: "note", id: tagged.id }, ["work"])
-  await store.searchIndex.fillSearchIndex()
+  await store.searchIndex.upkeep()
   return { call, pretty, store }
 }
 

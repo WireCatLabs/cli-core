@@ -552,6 +552,7 @@ describe("a Meet transcript that Drive also imported", () => {
       { metadata: file, text, markdown: text, tabs: [] },
       text,
     )
+    await store.searchIndex.upkeep()
     return Number(ref.slice("document:".length))
   }
   const withDocument = async (save: Awaited<ReturnType<typeof fixture>>["save"], store: MessageStore) => {

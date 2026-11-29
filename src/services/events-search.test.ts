@@ -70,6 +70,7 @@ const calendarStore = async (entries: EntryInput[], account = "owner-1") => {
     1,
   )
   await store.calendar.saveEntries(calendar?.id as number, entries, 1)
+  await store.searchIndex.upkeep()
   return store
 }
 
@@ -345,6 +346,7 @@ describe("which calendar copies make an event searchable", () => {
       )
       .run(NOW)
     database.close()
+    await store.searchIndex.upkeep()
 
     expect((await searchEvents(store, "retro")).items).toEqual([
       expect.objectContaining({ title: "Zoom retro", account: null }),

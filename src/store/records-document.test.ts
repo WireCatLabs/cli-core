@@ -3,6 +3,12 @@ import { searchNotesOf } from "../services/notes-search.js"
 import { searchAll } from "../services/search-all.js"
 import { envelopeOf, recordsFixture, take, upsert } from "../testing/records.js"
 
+/** As a sync's last step does: the rows the test wrote, built into the indexes a search reads. */
+const indexed = async <S extends { searchIndex: { upkeep(): Promise<unknown> } }>(store: S): Promise<S> => {
+  await store.searchIndex.upkeep()
+  return store
+}
+
 const handles: { close(): unknown }[] = []
 afterEach(async () => {
   for (const handle of handles.splice(0)) await handle.close()
@@ -159,29 +165,34 @@ describe("search over an import-only account's documents", () => {
 
   it("finds them by notes search, under their own account, and only that account's with --source", async () => {
     const store = await seeded()
-    const all = await searchNotesOf(store, ME, "lease", { limit: 10 })
+    const all = await searchNotesOf(await indexed(store), ME, "lease", { limit: 10 })
     expect(all.items.map(({ kind, provider, account }) => `${kind} ${provider}:${account}`).sort()).toEqual([
       "document import:crm-notes",
       "document phone:office-pbx",
     ])
-    const one = await searchNotesOf(store, ME, "lease", { accounts: "phone:office-pbx", limit: 10 })
+    const one = await searchNotesOf(await indexed(store), ME, "lease", { accounts: "phone:office-pbx", limit: 10 })
     expect(one.items.map(({ title }) => title)).toEqual(["Transcript t-1"])
     expect(one.accounts).toEqual([{ resource: "notes", provider: "phone", account: "office-pbx" }])
     expect(one.skipped).toEqual([])
     expect(one.items[0]?.url).toBe("https://pbx.example.org/calls/1")
-    const dated = await searchNotesOf(store, ME, "lease date:2026-10-06", { limit: 10 })
+    const dated = await searchNotesOf(await indexed(store), ME, "lease date:2026-10-06", { limit: 10 })
     expect(dated.items.map(({ title }) => title)).toEqual(["Transcript t-1"])
   })
 
   it("finds them in search all, and the account's SMS still under its own name", async () => {
     const store = await seeded()
-    const found = await searchAll(store, ME, { text: "lease", limit: 10, exact: true })
+    const found = await searchAll(await indexed(store), ME, { text: "lease", limit: 10, exact: true })
     expect(found.items.map(({ kind, provider, account }) => `${kind} ${provider}:${account}`).sort()).toEqual([
       "document import:crm-notes",
       "document phone:office-pbx",
       "message phone:office-pbx",
     ])
-    const scoped = await searchAll(store, ME, { text: "lease", limit: 10, exact: true, source: "phone:office-pbx" })
+    const scoped = await searchAll(await indexed(store), ME, {
+      text: "lease",
+      limit: 10,
+      exact: true,
+      source: "phone:office-pbx",
+    })
     expect(scoped.items.map(({ kind, provider, account }) => `${kind} ${provider}:${account}`).sort()).toEqual([
       "document phone:office-pbx",
       "message phone:office-pbx",

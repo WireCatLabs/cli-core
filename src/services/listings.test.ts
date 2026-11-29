@@ -59,6 +59,7 @@ describe("the documents of every account", () => {
     await store.catalog.upsert(drive, [
       { externalId: "scan.pdf", kind: "file", name: "Scan", mime: "application/pdf", parents: [] },
     ])
+    await store.searchIndex.upkeep()
     return { store, notes, drive }
   }
 

@@ -105,8 +105,7 @@ beforeAll(async () => {
     await store.notes.addNote({ text })
     await store.deals.add({ by: "owner", kind: "lead", title: text })
   }
-  await store.searchIndex.fillSearchIndex({})
-  await store.searchIndex.fillStems({})
+  await store.searchIndex.upkeep()
 })
 afterAll(async () => {
   await store.close()

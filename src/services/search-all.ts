@@ -46,6 +46,7 @@ import {
   PERIOD_DEPTH,
   titleWords,
 } from "./search-all-rank.js"
+import { isRecordLane, RECORD_LANES, type RecordLane, searchRecordLane } from "./search-all-records.js"
 import { trackerLane } from "./search-all-tracker.js"
 import { HARDER_CANDIDATES, type HarderOptions, type HarderResult, reorderHarder } from "./search-harder.js"
 import { listContextOf } from "./search-kind.js"
@@ -56,6 +57,8 @@ export { titleWords } from "./search-all-rank.js"
 /** How many of the newest messages, and of the newest mails, a 1–2 letter quick search reads. */
 export const QUICK_NEWEST_ROWS = 2_000
 const QUICK_WORDS_ONLY = "--quick searches words only"
+const RECORD_WORDS_ONLY =
+  "people, tags, projects, organizations, memories and posts are found by the words of their names and text only"
 // Every meaning lane asks its model through this, and steps aside to words, as for a model not downloaded.
 const WORDS_ONLY: Pick<WarmEmbedders, "get" | "close"> = {
   get: async () => {
@@ -73,6 +76,7 @@ export const RESOURCES_SEARCHED = [
   "business",
   "meetings",
   "tracker",
+  ...RECORD_LANES,
 ] as const
 export type SearchedResource = (typeof RESOURCES_SEARCHED)[number]
 
@@ -91,6 +95,13 @@ export interface SearchAllRecordItem {
     | "crm_file"
     | TrackerHitKind
     | BusinessKind
+    | "person"
+    | "tag"
+    | "topic"
+    | "own_project"
+    | "organization"
+    | "memory"
+    | "post"
   /**
    * `msg:…` for a message or a mail, `note:…`, `event:…`, `deal:…`, `lead:…`, `crmfile:<file id>` for a downloaded CRM
    * file, `tracker:<provider>/<account>/<kind>/<id>` for an issue, a project or a comment, or a business ref: `invoice:…`.
@@ -102,7 +113,8 @@ export interface SearchAllRecordItem {
   /** The chat, the mail thread's subject, the note's or the event's title. */
   url?: string
   title: string | null
-  timestamp: string
+  /** Null for a tag, a topic or a project, which have no date of their own, and a person never in touch. */
+  timestamp: string | null
   /** An excerpt around the match: a note's matching line, about 240 characters of a message or mail. */
   text: string
   /** Who wrote it; `ref` is the `person:` reference where the store has one. A note has none. */
@@ -323,7 +335,9 @@ const sourceScope = async (
   const holdsDocuments = (one: AccountKey) => asked.includes("notes") && holdsKind(one.provider, "documents")
   const { skipped } = fitting(
     entries,
-    asked.filter((one): one is Exclude<SearchedResource, "business"> => one !== "business"),
+    asked.filter(
+      (one): one is Exclude<SearchedResource, "business" | RecordLane> => one !== "business" && !isRecordLane(one),
+    ),
     "search all",
     (kind) => `--only leaves ${kind} out`,
     (one) => holdsBusiness(one) || holdsDocuments(one),
@@ -331,7 +345,7 @@ const sourceScope = async (
   const holds = (resource: SearchedResource, one: ListedAccount) =>
     resource === "business"
       ? holdsBusiness(one)
-      : listedHolds(one, resource) || (resource === "notes" && holdsDocuments(one))
+      : !isRecordLane(resource) && (listedHolds(one, resource) || (resource === "notes" && holdsDocuments(one)))
   // A documents account named by its own key (`linear:user-1`, whose tracker copy is listed so) is read by the notes
   // lane as the `notes:<id>` it is also listed as, so naming it both ways reads it once.
   const asNotes = (one: AccountKey): AccountKey => {
@@ -744,6 +758,15 @@ export const searchAll = async (
           hasMore ||= found.hasMore
           lists.push(found.items)
           for (const { provider, account } of found.read) accounts.push({ resource, provider, account })
+        } else if (isRecordLane(resource)) {
+          const found = await searchRecordLane(store, resource, {
+            text: request.text,
+            words: contentWords(titleWords(request.text, RECORD_WORDS_ONLY), discover),
+            window: depth,
+          })
+          hasMore ||= found.hasMore
+          lists.push(found.items)
+          for (const { provider, account } of found.read) accounts.push({ resource, provider, account })
         } else if (resource === "meetings") {
           const found = await meetingLane(store, account, {
             // A question finds passages that hold some of its words, as every other source does.
@@ -776,8 +799,9 @@ export const searchAll = async (
     await embedders.close()
   }
 
-  const waiting = Object.entries(await store.searchIndex.notIndexed()).filter(([kind]) =>
-    searched.includes(kind as SearchedResource),
+  // Meetings say their own: each account's coverage names the meetings not indexed yet.
+  const waiting = Object.entries(await store.searchIndex.notIndexed()).filter(
+    ([kind]) => kind !== "meetings" && searched.includes(kind as SearchedResource),
   )
   const notIndexed = waiting.length
     ? {

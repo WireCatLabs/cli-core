@@ -6,7 +6,8 @@ import { about, count, reference, text, time, untrusted } from "./fields.js"
 /**
  * One result of `search all`: a message, a mail, a note, a calendar event, a meeting passage, a deal, a lead, the text
  * of a downloaded CRM file, a tracker's issue, project or issue comment, or an invoice, payment, order, contract,
- * subscription, product or wallet.
+ * subscription, product or wallet; a person, a tag, a topic, one of wcat's own projects, an organization, a memory or a
+ * content post.
  */
 export const hit = v.strictObject({
   kind: v.picklist([
@@ -23,6 +24,13 @@ export const hit = v.strictObject({
     "project",
     "issue_comment",
     ...BUSINESS_KINDS,
+    "person",
+    "tag",
+    "topic",
+    "own_project",
+    "organization",
+    "memory",
+    "post",
   ]),
   ref: reference,
   provider: text,

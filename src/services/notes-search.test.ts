@@ -35,8 +35,12 @@ const open = async () => {
   live.push(store)
   return store
 }
-const noteIds = async (store: MessageStore, text: string, options: { exact?: boolean } = {}) =>
-  (await searchNotesQuery(store, { text, limit: 10, timezone: "UTC", ...options })).items.map(({ note }) => note.id)
+const noteIds = async (store: MessageStore, text: string, options: { exact?: boolean } = {}) => {
+  await store.searchIndex.upkeep()
+  return (await searchNotesQuery(store, { text, limit: 10, timezone: "UTC", ...options })).items.map(
+    ({ note }) => note.id,
+  )
+}
 
 describe("a note and a message with the same text", () => {
   it.each([

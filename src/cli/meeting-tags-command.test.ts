@@ -56,6 +56,7 @@ const seed = async () => {
     other: await save(office, "1003", Date.UTC(2026, 10, 4, 9), ["What time do you open?"]),
     elsewhere: await save(sales, "2001", Date.UTC(2026, 10, 2, 9), ["A refund on another line"]),
   }
+  await store.searchIndex.upkeep()
   return { store, office, sales, ids }
 }
 
@@ -111,6 +112,7 @@ it("marks every call of the account where the words are said, and a rerun marks 
     })
 
   const later = await store.meetings.saveMeeting(call(office, "1004", Date.UTC(2026, 10, 5, 9), ["refund, again"]))
+  await store.searchIndex.upkeep()
   const rerun = await pbx(store, office, "tags", "add", "complaint", "--matching", "refund")
   expect(rerun.answer.item).toEqual({
     tags: ["complaint"],

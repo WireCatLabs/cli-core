@@ -36,6 +36,7 @@ const seeded = async (mails: string[], notes: string[]) => {
     })
   }
   for (const text of notes) await store.notes.addNote({ text })
+  await store.searchIndex.upkeep()
   return store
 }
 

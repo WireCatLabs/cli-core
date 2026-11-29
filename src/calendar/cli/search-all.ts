@@ -115,7 +115,7 @@ export const addSearchAll = (searches: Command, { within, app, zone, example }: 
           "search all",
           found,
           { limit, page: opts.page ?? 1, again },
-          opts.exact === true,
+          opts.exact === true || opts.quick === true,
           skips,
           denied,
         ) as Body

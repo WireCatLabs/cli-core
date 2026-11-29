@@ -50,6 +50,7 @@ const seeded = async (
   )
   for (const [id, text] of Object.entries(transcripts))
     await store.messages.keepTranscript(account, "1", id, text, "gigaam-v3")
+  await store.searchIndex.upkeep()
   return store
 }
 const search = (store: MessageStore, text: string) => searchStore(store, account, { limit: 20, text })
@@ -71,13 +72,17 @@ describe("voice-note transcripts", () => {
     expect(ids(await search(store, "exact:риелтор"))).toEqual([])
   })
 
-  it("**widen a word to a spelling recognition garbled, and say so**; typed text does not", async () => {
+  it("**widen a word to a spelling recognition garbled, and say so**; typed text only by typo correction", async () => {
     const store = await seeded({ "1": "надо срочно найти реелтора на завтра" }, { "4": "надо срочно найти реелтора" })
-    const found = await search(store, "риелтор")
-    expect(ids(found)).toEqual(["1"])
-    expect(found.items[0]).toMatchObject({ matchedIn: "transcript", match: "corrected" })
-    expect(found.corrections).toEqual([{ from: "риелтор", to: ["реелтора"] }])
-    expect(ids(await search(store, "transcript:риелтор"))).toEqual(["1"])
+    // Typed text holds the misspelling too, so plain words reach both through typo correction, not the garbled rule.
+    const typed = await search(store, "риелтор")
+    expect(ids(typed)).toEqual(["1", "4"])
+    expect(typed.respelled).toEqual({ риелтор: ["реелтора"] })
+    expect(typed.items.filter(({ match }) => match === "corrected")).toEqual([])
+    const spoken = await search(store, "transcript:риелтор")
+    expect(ids(spoken)).toEqual(["1"])
+    expect(spoken.items[0]).toMatchObject({ matchedIn: "transcript", match: "corrected" })
+    expect(spoken.corrections).toEqual([{ from: "риелтор", to: ["реелтора"] }])
     expect(ids(await search(store, "exact:риелтор"))).toEqual([])
   })
 

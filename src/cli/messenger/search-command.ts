@@ -45,7 +45,7 @@ export const searchAllOnlyOf = (value: string, allowed: readonly string[] = SOUR
 export const searchAllLine = (item: SearchAllItem): string =>
   item.kind === "meeting"
     ? `meeting · ${item.provider} · ${singleLine(item.title ?? "")}  ${item.ref}\n  ${item.timestamp ?? "time unknown"}  ${singleLine(item.text).slice(0, 200)}\n`
-    : `${item.kind} · ${item.provider} · ${singleLine(item.title ?? "")}${item.source === "server" ? NOT_STORED : ""}  ${item.ref}${item.url ? `\n  ${singleLine(item.url)}` : ""}\n  ${item.timestamp}${item.from?.name ? `  ${singleLine(item.from.name)}` : ""}  ${singleLine(item.text)}\n`
+    : `${item.kind} · ${item.provider} · ${singleLine(item.title ?? "")}${item.source === "server" ? NOT_STORED : ""}  ${item.ref}${item.url ? `\n  ${singleLine(item.url)}` : ""}\n  ${item.timestamp ?? "no date"}${item.from?.name ? `  ${singleLine(item.from.name)}` : ""}  ${singleLine(item.text)}\n`
 
 /**
  * `search all`'s scope, paging and matching options, the same in every CLI that mounts it (WC-ACCT-8): a messenger's
@@ -152,7 +152,7 @@ const allCommand = (messenger: Messenger): Command => {
       renderAnswer(
         this,
         context,
-        allAnswer("search all", found, { limit, page: page ?? 1, again }, false, skips),
+        allAnswer("search all", found, { limit, page: page ?? 1, again }, quick === true, skips),
         () => {
           if (found.items.length === 0)
             context.renderer.note(

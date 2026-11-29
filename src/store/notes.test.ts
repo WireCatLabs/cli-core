@@ -7,6 +7,12 @@ import { searchNotesQuery } from "../services/notes-search.js"
 import { openCache } from "./open.js"
 import { type AccountKey, type MessageStore, openStore } from "./store.js"
 
+/** As a sync's last step does: the rows the test wrote, built into the indexes a search reads. */
+const indexed = async <S extends { searchIndex: { upkeep(): Promise<unknown> } }>(store: S): Promise<S> => {
+  await store.searchIndex.upkeep()
+  return store
+}
+
 const telegram = { provider: "telegram", account: "500" }
 const opened: MessageStore[] = []
 afterEach(async () => {
@@ -120,7 +126,7 @@ describe("the notes store", () => {
     expect(await store.notes.dateFileNotes(folder.id, dates)).toBe(0)
     const [listed] = (await store.notes.notes({ folderId: folder.id })).items
     expect(listed).toMatchObject({ modifiedAt: "2026-08-14T09:47:00.000Z", revision: 1, updatedAt: note.updatedAt })
-    const [hit] = (await searchNotesQuery(store, { text: "critique", limit: 5 })).items
+    const [hit] = (await searchNotesQuery(await indexed(store), { text: "critique", limit: 5 })).items
     expect(hit?.at).toBe("2026-08-14T09:47:00.000Z")
     expect((await store.notes.saveFileNote({ ...input, text: "design critique moved" })).note.modifiedAt).toBe(
       "2026-08-14T09:47:00.000Z",
@@ -257,7 +263,9 @@ describe("file note length", () => {
     const { note } = await store.notes.saveFileNote({ folderId: folder.id, path: "core.md", title: "core", text })
     expect((await store.notes.note(note.ref)).text).toHaveLength(text.length)
     expect(
-      (await searchNotesQuery(store, { text: "lastneedle", limit: 5, exact: true })).items.map((hit) => hit.ref),
+      (await searchNotesQuery(await indexed(store), { text: "lastneedle", limit: 5, exact: true })).items.map(
+        (hit) => hit.ref,
+      ),
     ).toContain(note.ref)
     await expect(
       store.notes.saveFileNote({

@@ -51,13 +51,14 @@ const fixture = async () => {
   if (!head) throw Error("missing fixture cue")
   data.transcripts[0].rows = [head, ...tail]
   const saved = await store.meetings.saveMeeting(data)
+  await store.searchIndex.upkeep()
   const transcript = saved.transcripts[0]?.transcript.id
   if (!transcript) throw Error("missing fixture transcript")
   const ref = (position: number) => `meeting:${accountId}/${saved.meeting.id}/${transcript}/${position}`
   return { store, accountId, foreign, ref, reader: createMeetingBatchReader(store, accountId) }
 }
 
-it("refreshes once and keeps duplicate queries and their own cursors in the selected account", async () => {
+it("never indexes, and keeps duplicate queries and their own cursors in the selected account", async () => {
   const f = await fixture(),
     index = vi.spyOn(f.store.meetings, "indexSearch")
   const report = await runBatch(
@@ -72,11 +73,9 @@ it("refreshes once and keeps duplicate queries and their own cursors in the sele
       100,
     ),
   )
-  expect(index).toHaveBeenCalledTimes(1)
-  expect(index).toHaveBeenCalledWith(
-    expect.objectContaining({ accountId: f.accountId, maxReadBytes: 4194304, limit: 1000 }),
-  )
-  expect(report.read_bytes_reserved).toBe(4 * 4194304)
+  // A batch of searches never writes (NEED-169 A): the store's upkeep built the index before it.
+  expect(index).not.toHaveBeenCalled()
+  expect(report.read_bytes_reserved).toBe(3 * 4194304)
   expect(report.items.map((item) => item.status)).toEqual(["ok", "ok", "ok"])
   const first = report.items[0],
     third = report.items[2]
@@ -86,7 +85,7 @@ it("refreshes once and keeps duplicate queries and their own cursors in the sele
   expect(body.items[0]?.ref).toContain(`meeting:${f.accountId}/`)
   expect(body.page.next_cursor).toBeTruthy()
   await searchMeetingHits(f.store, "budget", { accountId: f.accountId, limit: 1 })
-  expect(index).toHaveBeenCalledTimes(2)
+  expect(index).not.toHaveBeenCalled()
 })
 
 it("retains overlapping passages while isolating stale fingerprints and foreign accounts", async () => {
@@ -161,26 +160,15 @@ it("rejects unsupported or malformed arguments before any reader callback", () =
   expect(callback).not.toHaveBeenCalled()
 })
 
-it("keeps partial indexing visible, memoizes an index failure and still reads a passage", async () => {
-  const f = await fixture(),
-    search = vi.fn(f.reader.search)
-  const failing = {
+it("keeps partial indexing visible: a search over meetings not indexed yet answers incomplete", async () => {
+  const f = await fixture()
+  const pending: MeetingBatchReader = {
     ...f.reader,
-    search,
-    index: vi.fn(async () => {
-      throw new CliError("configuration_error", "index unavailable")
-    }),
+    search: async (query, options) => {
+      const found = await f.reader.search(query, options)
+      return { ...found, coverage: { ...found.coverage, indexing: "pending" } }
+    },
   }
-  const requests = [
-    request("q1", "search", "budget"),
-    request("q2", "search", "sample"),
-    request("p", "passage", f.ref(1)),
-  ]
-  const failed = await runBatch(prepareMeetingBatch(input(requests), failing, meta, 100))
-  expect(failed.items.map((item) => item.status)).toEqual(["error", "error", "ok"])
-  expect(failing.index).toHaveBeenCalledTimes(1)
-  expect(search).not.toHaveBeenCalled()
-  const pending = { ...f.reader, index: vi.fn(async () => ({ indexed: 0, remaining: 1 })) }
   const report = await runBatch(prepareMeetingBatch(input([request("q", "search", "budget")]), pending, meta, 100))
   expect(report.items[0]).toMatchObject({
     status: "ok",

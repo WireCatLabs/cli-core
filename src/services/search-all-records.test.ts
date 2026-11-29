@@ -1,0 +1,87 @@
+import { mkdtempSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterEach, describe, expect, it } from "vitest"
+import { type MessageStore, openStore } from "../store/store.js"
+import { searchAll } from "./search-all.js"
+import { RECORD_LANES } from "./search-all-records.js"
+
+const ME = { provider: "notes", account: "internal" }
+const opened: MessageStore[] = []
+
+const seeded = async () => {
+  const store = await openStore({ path: join(mkdtempSync(join(tmpdir(), "search-all-records-")), "store.db") })
+  opened.push(store)
+  await store.people.add({ name: "Anastasia Harbourne" })
+  await store.people.add({ name: "Boris Keel" })
+  const tag = await store.knowledge.createTag("harbour")
+  await store.knowledge.addVocabularyAlias({ kind: "tag", id: String(tag.id) }, "port")
+  await store.knowledge.createTag("ledger")
+  await store.knowledge.addProject({ name: "Harbour Bridge", key: "HBR" })
+  await store.knowledge.addOrganization({ kind: "company", name: "Northharbour Labs" })
+  const note = await store.notes.addNote({ text: "Anastasia moved the harbour review to Fridays" })
+  await store.memories.add({
+    kind: "preference",
+    body: "Anastasia prefers the harbour review on Fridays",
+    scope: "work",
+    evidence: [note.ref],
+    author: "owner",
+  })
+  await store.searchIndex.upkeep()
+  return store
+}
+
+const kindsOf = (found: { items: { kind: string; title: string | null }[] }) =>
+  found.items.map(({ kind, title }) => `${kind}:${title}`)
+
+afterEach(async () => {
+  for (const store of opened.splice(0)) await store.close()
+})
+
+describe("search all's lanes of the owner's own records", () => {
+  it("**finds people, tags, projects, organizations and memories by their names and words**, whole word first", async () => {
+    const store = await seeded()
+    const found = await searchAll(store, ME, { text: "harbour", limit: 20, only: [...RECORD_LANES] })
+    expect(found.searched).toEqual([...RECORD_LANES])
+    expect(kindsOf(found)).toEqual(
+      expect.arrayContaining([
+        "tag:harbour",
+        "own_project:Harbour Bridge",
+        "organization:Northharbour Labs",
+        "person:Anastasia Harbourne",
+        "memory:null",
+      ]),
+    )
+    const tags = found.items.filter(({ kind }) => kind === "tag")
+    expect(tags.map(({ title }) => title)).toEqual(["harbour"])
+    expect(found.items.flatMap(({ foundBy }) => foundBy).filter((by) => by === "meaning")).toEqual([])
+  })
+
+  it("finds a tag by its alias, a project by its key, and a name by a 3+ letter piece inside a word", async () => {
+    const store = await seeded()
+    const only = ["tags", "projects", "organizations"] as const
+    expect(kindsOf(await searchAll(store, ME, { text: "port", limit: 20, only: [...only] }))).toEqual(["tag:harbour"])
+    expect(kindsOf(await searchAll(store, ME, { text: "hbr", limit: 20, only: [...only] }))).toEqual([
+      "own_project:Harbour Bridge",
+    ])
+    expect(kindsOf(await searchAll(store, ME, { text: "arbo", limit: 20, only: ["organizations"] }))).toEqual([
+      "organization:Northharbour Labs",
+    ])
+  })
+
+  it("**--quick finds a person from the first letters**, by words only", async () => {
+    const store = await seeded()
+    const found = await searchAll(store, ME, { text: "bo", limit: 20, only: ["people", "tags"], quick: true })
+    expect(kindsOf(found)).toEqual(["person:Boris Keel"])
+  })
+
+  it("leaves the store's own records out when --source names accounts, saying why", async () => {
+    const store = await seeded()
+    const only = ["notes", "people", "tags"] as const
+    const found = await searchAll(store, ME, { text: "harbour", limit: 20, only: [...only], source: "notes" })
+    expect(found.items.map(({ kind }) => kind)).toEqual(["note"])
+    expect(found.skipped.map(({ reason }) => reason)).toEqual(
+      expect.arrayContaining(["--source names no people account", "--source names no tags account"]),
+    )
+  })
+})

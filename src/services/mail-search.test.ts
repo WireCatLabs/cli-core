@@ -331,7 +331,10 @@ describe("search mail over the mail tables", () => {
     expect(await sorted("type:order OR type:BILL", readOnly)).toEqual(["<bill@example.com>", "<order@example.com>"])
     expect(left()).toBe(3)
 
+    // A search never writes (NEED-169 A): the store's upkeep types the mail, as `store migrate` and `serve` run it.
     expect(await sorted("type:order OR type:BILL")).toEqual(["<bill@example.com>", "<order@example.com>"])
+    expect(left()).toBe(3)
+    await typed.searchIndex.upkeep()
     expect(left()).toBe(0)
     expect(await sorted("reach:group")).toEqual(["<team@example.com>"])
     expect(await sorted("roadmap -type:bill -reach:group")).toEqual(["<order@example.com>"])

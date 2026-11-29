@@ -32,7 +32,10 @@ it("**a store from before version 33 keeps its meetings and events**, gains join
   meeting.run(account, null, "occ-2", "not a link")
   old.close()
 
-  await (await openStore({ path })).close()
+  const upgraded = await openStore({ path })
+  // The upgrade queues the event for its word index; closing the store then builds it.
+  expect(await upgraded.searchIndex.notIndexed()).toEqual({ events: 1 })
+  await upgraded.close()
 
   const database = await openCache(path)
   expect(database.prepare("SELECT external_id, join_key FROM meetings ORDER BY external_id").all()).toEqual([
@@ -42,9 +45,7 @@ it("**a store from before version 33 keeps its meetings and events**, gains join
   expect(database.prepare("SELECT status, all_day, source_deleted_at FROM events").all()).toEqual([
     { status: null, all_day: null, source_deleted_at: null },
   ])
-  expect(database.prepare("SELECT indexable_type, id FROM event_index_pending").all()).toEqual([
-    { indexable_type: "event", id: event },
-  ])
+  expect(database.prepare("SELECT indexable_type, id FROM event_index_pending").all()).toEqual([])
   for (const table of ["calendars", "calendar_entries", "calendar_entry_revisions", "calendar_entry_participants"])
     expect(database.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(table)).toEqual({
       name: table,

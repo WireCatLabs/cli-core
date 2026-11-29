@@ -13,7 +13,7 @@ const twinStore = async () => {
   const twin = await openTwinStore()
   opened.push(twin.store)
   for (const day of [1, 2, 3]) await twin.store.notes.addNote({ text: `${SHARED_WORD} written in memo, day ${day}` })
-  await twin.store.searchIndex.fillSearchIndex({})
+  await twin.store.searchIndex.upkeep()
   return twin
 }
 

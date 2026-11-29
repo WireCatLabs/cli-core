@@ -40,14 +40,18 @@ const open = async () => {
   ])
   return store
 }
-const messageTexts = async (store: MessageStore, text: string, exact = false) =>
-  (await searchStore(store, account, { text, limit: 10, timezone: "UTC", ...(exact ? { exact } : {}) })).items.map(
-    ({ text }) => text,
-  )
-const noteTexts = async (store: MessageStore, text: string, exact = false) =>
-  (await searchNotesQuery(store, { text, limit: 10, timezone: "UTC", ...(exact ? { exact } : {}) })).items.map(
+const messageTexts = async (store: MessageStore, text: string, exact = false) => {
+  await store.searchIndex.upkeep()
+  return (
+    await searchStore(store, account, { text, limit: 10, timezone: "UTC", ...(exact ? { exact } : {}) })
+  ).items.map(({ text }) => text)
+}
+const noteTexts = async (store: MessageStore, text: string, exact = false) => {
+  await store.searchIndex.upkeep()
+  return (await searchNotesQuery(store, { text, limit: 10, timezone: "UTC", ...(exact ? { exact } : {}) })).items.map(
     ({ note }) => note.text,
   )
+}
 
 describe("a word's start", () => {
   it("**finds a name from three letters, and from two when they are the whole query**, in messages and notes", async () => {
@@ -117,6 +121,7 @@ describe("a word's start", () => {
       ],
     })
     await store.notes.addNote({ text: "call Anastasia" })
+    await store.searchIndex.upkeep()
     const env = { WIRECAT_STATE_DIR: mkdtempSync(join(tmpdir(), "no-model-")) }
 
     for (const text of ["ana", "an"]) {

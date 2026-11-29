@@ -36,6 +36,7 @@ const seeded = async () => {
   })
   await store.notes.addNote({ text: "Amber Kite: the delivery date is confirmed, 14 May." })
   await store.notes.addNote({ text: "Birch Compass budget approved." })
+  await store.searchIndex.upkeep()
   return store
 }
 

@@ -12,7 +12,6 @@ export const createMeetingBatchReader = (
   if (!Number.isSafeInteger(accountId) || accountId < 1)
     throw new CliError("validation_error", "choose a positive meeting account")
   return {
-    index: (options) => store.meetings.indexSearch({ ...options, accountId, limit: 1000 }),
     search: (query, options) => {
       validateMeetingHitSearch(query, options)
       return searchMeetingHits(store, query, { ...options, accountId })

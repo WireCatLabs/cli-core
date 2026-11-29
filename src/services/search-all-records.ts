@@ -1,0 +1,189 @@
+import { INTERNAL_NOTES } from "../domain/providers.js"
+import { normalize } from "../store/normalize.js"
+import type { MessageStore } from "../store/store.js"
+import type { SearchAllRecordItem } from "./search-all.js"
+
+/** The lanes of records the owner keeps in the store itself, held by no account: `--source` names none of them. */
+export const RECORD_LANES = ["people", "tags", "projects", "organizations", "memories", "posts"] as const
+export type RecordLane = (typeof RECORD_LANES)[number]
+
+export const isRecordLane = (resource: string): resource is RecordLane =>
+  (RECORD_LANES as readonly string[]).includes(resource)
+
+/** Where a record of the owner's own store is found: no import made it. */
+const OWN = { provider: "wirecat", account: INTERNAL_NOTES }
+
+export interface RecordLaneFound {
+  items: SearchAllRecordItem[]
+  hasMore: boolean
+  read: { provider: string; account: string }[]
+}
+
+interface Words {
+  words: string[]
+  anyWord: boolean
+  without?: string[]
+}
+
+const PIECE_LETTERS = 3
+
+const wordsOf = (text: string) =>
+  normalize(text)
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean)
+
+/**
+ * How well names hold the query, as every title lane orders it: 0 the whole name, 1 a whole word, 2 a word's start
+ * (1–2 letters only when they are the whole query), 3 a 3+ letter piece inside a word; `undefined` when they do not.
+ */
+export const nameTier = (names: readonly (string | null | undefined)[], { words, anyWord, without = [] }: Words) => {
+  const held = names.flatMap((name) => (name ? [wordsOf(name)] : []))
+  const asked = words.map(normalize).filter(Boolean)
+  if (!asked.length || !held.length) return undefined
+  const whole = asked.join(" ")
+  if (held.some((parts) => parts.join(" ") === whole)) return 0
+  const alone = asked.length === 1
+  const tierOfWord = (word: string): number | undefined => {
+    const piece = [...word].length >= PIECE_LETTERS
+    let best: number | undefined
+    for (const parts of held) {
+      for (const part of parts) {
+        const tier =
+          part === word
+            ? 1
+            : part.startsWith(word) && (piece || alone)
+              ? 2
+              : piece && part.includes(word)
+                ? 3
+                : undefined
+        if (tier !== undefined && (best === undefined || tier < best)) best = tier
+      }
+    }
+    return best
+  }
+  // NOT keeps out a name holding the word whole or as a word's start, as it does in every word index.
+  if (without.some((word) => (tierOfWord(normalize(word)) ?? 3) < 3)) return undefined
+  const tiers = asked.map(tierOfWord)
+  const found = tiers.filter((tier): tier is number => tier !== undefined)
+  if (anyWord) return found.length ? Math.min(...found) : undefined
+  return found.length === tiers.length ? Math.max(...found) : undefined
+}
+
+const ranked = <T>(rows: T[], tierOf: (row: T) => number | undefined, window: number) => {
+  const held = rows.flatMap((row, order) => {
+    const tier = tierOf(row)
+    return tier === undefined ? [] : [{ row, tier, order }]
+  })
+  held.sort((a, b) => a.tier - b.tier || a.order - b.order)
+  return { rows: held.slice(0, window).map(({ row }) => row), hasMore: held.length > window }
+}
+
+const plain = (text: string) => text.replace(/\s+/gu, " ").trim().slice(0, 240)
+
+/**
+ * One lane of records the owner keeps: people by name, username or alias; tags, topics and wcat's projects by name or
+ * alias; organizations by name; memories and content posts by their words. Words only, so none of them is found by
+ * meaning and none sets `more` for a neighbour by meaning.
+ */
+export const searchRecordLane = async (
+  store: MessageStore,
+  lane: RecordLane,
+  { text, words, window }: { text: string; words: Words; window: number },
+): Promise<RecordLaneFound> => {
+  if (lane === "people") {
+    const found = await store.people.list({ query: text, kind: "all", limit: window })
+    return {
+      items: found.items.map((person) => ({
+        kind: "person",
+        ref: person.person,
+        ...OWN,
+        title: person.displayName,
+        timestamp: person.lastContact,
+        text: person.contact ?? person.username ?? person.displayName ?? "",
+        foundBy: ["title"],
+      })),
+      hasMore: found.hasMore,
+      read: [OWN],
+    }
+  }
+  if (lane === "tags" || lane === "projects") {
+    const { entries } = await store.knowledge.vocabulary(lane === "projects" ? { kind: "project" } : {})
+    const asked = entries.filter(({ kind }) => (lane === "projects" ? kind === "project" : kind !== "project"))
+    const found = ranked(
+      asked,
+      (entry) => nameTier([entry.name, entry.key, ...entry.aliases.map(({ name }) => name)], words),
+      window,
+    )
+    return {
+      items: found.rows.map((entry) => ({
+        kind: entry.kind === "project" ? "own_project" : entry.kind,
+        ref: `${entry.kind}:${entry.id}`,
+        ...OWN,
+        title: entry.name,
+        timestamp: null,
+        text: [entry.key, ...entry.aliases.map(({ name }) => name)].filter(Boolean).join(", "),
+        foundBy: ["title"],
+      })),
+      hasMore: found.hasMore,
+      read: [OWN],
+    }
+  }
+  if (lane === "organizations") {
+    const found = ranked(await store.knowledge.organizations(), ({ name }) => nameTier([name], words), window)
+    return {
+      items: found.rows.map((organization) => ({
+        kind: "organization",
+        ref: organization.ref,
+        ...OWN,
+        title: organization.name,
+        timestamp: organization.createdAt,
+        text: organization.name,
+        foundBy: ["title"],
+      })),
+      hasMore: found.hasMore,
+      read: [OWN],
+    }
+  }
+  if (lane === "memories") {
+    const found = await store.memories.search(text, { limit: window })
+    return {
+      items: found.items.map((memory) => ({
+        kind: "memory",
+        ref: memory.ref,
+        ...OWN,
+        title: memory.subjectName,
+        timestamp: memory.updatedAt,
+        text: plain(memory.body),
+        foundBy: ["words"],
+      })),
+      hasMore: found.hasMore,
+      read: [OWN],
+    }
+  }
+  const found = await store.content.find({
+    words: words.words,
+    ...(words.anyWord ? { anyWord: true } : {}),
+    limit: window,
+  })
+  const read = new Map<string, { provider: string; account: string }>()
+  for (const { account } of found.items) read.set(`${account.provider}\u0000${account.account}`, account)
+  return {
+    items: found.items.map(({ account, item, excerpt }) => {
+      const post = item.record
+      const at = post.updatedAt ?? post.publishedAt ?? item.syncedAt
+      return {
+        kind: "post",
+        ref: `content:${account.provider}/${account.account}/post/${post.externalId}`,
+        provider: account.provider,
+        account: account.account,
+        ...(post.url ? { url: post.url } : {}),
+        title: post.title ?? null,
+        timestamp: new Date(at).toISOString(),
+        text: plain(excerpt),
+        foundBy: ["words"],
+      }
+    }),
+    hasMore: found.hasMore,
+    read: [...read.values()],
+  }
+}

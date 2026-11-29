@@ -540,7 +540,7 @@ const chatsBehind = (database: CacheDatabase) =>
       refreshed: isoOf(row.refreshed),
     }))
 
-const migrateCommand = (owner: StoreOwner): Command =>
+export const migrateCommand = (owner: StoreOwner): Command =>
   annotate(new Command("migrate"), { output: { entity: "store_migration" }, effects: LOCAL_WRITE })
     .summary(`migrate an older ${archive(owner)}`)
     .description(

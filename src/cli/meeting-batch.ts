@@ -39,7 +39,6 @@ import { answerSchema, type Body, itemOf, listOf } from "./envelope.js"
 import { pagingOf } from "./paging.js"
 import { runMarkOf, withUntrustedMarked } from "./untrusted-marks.js"
 
-const INDEX_BYTES = 4194304
 const parse = (command: Command, args: readonly string[]) => {
   command
     .exitOverride()
@@ -58,7 +57,6 @@ const parse = (command: Command, args: readonly string[]) => {
   return command
 }
 const handlers = (reader: MeetingBatchReader, meta: () => Meta, limit: number): BatchHandler[] => {
-  let indexed: Promise<{ remaining: number }> | undefined
   return [
     {
       command: ["search", "meetings"],
@@ -70,13 +68,7 @@ const handlers = (reader: MeetingBatchReader, meta: () => Meta, limit: number): 
         return {
           run: async (ctx) => {
             ctx.reserveReadBytes(request.maxReadBytes ?? 4194304)
-            if (!indexed) {
-              ctx.reserveReadBytes(INDEX_BYTES)
-              indexed = Promise.resolve().then(() => reader.index({ maxReadBytes: INDEX_BYTES, signal: ctx.signal }))
-            }
-            const index = await indexed
             const found = await reader.search(query, { ...request, signal: ctx.signal })
-            if (index.remaining > 0) found.coverage = { ...found.coverage, indexing: "pending" }
             const complete = found.coverage.indexing === "ready"
             const answer = {
               ...meetingHitsList(

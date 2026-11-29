@@ -44,7 +44,8 @@ export const serveSummary = v.strictObject({
   kept: totals,
   replies: v.optional(v.strictObject({ sent: totals, skipped: totals, tasks: v.optional(totals) })),
   members: v.optional(v.strictObject({ fetched: count, failed: count })),
-  stems: v.optional(v.strictObject({ stemmed: count })),
+  /** Search index upkeep while serving: message words stemmed, and other rows taken into their indexes. */
+  stems: v.optional(v.strictObject({ stemmed: count, indexed: count })),
   caught_up: v.optional(v.strictObject({ chats: count, fetched: count, failed: count, stopped: v.boolean() })),
   tasks: v.optional(v.strictObject({ added: count, closed: count, review: count })),
 })

@@ -47,6 +47,19 @@ export const indexAfterSync = (
   return store.searchIndex.upkeep({ until: () => signal?.aborted === true || Date.now() >= stop })
 }
 
+/** How long closing a writable store may spend indexing the rows it queued. */
+export const CLOSE_MS = 1_000
+
+/**
+ * The last step of a writable store's life: the rows its writes queued, so a note just added is found by its words
+ * at once. The typo vocabulary waits for the next upkeep: its scan reads every source's words.
+ */
+export const indexBeforeClose = async (searchIndex: Pick<SearchIndexStore, "upkeep">): Promise<void> => {
+  const stop = Date.now() + CLOSE_MS
+  // A store that cannot index now still closes: the rows stay queued, and a search counts them as not indexed.
+  await searchIndex.upkeep({ until: () => Date.now() >= stop, terms: false }).catch(() => undefined)
+}
+
 const UPKEEP_CORPORA = { events: CORPORA.event, memories: CORPORA.memory, tasks: CORPORA.task } as const
 
 const pendingOf = (database: Parameters<typeof corpusIndexState>[0], corpus: { type: string; queued?: string }) =>
@@ -96,7 +109,7 @@ export interface SearchIndexStore {
    * events, mail, memories, tasks and the typo vocabulary of every source — until done or `until` says stop. Searches
    * never do this: `serve`, `commands --serve` when idle, a sync and `store migrate` do. Nothing on a read-only open.
    */
-  upkeep(options?: { until?: () => boolean }): Promise<SearchUpkeep>
+  upkeep(options?: { until?: () => boolean; terms?: boolean }): Promise<SearchUpkeep>
   /** Rows written since the last upkeep, which a search does not find by their words yet; cheap, every search asks. */
   notIndexed(): Promise<NotIndexed>
 }
@@ -127,7 +140,7 @@ export const searchIndexStoreOver = (context: StoreContext): SearchIndexStore =>
     },
     stemmers: async () => stems.savedStemmers(database),
     saveStemmers: async (stemmers) => write(database, () => stems.saveStoreStemmers(database, stemmers, context.now())),
-    upkeep: async ({ until = () => false } = {}) => {
+    upkeep: async ({ until = () => false, terms = true } = {}) => {
       const built: SearchUpkeep = {
         messages: 0,
         stems: 0,
@@ -162,7 +175,7 @@ export const searchIndexStoreOver = (context: StoreContext): SearchIndexStore =>
       // The vocabulary scan reads every source's word list, so it runs only after new words came in, or once a process.
       const indexed = Object.values(built).reduce<number>((sum, n) => sum + (typeof n === "number" ? n : 0), 0)
       if (indexed > 0) termsCurrent.delete(database)
-      if (!termsCurrent.has(database) && !until()) {
+      if (terms && !termsCurrent.has(database) && !until()) {
         built.terms = words.fillSourceTerms(database, { until })
         if (!until()) termsCurrent.add(database)
       }

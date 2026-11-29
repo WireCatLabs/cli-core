@@ -8,7 +8,7 @@
 // the store out of the OS file cache first with posix_fadvise(DONTNEED) through `dd iflag=nocache`, which needs no
 // root; the code and Node stay cached. Everything lives under $SEARCH_BENCH_DIR (default $TMPDIR/search-all-quick):
 // a throwaway HOME, an empty state folder (so no meaning model), D-Bus off. No real account or store is opened.
-import { execFileSync, spawnSync } from "node:child_process"
+import { execFileSync, spawn, spawnSync } from "node:child_process"
 import {
   chmodSync,
   closeSync,
@@ -27,6 +27,7 @@ import {
 import { cpus, tmpdir, totalmem } from "node:os"
 import { join, relative, resolve } from "node:path"
 import { DatabaseSync } from "node:sqlite"
+import { createInterface } from "node:readline"
 import { parseArgs } from "node:util"
 
 const DATA_VERSION = 1
@@ -565,9 +566,66 @@ const runWcat = (entry: string, reps: number) => {
   each("writable, 1,000 pending", "warm", 1, copy)
   if (args.cold) each("writable, 1,000 pending", "cold", 1, copy)
   freshCopy(WORK_COPY)
+  // A wcat whose search never writes builds the index with store migrate; an older one refuses it and its searches do.
+  spawnSync(process.execPath, [entry, "store", "migrate", "--json"], { env: isolated(WORK_COPY), encoding: "utf8" })
   for (const mode of MODES) for (const [, queries] of all) for (const text of queries) wcatSample(entry, WORK_COPY, text, mode)
   each("writable, drained", "warm", reps, () => WORK_COPY)
   if (args.cold) each("writable, drained", "cold", 1, () => WORK_COPY)
+}
+
+/**
+ * The same queries sent to one `wcat commands --serve` that stays running, as WireCat Desktop keeps two: no process
+ * start and no module load per query, only the request line and the answer.
+ */
+const runServe = async (entry: string, reps: number) => {
+  freshCopy(WORK_COPY)
+  spawnSync(process.execPath, [entry, "store", "migrate", "--json"], { env: isolated(WORK_COPY), encoding: "utf8" })
+  const child = spawn(process.execPath, [entry, "commands", "--serve"], {
+    env: isolated(WORK_COPY),
+    stdio: ["pipe", "pipe", "ignore"],
+  })
+  const answers = new Map<number, (answer: { code: number; stdout: string }) => void>()
+  let ready: (() => void) | undefined
+  const started = new Promise<void>((resolve) => {
+    ready = resolve
+  })
+  createInterface({ input: child.stdout }).on("line", (line) => {
+    const message = JSON.parse(line) as { ready?: boolean; id?: number; code: number; stdout: string }
+    if (message.ready) ready?.()
+    else if (message.id !== undefined) answers.get(message.id)?.(message)
+  })
+  await started
+  let next = 0
+  const ask = (argv: string[]) =>
+    new Promise<{ code: number; stdout: string }>((resolve) => {
+      const id = ++next
+      answers.set(id, resolve)
+      child.stdin.write(`${JSON.stringify({ id, argv })}\n`)
+    })
+  const all = (Object.entries(QUERIES) as [Group, string[]][]).map(([group, queries]) => [group, queries.slice(0, WCAT_QUERIES[group])] as const)
+  for (const mode of MODES)
+    for (const [group, queries] of all)
+      for (let round = 0; round <= reps; round++)
+        for (const text of queries) {
+          const t0 = performance.now()
+          const answer = await ask(["search", "all", "--limit", String(LIMIT), "--no-record", "--json", ...mode.flags, "--", text])
+          const total = performance.now() - t0
+          // The first round warms the process's caches for the query, as the first keystrokes do.
+          if (round === 0) continue
+          let sample: Sample
+          try {
+            const body = JSON.parse(answer.stdout)
+            sample = body.error
+              ? { open: 0, search: total, total, hits: 0, error: body.error.reason ?? body.error.code }
+              : { open: 0, search: total, total, hits: body.items.length, kinds: kindsOf(body.items) }
+          } catch {
+            sample = { open: 0, search: total, total, hits: 0, error: `exit ${answer.code}, no JSON` }
+          }
+          record({ layer: "wcat serve", group, mode: mode.name, state: "writable, drained", cache: "warm" }, sample)
+          progress(`wcat serve ${mode.name} ${group}`)
+        }
+  child.stdin.end()
+  await new Promise((resolve) => child.on("exit", resolve))
 }
 
 // --- report ---------------------------------------------------------------------------------------------------------
@@ -604,10 +662,15 @@ const report = (environment: Record<string, unknown>) => {
   const states: State[] = ["read-only", "writable, 1,000 pending", "writable, drained"]
   const lines: string[] = []
   const columns = states.flatMap((state) => (["warm", "cold"] as const).map((cache) => ({ state, cache })))
-  for (const layer of ["cli-core", "wcat"]) {
+  const titles: Record<string, string> = {
+    "cli-core": "cli-core",
+    wcat: "wcat, a cold spawn per query",
+    "wcat serve": "wcat commands --serve, a warm process",
+  }
+  for (const layer of ["cli-core", "wcat", "wcat serve"]) {
     const mine = rows.filter(({ key }) => key.layer === layer)
     if (!mine.length) continue
-    lines.push(`### ${layer}: total ms p50 / p95, (median hits of ${LIMIT})`, "")
+    lines.push(`### ${titles[layer]}: total ms p50 / p95, (median hits of ${LIMIT})`, "")
     lines.push(`| queries | mode | ${columns.map(({ state, cache }) => `${state}, ${cache}`).join(" | ")} |`)
     lines.push(`| --- | --- | ${columns.map(() => "---").join(" | ")} |`)
     for (const mode of MODES)
@@ -622,7 +685,7 @@ const report = (environment: Record<string, unknown>) => {
           const hits = pct(ok.map(({ hits }) => hits), 50)
           return `${ms(pct(totals, 50))} / ${ms(pct(totals, 95))} (${hits})${failed.length ? `, ${failed.length} failed` : ""}`
         })
-        const count = layer === "wcat" ? WCAT_QUERIES[group] : QUERIES[group].length
+        const count = layer === "cli-core" ? QUERIES[group].length : WCAT_QUERIES[group]
         lines.push(`| ${group} (${count}) | ${mode.name} | ${cells.join(" | ")} |`)
       }
     lines.push("")
@@ -710,6 +773,7 @@ if (args.wcat !== "none") {
     queries: WCAT_QUERIES,
   }
   runWcat(entry, Number(args["wcat-reps"]))
+  await runServe(entry, Number(args["wcat-reps"]))
 }
 environment.minutes = Math.round((Date.now() - started) / 60_000)
 const out = resolve(args.out ?? join(WORK, "results", `${environment.date as string}`.slice(0, 19).replace(/:/g, "") + `-${commit}`))

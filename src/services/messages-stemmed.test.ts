@@ -185,6 +185,7 @@ describe("stemmed strict search", () => {
     const database = await openCache(path)
     resetStems(database, { force: true })
     database.close()
+    await store.searchIndex.upkeep()
     expect((await ids(store, "running")).sort()).toEqual([1, 2, 3])
   })
 

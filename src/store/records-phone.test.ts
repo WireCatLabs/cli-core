@@ -5,6 +5,12 @@ import { personContext } from "../services/person-context.js"
 import { searchAll } from "../services/search-all.js"
 import { envelopeOf, recordsFixture, SOURCE, take, upsert } from "../testing/records.js"
 
+/** As a sync's last step does: the rows the test wrote, built into the indexes a search reads. */
+const indexed = async <S extends { searchIndex: { upkeep(): Promise<unknown> } }>(store: S): Promise<S> => {
+  await store.searchIndex.upkeep()
+  return store
+}
+
 const handles: { close(): unknown }[] = []
 afterEach(async () => {
   for (const handle of handles.splice(0)) await handle.close()
@@ -193,11 +199,21 @@ it("lets search all find SMS among messages and calls among events", async () =>
   await take(store, phoneEnvelope([...thread, call("c-1", OLEG, "in", "2026-11-03T10:00:00Z", 60)]), {
     account: PHONE.account,
   })
-  const messages = await searchAll(store, ME, { text: "договор", limit: 10, only: ["messages"], exact: true })
+  const messages = await searchAll(await indexed(store), ME, {
+    text: "договор",
+    limit: 10,
+    only: ["messages"],
+    exact: true,
+  })
   expect(messages.items.map(({ provider, account, kind }) => [kind, provider, account])).toEqual([
     ["message", "phone", "pixel"],
   ])
-  const events = await searchAll(store, ME, { text: "incoming", limit: 10, only: ["events"], exact: true })
+  const events = await searchAll(await indexed(store), ME, {
+    text: "incoming",
+    limit: 10,
+    only: ["events"],
+    exact: true,
+  })
   expect(events.items).toHaveLength(1)
   expect(events.items[0]).toMatchObject({ provider: "phone", account: "pixel" })
 })
@@ -291,7 +307,7 @@ it("keeps each phone account apart: the same number and ids in two accounts are 
     { account: "work-phone", n: 2 },
   ])
   expect(db.prepare("SELECT count(*) AS n FROM messages").get()?.n).toBe(6)
-  const found = await searchAll(store, ME, {
+  const found = await searchAll(await indexed(store), ME, {
     text: "договор",
     limit: 10,
     only: ["messages"],
@@ -398,7 +414,7 @@ it("keeps records, SMS and calls in the one account, which a group naming it onc
   const accounts = sql().prepare("SELECT provider, external_id FROM accounts WHERE provider <> 'internal'").all()
   expect(accounts).toEqual([{ provider: "phone", external_id: "pixel" }])
   await store.accounts.saveAccountGroup("mobile", ["phone:pixel"])
-  const found = await searchAll(store, ME, {
+  const found = await searchAll(await indexed(store), ME, {
     text: "договор OR incoming",
     limit: 10,
     only: ["messages", "events"],
@@ -490,7 +506,7 @@ it("tombstones the SMS and the call a deleted record stood for, as a messenger's
     gone: 1,
   })
   expect(db.prepare("SELECT deleted_at IS NOT NULL AS gone FROM events").get()).toEqual({ gone: 1 })
-  const found = await searchAll(store, ME, {
+  const found = await searchAll(await indexed(store), ME, {
     text: "договор OR incoming",
     limit: 10,
     only: ["messages", "events"],
@@ -502,7 +518,12 @@ it("tombstones the SMS and the call a deleted record stood for, as a messenger's
 it("leaves an import-only account out of the coverage a message search reports", async () => {
   const { store } = await recordsFixture(handles)
   await take(store, phoneEnvelope(thread), { account: PHONE.account })
-  const found = await searchAll(store, ME, { text: "договор", limit: 5, only: ["messages"], exact: true })
+  const found = await searchAll(await indexed(store), ME, {
+    text: "договор",
+    limit: 5,
+    only: ["messages"],
+    exact: true,
+  })
   expect(found.items).toHaveLength(1)
   expect(found.coverage?.chats).toMatchObject({ neverFetched: 0 })
   expect(found.coverage?.attention).toEqual([])
@@ -558,7 +579,7 @@ it("brings an SMS and a call back when their deleted records are sent again", as
     deleted_at: null,
   })
   expect(db.prepare("SELECT deleted_at, status FROM events").get()).toEqual({ deleted_at: null, status: "confirmed" })
-  const found = await searchAll(store, ME, {
+  const found = await searchAll(await indexed(store), ME, {
     text: "договор OR incoming",
     limit: 10,
     only: ["messages", "events"],

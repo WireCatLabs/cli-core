@@ -173,6 +173,7 @@ it("filters by a linked event and by a meeting series, and binds the cursor to t
   input.meeting.externalId = "third-occurrence"
   if (input.meeting.series) input.meeting.series.externalId = "other-series"
   const third = await f.store.meetings.saveMeeting(input)
+  await f.store.searchIndex.upkeep()
   const meetingsOf = async (filter: { eventId?: number; meetingSeriesId?: number }) => [
     ...new Set(
       (await searchMeetingHits(f.store, "example", { accountId: f.accountId, ...filter })).items.map(
@@ -189,7 +190,7 @@ it("filters by a linked event and by a meeting series, and binds the cursor to t
     f.store.meetings.searchHits("example", { accountId: f.accountId, eventId: event.id, after: page.nextCursor ?? "" }),
   ).rejects.toMatchObject({ code: "validation_error" })
 })
-it("indexes what was saved since the last search before it reads", async () => {
+it("says what was saved since the last upkeep is not indexed yet, and finds it once upkeep built it", async () => {
   const f = await fixture()
   const input = sampleMeeting()
   input.transcripts[0].rows[0].text = "Invented zeppelin agenda"
@@ -197,7 +198,10 @@ it("indexes what was saved since the last search before it reads", async () => {
     ...input,
     meeting: { ...input.meeting, accountId: f.accountId, externalId: "unindexed-occurrence" },
   })
-  expect((await f.store.meetings.searchHits("zeppelin", { accountId: f.accountId })).items).toEqual([])
+  const before = await searchMeetingHits(f.store, "zeppelin", { accountId: f.accountId })
+  expect(before.items).toEqual([])
+  expect(before.coverage.indexing).toBe("pending")
+  await f.store.searchIndex.upkeep()
   const result = await searchMeetingHits(f.store, "zeppelin", { accountId: f.accountId })
   expect(result.items.map((hit) => hit.meetingId)).toEqual([added.meeting.id])
   expect(result.coverage.indexing).toBe("ready")

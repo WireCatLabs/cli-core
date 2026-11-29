@@ -36,7 +36,7 @@ const seedAt30 = async (path: string) => {
   database
     .prepare(
       "INSERT INTO chunks (chunkable_type, chunkable_id, position, start_offset, end_offset, content_hash, scope, account_id, created_at, updated_at) " +
-        "VALUES ('document', ?, 0, 0, 4, 'c1', 'personal', ?, 1, 1)",
+        "VALUES ('document', ?, 1000, 0, 4, 'c1', 'personal', ?, 1, 1)",
     )
     .run(Number(plan.id), Number(owner.id))
   const duplicate = database
@@ -53,7 +53,12 @@ it("**moves each principal's Drive documents to its google-drive account** and k
   const path = join(mkdtempSync(join(tmpdir(), "version-31-")), "wirecat.db")
   const seeded = await seedAt30(path)
 
-  await (await openStore({ path })).close()
+  const upgraded = await openStore({ path })
+  // Read before closing: closing builds the moved documents' chunks anew, which replaces the stale one.
+  const moved = await openCache(path)
+  const chunk = moved.prepare("SELECT account_id FROM chunks WHERE content_hash = 'c1'").get()
+  moved.close()
+  await upgraded.close()
 
   const database = await openCache(path)
   const accountOf = (provider: string, external: string) =>
@@ -72,9 +77,7 @@ it("**moves each principal's Drive documents to its google-drive account** and k
     { id: Number(seeded.spec.id), account_id: second?.id },
     { id: Number(seeded.diary.id), account_id: Number(seeded.vault.id) },
   ])
-  expect(database.prepare("SELECT account_id FROM chunks WHERE content_hash = 'c1'").get()).toEqual({
-    account_id: first?.id,
-  })
+  expect(chunk).toEqual({ account_id: first?.id })
   expect(
     database.prepare("SELECT count(*) AS people FROM account_identities WHERE account_id = ?").get(Number(first?.id)),
   ).toEqual({ people: 1 })

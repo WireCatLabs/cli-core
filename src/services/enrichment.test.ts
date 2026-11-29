@@ -145,6 +145,7 @@ describe("enrichment", () => {
       text.includes("cat") ? { facts: ["zebra kitten"], questions: [] } : { facts: [], questions: [] },
     )
     await enrichRecords(store, { env, ...model, key: () => "test-key" })
+    await store.searchIndex.upkeep()
 
     const byStems = await searchNotesQuery(store, { text: "zebra", limit: 5 })
     const exact = await searchNotesQuery(store, { text: "zebra", limit: 5, exact: true })
@@ -250,10 +251,12 @@ describe("enrichment", () => {
       ...fakeModel(() => ({ facts: ["zebra"], questions: [] })),
       key: () => "test-key",
     })
+    await store.searchIndex.upkeep()
     expect((await searchNotesQuery(store, { text: "zebra", limit: 5 })).items).toHaveLength(1)
 
     writeEnrichmentSetting(env, undefined)
     expect(await store.enrichment?.clear()).toBe(1)
+    await store.searchIndex.upkeep()
 
     expect((await searchNotesQuery(store, { text: "zebra", limit: 5 })).items).toEqual([])
     expect(await enrichmentState(store, env)).toMatchObject({ on: false, records: 1, enriched: 0, pending: 1 })

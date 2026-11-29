@@ -20,6 +20,7 @@ const seeded = async (files: { title: string; text: string }[]) => {
   const folder = await store.notes.addFolder({ name: "docs" })
   for (const [index, { title, text }] of files.entries())
     await store.notes.saveFileNote({ folderId: folder.id, path: `f${index}.md`, title, text })
+  await store.searchIndex.upkeep()
   return { store, folder }
 }
 const titles = async (

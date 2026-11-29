@@ -3269,6 +3269,17 @@ describe("the shared read commands", () => {
       } finally {
         await store.close()
       }
+      if (index) return
+      // Closing the store built the meeting's index; queue its rows again, as a sync that ran out of time leaves them.
+      const database = await openCache(env.MESSAGING_STORE)
+      database
+        .prepare(
+          "INSERT OR IGNORE INTO meeting_index_pending (indexable_type, id) SELECT 'meeting_transcript_row', r.id " +
+            "FROM meeting_transcript_rows r JOIN meeting_transcripts t ON t.id = r.meeting_transcript_id " +
+            "JOIN meetings m ON m.id = t.meeting_id JOIN accounts a ON a.id = m.account_id WHERE a.external_id = ?",
+        )
+        .run(account)
+      database.close()
     }
     await meetingIn("zm-profile:alice")
     await meetingIn("zm-profile:bob")

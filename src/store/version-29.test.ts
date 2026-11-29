@@ -45,6 +45,7 @@ it("**transcripts stored before version 29 are indexed on upgrade** and found in
   database.close()
 
   const upgraded = await openStore({ path })
+  await upgraded.searchIndex.upkeep()
   const found = await searchStore(upgraded, account, { limit: 10, text: "transcript:риелтор" })
   expect(found.items.map(({ id }) => id)).toEqual(["1"])
   await upgraded.close()

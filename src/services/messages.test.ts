@@ -223,7 +223,7 @@ describe("the messages service", () => {
     expect(asked).toEqual([])
   })
 
-  it("**builds a slice of the word index first**, bounded in time", async () => {
+  it("**never builds the word index**: a search never writes (NEED-169 A)", async () => {
     const store = await keptStore()
     const spentAtStart: (boolean | undefined)[] = []
     const watched: MessageStore = {
@@ -239,7 +239,7 @@ describe("the messages service", () => {
 
     await messagesService(storedDeps(messenger, watched, account, guard)).search({ text: "chapter", limit: 10 })
 
-    expect(spentAtStart).toEqual([false])
+    expect(spentAtStart).toEqual([])
   })
 })
 

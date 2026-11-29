@@ -35,6 +35,7 @@ afterEach(async () => {
 const twinStore = async (): Promise<TwinStore> => {
   const twin = await openTwinStore()
   opened.push(twin.store)
+  await twin.store.searchIndex.upkeep()
   return twin
 }
 

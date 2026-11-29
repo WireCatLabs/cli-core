@@ -11,7 +11,7 @@ import { type AccountMessages, accountMessagesOver, messagesStoreOver } from "./
 import { type AccountPeople, accountPeopleOver, peopleStoreOver } from "./people.js"
 import { queriesStoreOver } from "./queries.js"
 import { type RosterStore, rosterStoreOver } from "./roster.js"
-import { searchIndexStoreOver } from "./search-index.js"
+import { indexBeforeClose, searchIndexStoreOver } from "./search-index.js"
 import { searchesStoreOver } from "./searches.js"
 import * as accounts from "./sqlite/accounts.js"
 import { addedSourcesOver } from "./sqlite/added-sources.js"
@@ -382,7 +382,10 @@ const storeOver = (context: StoreContext): MessageStore => {
         accountPk: () => accounts.findAccountPk(context, key),
         attachmentAccount: (attachmentPk) => attachmentTexts.accountOf(context, attachmentPk),
       }),
-    close: async () => database.close(),
+    close: async () => {
+      await indexBeforeClose(searchIndex())
+      database.close()
+    },
   }
   return store
 }

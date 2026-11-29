@@ -521,6 +521,7 @@ headings.
 | `search.no-calendars` | `validation_error` | no calendar of this profile syncs yet, so the provider has nothing to search |  |
 | `search.offline` | `permission_error` | search --backend server asks the provider; --offline was given |  |
 | `search.one-backend` | `validation_error` | search answers from one backend at a time: archive or server |  |
+| `search.quick` | `not_found` | search all --quick finds by words only, so no lane searches by meaning |  |
 | `search.server-capped` | `outcome_unknown` | the server found more than one search reads, or a branch was not sent |  |
 | `search.server-failed` | `provider_unavailable` | the server did not answer a search |  |
 | `search.server-no-criteria` | `validation_error` | the query has nothing the server can search, so only the store is read |  |

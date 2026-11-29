@@ -144,7 +144,27 @@ export const storeCheck = v.union([
 const indexed = { normalized: count, indexed: count, terms: count, stemmed: count, notes_indexed: count }
 export const storeMigration = v.union([
   absent,
-  v.strictObject({ path: text, exists: v.literal(true), from: count, to: count, ...indexed }),
+  v.strictObject({
+    path: text,
+    exists: v.literal(true),
+    from: count,
+    to: count,
+    ...indexed,
+    /** What the search indexes took in after the migration: the rows each indexed, and typo words added. */
+    upkeep: v.optional(
+      v.strictObject({
+        messages: count,
+        stems: count,
+        notes: count,
+        events: count,
+        mail: count,
+        memories: count,
+        tasks: count,
+        meetings: count,
+        terms: count,
+      }),
+    ),
+  }),
 ])
 export const storeReindex = v.union([
   absent,

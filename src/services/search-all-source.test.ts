@@ -15,7 +15,7 @@ const twinStore = async (): Promise<TwinStore & { noteId: string }> => {
   const twin = await openTwinStore()
   opened.push(twin.store)
   const note = await twin.store.notes.addNote({ text: `${SHARED_WORD} written in memo` })
-  await twin.store.searchIndex.fillSearchIndex({})
+  await twin.store.searchIndex.upkeep()
   return { ...twin, noteId: String(note.id) }
 }
 

@@ -192,6 +192,7 @@ describe("a source added by hand", () => {
     const revived = await store.notes.saveAddedSource(file)
     expect(revived).toMatchObject({ created: false, duplicateOf: null })
     expect(revived.note).toMatchObject({ ref: own.note.ref, deletedAt: null, text: file.text })
+    await store.searchIndex.upkeep()
     expect((await searchNotesQuery(store, { text: "quinoaplan", limit: 5 })).items.map(({ ref }) => ref)).toEqual([
       own.note.ref,
     ])
@@ -209,6 +210,7 @@ describe("a source added by hand", () => {
       title: "Whiteboard zebrasketch",
       mime: "image/png",
     })
+    await store.searchIndex.upkeep()
     expect((await searchNotesQuery(store, { text: "quinoaplan", limit: 5 })).items.map(({ ref }) => ref)).toEqual([
       note.ref,
     ])

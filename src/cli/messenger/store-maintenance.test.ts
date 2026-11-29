@@ -364,6 +364,7 @@ describe("store migrate", () => {
       terms: 4,
       stemmed: 2,
       notes_indexed: 0,
+      upkeep: { messages: 0, stems: 0, notes: 0, events: 0, mail: 0, memories: 0, tasks: 0, meetings: 0, terms: 0 },
     })
     expect(stderr.join("\n")).toContain("2 of 2 normalized")
 

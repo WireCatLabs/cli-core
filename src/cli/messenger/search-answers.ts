@@ -382,6 +382,16 @@ const ALL_HIT_UNTRUSTED: Record<HitItem["kind"], string[] | undefined> = {
   project: ["title", "excerpt"],
   issue_comment: ["title", "excerpt"],
   ...BUSINESS_UNTRUSTED,
+  // A person's name and contact come from their own messages and address books.
+  person: ["title", "excerpt"],
+  tag: undefined,
+  topic: undefined,
+  own_project: undefined,
+  // Most organizations are named after a sender's company domain.
+  organization: ["title", "excerpt"],
+  // A memory rests on others' messages, and an agent may have written it from them.
+  memory: ["title", "excerpt"],
+  post: ["title", "excerpt"],
 }
 
 /** @experimental */
@@ -468,6 +478,37 @@ export const notesAnswer = (
     meta: metaOf(found.accounts, found.skipped),
   })
 
+/**
+ * Rows written since the search index was last built: a search never builds it (NEED-169 A), so it says how many it
+ * could not find by their words and names the command that builds it.
+ */
+export const notIndexedGap = (waiting: SearchAllFound["notIndexed"]) =>
+  waiting === undefined
+    ? { next: [], missing: [] }
+    : {
+        next: [
+          {
+            kind: "command" as const,
+            step: "store.migrate",
+            command: "store migrate",
+            args: {},
+            line: waiting.command,
+            why: "builds the search index of the rows written since it was last built",
+            safe_to_auto_execute: true,
+          },
+        ],
+        missing: [
+          {
+            field: "items",
+            why:
+              `${waiting.rows} rows written since the search index was last built are not found by their words yet ` +
+              `(${Object.entries(waiting.by)
+                .map(([kind, rows]) => `${kind} ${rows}`)
+                .join(", ")}); \`${waiting.command}\` builds it`,
+          },
+        ],
+      }
+
 /** `search all`, CLI and MCP alike. A meeting account whose index is still being built says so. @experimental */
 export const allAnswer = (
   command: string,
@@ -482,7 +523,7 @@ export const allAnswer = (
   const notes = meaningGap(found.notes?.meaningSkipped, exact)
   const messages = messageMeaningGap(found.messages?.meaningSkipped, "found_by")
   const archive = coverageGaps({ coverage: found.coverage }, found.items.length)
-  const waiting = found.notIndexed
+  const waiting = notIndexedGap(found.notIndexed)
   return listOf(command, {
     items: found.items.map(allHitItem),
     limit,
@@ -498,33 +539,10 @@ export const allAnswer = (
       ...messages.next.filter((step) => !notes.next.some((asked) => JSON.stringify(asked) === JSON.stringify(step))),
       ...archive.next,
       ...limited.next,
-      ...(waiting
-        ? [
-            {
-              kind: "command" as const,
-              step: "store.migrate",
-              command: "store migrate",
-              args: {},
-              line: waiting.command,
-              why: "builds the search index of the rows synced since it was last built",
-              safe_to_auto_execute: true,
-            },
-          ]
-        : []),
+      ...waiting.next,
     ],
     missing: [
-      ...(waiting
-        ? [
-            {
-              field: "items",
-              why:
-                `${waiting.rows} rows synced since the search index was last built are not found by their words yet ` +
-                `(${Object.entries(waiting.by)
-                  .map(([kind, rows]) => `${kind} ${rows}`)
-                  .join(", ")}); \`${waiting.command}\` builds it`,
-            },
-          ]
-        : []),
+      ...waiting.missing,
       ...(Array.isArray(found.meetings) ? found.meetings : [])
         .filter(({ indexing }) => indexing === "pending")
         .map(({ provider, account }) => ({

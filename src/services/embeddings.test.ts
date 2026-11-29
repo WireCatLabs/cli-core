@@ -400,6 +400,7 @@ describe("embeddings", () => {
 
   it("**searches near spellings of a word no message holds**, never of a word some message holds", async () => {
     const { store, embeddings } = await setUp({ messages: [message("1", "kitchen"), message("20", "noxvel domain")] })
+    await store.searchIndex.upkeep()
     const misspelt = await embeddings.search("kitten", { model: "tiny", limit: 4 })
     expect(misspelt.respelled).toEqual({ kitten: ["kitchen"] })
     expect(misspelt.hits).toMatchObject([{ summary: { firstMessageId: "1" }, by: ["words"] }])

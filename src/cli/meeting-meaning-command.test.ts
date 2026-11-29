@@ -68,6 +68,7 @@ const seed = async () => {
     input.summaries = []
     ids[name] = (await store.meetings.saveMeeting(input)).meeting.id
   }
+  await store.searchIndex.upkeep()
   return { store, accountId, ids }
 }
 

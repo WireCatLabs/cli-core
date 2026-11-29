@@ -7,6 +7,12 @@ import { searchNotesQuery } from "../services/notes-search.js"
 import type { CatalogInput } from "./sqlite/catalog.js"
 import { type MessageStore, openStore } from "./store.js"
 
+/** As a sync's last step does: the rows the test wrote, built into the indexes a search reads. */
+const indexed = async <S extends { searchIndex: { upkeep(): Promise<unknown> } }>(store: S): Promise<S> => {
+  await store.searchIndex.upkeep()
+  return store
+}
+
 const opened: MessageStore[] = []
 afterEach(async () => {
   for (const store of opened.splice(0)) await store.close()
@@ -189,7 +195,7 @@ it("preserves catalog metadata when a reader replaces extracted metadata and sec
   })
   expect((await store.catalog.get(account, "item.md"))?.metadata).toEqual({ version: "one" })
   await store.catalog.upsert(account, [{ ...file(), name: "Another" }])
-  const found = await searchNotesQuery(store, {
+  const found = await searchNotesQuery(await indexed(store), {
     text: "site:example",
     limit: 10,
     timezone: "UTC",
@@ -231,7 +237,7 @@ it("keeps a folder entry out of word search, the newest-first digest read and em
   ])
   const refs = async (text: string, newest = false) =>
     (
-      await searchNotesQuery(store, {
+      await searchNotesQuery(await indexed(store), {
         text,
         limit: 10,
         timezone: "UTC",
@@ -257,19 +263,22 @@ it("keeps retired catalog records out of note listings, word search and embeddin
   await store.catalog.upsert(account, [file()])
   await store.knowledge.addTags(null, { type: "document", id: note.id }, ["keep"])
   expect(
-    (await searchNotesQuery(store, { text: "budget", limit: 10, timezone: "UTC", folderIds: [account] })).items,
+    (await searchNotesQuery(await indexed(store), { text: "budget", limit: 10, timezone: "UTC", folderIds: [account] }))
+      .items,
   ).toHaveLength(1)
   await store.catalog.reconcile(account, [])
   expect((await store.notes.notes({ folderId: account })).items).toHaveLength(0)
   expect(
-    (await searchNotesQuery(store, { text: "budget", limit: 10, timezone: "UTC", folderIds: [account] })).items,
+    (await searchNotesQuery(await indexed(store), { text: "budget", limit: 10, timezone: "UTC", folderIds: [account] }))
+      .items,
   ).toHaveLength(0)
   expect(await store.notes.chunksToEmbed("synthetic-model", { limit: 10 })).toHaveLength(0)
   expect((await store.notes.note(note.ref)).text).toBe("budget evidence")
   expect((await store.notes.noteTags(note.ref)).map((tag) => tag.tag)).toContain("keep")
   await store.catalog.upsert(account, [file()])
   expect(
-    (await searchNotesQuery(store, { text: "budget", limit: 10, timezone: "UTC", folderIds: [account] })).items,
+    (await searchNotesQuery(await indexed(store), { text: "budget", limit: 10, timezone: "UTC", folderIds: [account] }))
+      .items,
   ).toHaveLength(1)
 })
 
@@ -284,7 +293,7 @@ it("orders files and written notes by each one's place in its own index, not by 
     })
   const note = await store.notes.addNote({ text: "zeta" })
 
-  const found = await searchNotesQuery(store, {
+  const found = await searchNotesQuery(await indexed(store), {
     text: "zeta",
     limit: 10,
     timezone: "UTC",
