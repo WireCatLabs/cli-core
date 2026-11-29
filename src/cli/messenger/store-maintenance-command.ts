@@ -22,7 +22,7 @@ import type { AppIdentity } from "../../ports/app.js"
 import { syncsOneChat } from "../../ports/traits.js"
 import { isSealed, sealFile, unsealFile } from "../../sealed.js"
 import { refuseLockedOutput } from "../../sends/upload.js"
-import { fileSchemaOf, SPEAKS, writableBy } from "../../store/compatibility.js"
+import { fileSchemaOf, pendingLockout, SPEAKS, writableBy } from "../../store/compatibility.js"
 import { storeDamageReport } from "../../store/damage.js"
 import type { CacheDatabase } from "../../store/driver.js"
 import { QUICK_HEALTH_CHECKS, storeHealth } from "../../store/health.js"
@@ -338,9 +338,10 @@ const checkCommand = (owner: StoreOwner): Command =>
         result(this, { path, exists: false, ok: true })
         return
       }
-      let answer: Awaited<ReturnType<typeof inspect>>
+      let answer: Omit<Awaited<ReturnType<typeof inspect>>, "lockout">
+      let lockout: string | undefined
       try {
-        answer = await inspect(path)
+        ;({ lockout, ...answer } = await inspect(path, owner.app.command))
       } catch (error) {
         result(this, { path, exists: true, ok: false, opens: false, error: messageOf(error) })
         return
@@ -364,6 +365,7 @@ const checkCommand = (owner: StoreOwner): Command =>
         renderer.note(
           `the file is behind this build — a copy first, \`${command} store backup <file>\`, then \`${command} store migrate\``,
         )
+        if (lockout) renderer.warn(lockout)
       } else if (!answer.schema.writable) {
         renderer.note(
           `the file is at schema ${answer.schema.version} and needs at least ${answer.schema.minCompatible}; ` +
@@ -391,7 +393,7 @@ const checkCommand = (owner: StoreOwner): Command =>
       }
     })
 
-const inspect = (path: string) =>
+const inspect = (path: string, command: string) =>
   reading(path, (database) => {
     const schema = schemaOf(database)
     const integrity = database
@@ -445,6 +447,7 @@ const inspect = (path: string) =>
       conversations: conversationsBuilt(database),
       vectors: vectorsHeld(database),
       vectorIndexes,
+      lockout: pendingLockout(database, command),
     }
   })
 

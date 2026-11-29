@@ -16,6 +16,10 @@ export interface ManifestEntry {
   minCompatible: number
   /** Required on a version that raises `minCompatible`: the base tables it changes (`Migration.tables`). */
   tables?: string[]
+  /** On a version after 79 that raises `minCompatible`: the earlier expand version it contracts (`manifest.test.ts`). */
+  contracts?: number
+  /** Instead of `contracts`, when a raise cannot wait: the written reason, printed by the test. */
+  emergency?: string
 }
 
 const V31_TABLES = [

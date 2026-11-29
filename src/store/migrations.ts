@@ -48,9 +48,9 @@ const HOOKS: Record<number, Pick<Migration, "before" | "after">> = {
  * schema. **A migration that has reached anyone's file is never edited.** After it: forward-only and additive —
  * no `DROP` and no rebuild of a base table, a new column is nullable or has a default, and every `INSERT` in the
  * store names its columns — so an older `tg` keeps writing to a file a newer `max` has migrated. Only a breaking
- * change raises `minCompatible`, and that is a major version of this package; it names the base tables it changes
- * (`tables`), which are copied aside before it runs (`sqlite/rollback-copy.ts`). The search indexes are derived and
- * may be dropped and rebuilt. Every version after the first gets a `version-N.test.ts` that opens a file at N-1.
+ * change raises `minCompatible`, after an expand step 30 days earlier (`contracts` in `sqlite/manifest.ts`), and that
+ * is a major version of this package; it names the base tables it changes (`tables`), which are copied aside before
+ * it runs (`sqlite/rollback-copy.ts`). The search indexes are derived and may be dropped and rebuilt. Every version after the first gets a `version-N.test.ts` that opens a file at N-1.
  *
  * Times are epoch milliseconds: an integer sorts and ranges without a format to agree on.
  * @experimental
