@@ -41,6 +41,86 @@ const shaped = (hit: Item, detail: Detail): Item => {
   }
 }
 
+/**
+ * Flags whose absence already says `false`. A tri-state one keeps its `false`: `read`, `flagged`, `is_bot` and
+ * `outgoing` are `null` when unknown, so their `false` is a fact.
+ */
+const ABSENT_IS_FALSE = new Set([
+  "sender_is_me",
+  "sender_is_chat",
+  "starred",
+  "anchor",
+  "bulk",
+  "new_sender",
+  "demoted",
+  "archived",
+  "muted",
+  "marked_unread",
+  "hidden",
+  "deleted",
+  "has_photo",
+  "custom",
+  "primary",
+  "subject_is_owner",
+  "events_truncated",
+  "kept_because_failed",
+])
+
+/** The account an agent's server answers for: an item from it need not repeat its provider and account. */
+export interface OwnAccount {
+  provider: string
+  account: string
+}
+
+/**
+ * An agent's read is answered in `agentView`. `own` names the account its server answers for, asked once the
+ * command ran: a messenger learns it on its first connection.
+ */
+export interface AgentViewOptions {
+  own?: () => OwnAccount | undefined
+}
+
+const isPlain = (value: unknown): value is Item =>
+  isRecord(value) && !Array.isArray(value) && [Object.prototype, null].includes(Object.getPrototypeOf(value))
+
+const isEmpty = (value: unknown): boolean =>
+  value === null ||
+  value === undefined ||
+  (Array.isArray(value) && value.length === 0) ||
+  (isPlain(value) && Object.keys(value).length === 0)
+
+// Only a record with a `ref` drops them: the reference still names its provider and account.
+const ownRecord = (record: Item, own: OwnAccount | undefined): Item => {
+  if (!own || typeof record.ref !== "string" || record.provider !== own.provider || record.account !== own.account)
+    return record
+  const { provider: _provider, account: _account, ...rest } = record
+  return rest
+}
+
+const leaned = (value: unknown, own: OwnAccount | undefined): unknown => {
+  if (Array.isArray(value)) return value.map((inner) => leaned(inner, own))
+  if (!isPlain(value)) return value
+  return Object.fromEntries(
+    Object.entries(ownRecord(value, own)).flatMap(([key, inner]) => {
+      const kept = leaned(inner, own)
+      return isEmpty(kept) || (kept === false && ABSENT_IS_FALSE.has(key)) ? [] : [[key, kept]]
+    }),
+  )
+}
+
+/**
+ * An answer as an agent gets it: inside `items` or `item`, a field with no value is left out — `null`, `[]`, `{}`,
+ * and a flag's `false` — and a record with a `ref` from the server's own account drops its provider and account, which
+ * the `ref` still carries. `page`, `next` and `meta` stay whole.
+ */
+export const agentView = <T>(value: T, own?: OwnAccount): T => {
+  if (Array.isArray(value)) return leaned(value, own) as T
+  if (!isPlain(value)) return value
+  if (Array.isArray(value.items)) return { ...value, items: leaned(value.items, own) } as T
+  if ("item" in value) return { ...value, item: leaned(value.item, own) } as T
+  return value
+}
+
 /** `value` with every found message in it, at the top or in `items`, cut to `detail`; anything else unchanged. */
 export const atDetail = <T>(value: T, detail: Detail = "default"): T => {
   if (detail === "full") return value

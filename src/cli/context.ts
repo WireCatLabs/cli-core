@@ -5,6 +5,7 @@ import { type Command, Option } from "commander"
 import { type Deadline, type RunBudget, runBudget } from "../background/budget.js"
 import type { MessageEvent } from "../domain/models.js"
 import { resolveOutput } from "../output.js"
+import type { AgentViewOptions } from "../output-detail.js"
 import type { AppIdentity } from "../ports/app.js"
 import type { MessengerAdapter } from "../ports/messenger.js"
 import type { EventSink } from "../runs/events.js"
@@ -111,6 +112,8 @@ export interface AgentRun {
   botApi?: boolean
   /** Who made the MCP call, as the server received it; the run records it instead of the server's environment. */
   caller?: RunCaller
+  /** Set by cli-core's own servers on a read: the answer goes out lean (`agentView`). */
+  view?: AgentViewOptions
 }
 
 export interface RelayedRun {
@@ -217,7 +220,7 @@ export const outputFor = (command: Command) => {
     ...outputFieldsOf(command),
     ...detailOf(command.optsWithGlobals<{ brief?: boolean; full?: boolean }>()),
     compact: compactOf(command),
-    ...(agent ? { capture: agent.result } : {}),
+    ...(agent ? { capture: agent.result, ...(agent.view ? { view: agent.view } : {}) } : {}),
     ...(streams ? { streams } : {}),
     ...(env ? { env } : {}),
     ...(tty === undefined ? {} : { tty }),
@@ -262,7 +265,9 @@ export const baseContext = (command: Command, resolveSettings: Resolve): BaseCon
     compact: compactOf(command),
     ...detailOf(command.optsWithGlobals<{ brief?: boolean; full?: boolean }>()),
     ...outputFieldsOf(command),
-    ...(environment.agent ? { capture: environment.agent.result } : {}),
+    ...(environment.agent
+      ? { capture: environment.agent.result, ...(environment.agent.view ? { view: environment.agent.view } : {}) }
+      : {}),
     ...(environment.streams ? { streams: environment.streams } : {}),
     ...(environment.tty === undefined ? {} : { tty: environment.tty }),
   })

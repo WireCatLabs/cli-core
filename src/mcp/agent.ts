@@ -21,6 +21,7 @@ export type { CommandAvailability } from "../cli/command-availability.js"
 import { lentConnection } from "../cli/messenger/serve-relay.js"
 import type { RunOptions } from "../cli/program.js"
 import type { StdinField } from "../cli/stdin-field.js"
+import type { AgentViewOptions } from "../output-detail.js"
 import type { MessengerAdapter } from "../ports/messenger.js"
 import { newRunId } from "../runs/run.js"
 import type { RunCaller } from "../runs/run-context.js"
@@ -57,6 +58,8 @@ export interface AgentContext {
   environment?: Readonly<Record<string, unknown>>
   /** Who made the call (`callerOf`); the run records it rather than this server's environment. */
   caller?: RunCaller
+  /** The answer goes out lean (`agentView`): cli-core's own servers set it on a read. */
+  view?: AgentViewOptions
 }
 
 /** @experimental */
@@ -412,6 +415,7 @@ export const runCommandForAgent = async (
           authority: levels !== undefined && authorityAllowed(levels),
           botApi: levels !== undefined && botApiAllowed(levels),
           ...((ctx.caller ?? currentCaller()) ? { caller: ctx.caller ?? currentCaller() } : {}),
+          ...(ctx.view ? { view: ctx.view } : {}),
         },
         // Opened only when the command asks: a read the store answers never connects.
         ...(lend

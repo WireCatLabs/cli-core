@@ -127,6 +127,7 @@ export const createAppServer = (command: Command, context: BaseContext, options:
             fetches,
             permissions: options.permissions,
             environment: passed,
+            ...(one.writes ? {} : { view: {} }),
           })
           if ("error" in answer)
             return mcpErrorResult(JSON.parse(agentJson(answer.error)) as ErrorObject) as CallToolResult

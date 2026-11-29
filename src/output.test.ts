@@ -42,3 +42,29 @@ it("uses quiet terminal defaults in CI, TERM=dumb and NO_COLOR; machine mode nev
   expect(resolveOutput({ tty: true, env: {}, color: true }).color).toBe(true)
   expect(resolveOutput({ tty: true, env: { FORCE_COLOR: "1" }, json: true, color: true }).color).toBe(false)
 })
+
+describe("an agent's read", () => {
+  const answer = { item: { ref: "msg:max/7/1/1", provider: "max", account: "7", edited_at: null }, meta: {} }
+  const printed = (options: Parameters<typeof resolveOutput>[0]) => {
+    let got: unknown
+    resolveOutput({ ...options, capture: (value) => (got = value) }).renderer.result(answer)
+    return got
+  }
+  const own = () => ({ provider: "max", account: "7" })
+
+  it("is lean", () => {
+    expect(printed({ json: true, view: { own } })).toEqual({ item: { ref: "msg:max/7/1/1" }, meta: {} })
+  })
+
+  it("is whole with --full, with --json=a,b, and without a view: a write, or a server of a CLI's own", () => {
+    expect(printed({ json: true, view: { own }, hitDetail: "full" })).toEqual(answer)
+    expect(printed({ json: true, view: { own }, fields: "ref,edited_at" })).toMatchObject({ item: { edited_at: null } })
+    expect(printed({ json: true })).toEqual(answer)
+  })
+
+  it("never reaches --json on stdout", () => {
+    const streams = captureStreams()
+    resolveOutput({ json: true, streams }).renderer.result(answer)
+    expect(JSON.parse(streams.stdout.join(""))).toEqual(answer)
+  })
+})
