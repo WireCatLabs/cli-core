@@ -96,9 +96,11 @@ export const storeInfoCommand = upkeepCommand(
 )
 
 /** `store info` for a tool with no `store` command of its own. */
-export const sharedStoreCommand = upkeepCommand((app?: { command: string; version?: string }): Command => {
-  const store = annotate(new Command("store"), { effects: LOCAL_READ })
-    .description("the shared local store every WireCat tool reads")
-    .addCommand(storeInfoCommand())
-  return app ? store.addCommand(storeRecoverCommand(app)) : store
-})
+export const sharedStoreCommand: (app?: { command: string; version?: string }) => Command = upkeepCommand(
+  (app?: { command: string; version?: string }): Command => {
+    const store = annotate(new Command("store"), { effects: LOCAL_READ })
+      .description("the shared local store every WireCat tool reads")
+      .addCommand(storeInfoCommand())
+    return app ? store.addCommand(storeRecoverCommand(app)) : store
+  },
+)

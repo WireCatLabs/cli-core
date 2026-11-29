@@ -4747,7 +4747,7 @@ sharedCommandTemplate · const · export declare const sharedCommandTemplate: (a
 sharedStoreCommand · const · export declare const sharedStoreCommand: (app?: {
 sharedStoreCommand · const · command: string;
 sharedStoreCommand · const · version?: string;
-sharedStoreCommand · const · } | undefined) => Command;
+sharedStoreCommand · const · }) => Command;
 signInSteps · const · export declare const signInSteps: ({ diagnostic, json, answers, input, lines, }: SignInStepsOptions) => SignInSteps;
 signedInSite · const · export declare const signedInSite: (app: AppIdentity, resolveSettings: TokenSessionOptions["resolveSettings"]) => ((command: Command) => {
 signedInSite · const · site: string;
