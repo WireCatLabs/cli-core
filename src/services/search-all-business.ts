@@ -29,13 +29,15 @@ export const searchBusiness = async (
   {
     words,
     anyWord,
+    without,
     window,
     accounts,
-  }: { words: string[]; anyWord: boolean; window: number; accounts: AccountKey[] | undefined },
+  }: { words: string[]; anyWord: boolean; without?: string[]; window: number; accounts: AccountKey[] | undefined },
 ): Promise<BusinessLane> => {
   const found = await store.business.find({
     words,
     anyWord,
+    ...(without?.length ? { without } : {}),
     limit: Math.min(window, BUSINESS_FIND_MAX),
     ...(accounts === undefined ? {} : { accounts }),
   })

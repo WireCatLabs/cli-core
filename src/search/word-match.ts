@@ -25,6 +25,19 @@ export const probeOf = (token: string): Probe => probeWith(token, false)
 export const aloneProbeOf = (token: string): Probe => probeWith(token, true)
 export const tokensOf = (text: string): string[] => text.normalize("NFC").toLowerCase().match(TOKEN) ?? []
 
+/** The words of a query as clauses of tokens, each clause once: a phrase or `КТП-630` is one clause of several. */
+export const clausesOf = (words: readonly string[]): string[][] => {
+  const seen = new Set<string>()
+  return words
+    .map((word) => tokensOf(word).filter((token) => fold(token)))
+    .filter((tokens) => {
+      const key = tokens.map(fold).join(" ")
+      if (!tokens.length || seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+}
+
 export const wordMatches = (probe: Probe, word: StoredWord, exact: boolean): boolean => {
   if (word.literal === probe.literal) return true
   if (exact) return false

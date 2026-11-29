@@ -105,7 +105,7 @@ it("**forgets the old text of an edited note and every text of a removed one**",
   database.close()
 })
 
-it("**indexes notes and documents stored before version 40**, and finds them meanwhile by their text", async () => {
+it("**indexes notes stored before version 40**, and finds them meanwhile by their text", async () => {
   const path = fresh()
   const store = await open(path)
   await store.notes.addNote({ text: "Встреча в ТАРТУСЕ" })
@@ -125,9 +125,12 @@ it("**indexes notes and documents stored before version 40**, and finds them mea
   old.close()
 
   const upgraded = await open(path)
-  expect(await noteTexts(upgraded, "bernet")).toEqual(["KUBERNETES"])
-  expect(await noteTexts(upgraded, "тартус")).toEqual([])
+  // A note the trigrams do not hold yet is read and folded meanwhile, Cyrillic capitals too.
+  expect(await noteTexts(upgraded, "тартус")).toEqual(["Встреча в ТАРТУСЕ"])
+  expect(await noteTexts(upgraded, "kuber")).toEqual(["KUBERNETES"])
   await drain(path)
   expect(await noteTexts(upgraded, "тартус")).toEqual(["Встреча в ТАРТУСЕ"])
-  expect(await noteTexts(upgraded, "bernet")).toEqual(["KUBERNETES"])
+  // A document's text is found by its words and their starts, not by a piece inside a word (NEED-167 A).
+  expect(await noteTexts(upgraded, "kuber")).toEqual(["KUBERNETES"])
+  expect(await noteTexts(upgraded, "bernet")).toEqual([])
 })

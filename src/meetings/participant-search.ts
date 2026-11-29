@@ -46,7 +46,17 @@ export type MeetingParticipantReader = (
   options: Omit<MeetingParticipantSearchOptions, "accountId">,
 ) => Promise<MeetingParticipantPage>
 
-export const normalizeMeetingParticipantQuery = (text: string): string => text.normalize("NFKC").toLowerCase()
+/**
+ * Case, accents and ё aside, as every other search folds a name (the store's `fold`): «Семён» finds «Семен», "jose"
+ * finds "José".
+ */
+export const normalizeMeetingParticipantQuery = (text: string): string =>
+  text
+    .normalize("NFKC")
+    .normalize("NFKD")
+    .replace(/\p{M}+/gu, "")
+    .normalize("NFC")
+    .toLowerCase()
 
 export const validateMeetingParticipantQuery = (query: string): string => {
   if (typeof query !== "string" || !query.trim() || query.length > 500 || query.includes("\0"))

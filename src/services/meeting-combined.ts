@@ -11,7 +11,7 @@ import {
 import { RRF_K } from "../search/fusion.js"
 import { questionTerms } from "../search/question-plan.js"
 import type { MessageStore } from "../store/store.js"
-import { refreshMeetingIndex, resolveMeetingSelection } from "./meeting-hit-search.js"
+import { resolveMeetingSelection } from "./meeting-hit-search.js"
 import type { MeetingEmbedder } from "./meeting-model.js"
 import { validateVector } from "./meeting-semantic.js"
 
@@ -89,7 +89,6 @@ export const searchMeetingsCombined = async (
   let indexing: "ready" | "pending" = "ready"
   let refused: string | undefined
   if (wordQuery.trim()) {
-    await refreshMeetingIndex(store.meetings, input.accountId, input.signal)
     try {
       const page = await store.meetings.searchHits(wordQuery, { ...filters, limit: DEPTH, maxReadBytes })
       byWords = page.items
@@ -159,10 +158,13 @@ export const searchMeetingsCombined = async (
       ...(hit.match === undefined ? {} : { match: hit.match }),
       ...(hit.corrections === undefined ? {} : { corrections: hit.corrections }),
     }
+    // As notes and deals fuse a question's halves: its any-word list holds nearly every passage meaning finds, so a
+    // second vote there would bury the passages found by words alone (MEMO-36).
+    const joined = (fused: number) => (terms === null ? fused + share : Math.max(fused, share))
     if (held && !held.by.includes("words")) {
-      Object.assign(held, found, { by: ["words", "meaning"], fused: held.fused + share })
+      Object.assign(held, found, { by: ["words", "meaning"], fused: joined(held.fused) })
       if (hit.source?.url) held.source.url = hit.source.url
-    } else if (held) held.fused += share
+    } else if (held) held.fused = joined(held.fused)
     else
       merged.set(`w:${hit.ref}:${hit.scope}:${hit.id}`, {
         ...found,

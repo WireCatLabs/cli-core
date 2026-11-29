@@ -580,7 +580,7 @@ export const knowledgeStoreOver = (context: StoreContext): KnowledgeStore => {
       checked(key)
       const thing = options.target ? resolve(key, options.target).thing : undefined
       if (options.target && !thing) return { items: [], hasMore: false }
-      const text = options.search === undefined ? undefined : holdingText("note", "id", options.search)
+      const text = options.search === undefined ? undefined : holdingText(database, "note", "id", options.search)
       const rows = database
         .prepare(
           "SELECT * FROM notes WHERE deleted_at IS NULL AND (? IS NULL OR (notable_type = ? AND notable_id IN (SELECT value FROM json_each(?)))) " +

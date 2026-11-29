@@ -79,7 +79,16 @@ it("skips deals with the reason when the query names a field a title does not ha
       reason: "deals and leads are found by the words of their title, company, contacts and activities only",
     },
   ])
-  expect(() => titleWords("NOT клиника")).toThrow(/activities only/)
+  expect(() => titleWords("клиник title:/x/")).toThrow(/activities only/)
+  expect(() => titleWords("NOT клиника")).toThrow(/beside the words a hit must not hold/)
+})
+
+it("leaves out deals and leads holding a word after NOT or -, as every other search", async () => {
+  const { store, deal } = await withDeals()
+  for (const text of ["клиник -ленина", "клиник NOT ленина"]) {
+    const found = await searchAll(store, ME, { text, limit: 10, only: ["crm"] })
+    expect(found.items.map(({ ref }) => ref)).toEqual([deal.ref])
+  }
 })
 
 it("reads only the accounts a scope names, so a locked profile never sees the owner's own deals", async () => {
@@ -151,9 +160,10 @@ it("matches a 3+ letter piece inside a name, never a shorter one or a phrase out
   expect(await refsOf(`"630 ктп"`)).toEqual([])
 })
 
-it("matches the start of a word from three letters on", async () => {
+it("matches the start of a word from three letters on, and from one when the word is the whole query", async () => {
   const { refs, refsOf } = await synced()
-  expect(await refsOf("мо")).toEqual([])
+  expect(await refsOf("мо")).toContain(refs.d4)
+  expect(await refsOf("мо цемент")).toEqual([])
   expect(await refsOf("мон")).toEqual([refs.d4])
   expect(await refsOf("монт")).toEqual([refs.d4])
 })

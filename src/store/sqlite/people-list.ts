@@ -96,11 +96,16 @@ export interface SimilarPerson extends ListedPerson {
   sameName: boolean
 }
 
+/** The names the owner gave a person's accounts, as `contacts list` shows them. */
+const ALIASES_OF_PEOPLE =
+  "identity_links l JOIN aliases a ON a.aliasable_type = 'identity' AND a.aliasable_id = l.identity_id AND a.display = 1"
+
 const startingPeople = (database: CacheDatabase, forms: string[]): number[] =>
   database
     .prepare(
       "SELECT p.id AS person, p.name, NULL AS username FROM persons p WHERE p.name IS NOT NULL UNION ALL " +
-        "SELECT l.person_id AS person, i.name, i.username FROM identity_links l JOIN identities i ON i.id = l.identity_id",
+        "SELECT l.person_id AS person, i.name, i.username FROM identity_links l JOIN identities i ON i.id = l.identity_id " +
+        `UNION ALL SELECT l.person_id AS person, a.name, NULL AS username FROM ${ALIASES_OF_PEOPLE}`,
     )
     .all()
     .filter((row) => forms.some((form) => startsAWord(form, [row.name, row.username])))
@@ -120,14 +125,15 @@ const matching = (database: CacheDatabase, query: string | undefined): { sql: st
     const found = idsIn("p.id", startingPeople(database, forms))
     return { sql: ` AND ${found.sql}`, params: [found.param] }
   }
-  const like = (form: string) => `%${form.replace(/[\\%_]/g, (c) => `\\${c}`)}%`
+  const pieces = forms.map(trigramPart).join(" OR ")
+  // The trigram indexes fold case in every script; LIKE folded ASCII only, so «анна» missed «Анна».
   return {
     sql:
       " AND (p.id IN (SELECT l.person_id FROM identity_links l WHERE l.identity_id IN " +
       "(SELECT rowid FROM identities_fts WHERE identities_fts MATCH ?)) OR " +
-      forms.map(() => "p.name LIKE ? ESCAPE '\\'").join(" OR ") +
-      ")",
-    params: [forms.map(trigramPart).join(" OR "), ...forms.map(like)],
+      "p.id IN (SELECT rowid FROM person_names_fts WHERE person_names_fts MATCH ?) OR " +
+      `p.id IN (SELECT l.person_id FROM ${ALIASES_OF_PEOPLE} WHERE instr(a.name_folded, ?) > 0))`,
+    params: [pieces, pieces, fold(text)],
   }
 }
 

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import { sampleMeeting } from "../meetings/testing/index.js"
 import { type MessageStore, openStore } from "../store/store.js"
 import { searchMeetingsCombined } from "./meeting-combined.js"
+import { refreshMeetingIndex } from "./meeting-hit-search.js"
 import type { MeetingEmbedder } from "./meeting-model.js"
 import { applyMeetingEmbedding } from "./meeting-semantic.js"
 
@@ -70,6 +71,8 @@ const fixture = async () => {
     input.summaries = []
     meetings[name] = (await store.meetings.saveMeeting(input)).meeting.id
   }
+  // A sync refreshes the word index; the search itself never writes.
+  await refreshMeetingIndex(store.meetings, accountId)
   await store.meetingVectors.rebuild({ accountId })
   const model = conceptual()
   await applyMeetingEmbedding(store.meetingVectors, accountId, model)

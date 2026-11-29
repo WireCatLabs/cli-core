@@ -67,6 +67,8 @@ export interface ContentHit {
 export interface ContentSearch {
   words: string[]
   anyWord?: boolean
+  /** A post holding any of these is left out. */
+  without?: string[]
   exact?: boolean
   /** Absent: every content account's. */
   accounts?: AccountKey[]
@@ -393,8 +395,8 @@ export const contentStoreOver = (context: StoreContext): ContentStore => {
     return { items: rows.slice(0, limit).map((row) => itemOf(kind, row)), hasMore: rows.length > limit }
   }
 
-  const find = ({ words, anyWord = false, exact = false, accounts, limit, offset = 0 }: ContentSearch) => {
-    const match = matchOf(words, anyWord, exact)
+  const find = ({ words, anyWord = false, without, exact = false, accounts, limit, offset = 0 }: ContentSearch) => {
+    const match = matchOf(words, anyWord, exact, without)
     if (!match) return { items: [], hasMore: false }
     const most = Math.min(Math.max(limit ?? 100, 1), MOST)
     const scoped = accounts?.map((one) => findAccountPk(context, one)).filter((one) => one !== undefined) ?? []

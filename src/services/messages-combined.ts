@@ -16,7 +16,8 @@ import type { FoundMessage, SearchFound, SearchQuery } from "./messages.js"
 import type { QueryMetadata } from "./messages-search.js"
 import { coverageOf, prepareLucene } from "./messages-search.js"
 
-type Source = "words" | "beginnings" | "corrected"
+// A word read already finds the longer words it begins, so beginnings need no lane of their own.
+type Source = "words" | "corrected"
 export interface CombinedOptions {
   candidateDepth: number
   rrfK: number
@@ -103,7 +104,6 @@ export const searchCombined = async (
     if (exact && node.field === "text" && (node.operator === "term" || node.operator === "phrase"))
       return { ...node, field: "exact" }
     if (!bySpan.has(node.span.start)) return node
-    if (source === "beginnings" && widenable(node)) return beginning(node)
     if (source !== "corrected") return node
     const fixes = corrections.get(normalize(node.value))
     if (!fixes) return node
@@ -128,7 +128,6 @@ export const searchCombined = async (
   }
   const exact = await read(transform(execution.root, "words", true), depth)
   const stemmed = await read(execution.root, depth)
-  const prefix = await read(transform(execution.root, "beginnings"), depth)
   const fixed = corrections.size
     ? await read(transform(execution.root, "corrected"), depth)
     : { items: [], hasMore: false }
@@ -153,7 +152,6 @@ export const searchCombined = async (
       })
     for (const { hit, share } of shares.values()) {
       const old = ranked.get(hit.locator)
-      if (old && source === "beginnings") continue
       if (old) {
         old.fused += share
         old.matches.push(source)
@@ -161,7 +159,6 @@ export const searchCombined = async (
     }
   }
   add([exact, stemmed], "words")
-  add([prefix], "beginnings")
   add([fixed, fixedPrefix], "corrected")
   let bytes = 0
   const work = { used: 0 }
@@ -196,7 +193,7 @@ export const searchCombined = async (
     }
   }
   ordered.push(...deferred)
-  const truncated = [exact, stemmed, prefix, fixed, fixedPrefix].some((page) => page.hasMore)
+  const truncated = [exact, stemmed, fixed, fixedPrefix].some((page) => page.hasMore)
   const listed = ordered.slice(0, request.limit)
   const usedCorrections = listed.some((hit) => hit.matches.includes("corrected"))
     ? [...corrections]

@@ -59,7 +59,13 @@ export interface DocumentKnowledge {
   memory(principal: string, ref: string, memoryRef: string, action?: "show"): Promise<Memory>
   /** `by` decides: the owner, or an agent for the owner that did not propose it. */
   memory(principal: string, ref: string, memoryRef: string, action: "confirm" | "stale", by: Decider): Promise<Memory>
-  searchMemories(principal: string, ref: string, query: string, scope?: Memory["scope"]): Promise<ListResult<Memory>>
+  searchMemories(
+    principal: string,
+    ref: string,
+    query: string,
+    scope?: Memory["scope"],
+    words?: { anyWord?: true; without?: string[] },
+  ): Promise<ListResult<Memory>>
   addFact(
     principal: string,
     ref: string,
@@ -211,9 +217,9 @@ export const documentKnowledge = (
       if (action === "stale") return store.memories.markStale(memory.ref, decider(by))
       return memory
     },
-    searchMemories: async (principal, ref, query, scope) => {
+    searchMemories: async (principal, ref, query, scope, words = {}) => {
       await document(principal, ref)
-      return store.memories.search(query, { subject: ref, ...(scope ? { scope } : {}), limit: 200 })
+      return store.memories.search(query, { subject: ref, ...(scope ? { scope } : {}), ...words, limit: 200 })
     },
     addFact: async (principal, ref, { statement, type, scope, by, supersedes, occurredAt }) => {
       await document(principal, ref)

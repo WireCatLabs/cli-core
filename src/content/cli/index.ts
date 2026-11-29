@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs"
 import { CliError } from "@wirecat/cli-base"
 import { annotate, sharedCommand } from "@wirecat/cli-base/commands"
-import type { QueryRegistry } from "@wirecat/cli-base/query"
+import { parseLucene, type QueryRegistry } from "@wirecat/cli-base/query"
 import type { NextStep } from "@wirecat/cli-base/standards"
 import { type Command, InvalidArgumentError } from "commander"
 import * as v from "valibot"
@@ -25,6 +25,8 @@ import { CONTENT_KINDS, type ContentPost, POST_STATUSES, POST_TYPES, type PostSt
 import { aheadOf } from "../../domain/moment.js"
 import { count, text } from "../../entities/fields.js"
 import type { AppIdentity } from "../../ports/app.js"
+import { SEARCH_QUERY } from "../../search/lucene/types.js"
+import { wordsQueryOf } from "../../search/words-query.js"
 import { refusedPlace } from "../../sends/upload.js"
 import type { ContentFilter, ContentItem } from "../../store/sqlite/content.js"
 import type { MessageStore } from "../../store/store.js"
@@ -336,13 +338,20 @@ const addContentCommandsDefinition = (program: Command, options: ContentCommandO
     paging(
       answerEntity(annotate(posts.command("search"), { effects: LOCAL_READ }), "content_hit", contentView)
         .description("find posts in the copy by the words of their title and text")
-        .argument("<words...>", "every word must match; prefixes of three letters or more match too"),
+        .argument(
+          "<words...>",
+          'every word must match, or any with OR; "a phrase", -word to leave posts out; three letters start words',
+        ),
     ),
-    'posts search "pricing change"',
+    "posts search 'pricing -draft'",
   ).action(async (words: string[], opts: { limit: number; page: number }, command: Command) => {
+    const query = wordsQueryOf(
+      parseLucene(words.join(" "), { ...SEARCH_QUERY, command: "posts search" }).root,
+      'posts are found by the words of their title and text: words, "phrases", OR and -word',
+    )
     await within(command, true, async (run) => {
       const found = await run.store.content.find({
-        words,
+        ...query,
         accounts: [run.account],
         limit: opts.limit,
         offset: (opts.page - 1) * opts.limit,

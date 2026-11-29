@@ -1,38 +1,23 @@
-import { CliError } from "@wirecat/cli-base"
 import { parseLucene } from "@wirecat/cli-base/query"
 import { RRF_K } from "../search/fusion.js"
 import { meaningWords } from "../search/lucene/meaning-parts.js"
 import { SEARCH_QUERY } from "../search/lucene/types.js"
 import type { Period } from "../search/question-period.js"
 import { isFunctionWord, words as plainWords } from "../search/question-plan.js"
+import { type WordsQuery, wordsQueryOf } from "../search/words-query.js"
 import type { SearchAllItem, SearchAllRecordItem } from "./search-all.js"
 
 /**
- * What a deal or a lead is found by: plain words or phrases, all of them, or any with OR. Anything else is refused,
- * so `search all` skips deals with the reason instead of matching a field they do not have.
+ * What a deal or a lead is found by: plain words or phrases, all of them or any with OR, and words a hit must not
+ * hold. Anything else is refused, so `search all` skips deals with the reason instead of matching a field they lack.
  */
 export const titleWords = (
   text: string,
   refused = "deals and leads are found by the words of their title, company, contacts and activities only",
-): { words: string[]; anyWord: boolean } => {
-  const { root } = parseLucene(text, SEARCH_QUERY)
-  const clauses = root.kind === "boolean" ? root.clauses : [{ node: root, occur: "must" as const }]
-  const words = clauses.map(({ node, occur }) =>
-    occur !== "must_not" &&
-    node.kind === "predicate" &&
-    (node.field === "text" || node.field === "title") &&
-    (node.operator === "term" || node.operator === "phrase")
-      ? // A title holds "invoice", not the question mark of "invoice?".
-        node.value.replace(/\?+$/u, "") || node.value
-      : (() => {
-          throw new CliError("validation_error", refused)
-        })(),
-  )
-  return { words, anyWord: clauses.length > 1 && clauses.every(({ occur }) => occur === "should") }
-}
+): WordsQuery => wordsQueryOf(parseLucene(text, SEARCH_QUERY).root, refused)
 
 /** A question finds by any of its words, so «что», «кто» or "the" would match nearly every record. */
-export const contentWords = (found: { words: string[]; anyWord: boolean }, discover: boolean) => {
+export const contentWords = (found: WordsQuery, discover: boolean) => {
   if (!discover) return found
   const content = found.words.filter((word) => !plainWords(word).every(isFunctionWord))
   return content.length ? { ...found, words: content } : found

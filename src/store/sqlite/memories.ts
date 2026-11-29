@@ -108,10 +108,20 @@ export interface MemoriesStore {
   remove(reference: string, by: Decider): Promise<{ ref: string; removed: true; links: number }>
   /** Each reference it rests on, read back; one deleted since is `missing`. */
   sources(reference: string): Promise<EvidenceSource[]>
-  /** Indexes what was written since, then finds memories holding every word or a longer one it starts, best first. */
+  /**
+   * Indexes what was written since, then finds memories holding every word (any with `anyWord`) or a longer one it
+   * starts, best first; one holding a word of `without` is left out.
+   */
   search(
     text: string,
-    options?: { subject?: string; scope?: Memory["scope"]; limit?: number; offset?: number },
+    options?: {
+      subject?: string
+      scope?: Memory["scope"]
+      anyWord?: boolean
+      without?: string[]
+      limit?: number
+      offset?: number
+    },
   ): Promise<ListResult<Memory>>
   indexState(): Promise<NoteIndexState>
 }
@@ -294,6 +304,7 @@ const memoryMatch = async (
   context: StoreContext,
   words: string[],
   stemmerFor: (stemmers: Stemmers) => Stemmer,
+  { anyWord = false, without = [] }: { anyWord?: boolean; without?: string[] } = {},
 ): Promise<{ sql: string; params: string[] }> => {
   const { database } = context
   const state = corpusIndexState(database, CORPORA.memory)
@@ -302,7 +313,7 @@ const memoryMatch = async (
   const plain = words.filter((word) => /^[\p{L}\p{N}]+$/u.test(word))
   const corrections = await correctWords(vocabularyOver(context, SOURCE_WORDS.memories), plain)
   const params: string[] = []
-  const parts = words.map((word) => {
+  const partOf = (word: string) => {
     const selects = [
       "SELECT rowid AS rid, 0 AS tier FROM memory_words WHERE memory_words MATCH ?",
       "SELECT rowid, 1 FROM memory_words WHERE memory_words MATCH ?",
@@ -319,11 +330,18 @@ const memoryMatch = async (
       params.push(`normalized_text : (${fixes.map(quoted).join(" OR ")})`)
     }
     return `SELECT rid, min(tier) AS tier FROM (${selects.join(" UNION ALL ")}) GROUP BY rid`
-  })
-  const sql =
+  }
+  const parts = words.map(partOf)
+  const joined =
     parts.length === 1
       ? (parts[0] as string)
-      : `SELECT rid, max(tier) AS tier FROM (${parts.join(" UNION ALL ")}) GROUP BY rid HAVING count(*) = ${parts.length}`
+      : anyWord
+        ? `SELECT rid, min(tier) AS tier FROM (${parts.join(" UNION ALL ")}) GROUP BY rid`
+        : `SELECT rid, max(tier) AS tier FROM (${parts.join(" UNION ALL ")}) GROUP BY rid HAVING count(*) = ${parts.length}`
+  const excluded = without.map(partOf)
+  const sql = excluded.length
+    ? `SELECT rid, tier FROM (${joined}) WHERE rid NOT IN (${excluded.map((part) => `SELECT rid FROM (${part})`).join(" UNION ")})`
+    : joined
   return { sql, params }
 }
 
@@ -563,16 +581,24 @@ export const memoriesStoreOver = (
       return { ref: `memory:${id}`, removed: true, links }
     },
     sources: async (reference) => evidenceSourcesOf(database, { type: "memory", id: Number(rowOf(reference).id) }),
-    search: async (text, { subject: subjectRef, scope, limit: asked = 20, offset: from = 0 } = {}) => {
+    search: async (
+      text,
+      { subject: subjectRef, scope, anyWord, without = [], limit: asked = 20, offset: from = 0 } = {},
+    ) => {
       const subject = subjectRef === undefined ? undefined : requiredThing(database, subjectRef)
       drainCorpus(database, CORPORA.memory, stemmerFor)
-      const words = normalize(text)
-        .split(/\s+/)
-        .filter((word) => /[\p{L}\p{N}]/u.test(word))
+      const wordsOf = (typed: string) =>
+        normalize(typed)
+          .split(/\s+/)
+          .filter((word) => /[\p{L}\p{N}]/u.test(word))
+      const words = wordsOf(text)
       if (words.length === 0) throw new CliError("validation_error", "say what to find in the memories")
       const limit = Math.min(Math.max(asked, 1), 200)
       const offset = Math.max(from, 0)
-      const { sql: matched, params: matchParams } = await memoryMatch(context, words, stemmerFor)
+      const { sql: matched, params: matchParams } = await memoryMatch(context, words, stemmerFor, {
+        ...(anyWord ? { anyWord } : {}),
+        without: without.flatMap(wordsOf),
+      })
       const rows = database
         .prepare(
           `SELECT m.*, b.name AS author_name, b.kind AS author_kind FROM (${matched}) w JOIN memories m ON m.id = w.rid ` +

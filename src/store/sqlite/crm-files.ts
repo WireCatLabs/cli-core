@@ -45,6 +45,8 @@ export interface CrmFileHit {
 export interface CrmFileSearch {
   words: string[]
   anyWord?: boolean
+  /** A file holding any of these is left out. */
+  without?: string[]
   /** Whole words only, no word they begin. */
   exact?: boolean
   /** Absent: every CRM account's. */
@@ -106,15 +108,30 @@ const rowOf = (row: Record<string, unknown>): Omit<CrmFileRow, "text"> => ({
   downloadedAt: Number(row.downloaded_at),
 })
 
-/** One FTS5 phrase per word, quoted so no word is read as syntax; a word may start a longer one unless `exact`. */
-export const matchOf = (words: readonly string[], anyWord: boolean, exact: boolean): string | undefined => {
-  const typed = words.map((word) => normalize(word).trim()).filter(Boolean)
-  const phrases = typed.map((word) => {
-    const quoted = `"${word.replaceAll('"', '""')}"`
-    const starts = /^[\p{L}\p{N}]+$/u.test(word) ? wordStart(word, typed.length === 1) : !/\s/u.test(word)
-    return exact || !starts ? quoted : `${quoted}*`
-  })
-  return phrases.length ? [...new Set(phrases)].join(anyWord ? " OR " : " AND ") : undefined
+/**
+ * One FTS5 phrase per word, quoted so no word is read as syntax; a word may start a longer one unless `exact`. A word
+ * of `without` drops the rows holding it in the form a searched word would match.
+ */
+export const matchOf = (
+  words: readonly string[],
+  anyWord: boolean,
+  exact: boolean,
+  without: readonly string[] = [],
+): string | undefined => {
+  const phrasesOf = (wanted: readonly string[]) => {
+    const typed = wanted.map((word) => normalize(word).trim()).filter(Boolean)
+    const phrases = typed.map((word) => {
+      const quoted = `"${word.replaceAll('"', '""')}"`
+      const starts = /^[\p{L}\p{N}]+$/u.test(word) ? wordStart(word, typed.length === 1) : !/\s/u.test(word)
+      return exact || !starts ? quoted : `${quoted}*`
+    })
+    return [...new Set(phrases)]
+  }
+  const phrases = phrasesOf(words)
+  if (!phrases.length) return undefined
+  const match = phrases.join(anyWord ? " OR " : " AND ")
+  const excluded = phrasesOf(without)
+  return excluded.length ? `(${match}) NOT (${excluded.join(" OR ")})` : match
 }
 
 export const excerptOf = (body: string, words: readonly string[]): string => {
@@ -206,8 +223,8 @@ export const crmFilesOver = (context: StoreContext): CrmFileStore => {
       .all(accountId, ...params)
   }
 
-  const find = ({ words, anyWord = false, exact = false, accounts, viewers = [], limit }: CrmFileSearch) => {
-    const match = matchOf(words, anyWord, exact)
+  const find = ({ words, anyWord = false, without, exact = false, accounts, viewers = [], limit }: CrmFileSearch) => {
+    const match = matchOf(words, anyWord, exact, without)
     if (!match) return { items: [], hasMore: false }
     const most = Math.min(Math.max(limit ?? 100, 1), MOST)
     const scoped = accounts?.map((one) => findAccountPk(context, one)).filter((one) => one !== undefined) ?? []

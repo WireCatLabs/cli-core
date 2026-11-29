@@ -84,7 +84,7 @@ export const trackerLane = async (
   store: MessageStore,
   { text, accounts: read, depth, discover, exact, cosines, embedders, command, env }: TrackerLaneRequest,
 ) => {
-  const { words, anyWord } = contentWords(
+  const { words, anyWord, without } = contentWords(
     titleWords(text, "issues, projects and comments are found by the words and meaning of their title and text only"),
     discover,
   )
@@ -94,6 +94,7 @@ export const trackerLane = async (
   const found = await store.tracker.find({
     words,
     anyWord: anyWord || discover,
+    without,
     ...(exact ? { exact: true } : {}),
     kinds: ["issue", "project", "comment"],
     limit: deep,

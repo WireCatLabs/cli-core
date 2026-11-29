@@ -18,7 +18,16 @@ import { currencyOf, formatDecimal, minorUnits, scaleOf } from "../../domain/mon
 import { notOverriddenSql } from "../../domain/relations.js"
 import { editDistance, type Vocabulary } from "../../search/correct.js"
 import { respelled } from "../../search/respell.js"
-import { clauseIn, probeOf, type QueryWord, type StoredWord, tokensOf, wordMatches } from "../../search/word-match.js"
+import {
+  aloneProbeOf,
+  clauseIn,
+  clausesOf,
+  probeOf,
+  type QueryWord,
+  type StoredWord,
+  tokensOf,
+  wordMatches,
+} from "../../search/word-match.js"
 import { fold } from "../normalize.js"
 import type { AccountKey } from "../types.js"
 import { type ProposedByFilter, proposedBySql } from "./actors.js"
@@ -222,6 +231,8 @@ export interface DealSearch {
   words: string[]
   /** A row holding any of the words matches, those holding more first; otherwise every word is needed. */
   anyWord?: boolean
+  /** A row holding any of these, in any form a searched word would match, is left out. */
+  without?: string[]
   /** Only whole words as typed: no other form of a word, no word it begins, no spelling correction. */
   exact?: boolean
   /** Only the copies of these CRM accounts; absent, every account's and the owner's own. */
@@ -789,16 +800,9 @@ export const dealOperationsOver = (context: StoreContext) => {
       return pageOfRows(rows, limit, offset)
     },
     find: async (wanted: DealSearch): Promise<ListResult<FoundDeal>> => {
-      const { words, anyWord, exact = false, accounts, kinds = DEAL_KINDS, limit, offset = 0, viewers = [] } = wanted
-      const seen = new Set<string>()
-      const clauses = words
-        .map((word) => tokensOf(word).filter((token) => fold(token)))
-        .filter((tokens) => {
-          const key = tokens.map(fold).join(" ")
-          if (!tokens.length || seen.has(key)) return false
-          seen.add(key)
-          return true
-        })
+      const { words, anyWord, without = [], exact = false, accounts, kinds = DEAL_KINDS, limit, offset = 0 } = wanted
+      const clauses = clausesOf(words)
+      const excluded = clausesOf(without).map((clause) => clause.map((token) => [probeOf(token)]))
       const most = Math.min(Math.max(limit ?? 100, 1), 500)
       if (!clauses.length) return { items: [], hasMore: false }
       const within = accounts?.map(({ provider, account }) => `${provider}\u0000${account}`)
@@ -859,7 +863,7 @@ export const dealOperationsOver = (context: StoreContext) => {
           )
           .all()
           .filter((row) => within === undefined || within.includes(`${row.provider}\u0000${row.account}`))
-          .filter((row) => viewers.every((viewer) => seenBy(viewer, row)))
+          .filter((row) => (wanted.viewers ?? []).every((viewer) => seenBy(viewer, row)))
           .map((row) => ({
             kind,
             row,
@@ -877,6 +881,7 @@ export const dealOperationsOver = (context: StoreContext) => {
               })),
             ],
           }))
+          .filter(({ parts }) => !excluded.some((not) => parts.some(({ words: held }) => clauseIn(not, held, exact))))
       })
       const search = (query: QueryWord[][]) =>
         records
@@ -890,7 +895,7 @@ export const dealOperationsOver = (context: StoreContext) => {
             return { ...record, score, matched: DEAL_PARTS.filter((part) => matched.has(part)) }
           })
           .filter(({ score }) => (anyWord ? score > 0 : score === query.length))
-      const probes = clauses.map((clause) => clause.map(probeOf))
+      const probes = clauses.map((clause) => clause.map(clauses.length + clause.length === 2 ? aloneProbeOf : probeOf))
       const queryWith = (fixes: Map<string, string[]>) =>
         probes.map((clause) => clause.map((probe) => [probe, ...(fixes.get(probe.literal) ?? []).map(probeOf)]))
       let found = search(queryWith(new Map()))

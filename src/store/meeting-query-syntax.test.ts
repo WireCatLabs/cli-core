@@ -143,10 +143,14 @@ it("refuses a speaker it cannot pick, and names the candidates", async () => {
   await expect(store.meetings.searchHits("from:Carol", { accountId })).rejects.toMatchObject({ code: "not_found" })
 })
 
-it("refuses operators meetings do not support", async () => {
-  const { store, accountId } = await fixture()
-  for (const query of ["риел*", "text:/риел.*/"])
-    await expect(store.meetings.searchHits(query, { accountId })).rejects.toMatchObject({ code: "validation_error" })
+it("reads a wildcard as the words of the meetings it matches, as messages do, and refuses a regex", async () => {
+  const { store, accountId, texts } = await fixture()
+  expect(await texts("риел*")).toEqual(["Нужен риелтор на завтра", "Риелтор и ипотека вместе"])
+  expect(await texts("*потек*")).toEqual(["Ипотека одобрена банком", "Риелтор и ипотека вместе"])
+  expect(await texts("ри?лтор -ипотека")).toEqual(["Нужен риелтор на завтра"])
+  await expect(store.meetings.searchHits("text:/риел.*/", { accountId })).rejects.toMatchObject({
+    code: "validation_error",
+  })
 })
 
 it("refuses a message field meetings do not have, naming the fields they have", async () => {

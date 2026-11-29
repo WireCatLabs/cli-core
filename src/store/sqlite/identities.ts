@@ -380,7 +380,7 @@ const contactsWhere = (
       "a contact search is empty — write the start of a name, or leave it out and read the list by name (--order name)",
       { reason: "query.short-text" },
     )
-  const noted = notes === undefined ? undefined : holdingText("note", "n.id", notes)
+  const noted = notes === undefined ? undefined : holdingText(database, "note", "n.id", notes)
   return and(
     eq(accountIdentities.accountId, accountKey),
     ne(identities.externalId, key.account),

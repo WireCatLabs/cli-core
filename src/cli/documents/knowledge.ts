@@ -306,15 +306,18 @@ const addDocumentKnowledgeCommandsDefinition = (program: Command, helpers: Docum
     marksUntrusted(annotate(memories.command("search"), { effects: LOCAL_READ }), KNOWLEDGE_UNTRUSTED).description(
       "search a document's memories by words",
     ),
-    [`${prefix} memories search DOC_ID reviews scope:work`, `${prefix} memories search DOC_ID "async reviews"`],
+    [
+      `${prefix} memories search DOC_ID reviews scope:work`,
+      `${prefix} memories search DOC_ID 'reviews OR retros -weekly'`,
+    ],
   )
     .argument("<document>", documentArgument)
     .argument("<query...>", "words to look for, and scope:personal or scope:work — the fields are below")
     .allowUnknownOption()
     .addHelpText("after", queryHelp(MEMORY_SEARCH_QUERY))
     .action(async (doc: string, words: string[]) => {
-      const { text, scope } = memorySearch(words)
-      const found = await run(doc, (k, p, ref) => k.searchMemories(p, ref, text, scope))
+      const { text, scope, ...rest } = memorySearch(words)
+      const found = await run(doc, (k, p, ref) => k.searchMemories(p, ref, text, scope, rest))
       output({
         ...allOf(found.items.map(memoryItem)),
         ...(found.hasMore ? { meta: { truncated: true } } : {}),

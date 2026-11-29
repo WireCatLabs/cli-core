@@ -18,6 +18,8 @@ const context = {
   guide: "https://github.com/WireCatLabs/cli-core/blob/main/docs/search/query-language.md#встречи",
 }
 const words: Operator[] = ["term", "phrase"]
+/** `budg*`, `*cast`, `te?m`: words of the meetings' vocabulary the pattern matches, as in messages. */
+const patterns: Operator[] = [...words, "wildcard"]
 /** A transcript line holds a sentence or two; further than this is a different part of the meeting. */
 export const MOST_LINES_APART = 20
 const near = (node: Predicate): void => {
@@ -38,7 +40,7 @@ export const MEETING_HIT_QUERY = defineQuery({
     {
       name: "text",
       type: "txt",
-      operators: words,
+      operators: patterns,
       example: "text:budget",
       relation: "a passage with the word in any form, or a spelling speech recognition garbled",
       validate: near,
@@ -46,7 +48,7 @@ export const MEETING_HIT_QUERY = defineQuery({
     {
       name: "exact",
       type: "txt",
-      operators: words,
+      operators: patterns,
       example: "exact:budget",
       relation: "a passage with the word as typed: no other forms, no garbled spellings",
       validate: near,

@@ -14,6 +14,8 @@ export interface BusinessSearch {
   words: string[]
   /** A row holding any of the words matches, those holding more first; otherwise every word is needed. */
   anyWord?: boolean
+  /** A row holding any of these, as a word or a word's start, is left out. */
+  without?: string[]
   /** Only what imports of these accounts made; absent, every import's and the owner's own. */
   accounts?: AccountKey[]
   /** 1–`BUSINESS_FIND_MAX`, 100 by default. */
@@ -114,7 +116,7 @@ interface Matched {
 }
 
 export const businessSearchOver = ({ database }: StoreContext): BusinessSearchStore => {
-  const matchedOf = (kind: BusinessKind, wanted: string[], anyWord: boolean): Matched[] =>
+  const matchedOf = (kind: BusinessKind, wanted: string[], anyWord: boolean, unwanted: string[]): Matched[] =>
     database
       .prepare(SEARCHED[kind])
       .all()
@@ -122,6 +124,7 @@ export const businessSearchOver = ({ database }: StoreContext): BusinessSearchSt
         const parts = FIELDS.flatMap((field) => (row[field] == null ? [] : [String(row[field])]))
         // A newline between fields keeps a phrase from matching across two of them.
         const folded = fold(parts.join("\n"))
+        if (unwanted.some((word) => startsAWord(folded, word))) return []
         // NEED-167 A: a 3+ letter piece inside a word matches too, ranked below a word's start.
         const marks = wanted.map((word) =>
           startsAWord(folded, word) ? 1 : [...word].length >= TITLE_PIECE_LETTERS && folded.includes(word) ? 0.5 : 0,
@@ -173,13 +176,15 @@ export const businessSearchOver = ({ database }: StoreContext): BusinessSearchSt
     return sources
   }
 
-  const find = ({ words, anyWord = false, accounts, limit }: BusinessSearch): ListResult<BusinessHit> => {
-    const wanted = [...new Set(words.map((word) => fold(word).trim()).filter(Boolean))]
+  const find = ({ words, anyWord = false, without = [], accounts, limit }: BusinessSearch): ListResult<BusinessHit> => {
+    const foldedAll = (all: string[]) => [...new Set(all.map((word) => fold(word).trim()).filter(Boolean))]
+    const wanted = foldedAll(words)
+    const unwanted = foldedAll(without)
     if (!wanted.length) return { items: [], hasMore: false }
     const most = Math.min(Math.max(limit ?? 100, 1), BUSINESS_FIND_MAX)
     const within = accounts === undefined ? undefined : new Set(accounts.map(keyOf))
     // Numbers and names are short; folding them here is cheaper than an index the store would keep in step.
-    const matched = BUSINESS_KINDS.flatMap((kind) => matchedOf(kind, wanted, anyWord)).sort(
+    const matched = BUSINESS_KINDS.flatMap((kind) => matchedOf(kind, wanted, anyWord, unwanted)).sort(
       (a, b) => b.score - a.score || b.updatedAt - a.updatedAt || a.kind.localeCompare(b.kind) || b.id - a.id,
     )
     // Without a scope only the page needs its records; with one, every match is checked against it first.

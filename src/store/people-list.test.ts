@@ -806,3 +806,19 @@ describe("a people search of one or two characters", () => {
     expect(await store.people.counts("ан")).toMatchObject({ person: 4 })
   })
 })
+
+describe("a people search, as every other search folds a name", () => {
+  it("finds a person by the name the owner gave their contact, and a hand-added name in any letter case", async () => {
+    const { store } = await opened()
+    await store.people.savePeople(TG, [{ id: "40", name: "Ivan Smirnov" }])
+    await store.people.setContactAlias(TG, "40", "Ванечка с дачи")
+    await store.people.add({ name: "Анна Каренина" })
+    const listed = async (query: string) =>
+      (await store.people.list({ limit: 10, kind: "all", query })).items.map(({ name }) => name).sort()
+
+    expect(await listed("ванеч")).toEqual(["Ivan Smirnov"])
+    expect(await listed("да")).toEqual(["Ivan Smirnov"])
+    expect(await listed("анна")).toEqual(["Анна Каренина"])
+    expect(await listed("КАРЕН")).toEqual(["Анна Каренина"])
+  })
+})

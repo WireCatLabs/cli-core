@@ -837,8 +837,9 @@ export const notesStoreOver = (context: StoreContext): Omit<NotesStore, keyof No
       const about = options.about === undefined ? undefined : thingOf(database, options.about)
       if (options.about !== undefined && !about) return { items: [], hasMore: false }
       const folder = options.folderId === undefined ? null : Number(folderRow(options.folderId).id)
-      const documentText = options.search === undefined ? undefined : holdingText("document", "d.id", options.search)
-      const noteText = options.search === undefined ? undefined : holdingText("note", "n.id", options.search)
+      const documentText =
+        options.search === undefined ? undefined : holdingText(database, "document", "d.id", options.search)
+      const noteText = options.search === undefined ? undefined : holdingText(database, "note", "n.id", options.search)
       const aboutType = about?.type ?? null
       const aboutId = about ? idsOf(database, about.type, about.id) : null
       const files =

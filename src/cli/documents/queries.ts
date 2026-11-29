@@ -1,15 +1,9 @@
-import {
-  parseLucene,
-  type QueryNode,
-  type QueryRegistry,
-  queryError,
-  queryFieldsOf,
-  validateQuery,
-} from "@wirecat/cli-base/query"
+import { parseLucene, type QueryRegistry, queryError, queryFieldsOf, validateQuery } from "@wirecat/cli-base/query"
 import type { Command } from "commander"
 import * as v from "valibot"
 import { FACT_STATUSES, FACT_TYPES, MEMORY_KINDS, MEMORY_SCOPES, MEMORY_STATUSES } from "../../domain/knowledge.js"
 import { note } from "../../entities/note.js"
+import { wordsQueryOf } from "../../search/words-query.js"
 import type { Fact, Memory } from "../../store/index.js"
 import { answerEntity } from "../answer-entity.js"
 import {
@@ -118,7 +112,7 @@ export const MEMORY_SEARCH_QUERY = {
     nativeField({
       name: "text",
       type: "txt",
-      operators: ["term", "phrase"],
+      operators: ["term", "phrase", "wildcard"],
       example: "text:reviews",
       relation: "words of the memory; a bare word means the same",
     }),
@@ -168,9 +162,11 @@ export const memoryItem = ({ body, ...memory }: Memory) => ({
 
 /**
  * `memories search`'s words and its `scope:` term: the store searches the words and filters the scope in one
- * query. Bare words are text, so they may repeat; everything is joined by AND.
+ * query. Words join by AND, or by OR, and -word leaves memories out, as in every other search; scope: joins by AND.
  */
-export const memorySearch = (words: QueryWords): { text: string; scope?: Memory["scope"] } => {
+export const memorySearch = (
+  words: QueryWords,
+): { text: string; anyWord?: true; without?: string[]; scope?: Memory["scope"] } => {
   const command = "memories search"
   const context = { command, guide: LIST_QUERY_GUIDE }
   const ast = validateQuery(
@@ -178,23 +174,27 @@ export const memorySearch = (words: QueryWords): { text: string; scope?: Memory[
     MEMORY_SEARCH_QUERY,
     context,
   )
-  const text: string[] = []
+  const top = ast.root.kind === "boolean" ? ast.root.clauses : [{ occur: "must" as const, node: ast.root }]
   let scope: Memory["scope"] | undefined
-  const add = (node: QueryNode) => {
-    if (node.kind === "boolean") {
-      for (const clause of node.clauses) {
-        if (clause.occur !== "must")
-          queryError("query.unsupported-placement", clause.node.span, "this search joins its terms by AND", context)
-        add(clause.node)
-      }
-      return
-    }
-    if (node.field === "text") text.push(node.value)
-    else if (scope !== undefined) queryError("query.unsupported-placement", node.span, "scope only once here", context)
-    else scope = node.value.toLowerCase() as Memory["scope"]
-  }
-  add(ast.root)
-  if (text.length === 0)
+  const rest = top.filter(({ node, occur }) => {
+    if (node.kind !== "predicate" || node.field !== "scope") return true
+    if (occur !== "must")
+      queryError("query.unsupported-placement", node.span, "join scope: to the words by AND", context)
+    if (scope !== undefined) queryError("query.unsupported-placement", node.span, "scope only once here", context)
+    scope = node.value.toLowerCase() as Memory["scope"]
+    return false
+  })
+  if (rest.length === 0)
     queryError("query.missing-value", ast.root.span, "say which words to look for beside scope:", context)
-  return { text: text.join(" "), ...(scope === undefined ? {} : { scope }) }
+  const query = wordsQueryOf(
+    { kind: "boolean", clauses: rest, span: ast.root.span },
+    'memories are found by their words: words, "phrases", OR and -word, and one scope:',
+    ["text"],
+  )
+  return {
+    text: query.words.join(" "),
+    ...(query.anyWord ? { anyWord: true as const } : {}),
+    ...(query.without.length ? { without: query.without } : {}),
+    ...(scope === undefined ? {} : { scope }),
+  }
 }

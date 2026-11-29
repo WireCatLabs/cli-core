@@ -6,8 +6,9 @@ import { syncsOneChat } from "../../ports/traits.js"
 import { renderMessages } from "../../render/messages.js"
 import { renderThreadLinks } from "../../render/thread-context.js"
 import { searchTimeLimit } from "../../search/lucene/types.js"
-import { START_LETTERS } from "../../search/stem.js"
+import { wordStart } from "../../search/stem.js"
 import type { SearchFound } from "../../services/messages.js"
+import { normalize } from "../../store/normalize.js"
 import { environmentOf } from "../context.js"
 import { REMOTE_READ } from "../effects.js"
 import { renderAnswer } from "../envelope.js"
@@ -192,9 +193,11 @@ const searchAction = (messenger: Messenger) =>
       context.renderer.note(`pictures not searched: ${found.picturesSkipped}`)
     const stemming = found.query?.stemming
     const forms = (stemming?.applied ? stemming.terms : []).filter(({ stemmer }) => stemmer !== "none")
+    // As the search widens: a word that is the whole query starts words at any length, «в» inside a longer one never.
+    const alone = stemming?.applied === true && stemming.terms.length === 1
     if (forms.length > 0)
       context.renderer.note(
-        `also found other forms: ${forms.map(({ word, stem, stemmer }) => `${word} → ${[...word].length >= START_LETTERS ? `${word}… and ` : ""}words stemmed to ${stem} (${stemmer})`).join(", ")} — --exact for the exact words only`,
+        `also found other forms: ${forms.map(({ word, stem, stemmer }) => `${word} → ${wordStart(normalize(word), alone) ? `${word}… and ` : ""}words stemmed to ${stem} (${stemmer})`).join(", ")} — --exact for the exact words only`,
       )
     if (stemming?.applied === false)
       context.renderer.note(

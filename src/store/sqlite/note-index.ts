@@ -14,8 +14,9 @@ import type { Where } from "./query-filter.js"
 import { savedStemmers } from "./stems.js"
 import { PLACEHOLDER_TITLE_SQL } from "./task-titles.js"
 import { write } from "./transaction.js"
+import { trigramPart } from "./trigram-match.js"
 import { dropUnusedVectors } from "./vector-index.js"
-import { isShortQuery } from "./word-start.js"
+import { isShortQuery, startsAWord } from "./word-start.js"
 
 export interface NoteIndexState {
   /** Rows written since they were indexed. */
@@ -159,41 +160,56 @@ export { noteIndexText } from "./index-text.js"
 
 const queuedAs = (corpus: Corpus) => corpus.queued ?? corpus.type
 
-const hasTrigrams = (corpus: Corpus): corpus is Corpus & { type: "note" | "document" } =>
-  corpus.type === "note" || corpus.type === "document"
+/**
+ * Only notes keep body trigrams: a contact's note is found by any piece of it. A document is found by a piece of its
+ * title or file name (`document_titles_fts`, store version 81), so `document_trigrams` is no longer written.
+ */
+const hasTrigrams = (corpus: Corpus): corpus is Corpus & { type: "note" } => corpus.type === "note"
 
 /**
- * `column` (a note's or document's id) is a row whose title or text holds `search` anywhere, in any letter case;
- * no condition for an empty `search`. A row the trigrams do not hold yet — waiting in its queue, or stored before
- * version 40 and not yet reached by `fillTrigrams` — is matched by its title and text as SQLite's `lower()` reads them,
- * which folds ASCII only, so also as typed with a capital first letter: «ян» finds a queued «Ян».
- * A trigram needs three characters, so 1–2 characters match the start of a word instead: «ан» finds «Анна».
+ * `column` (a note's or document's id) is a row that holds `search`, in any letter case, ё and е either way; no
+ * condition for an empty `search`. A note holds it anywhere in its title or text. A document holds it as a piece of
+ * its title or file name, or as the start of a word of its text: a piece inside a word of a long body is noise.
+ * A trigram needs three characters, so 1–2 characters match the start of a word instead: «ан» finds «Анна». A row the
+ * index does not hold yet (waiting in its queue, or a note stored before version 40 and not yet reached by
+ * `fillTrigrams`) is read and folded here as the index would fold it: SQLite's `lower()` folds ASCII only.
  */
-export const holdingText = (type: "note" | "document", column: string, search: string): Where | undefined => {
+export const holdingText = (
+  database: CacheDatabase,
+  type: "note" | "document",
+  column: string,
+  search: string,
+): Where | undefined => {
   const text = normalize(search)
   if (text === "") return undefined
+  const byStart = type === "document" || isShortQuery(text)
+  const quoted = `"${text.replaceAll('"', '""')}"`
   const queued = `SELECT id FROM ${type}_index_pending WHERE indexable_type = '${type}'`
   const state = (field: string) => `(SELECT ${field} FROM search_index_state WHERE name = '${type}_trigrams')`
-  const unindexed = `(r.id IN (${queued}) OR (r.id > ${state("filled_through")} AND r.id <= ${state("watermark")}))`
-  const raw = `(coalesce(r.title, '') || char(10) || coalesce(r.body, ''))`
-  const held = `lower(${raw})`
-  const typed = search.trim()
-  const capital = typed.charAt(0).toUpperCase() + typed.slice(1)
-  const quoted = `"${text.replaceAll('"', '""')}"`
-  if (isShortQuery(text))
-    return {
-      sql:
-        `${column} IN (SELECT rowid FROM ${type}_words WHERE ${type}_words MATCH ? AND rowid NOT IN (${queued}) ` +
-        `UNION ALL SELECT r.id FROM ${type}s r WHERE r.id IN (${queued}) ` +
-        `AND (instr(' ' || replace(${held}, char(10), ' '), ' ' || lower(?)) > 0 ` +
-        `OR instr(' ' || replace(${raw}, char(10), ' '), ' ' || ?) > 0))`,
-      params: [`normalized_text : (${quoted} *)`, search, capital],
-    }
+  const waiting = byStart
+    ? `r.id IN (${queued})`
+    : `(r.id IN (${queued}) OR (r.id > ${state("filled_through")} AND r.id <= ${state("watermark")}))`
+  const held = database
+    .prepare(`SELECT r.id, r.title, r.body FROM ${type}s r WHERE ${waiting}`)
+    .all()
+    .filter((row) => {
+      const parts = [row.title, row.body].map((part) => (part == null ? "" : String(part)))
+      return byStart ? startsAWord(text, parts) : normalize(parts.join("\n")).includes(text)
+    })
+    .map((row) => Number(row.id))
+  const index = byStart
+    ? `SELECT rowid FROM ${type}_words WHERE ${type}_words MATCH ?`
+    : `SELECT rowid FROM ${type}_trigrams WHERE ${type}_trigrams MATCH ?`
+  const titled = type === "document" && !isShortQuery(text)
   return {
     sql:
-      `${column} IN (SELECT rowid FROM ${type}_trigrams WHERE ${type}_trigrams MATCH ? AND rowid NOT IN (${queued}) ` +
-      `UNION ALL SELECT r.id FROM ${type}s r WHERE ${unindexed} AND (instr(${held}, lower(?)) > 0 OR instr(${raw}, ?) > 0))`,
-    params: [quoted, search, capital],
+      `${column} IN (${index} AND rowid NOT IN (${queued}) UNION ALL SELECT value FROM json_each(?)` +
+      `${titled ? " UNION ALL SELECT rowid FROM document_titles_fts WHERE document_titles_fts MATCH ?" : ""})`,
+    params: [
+      byStart ? `normalized_text : (${quoted} *)` : quoted,
+      JSON.stringify(held),
+      ...(titled ? [trigramPart(search.trim())] : []),
+    ],
   }
 }
 
@@ -206,7 +222,7 @@ export const fillTrigrams = (
   { batch = 200, until = () => false }: { batch?: number; until?: () => boolean } = {},
 ): number => {
   let filled = 0
-  for (const type of ["document", "note"] as const) {
+  for (const type of ["note"] as const) {
     const name = `${type}_trigrams`
     const state = database.prepare("SELECT watermark, filled_through FROM search_index_state WHERE name = ?")
     const rows = database.prepare(

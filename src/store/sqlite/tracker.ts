@@ -10,6 +10,7 @@ import { START_LETTERS } from "../../search/stem.js"
 import {
   aloneProbeOf,
   clauseIn,
+  clausesOf,
   type Probe,
   probeOf,
   type QueryWord,
@@ -74,6 +75,8 @@ export interface TrackerHit {
 export interface TrackerSearch {
   words: string[]
   anyWord?: boolean
+  /** An item holding any of these, in any form a searched word would match, is left out. */
+  without?: string[]
   exact?: boolean
   /** Absent: every tracker account's. */
   accounts?: AccountKey[]
@@ -229,15 +232,7 @@ const deleteComments = (database: CacheDatabase, accountId: number, issues: read
  * `i` (`compani`), so a stem ending in `i` is looked up without it.
  */
 const queryOf = (words: readonly string[], exact: boolean) => {
-  const seen = new Set<string>()
-  const tokens = words
-    .map((word) => tokensOf(word).filter((token) => fold(token)))
-    .filter((tokens) => {
-      const key = tokens.map(fold).join(" ")
-      if (!tokens.length || seen.has(key)) return false
-      seen.add(key)
-      return true
-    })
+  const tokens = clausesOf(words)
   const alone = tokens.length === 1 && tokens[0]?.length === 1
   const clauses: QueryWord[][] = tokens.map((clause) =>
     clause.map((token) => [alone ? aloneProbeOf(token) : probeOf(token)]),
@@ -503,9 +498,19 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
     return { items: rows.slice(0, limit).map((row) => itemOf<K>(row)), hasMore: rows.length > limit }
   }
 
-  const find = ({ words, anyWord = false, exact = false, accounts, kinds, limit, offset = 0 }: TrackerSearch) => {
+  const find = ({
+    words,
+    anyWord = false,
+    without = [],
+    exact = false,
+    accounts,
+    kinds,
+    limit,
+    offset = 0,
+  }: TrackerSearch) => {
     const query = queryOf(words, exact)
     if (!query) return { items: [], hasMore: false }
+    const excluded = queryOf(without, exact)?.clauses ?? []
     const most = Math.min(Math.max(limit ?? 100, 1), MOST)
     const scoped = accounts?.map((one) => findAccountPk(context, one)).filter((one) => one !== undefined) ?? []
     if (accounts !== undefined && !scoped.length) return { items: [], hasMore: false }
@@ -551,6 +556,7 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
           token,
           literal: fold(token),
         }))
+        if (excluded.some((clause) => clauseIn(clause, held, exact))) continue
         const hit = query.clauses.filter((clause) => clauseIn(clause, held, exact))
         if (anyWord ? hit.length > 0 : hit.length === query.clauses.length)
           found.push({ row, held, hit, score: hit.length, at: read })

@@ -568,13 +568,14 @@ export const searchAll = async (
           )
           accounts.push(...read.map(({ provider, account }) => ({ resource, provider, account })))
         } else if (resource === "crm") {
-          const { words, anyWord } = contentWords(titleWords(request.text), discover)
+          const { words, anyWord, without } = contentWords(titleWords(request.text), discover)
           const chosen = scope?.crm
           // memo's, tg's and the MCP's search all pass no viewers: each copy's own rule decides, as a CRM CLI's does.
           const viewers = request.crmViewers ?? (await copyViewers(store))
           const found = await store.deals.find({
             words,
             anyWord: anyWord || discover,
+            without,
             ...(request.exact ? { exact: true } : {}),
             ...(request.crmKinds === undefined ? {} : { kinds: request.crmKinds }),
             viewers,
@@ -648,6 +649,7 @@ export const searchAll = async (
             const files = await store.crmFiles.find({
               words,
               anyWord: anyWord || discover,
+              without,
               ...(request.exact ? { exact: true } : {}),
               ...(chosen === undefined ? {} : { accounts: chosen }),
               viewers,
@@ -690,10 +692,11 @@ export const searchAll = async (
           lists.push(found.hits)
           for (const { provider, account } of read) accounts.push({ resource, provider, account })
         } else if (resource === "business") {
-          const { words, anyWord } = contentWords(titleWords(request.text, BUSINESS_WORDS_ONLY), discover)
+          const { words, anyWord, without } = contentWords(titleWords(request.text, BUSINESS_WORDS_ONLY), discover)
           const found = await searchBusiness(store, {
             words,
             anyWord: anyWord || discover,
+            without,
             window: depth,
             accounts: scope?.business,
           })

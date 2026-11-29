@@ -249,3 +249,16 @@ it("answers the plain and the bounded people search with one row shape, so the u
     for (const field of (row.untrusted as string[]).filter((one) => !one.startsWith("person.")))
       expect(row).toHaveProperty(field)
 })
+
+it("finds a participant with ё and accents aside, as every other name search", async () => {
+  const f = await fixture()
+  await f.add("Семён Петров", "semyon")
+  await f.add("José Synthetic", "jose")
+  const names = async (query: string) =>
+    (await f.store.meetings.participantCandidates(query, { accountId: f.accountId })).items.map(
+      (item) => item.display_name,
+    )
+  expect(await names("семен")).toEqual(["Семён Петров"])
+  expect(await names("СЕМЁН")).toEqual(["Семён Петров"])
+  expect(await names("jose")).toEqual(["José Synthetic"])
+})

@@ -91,3 +91,14 @@ it("version 38 fills the folded copies of names stored before it", async () => {
     ),
   ).toEqual([{ v: "тартус" }, { v: "планерка team" }, { v: "анна example" }])
 })
+
+it("a note still waiting for its index is found by any piece of it in any case and script", async () => {
+  const store = await openStore({ path: freshPath() })
+  opened.push(store)
+  await store.notes.addNote({ text: "Встреча с Ярославом в Ёлкино" })
+  const found = async (search: string) =>
+    (await store.notes.notes({ source: "internal", search })).items.map((note) => note.text)
+  expect(await found("ЯРОСЛАВ")).toEqual(["Встреча с Ярославом в Ёлкино"])
+  expect(await found("елкино")).toEqual(["Встреча с Ярославом в Ёлкино"])
+  expect(await found("яр")).toEqual(["Встреча с Ярославом в Ёлкино"])
+})

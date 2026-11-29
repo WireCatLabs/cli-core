@@ -2,6 +2,8 @@ import { CliError, singleLine } from "@wirecat/cli-base"
 import type { QueryAst, QueryNode } from "@wirecat/cli-base/query"
 import { correctionLengths, nearestWords, withinEdits } from "../../search/correct.js"
 import { isNumberWord, widenWords } from "../../search/garbled.js"
+import { compileAutomaton, wildcardPattern } from "../../search/lucene/automaton.js"
+import { QUERY_LIMITS } from "../../search/lucene/types.js"
 import { knownRussianWord } from "../../search/russian-dictionary.js"
 import type { Stemmer } from "../../search/stem.js"
 import { trigrams } from "../../search/trigrams.js"
@@ -27,6 +29,8 @@ type Leaf =
   /** `"a b"~N`: every word within `lines` transcript lines of a line that holds one of them. */
   | { kind: "near"; exact: boolean; words: Word[]; lines: number }
   | { kind: "speaker"; participants: number[]; names: string[] }
+  /** A wildcard: the words of the meetings' vocabulary it matches. */
+  | { kind: "pattern"; raw: string; terms: string[] }
 export type Resolved = Leaf | { kind: "boolean"; must: Resolved[]; should: Resolved[]; not: Resolved[] }
 
 interface State {
@@ -182,6 +186,7 @@ export const resolveMeetingQuery = (
         not: node.clauses.filter((c) => c.occur === "must_not").map((c) => resolve(c.node)),
       }
     if (node.field === "from") return pickSpeaker(database, accountId, node.value)
+    if (node.operator === "wildcard") return patternOf(database, node.value)
     const exact = node.field === "exact"
     const words = wordsOf(node.value, exact)
     if (node.operator === "phrase" && node.slop !== undefined && words.length > 1)
@@ -209,6 +214,30 @@ export const resolveMeetingQuery = (
     })
   }
   return tree
+}
+
+/**
+ * `budg*` is the start of a word, read from the index as a typed word's start is; any other pattern reads the
+ * vocabulary, capped as messages cap theirs.
+ */
+const patternOf = (database: CacheDatabase, value: string): Resolved => {
+  const typed = normalize(value)
+  const start = /^([\p{L}\p{N}]+)\*$/u.exec(typed)?.[1]
+  if (start)
+    return { kind: "words", exact: true, words: [{ raw: value, literal: start, whole: false, stems: [], widened: [] }] }
+  const automaton = compileAutomaton(wildcardPattern(typed))
+  const budget = { work: 0, maxWork: QUERY_LIMITS.work }
+  const terms: string[] = []
+  for (const { term } of vocabularyOf(database))
+    if (automaton.test(term, budget)) {
+      terms.push(term)
+      if (terms.length > QUERY_LIMITS.expansions)
+        throw new CliError(
+          "validation_error",
+          `${value} matches more than ${QUERY_LIMITS.expansions} words in the meetings — write more of the word`,
+        )
+    }
+  return { kind: "pattern", raw: value, terms }
 }
 
 /** The nearest spellings the meetings hold of a word none holds, not even as a beginning, from the typo trigrams. */
@@ -276,6 +305,11 @@ export const meetingQuerySql = (tree: Resolved, state: State): { sql: string; pa
       }
       return `SELECT rid,min(tier) AS tier FROM (${select}) GROUP BY rid`
     }
+    if (node.kind === "pattern") {
+      if (!node.terms.length) return nothing
+      params.push(`normalized_text : (${node.terms.map(quote).join(" OR ")})`)
+      return "SELECT rowid AS rid,0 AS tier FROM meeting_words WHERE meeting_words MATCH ?"
+    }
     if (node.kind === "speaker") {
       params.push(JSON.stringify(node.participants), JSON.stringify(node.names))
       params.push(JSON.stringify(node.participants), JSON.stringify(node.names))
@@ -319,6 +353,7 @@ export const matchMeetingText = (
   }
   const check = (node: Resolved): { from: string; to: string[] }[] | null => {
     if (node.kind === "speaker") return []
+    if (node.kind === "pattern") return tokens.some((token) => node.terms.includes(token)) ? [] : null
     // The other words are on neighbouring lines, so only this line's garbled spellings are named.
     if (node.kind === "near") return node.words.flatMap((term) => word(term) ?? [])
     if (node.kind === "words" || node.kind === "phrase") {
@@ -363,6 +398,10 @@ export const matchedMeetingWords = (tree: Resolved, text: string, stemmer: Stemm
   }
   const visit = (node: Resolved): void => {
     if (node.kind === "speaker") return
+    if (node.kind === "pattern") {
+      for (const token of tokens) if (node.terms.includes(token)) found.add(token)
+      return
+    }
     if (node.kind === "boolean") for (const part of [...node.must, ...node.should]) visit(part)
     else for (const term of node.words) word(term)
   }

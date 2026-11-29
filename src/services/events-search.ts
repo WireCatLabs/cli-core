@@ -7,11 +7,11 @@ import { RRF_K } from "../search/fusion.js"
 import { plainQuery } from "../search/lucene/plain.js"
 import { questionLookup, questionText } from "../search/question-plan.js"
 import type { EventHit, NearestEvent } from "../store/index.js"
-import type { AccountKey, MessageStore } from "../store/store.js"
+import { type AccountKey, type MessageStore, WHOLE_WORD_TIERS } from "../store/store.js"
 import { excerpt } from "./excerpt.js"
 import { meaningModel } from "./meaning-model.js"
 import { localModel, storeQuery, withLocal } from "./notes-search.js"
-import { plainQueryText, plainQueryWords } from "./notes-title-tier.js"
+import { plainQueryText, plainQueryWords, withTitleHits } from "./notes-title-tier.js"
 
 export interface EventsQuery {
   limit?: number
@@ -156,11 +156,9 @@ const keyOf = ({ event }: { event: EventHit["event"] }) =>
  */
 const titleHits = async (store: MessageStore, query: string, accountIds: string[] | undefined) => {
   const text = plainQueryText(query)
-  const held =
-    text === undefined
-      ? []
-      : (await store.titles.holding("event", text)).filter(({ tier }) => tier === "start" || tier === "inside")
+  const held = text === undefined ? [] : await store.titles.holding("event", text)
   if (!held.length) return []
+  const tiers = new Map(held.map(({ id, tier }) => [id, tier]))
   const order = new Map(held.map(({ id }, at) => [id, at]))
   const { root } = await storeQuery(store, "in:events")
   const found = await store.calendar.search({
@@ -169,7 +167,9 @@ const titleHits = async (store: MessageStore, query: string, accountIds: string[
     limit: held.length,
     ...(accountIds === undefined ? {} : { accountIds }),
   })
-  return found.items.toSorted((a, b) => (order.get(a.event.id) ?? held.length) - (order.get(b.event.id) ?? held.length))
+  return found.items
+    .toSorted((a, b) => (order.get(a.event.id) ?? held.length) - (order.get(b.event.id) ?? held.length))
+    .map((hit) => ({ hit, tier: tiers.get(hit.event.id) ?? ("inside" as const) }))
 }
 
 /**
@@ -249,30 +249,39 @@ export const searchEvents = async (
       ...(found.hasMore && window <= MAX_EVENTS_OFFSET ? { nextOffset: window } : {}),
       ...truncated,
     }
-  const ranked = new Map<string, { hit: Omit<EventHit, "relevance">; score: number; by: FoundEvent["found_by"] }>()
+  type Held = { hit: Omit<EventHit, "relevance">; score: number; foundBy: FoundEvent["found_by"] }
+  const ranked = new Map<string, Held>()
   const add = (list: Omit<EventHit, "relevance">[], half: "words" | "meaning") =>
     list.forEach((hit, rank) => {
-      const held = ranked.get(keyOf(hit)) ?? { hit, score: 0, by: [] }
+      const held = ranked.get(keyOf(hit)) ?? { hit, score: 0, foundBy: [] }
       held.score += 1 / (RRF_K + rank + 1)
-      held.by.push(half)
+      held.foundBy.push(half)
       ranked.set(keyOf(hit), held)
     })
   add(found.items, "words")
   if (meaning !== undefined) add(meaning, "meaning")
   const cosines = new Map((meaning ?? []).map((hit) => [keyOf(hit), hit.score]))
-  const fused = [...ranked.values()].sort((a, b) => b.score - a.score)
-  // NEED-167 A: a piece inside a title ranks below every hit the words found.
-  const last = fused.findLastIndex(({ by }) => by.includes("words"))
-  const ordered = [
-    ...fused.slice(0, last + 1),
-    ...titled.filter((hit) => !ranked.has(keyOf(hit))).map((hit) => ({ hit, score: 0, by: ["title" as const] })),
-    ...fused.slice(last + 1),
-  ]
+  const fused = [...ranked.entries()].sort(([, a], [, b]) => b.score - a.score)
+  // The same order as notes: a title holding the words whole first, a word's start or a piece inside one after
+  // every hit the words found (NEED-167 A).
+  const seen = new Set<string>()
+  const ordered = withTitleHits(
+    fused,
+    titled.flatMap(({ hit, tier }) => {
+      const key = keyOf(hit)
+      const known = ranked.get(key)
+      // A title holding the words whole is one the words found; one they did not reach stays out, as before.
+      if (seen.has(key) || (WHOLE_WORD_TIERS.includes(tier) && !known)) return []
+      seen.add(key)
+      return [{ ref: key, tier, held: known ?? { hit, score: 0, foundBy: ["title" as const] } }]
+    }),
+  ).map(([, held]) => held)
   const hasMore = ordered.length > window || found.hasMore
   return {
     query,
     by,
-    items: ordered.slice(offset, window).map(({ hit, by: halves }) => {
+    ...skipped,
+    items: ordered.slice(offset, window).map(({ hit, foundBy: halves }) => {
       const cosine = cosines.get(keyOf(hit))
       return { ...foundEvent(hit, query, halves), ...(cosine === undefined ? {} : { meaning_score: cosine }) }
     }),
