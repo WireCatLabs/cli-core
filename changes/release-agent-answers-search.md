@@ -31,7 +31,7 @@
   2 commands of a group the task does not name are shown, so five `schedule *` siblings no longer hide the answer; a
   tie goes to the command that holds the task's words in more places; `notes` and the task's "note" are one word.
   Two words in a row that the task and a command's name, title or description share count too: "who reports to
-  whom" is a phrase of `relationships list`'s help. On 69 judged task queries over 16 CLIs, wcat's among them, no
+  whom" is a phrase of `relationships list`'s help. On 72 judged task queries over 16 CLIs, wcat's 26 among them, no
   query lost its right command, 1 more shows it and 6 more show it first.
 
 - **What a caller of `<cli>_tools_search` changes:**
