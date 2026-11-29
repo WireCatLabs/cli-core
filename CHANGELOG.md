@@ -5,6 +5,65 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.5.0 — 30.11.2026
+
+### Added
+
+- **Typos and other word forms are found beyond chat messages** (search parity, owner's rule of 2026-11-29: every
+  source is searched the same way).
+  - `search meetings` corrects a word no passage holds to the nearest spelling the meetings hold, in Cyrillic too
+    (`бюджте` finds «бюджет»), ranked with the garbled spellings, after the typed form and its other forms. A word some
+    passage holds is never corrected, and `exact:` corrects nothing.
+  - `memories search` finds other forms of a word (`packed` finds "packing") and corrects a typo once the typo
+    vocabulary holds the memories' words. Hits come whole word first, then word start, then other forms, then a
+    corrected spelling, newest first within each.
+  - `tasks list text:` finds other forms of a title's or description's words (`text:packed` finds "Packing the
+    boxes"). A quoted phrase still matches as written.
+  - The typo vocabulary now holds the words of mail, notes, documents, events, meetings, memories, tasks, tracker
+    issues, content posts, CRM files and transcripts beside the messages'. `store migrate`, `store rebuild` and
+    `store recover` add them. Each source corrects only to words it holds itself. Mail adds only words two mails
+    share, which keeps out ids and encoded parts. Words of digits or over 24 letters are left out. Searches of
+    notes, documents, events and mail do not correct typos with it yet.
+- **A 3+ letter piece inside any title or name matches** (owner's ruling, 2026-11-29; store version 81).
+  `miner` finds "AsicMinerValue" in `search notes`, `search events`, the meetings, deals and business lanes of
+  `search all`, and `documents list`, which backs Desktop's Documents page and found it by whole words only. The
+  piece ranks below every hit the words find (whole word, word start, other forms), in any letter case, Cyrillic
+  too, with ё and е either way. `--exact` leaves pieces out, since it asks for words as written. Store version 81
+  adds one trigram index per title or name column: documents (title and file name), notes, mail subjects, events,
+  meetings, attachment names, files, tasks, tracker items and people; triggers keep them current, and the
+  migration builds them from the rows already stored. It is additive: older builds keep using the store.
+  `store.titles.holding(kind, words)` reads them.
+
+### Changed — experimental
+
+- **`search all` says there is more only when more records hold the words.** Search by meaning ranks every record,
+  so `has_more` was true on nearly every search and `# more: raise --limit` followed every page. A hit found by
+  meaning alone past the page no longer counts; a hit found by words or title does. `nextOffset` follows it.
+
+### Fixed
+
+- **A search finds the words a typed word begins from 3 letters, in every engine** (owner's ruling, 2026-11-29:
+  every entity is searched the same way). `ana` finds «Anastasia» in messages, mail, notes, documents and events,
+  and in tracker issues, deals, CRM files and content posts. Messages, mail, tracker and deals needed 4 letters
+  before; notes, documents and events never matched a word's start. Inside a longer query a function word (`для`,
+  `the`, `and`, `for`, `with`) stays whole, so `for fine` does not find «format» and `with` there no longer finds
+  «without»; typed alone, `and` finds «Andrew» as `an` and `andr` do. In messages and mail a
+  bare word's start also reaches file names and file text. `--exact` is unchanged: whole words only, no starts
+  ([query language](docs/search/query-language.md#формы-слов)).
+- **1–2 letters that are the whole query match the start of a word** (owner's ruling, 2026-11-29): `an` finds
+  «Anna» in messages, mail, notes, documents, events, tracker issues, CRM files and content posts. Inside a longer
+  query such a word stays whole.
+- **Hits come whole word first, then the words it begins, then the word's other forms**, newest first within each,
+  in messages, mail, notes and documents. A word's start used to rank below the stem forms.
+- **`notes list --search`, annotations and contact notes answer 1–2 characters** with the start of a word instead
+  of refusing them, and a note still waiting to be indexed is matched by its title as well as its text.
+- **`search notes` no longer puts a title holding a letter or two first.** `a` and `an` found "Plan" and ranked it
+  above every hit the words found. A title holding every word whole still comes first, as before.
+- **A note or document hit shows a line of its text,** not `---` from its front matter or the `# heading` its title
+  already shows.
+- **A compact row says each value once.** A sender who is the chat's title (a direct chat) is left out, and text
+  that opens with the row's title (a mail's subject) starts after it.
+
 ## 3.4.1 — 29.11.2026
 
 ### Added
