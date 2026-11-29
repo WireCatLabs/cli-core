@@ -126,14 +126,14 @@ describe("appMcpCommand", () => {
     )
   })
 
-  it("answers a read lean and a write whole", async () => {
+  it("answers a report whole, its empty fields too, and a write whole", async () => {
     const { text } = await serve(
       ["work", "mcp", "serve"],
-      [call(2, "cal_read", "events list"), call(3, "cal_write", "events update")],
+      [call(2, "cal_read", "events list"), call(3, "cal_write", "events update"), call(4, "cal_read", "doctor")],
     )
-    expect(text(2)).toMatchObject({ item: { events: 2 } })
-    expect(text(2).item).toEqual({ events: 2 })
+    expect(text(2).item).toEqual({ events: 2, cancelled: null, tags: [] })
     expect(text(3)).toMatchObject({ item: { updated: true, note: null } })
+    expect(text(4).item.profiles).toEqual(expect.any(Array))
   })
 
   it("**serves the profile's commands with search, read and write**; a fetch is a read, a delete the profile denies is refused", async () => {

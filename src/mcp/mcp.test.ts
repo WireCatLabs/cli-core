@@ -1450,7 +1450,11 @@ describe("the MCP server", () => {
       page: { has_more: false },
     })
     expect((await call("chats tracking list")).body).toMatchObject({ items: [], page: { has_more: false } })
-    expect((await call("chats tracking show", { chat: "7" })).body.item).toEqual({ chat_id: "7" })
+    expect((await call("chats tracking show", { chat: "7" })).body.item).toEqual({
+      chat_id: "7",
+      tracked_at: null,
+      counts: [],
+    })
   })
 
   it("offline ordinary context reads stored messages without another connection", async () => {
@@ -1639,7 +1643,7 @@ describe("the MCP server", () => {
         })
       ).body.item.stored,
     ).toBe(4)
-    expect((await call("conversations batches show", { chat: "7" })).body.item).toEqual({})
+    expect((await call("conversations batches show", { chat: "7" })).body.item).toEqual({ batch: null })
     expect((await call("conversations links rebuild", { chat: "7" })).body.item.conversations).toBe(2)
     for (const [root, members] of [
       ["1", ["1", "3"]],
@@ -1670,7 +1674,7 @@ describe("the MCP server", () => {
       answer: { model: "synthetic-agent", answers: [{ message: "1", parent: null, confidence: 1 }] },
     })
     expect(result.isError).toBe(true)
-    expect((await call("conversations batches show", { chat: "7" })).body.item).toEqual({})
+    expect((await call("conversations batches show", { chat: "7" })).body.item).toEqual({ batch: null })
   })
 
   it("**hides every write under setup's read-only answer**, even one the profile allows, but not a sync", async () => {
@@ -2559,7 +2563,7 @@ describe("the MCP server", () => {
     const implicit = await call("contacts check", { person: "Olga" })
 
     expect(quiet.isError).toBe(false)
-    expect(quiet.body.item.registries).toBeUndefined()
+    expect(quiet.body.item.registries).toEqual([])
     expect(implicit.body.item.registries.map((one: { answer: string }) => one.answer)).toEqual(["unknown", "unknown"])
   })
 

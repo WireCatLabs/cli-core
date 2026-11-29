@@ -94,21 +94,24 @@ const ownRecord = (record: Item, own: OwnAccount | undefined): Item => {
   return rest
 }
 
-const leaned = (value: unknown, own: OwnAccount | undefined): unknown => {
-  if (Array.isArray(value)) return value.map((inner) => leaned(inner, own))
+// Only an entity record — one with a `ref`, and what it holds — loses its empty fields: an empty field of a report, a
+// check or a count, or an empty result list, is the answer itself, and an agent reads its absence as no answer.
+const leaned = (value: unknown, own: OwnAccount | undefined, inRecord = false): unknown => {
+  if (Array.isArray(value)) return value.map((inner) => leaned(inner, own, inRecord))
   if (!isPlain(value)) return value
+  const record = inRecord || typeof value.ref === "string"
   return Object.fromEntries(
     Object.entries(ownRecord(value, own)).flatMap(([key, inner]) => {
-      const kept = leaned(inner, own)
-      return isEmpty(kept) || (kept === false && ABSENT_IS_FALSE.has(key)) ? [] : [[key, kept]]
+      const kept = leaned(inner, own, record)
+      return record && (isEmpty(kept) || (kept === false && ABSENT_IS_FALSE.has(key))) ? [] : [[key, kept]]
     }),
   )
 }
 
 /**
- * An answer as an agent gets it: inside `items` or `item`, a field with no value is left out — `null`, `[]`, `{}`,
- * and a flag's `false` — and a record with a `ref` from the server's own account drops its provider and account, which
- * the `ref` still carries. `page`, `next` and `meta` stay whole.
+ * An answer as an agent gets it: inside an entity record of `items` or `item` (one with a `ref`), a field with no value
+ * is left out — `null`, `[]`, `{}`, and a flag's `false` — and one from the server's own account drops its provider
+ * and account, which the `ref` still carries. `page`, `next`, `meta` and every other field stay whole.
  */
 export const agentView = <T>(value: T, own?: OwnAccount): T => {
   if (Array.isArray(value)) return leaned(value, own) as T

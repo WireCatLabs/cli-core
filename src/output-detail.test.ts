@@ -189,6 +189,27 @@ describe("agentView", () => {
     expect(v.safeParse(asAgentSees(ENTITIES.message), one.item).success).toBe(true)
   })
 
+  it("keeps the empty fields of a report, a check or a count, and an empty result list", () => {
+    const doctor = { item: { version: "1.0.0", profiles: [], account: null, signed_in: false } }
+    expect(agentView(doctor, own)).toEqual(doctor)
+    const check = { item: { person: "Olga", registries: [] } }
+    expect(agentView(check, own)).toEqual(check)
+    const batches = { item: { batch: null } }
+    expect(agentView(batches, own)).toEqual(batches)
+    const agenda = { item: { tasks: [] } }
+    expect(agentView(agenda, own)).toEqual(agenda)
+    expect(agentView({ items: [], page: { mode: "page", limit: 20, has_more: false } }).items).toEqual([])
+    expect(agentView({ items: [{ chat_id: "7", tracked_at: null }] }).items).toEqual([
+      { chat_id: "7", tracked_at: null },
+    ])
+  })
+
+  it("leans an entity record a report holds, and leaves the report's own fields", () => {
+    const item = { stored: 2, last: null, message: chatMessage("1") }
+    expect(agentView({ item }, own).item).toMatchObject({ stored: 2, last: null, message: { ref: "msg:max/7/1001/1" } })
+    expect(agentView({ item }, own).item.message).not.toHaveProperty("edited_at")
+  })
+
   it("leaves a value that is not an answer as it is", () => {
     expect(agentView("text")).toBe("text")
     expect(agentView({ dry_run: true, would: null })).toEqual({ dry_run: true, would: null })
