@@ -106,8 +106,6 @@ export interface SearchAllRecordItem {
   foundBy: ("title" | "words" | "meaning")[]
   /** A message's, where the messenger's server was asked, as `search messages` gives it. */
   source?: FoundMessage["source"]
-  /** `false`: a message from the server's answer that nothing stored. */
-  ingested?: false
   /** A deal's or a lead's: `corrected` when it matched only once a misspelt query word was corrected. */
   match?: "corrected"
   /** For a `corrected` hit, the stored words each corrected query word became. */
@@ -451,7 +449,6 @@ export const searchAll = async (
         attachments: hitFiles(hit.attachments),
         foundBy,
         ...(hit.source === undefined ? {} : { source: hit.source }),
-        ...(hit.ingested === false ? { ingested: false as const } : {}),
       }
     }
     const byWords = found.items.map((hit) => itemOf(hit, ["words"]))

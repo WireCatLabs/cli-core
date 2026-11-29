@@ -194,7 +194,7 @@ describe("meetings list reads the service and the store at once", () => {
       id: null,
       provider_id: "svc-1",
       participants_count: 1,
-      ingested: false,
+      found_in: "server",
     })
     expect(answer.next).toEqual([
       expect.objectContaining({ step: "meetings.sync", args: { query: "started_at:[* TO *]" } }),
@@ -592,7 +592,6 @@ describe("meetings show reads the meeting again from the service", () => {
       provider_id: "svc-9",
       title: "Example planning",
       found_in: "server",
-      ingested: false,
       transcripts: [],
       documents: [{ file_id: "drive-file-1", role: "transcript", document: null }],
     })
@@ -1191,7 +1190,7 @@ describe("the MCP meetings_list and meeting_show read the service as the CLI doe
     expect(asked).toHaveLength(1)
 
     const roadmap = answer.items.find(({ title }) => title === "Example roadmap review")
-    expect(roadmap).toMatchObject({ id: null, ingested: false })
+    expect(roadmap).toMatchObject({ id: null, found_in: "server" })
     expect(listed.structuredContent).toMatchObject({ next: [expect.objectContaining({ step: "meetings.sync" })] })
     const weekly = answer.items.find(({ title }) => title === "Example weekly sync")
     const shown = await tool("meeting_show", { meeting: Number(weekly?.id) }, store, { source, accountId })

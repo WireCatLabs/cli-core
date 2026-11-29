@@ -435,7 +435,6 @@ export const ENTITIES = {
       "match",
       "corrections",
       "found_in",
-      "ingested",
       "discovery",
       "context",
       "follow_ups",

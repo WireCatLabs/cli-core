@@ -128,7 +128,7 @@ const line = (text: string) => text.replace(/\s+/g, " ").trim()
  * where it is filed, its subject or chat, and an excerpt — the whole text only at `full`.
  */
 export const hitText = (
-  item: StoredHit & { excerpt?: string },
+  item: StoredHit & { excerpt?: string; source?: "archive" | "server" | "both" },
   level?: "brief" | "full",
   shown: (time: string) => string = (time) => time,
 ): string => {
@@ -146,9 +146,11 @@ export const hitText = (
         .join(" · ")
     : ""
   const who = line(item.senderName ?? item.senderId ?? "unknown")
+  // A find shown from the server's answer and not stored; the footer names the sync that stores it.
+  const head = [level === "brief" ? "" : between, item.source === "server" ? "server" : ""].filter(Boolean).join(" · ")
   return [
     item.locator,
-    `  ${shown(item.timestamp)}  ${who}${level === "brief" || !between ? "" : `  ${between}`}`,
+    `  ${shown(item.timestamp)}  ${who}${head ? `  ${head}` : ""}`,
     ...(level === "brief" || !item.chatTitle ? [] : [`  ${line(item.chatTitle)}`]),
     `  ${level === "full" ? item.text.replace(/\n/g, "\n  ") : line(item.excerpt ?? item.text)}`,
   ].join("\n")

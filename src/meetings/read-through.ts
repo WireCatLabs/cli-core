@@ -413,7 +413,7 @@ const unstoredItem = (found: FoundMeeting, owner: MeetingOwner, now: number): Me
     createdAt: now,
     updatedAt: now,
   }
-  return { ...meetingItem(row, owner), ref: null, id: null, found_in: "server", ingested: false }
+  return { ...meetingItem(row, owner), ref: null, id: null, found_in: "server" }
 }
 
 const startOf = ({ started_at }: MeetingItem) => (started_at === null ? -Infinity : Date.parse(started_at))
@@ -497,7 +497,7 @@ export const withListSyncStep = <T extends { items: MeetingItem[]; next?: NextSt
   answer: T,
   query: string,
 ): T => {
-  const waiting = answer.items.filter(({ ingested }) => ingested === false).length
+  const waiting = answer.items.filter(({ found_in }) => found_in === "server").length
   if (!waiting) return answer
   return {
     ...answer,

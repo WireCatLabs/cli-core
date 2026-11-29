@@ -48,11 +48,8 @@ export const message = v.strictObject({
   corrections: v.optional(v.array(v.strictObject({ from: text, to: v.array(text) }))),
   found_in: about(
     v.optional(v.picklist(["archive", "server", "both"])),
-    "Where a search found it: the local archive, the messenger's server, or both.",
-  ),
-  ingested: about(
-    v.optional(v.literal(false)),
-    "`false`: the search showed it from the server's answer and stored nothing; `sync --query` stores it.",
+    "Where a search found it: the local archive, the messenger's server, or both. `server`: shown from the " +
+      "server's answer and not stored; `sync --query` stores it.",
   ),
   discovery: about(
     v.optional(

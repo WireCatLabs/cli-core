@@ -200,7 +200,7 @@ describe("mail server search", () => {
     const found = await json("search", "messages", "invoice", "from:ann")
     expect(byRef(found.items)).toEqual({ m1: "both", m2: "server", m3: "server" })
     expect(found.items.map(({ ref }: { ref: string }) => idOf(ref)).at(-1)).toBe("m1")
-    expect(found.items.filter(({ ingested }: { ingested?: boolean }) => ingested === false)).toHaveLength(2)
+    expect(found.items.filter(({ found_in }: { found_in?: string }) => found_in === "server")).toHaveLength(2)
     expect(found.next[0]).toMatchObject({
       step: "mail.sync",
       command: "sync",
@@ -213,7 +213,8 @@ describe("mail server search", () => {
     ])
     expect(await stored()).toEqual(["m1"])
     const shown = await text("search", "messages", "invoice", "from:ann")
-    expect(shown.out).toContain("(on the mail server, not stored)")
+    expect(shown.out).toMatch(/^ {2}\S.* · server$/m)
+    expect(shown.out).not.toContain("not stored")
     expect(shown.err).toContain('mail ya sync --query "invoice from:ann"')
     expect(found.items[0].email.from.ref).toBeNull()
     expect(found.items[0].score).toBeUndefined()
@@ -226,7 +227,7 @@ describe("mail server search", () => {
     expect((await stored()).sort()).toEqual(["m1", "m2", "m3", "m4"])
     const after = await json("search", "messages", "invoice", "from:ann")
     expect(byRef(after.items)).toEqual({ m1: "both", m2: "both", m3: "both" })
-    expect(after.items.some(({ ingested }: { ingested?: boolean }) => ingested === false)).toBe(false)
+    expect(after.items.some(({ found_in }: { found_in?: string }) => found_in === "server")).toBe(false)
     expect(after.next ?? []).not.toContainEqual(expect.objectContaining({ step: "mail.sync" }))
   })
 

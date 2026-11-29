@@ -94,9 +94,7 @@ describe("server search beside the archive", () => {
       failed: [],
       complete: true,
     })
-    expect(found.items.slice(0, 1)).toEqual([
-      expect.objectContaining({ chatId: "8", id: "2", source: "server", ingested: false }),
-    ])
+    expect(found.items.slice(0, 1)).toEqual([expect.objectContaining({ chatId: "8", id: "2", source: "server" })])
     expect(found.items[0]).not.toHaveProperty("score")
     expect(found.total).toMatchObject({ value: 3 })
     expect(await one.store.messages.message(account, "2", { chatId: "8" })).toBeUndefined()
@@ -112,7 +110,7 @@ describe("server search beside the archive", () => {
       ["7", "4", "archive"],
       ["8", "2", "both"],
     ])
-    expect(after.items.some(({ ingested }) => ingested === false)).toBe(false)
+    expect(after.items.some(({ source }) => source === "server")).toBe(false)
   })
 
   it("decides a sender filter over the server's finds by the store's people, storing none of them", async () => {

@@ -78,7 +78,6 @@ export const messageHitItem = (hit: FoundMessage, query = ""): MessageHitItem =>
     match: hit.match,
     corrections: hit.corrections,
     found_in: hit.source,
-    ingested: hit.ingested,
     discovery: hit.discovery
       ? defined({
           coverage: hit.discovery.coverage,
@@ -241,12 +240,12 @@ export const meaningNote = (meaning: MeaningSkipped, command: string): string =>
   return `meaning search not used: ${meaning.reason}${step}`
 }
 
-/** The terminal's mark under a find the search showed from the messenger's server and did not store. */
-export const NOT_STORED = "  (on the messenger's server, not stored)\n"
+/** The terminal's tag on the header line of a find the search showed from the server and did not store. */
+export const NOT_STORED = " · server"
 
 /** The step that stores what a search showed from the messenger's server without storing it. */
-const storeStep = (items: readonly { ingested?: false }[], query: string): NextStep[] => {
-  const waiting = items.filter(({ ingested }) => ingested === false).length
+const storeStep = (items: readonly { source?: string }[], query: string): NextStep[] => {
+  const waiting = items.filter(({ source }) => source === "server").length
   if (!waiting || query === "") return []
   return [
     {
@@ -426,7 +425,6 @@ export const allHitItem = (item: SearchAllItem): HitItem =>
         sender_ref: item.from?.ref,
         found_by: item.foundBy,
         found_in: item.kind === "message" || item.kind === "mail" ? item.source : undefined,
-        ingested: item.kind === "message" || item.kind === "mail" ? item.ingested : undefined,
         match: item.match,
         corrections: item.corrections,
         review: item.review,

@@ -149,7 +149,6 @@ const serverIssues = (server: ServerSearched | undefined) => {
 
 /** As many finds as the server search reads: every call's newest. */
 const SERVER_FINDS = SERVER_BOUNDS.maxCalls * SERVER_BOUNDS.perCall
-const NOT_STORED = "  (on the mail server, not stored)\n"
 
 const unlinked = <T extends { ref: string | null }>(person: T): T => ({ ...person, ref: null })
 
@@ -157,7 +156,6 @@ const unlinked = <T extends { ref: string | null }>(person: T): T => ({ ...perso
 const notStored = ({ score: _, ...hit }: FoundMessage): FoundMessage => ({
   ...hit,
   source: "server",
-  ingested: false,
   ...(hit.email
     ? {
         email: {
@@ -210,7 +208,7 @@ Mail from senders with signs of fraud comes after the rest of the page; --plain-
           ? `
 --backend: the server is asked for words, from: to: cc: subject: body: is: and date:, in INBOX, Sent and Archive or
 all of Gmail; the rest stays with the strict query on the store. Permission key: messages.server-search.
-A search writes nothing: what the store lacks comes first, found_in server and ingested false, and
+A search writes nothing: what the store lacks comes first, found_in server, and
 \`${mail.app.command} personal sync --query <query>\` stores it. found_in both: stored and on the server.
 meta.complete is false when the server answered in part.`
           : ""
@@ -354,9 +352,7 @@ Search guide: https://github.com/WireCatLabs/cli-core/blob/main/docs/search/quer
           )
         const shown = shownOf(found.items.length, (page - 1) * limit, found.total)
         if (shown) output.renderer.note(shown)
-        return found.items
-          .map((item) => `${hitText(item, level, local)}\n${item.ingested === false ? NOT_STORED : ""}`)
-          .join("")
+        return found.items.map((item) => `${hitText(item, level, local)}\n`).join("")
       },
       options.timezone,
     )

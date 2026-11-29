@@ -241,8 +241,8 @@ const searchAction = (messenger: Messenger) =>
                 `\n  later, shares a rare word · ${one.chatTitle ?? one.chatId}  ${one.locator}\n${renderMessages([one], options)}`,
             )
             .join("")
-          const unstored = hit.ingested === false ? `\n${NOT_STORED.trimEnd()}` : ""
-          return `${spans ? `${at.provider} · ${title}` : title}  ${hit.locator}\n${renderMessages(hit.thread?.items ?? hit.context ?? [hit], options)}${place}${later}${unstored}${links ? `\n${links}` : ""}`
+          const unstored = hit.source === "server" ? NOT_STORED : ""
+          return `${spans ? `${at.provider} · ${title}` : title}${unstored}  ${hit.locator}\n${renderMessages(hit.thread?.items ?? hit.context ?? [hit], options)}${place}${later}${links ? `\n${links}` : ""}`
         })
         .join("\n\n")
       const elsewhere = [...new Set(hits.map(({ at }) => at.provider))].filter((one) => one !== messenger.provider)

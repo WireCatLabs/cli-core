@@ -113,7 +113,7 @@ const backendOption = (command: Command) =>
   )
 const BACKEND_HELP =
   "--backend both asks the service with the part of the query it can filter and stores nothing: what the store lacks " +
-  "is shown with found_in server and ingested false, and meetings sync --query or --meeting stores it; each item says " +
+  "is shown with found_in server, and meetings sync --query or --meeting stores it; each item says " +
   "found_in archive, server or both. --offline reads the store only."
 const LOCAL_WRITE: Effects = { remote: "none", local: "write" }
 const FETCH: Effects = { remote: "read", local: "write" }

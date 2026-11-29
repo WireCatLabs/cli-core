@@ -319,7 +319,6 @@ const decideUnstored = async (asked: Asked, request: SearchQuery, deps: ServiceD
         ...hit,
         chatTitle: hit.chatTitle ?? titles.get(hit.chatId) ?? null,
         source: "server" as const,
-        ingested: false as const,
       }))
     } finally {
       await scratch.close()

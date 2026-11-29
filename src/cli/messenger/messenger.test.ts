@@ -2609,7 +2609,6 @@ describe("the shared read commands", () => {
       ref: expect.stringMatching(/\/40$/),
       chat_title: "Book club",
       found_in: "server",
-      ingested: false,
     })
     expect(answer.next[0]).toMatchObject({
       step: "messages.sync",
@@ -2620,13 +2619,13 @@ describe("the shared read commands", () => {
     expect(searchMessages).toHaveBeenCalledWith({ text: "chapter" }, expect.objectContaining({ limit: 100 }))
     const server = async () => ({ ...fake, searchMessages })
     const shown = await call(["search", "messages", "chapter"], server, env, { tty: true }, { serverSearch: true })
-    expect(shown.stdout.join("")).toContain("(on the messenger's server, not stored)")
+    expect(shown.stdout.join("")).toContain("Book club · server  msg:chat/500/7/40")
+    expect(shown.stdout.join("")).not.toContain("not stored")
     const all = await call(["search", "all", "chapter", "--json"], server, env, {}, { serverSearch: true })
     expect(all.code, all.stderr.join("\n")).toBe(0)
     const everything = JSON.parse(all.stdout[0] ?? "")
     expect(everything.items.find(({ ref }: { ref: string }) => ref.endsWith("/40"))).toMatchObject({
       found_in: "server",
-      ingested: false,
     })
     expect(everything.next[0]).toMatchObject({ step: "messages.sync", args: { query: "chapter" } })
     const archive = await call(
@@ -2659,7 +2658,7 @@ describe("the shared read commands", () => {
         "",
     )
     expect(again.items.find(({ ref }: { ref: string }) => ref.endsWith("/40"))).toMatchObject({ found_in: "both" })
-    expect(again.items.some(({ ingested }: { ingested?: boolean }) => ingested === false)).toBe(false)
+    expect(again.items.some(({ found_in }: { found_in?: string }) => found_in === "server")).toBe(false)
     expect(again.next ?? []).not.toContainEqual(expect.objectContaining({ args: { query: "chapter" } }))
     const mixed = await call(["messages", "sync", "Book", "--query", "chapter", "--json"], server, env)
     expect(mixed.code).toBe(2)
