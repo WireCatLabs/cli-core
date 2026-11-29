@@ -15,7 +15,7 @@ import { positiveCount } from "../paging.js"
 import { archiveSummary } from "./archive-summary.js"
 import { type Messenger, messengerContext } from "./context.js"
 import { historySkipsOf } from "./history-gaps.js"
-import { meaningNote, messagesAnswer, offsetOf, shownOf } from "./search-answers.js"
+import { meaningNote, messagesAnswer, NOT_STORED, offsetOf, shownOf } from "./search-answers.js"
 import { backendOptions, backendRequest, noteServer } from "./search-backend-options.js"
 import { syncOptions, syncRequest, syncsFirst } from "./search-sync-options.js"
 import { threadOptions, threadRequest } from "./thread-options.js"
@@ -34,7 +34,7 @@ export const messagesSearchCommand = (messenger: Messenger): Command => {
     .summary("find messages by words and filters")
     .description(
       messenger.serverSearch
-        ? `search messenger messages in the local store and on the messenger's server (--backend)${syncing}; --discover searches the archive only`
+        ? `search messenger messages in the local store and on the messenger's server (--backend); the server's finds are shown, never stored (messages sync --query stores them)${syncing}; --discover searches the archive only`
         : `search messenger messages in the local store — what was read, fetched or kept by serve${syncing}; --discover searches the archive only`,
     )
     .argument(
@@ -238,7 +238,8 @@ const searchAction = (messenger: Messenger) =>
                 `\n  later, shares a rare word · ${one.chatTitle ?? one.chatId}  ${one.locator}\n${renderMessages([one], options)}`,
             )
             .join("")
-          return `${spans ? `${at.provider} · ${title}` : title}  ${hit.locator}\n${renderMessages(hit.thread?.items ?? hit.context ?? [hit], options)}${place}${later}${links ? `\n${links}` : ""}`
+          const unstored = hit.ingested === false ? `\n${NOT_STORED.trimEnd()}` : ""
+          return `${spans ? `${at.provider} · ${title}` : title}  ${hit.locator}\n${renderMessages(hit.thread?.items ?? hit.context ?? [hit], options)}${place}${later}${unstored}${links ? `\n${links}` : ""}`
         })
         .join("\n\n")
       const elsewhere = [...new Set(hits.map(({ at }) => at.provider))].filter((one) => one !== messenger.provider)

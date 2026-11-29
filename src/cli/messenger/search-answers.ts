@@ -241,6 +241,21 @@ export const meaningNote = (meaning: MeaningSkipped, command: string): string =>
   return `meaning search not used: ${meaning.reason}${step}`
 }
 
+/** The terminal's mark under a find the search showed from the messenger's server and did not store. */
+export const NOT_STORED = "  (on the messenger's server, not stored)\n"
+
+/** The step that stores what a search showed from the messenger's server without storing it. */
+const storeStep = (items: readonly { ingested?: false }[], query: string): NextStep[] => {
+  const waiting = items.filter(({ ingested }) => ingested === false).length
+  if (!waiting || query === "") return []
+  return [
+    {
+      ...nextStep("messages.sync", { args: { query } }),
+      why: `${waiting} of these finds are on the messenger's server, not stored; this stores them, and a search then finds them in the store`,
+    },
+  ]
+}
+
 const gapsOf = (found: SearchFound): { next: NextStep[]; missing: Missing[] } => {
   const { next, missing } = coverageGaps(found, found.items.length)
   const building =
@@ -329,7 +344,7 @@ export const messagesAnswer = (
     page: page ?? 1,
     ...(found.total ? { total: found.total } : {}),
     ...(again ? { args: again } : {}),
-    next: [...gaps.next, ...limited.next],
+    next: [...storeStep(found.items, query), ...gaps.next, ...limited.next],
     missing: [...gaps.missing, ...limited.missing],
     meta: metaOf(accounts, found.skipped, coverageGaps(found).missing.length > 0 || skips.length > 0),
   })
@@ -410,6 +425,8 @@ export const allHitItem = (item: SearchAllItem): HitItem =>
         sender_is_me: item.senderIsMe,
         sender_ref: item.from?.ref,
         found_by: item.foundBy,
+        found_in: item.kind === "message" || item.kind === "mail" ? item.source : undefined,
+        ingested: item.kind === "message" || item.kind === "mail" ? item.ingested : undefined,
         match: item.match,
         corrections: item.corrections,
         review: item.review,
@@ -474,6 +491,10 @@ export const allAnswer = (
     page: page ?? 1,
     ...(again ? { args: again } : {}),
     next: [
+      ...storeStep(
+        found.items.flatMap((item) => (item.kind === "meeting" ? [] : [item])),
+        typeof again?.query === "string" ? again.query : "",
+      ),
       ...notes.next,
       ...messages.next.filter((step) => !notes.next.some((asked) => JSON.stringify(asked) === JSON.stringify(step))),
       ...archive.next,

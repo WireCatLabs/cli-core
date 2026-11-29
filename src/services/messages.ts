@@ -26,7 +26,7 @@ import type {
 } from "../store/store.js"
 import { crossAccount, fromStore, type ServiceDeps } from "./deps.js"
 import { readChatId, storedChatId } from "./message-resolution.js"
-import { accountOf, keyOf, searchStore, statsStore, topUp } from "./messages-archive-search.js"
+import { searchStore, statsStore, topUp } from "./messages-archive-search.js"
 import type { MeaningSkipped, RerankSkipped } from "./messages-discovery.js"
 import { meaningLane } from "./messages-meaning.js"
 import { rerankLane } from "./messages-rerank.js"
@@ -38,12 +38,13 @@ import { type SearchParams, searchRecordOf } from "./search-record.js"
 import { refreshSearch, type SearchRefreshed, type SyncOptions, withRefresh } from "./search-refresh.js"
 import {
   type Backend,
+  besideServer,
   type HitSource,
   type ServerOptions,
   type ServerSearched,
-  type ServerStep,
   searchServer,
-  sourceKey,
+  syncServer,
+  withServer,
 } from "./server-search.js"
 import { readThreadContext, type ThreadContext, type ThreadOptions, threadBounds } from "./thread-context.js"
 
@@ -273,6 +274,8 @@ export interface MessagesService {
   search(query: SearchQuery): Promise<SearchFound>
   /** Every kind the store holds at once; messages with the same server step `search` takes. */
   searchAll(request: SearchAllRequest): Promise<SearchAllFound>
+  /** Stores what the messenger's server finds for a query, the finds a search shows unstored: `messages sync --query`. */
+  syncSearch(request: Omit<SearchQuery, "backend">): Promise<ServerSearched>
   /** Counts of what a strict query matches, by chat, sender, day or hour; from the local store only. */
   stats(query: SearchQuery & { by: StatsGrouping }): Promise<MessageStats>
   saveDraft?(request: DraftRequest): Promise<Operated<{ chatId: Id; saved: true }>>
@@ -335,22 +338,16 @@ export const messagesService = (deps: ServiceDeps): MessagesService => {
 
   const serverThenStore = async (store: MessageStore, account: AccountKey, query: SearchQuery, lanes = true) => {
     const server = await searchServer(deps, query)
-    const only =
-      query.backend === "server" && server
-        ? [...server.sources.keys()].map((key) => {
-            const [chatId, id] = JSON.parse(key) as [Id, Id]
-            return { ...account, chatId, id }
-          })
-        : undefined
+    const beside = besideServer(server, account, query)
     const found = await searchStore(
       store,
       account,
-      only ? { ...query, only } : query,
+      beside.query,
       deps.messenger,
       lanes && query.discover && query.kind !== "mail" ? meaningLane(deps) : undefined,
       lanes && query.discover && query.kind !== "mail" ? rerankLane(deps) : undefined,
     )
-    return { found, server }
+    return { found: beside.merge(found), server }
   }
 
   const unifiedMessages =
@@ -640,6 +637,13 @@ export const messagesService = (deps: ServiceDeps): MessagesService => {
       inStore((store, account) =>
         searchAll(store, account, request, deps.messenger, unifiedMessages(store, account), meaningLane(deps)),
       ),
+
+    syncSearch: (request) =>
+      inStore(async (store) => {
+        // The server step reads the indexes to translate the query, so they are topped up first.
+        await topUp(store)
+        return (await syncServer(deps, request)).report
+      }),
 
     stats: (query) =>
       inStore(async (store, account) => {
@@ -960,21 +964,6 @@ export const messagesService = (deps: ServiceDeps): MessagesService => {
     },
   }
 }
-
-/** The server answers for the account it runs as only; another account's message with the same ids is the archive's. */
-const withServer = <T extends SearchFound>(found: T, account: AccountKey, server?: ServerStep): T =>
-  server
-    ? {
-        ...found,
-        server: server.report,
-        items: found.items.map((hit) => ({
-          ...hit,
-          source:
-            (keyOf(accountOf(hit)) === keyOf(account) && server.sources.get(sourceKey(hit.chatId, hit.id))) ||
-            "archive",
-        })),
-      }
-    : found
 
 /** What a run is kept as: the query and options it was given. */
 const paramsOf = (command: SearchCommand, query: SearchQuery & { by?: StatsGrouping }): SearchParams => ({

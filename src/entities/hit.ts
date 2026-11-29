@@ -42,6 +42,15 @@ export const hit = v.strictObject({
   sender_is_me: about(v.optional(v.boolean()), "A message's or a mail's: whether the owner wrote it."),
   sender_ref: about(v.optional(v.nullable(reference)), "The writer's `person:` reference, where the store has one."),
   found_by: v.optional(v.array(v.picklist(["title", "words", "meaning"]))),
+  found_in: about(
+    v.optional(v.picklist(["archive", "server", "both"])),
+    "A message's, where the messenger's server was asked: the local archive, the server, or both.",
+  ),
+  ingested: about(
+    v.optional(v.literal(false)),
+    "`false`: a message the search showed from the server's answer and stored nothing of; `messages sync --query` " +
+      "stores it.",
+  ),
   offset_ms: about(v.optional(v.nullable(count)), "How far into the meeting the passage is."),
   scope: about(
     v.optional(v.picklist(["title", "transcript", "chat", "summary"])),

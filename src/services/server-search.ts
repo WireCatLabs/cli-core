@@ -1,11 +1,16 @@
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { CliError } from "@wirecat/cli-base"
 import type { Chat, Id, MessageHit } from "../domain/models.js"
 import { capability, type MessengerAdapter, type ServerQuery } from "../ports/messenger.js"
-import type { ResolvedPredicate } from "../search/lucene/resolved.js"
+import type { QueryExecution, ResolvedPredicate } from "../search/lucene/resolved.js"
 import { type Backend, type ServiceCapability, serviceCallsOf, windowOf } from "../search/service-query.js"
-import type { AccountKey } from "../store/store.js"
+import { type AccountKey, type MessageStore, openStore } from "../store/store.js"
 import type { ServiceDeps } from "./deps.js"
-import type { SearchQuery } from "./messages.js"
+import { withExcerpt } from "./excerpt.js"
+import type { FoundMessage, SearchFound, SearchQuery } from "./messages.js"
+import { accountOf, keyOf, MAX_SEARCH_OFFSET, searchStore } from "./messages-archive-search.js"
 import { prepareLucene } from "./messages-search.js"
 
 export const SERVER_SEARCH_KEY = "messages.server-search"
@@ -129,13 +134,23 @@ const refusal: Record<ServerSkip, string> = {
 
 const BOUND = Symbol("bound")
 
+/** What the server returned, before anything is written anywhere. */
+interface Asked extends ServerStep {
+  store: MessageStore
+  account: AccountKey
+  execution: QueryExecution
+  /** Each chat a hit is in, as the server gave it. */
+  chats: Map<Id, Chat>
+  /** Every hit the server returned, held or not, by chat. */
+  hits: Map<Id, MessageHit[]>
+}
+
 /**
- * Asks the messenger's server for candidates and saves them, so the strict local query that runs
- * next sees them. `both`, the default, falls back to the archive with a reason — silently when it was
- * not typed; only an explicit `server` refuses.
- * A reply that comes after the time bound is dropped unsaved, so nothing writes after the answer.
+ * Asks the messenger's server for candidates, within the time bound, and writes nothing. `both`, the default, falls
+ * back to the archive with a reason — silently when it was not typed; only an explicit `server` refuses. A reply
+ * that comes after the time bound is dropped unread.
  */
-export const searchServer = async (deps: ServiceDeps, request: SearchQuery): Promise<ServerStep | undefined> => {
+const askServer = async (deps: ServiceDeps, request: SearchQuery): Promise<Asked | ServerStep | undefined> => {
   const backend = request.backend ?? DEFAULT_BACKEND
   if (backend === "archive") return undefined
   // Unasked, a search the server cannot take is just the archive's, with nothing to report.
@@ -221,7 +236,6 @@ export const searchServer = async (deps: ServiceDeps, request: SearchQuery): Pro
     )
   }
   try {
-    // A late page is dropped, never saved: nothing may write after the answer.
     const run = deps.withConnection ? deps.withConnection(ask) : deps.connection().then(ask)
     const outcome = await Promise.race([
       run.then(
@@ -237,7 +251,7 @@ export const searchServer = async (deps: ServiceDeps, request: SearchQuery): Pro
     clearTimeout(timer)
   }
   const chats = new Map(found.flatMap(({ chats }) => chats).map((chat) => [chat.id, chat]))
-  const byChat = new Map<Id, MessageHit[]>()
+  const hits = new Map<Id, MessageHit[]>()
   for (const hit of found.flatMap(({ items }) => items)) {
     const key = sourceKey(hit.chatId, hit.id)
     if (sources.has(key)) continue
@@ -245,19 +259,164 @@ export const searchServer = async (deps: ServiceDeps, request: SearchQuery): Pro
     const held = await store.messages.message(account, hit.id, { chatId: hit.chatId })
     sources.set(key, held ? "both" : "server")
     if (!held) report.new += 1
-    byChat.set(hit.chatId, [...(byChat.get(hit.chatId) ?? []), hit])
+    hits.set(hit.chatId, [...(hits.get(hit.chatId) ?? []), hit])
   }
+  return { report, sources, store, account, execution, chats, hits }
+}
+
+/** As many finds as the server search reads: every call's newest. */
+const SERVER_FINDS = SERVER_BOUNDS.maxCalls * SERVER_BOUNDS.perCall
+
+const asMessages = (hits: MessageHit[]) => hits.map(({ chatTitle: _, ...message }) => message)
+
+/**
+ * The strict query over the server's finds the store lacks, in a scratch store deleted before this returns. The
+ * query was resolved against the real store, and resolves chats and senders to the messenger's own ids, so it runs
+ * on the scratch store unchanged. Discovery, which keeps no resolved form, reads the scratch store as it would the
+ * real one.
+ */
+const decideUnstored = async (asked: Asked, request: SearchQuery, deps: ServiceDeps): Promise<FoundMessage[]> => {
+  const fresh = new Map<Id, MessageHit[]>()
+  for (const [chatId, hits] of asked.hits) {
+    const unheld = hits.filter(({ id }) => asked.sources.get(sourceKey(chatId, id)) === "server")
+    if (unheld.length) fresh.set(chatId, unheld)
+  }
+  if (!fresh.size) return []
+  const folder = mkdtempSync(join(tmpdir(), "messenger-server-finds-"))
+  try {
+    const scratch = await openStore({ path: join(folder, "finds.db"), warn: () => {} })
+    try {
+      const stemmers = await asked.store.searchIndex.stemmers()
+      if (stemmers) await scratch.searchIndex.saveStemmers(stemmers)
+      const chats: Chat[] = []
+      for (const chatId of fresh.keys()) {
+        const served = asked.chats.get(chatId)
+        const kind = await asked.store.chats.chatKind(asked.account, chatId)
+        const title = await asked.store.chats.chatTitle(asked.account, chatId)
+        if (served) chats.push({ ...served, ...(kind ? { kind } : {}), ...(title ? { title } : {}) })
+      }
+      if (chats.length) await scratch.chats.saveChats(asked.account, chats)
+      for (const [chatId, hits] of fresh)
+        await scratch.messages.saveMessages(asked.account, chatId, asMessages(hits), { via: "search" })
+      await scratch.searchIndex.fillSearchIndex()
+      await scratch.searchIndex.fillStems()
+      const items = request.discover
+        ? (
+            await searchStore(
+              scratch,
+              asked.account,
+              { ...request, backend: "archive", limit: SERVER_FINDS, offset: 0, context: 0 },
+              deps.messenger,
+            )
+          ).items
+        : (await scratch.queries.matchQuery({ ...asked.execution, limit: SERVER_FINDS })).items.map((item) =>
+            withExcerpt(item, request.text ?? ""),
+          )
+      // The scratch store's score ranks against a handful of messages, so it says nothing beside the real store's.
+      return items.map(({ score: _, context: _context, thread: _thread, followUps: _later, ...hit }: FoundMessage) => ({
+        ...hit,
+        source: "server" as const,
+        ingested: false as const,
+      }))
+    } finally {
+      await scratch.close()
+    }
+  } finally {
+    rmSync(folder, { recursive: true, force: true })
+  }
+}
+
+export interface ServerFinds extends ServerStep {
+  /** The server's finds the store does not hold that the strict query accepts, newest call first. None is stored. */
+  unstored: FoundMessage[]
+}
+
+/**
+ * Asks the messenger's server and writes nothing: a search is a read (owner's ruling, 2026-11-29; wirecat#928). The
+ * finds the store lacks are decided by the same strict query in a scratch store; `messages sync --query` stores them.
+ */
+export const searchServer = async (deps: ServiceDeps, request: SearchQuery): Promise<ServerFinds | undefined> => {
+  const asked = await askServer(deps, request)
+  if (!asked) return undefined
+  if (!("hits" in asked)) return { ...asked, unstored: [] }
+  return { report: asked.report, sources: asked.sources, unstored: await decideUnstored(asked, request, deps) }
+}
+
+/**
+ * The targeted sync: asks the server as `searchServer` does and stores what it returned, so a strict query on the
+ * store sees it. Saved `via: "search"`, so the sync's position and coverage stay where they were.
+ */
+export const syncServer = async (deps: ServiceDeps, request: Omit<SearchQuery, "backend">): Promise<ServerStep> => {
+  const asked = await askServer(deps, { ...request, backend: "server" })
+  if (!asked) throw new Error("a server-only request always asks the server")
+  if (!("hits" in asked)) return asked
+  const { store, account } = asked
   // A hit's chat carries no unread count or last activity, so it only fills in a chat the store lacks.
   const unknown: Chat[] = []
-  for (const [chatId, chat] of chats)
+  for (const [chatId, chat] of asked.chats)
     if (!(await store.messages.messages(account, chatId, { limit: 1 })).items.length) unknown.push(chat)
   if (unknown.length) await store.chats.saveChats(account, unknown)
-  for (const [chatId, hits] of byChat)
-    await store.messages.saveMessages(
-      account,
-      chatId,
-      hits.map(({ chatTitle, ...message }) => message),
-      { via: "search" },
-    )
-  return { report, sources }
+  for (const [chatId, hits] of asked.hits)
+    await store.messages.saveMessages(account, chatId, asMessages(hits), { via: "search" })
+  return { report: asked.report, sources: asked.sources }
 }
+
+/**
+ * The store's part of a search the server was asked for, and how its page joins the server's. The finds the store
+ * lacks come first: they are what a search of the store alone would miss, and their scratch-store scores cannot be
+ * ranked beside the store's. Paging runs over them, then over the store's hits. `--backend server` reads in the
+ * store only what it already held of the server's answer.
+ */
+export const besideServer = (
+  server: ServerFinds | undefined,
+  account: AccountKey,
+  query: SearchQuery,
+): { query: SearchQuery; merge: (found: SearchFound) => SearchFound } => {
+  const waiting = server?.unstored ?? []
+  const offset = query.offset ?? 0
+  const unstored = waiting.slice(offset, offset + query.limit)
+  const room = query.limit - unstored.length
+  const only =
+    query.backend === "server" && server
+      ? [...server.sources].flatMap(([key, held]) => {
+          if (held !== "both") return []
+          const [chatId, id] = JSON.parse(key) as [Id, Id]
+          return [{ ...account, chatId, id }]
+        })
+      : undefined
+  const archiveOffset = Math.max(0, offset - waiting.length)
+  const asked: SearchQuery = {
+    ...query,
+    ...(only ? { only } : {}),
+    ...(waiting.length ? { limit: Math.max(room, 1) } : {}),
+    ...(waiting.length && (archiveOffset || query.offset !== undefined) ? { offset: archiveOffset } : {}),
+  }
+  const merge = (found: SearchFound): SearchFound => {
+    if (!waiting.length) return found
+    const hasMore = found.items.length > room || (found.hasMore && room > 0) || offset + query.limit < waiting.length
+    const { nextOffset: _, ...rest } = found
+    return {
+      ...rest,
+      items: [...unstored, ...found.items.slice(0, room)],
+      hasMore,
+      ...(found.total ? { total: { ...found.total, value: found.total.value + waiting.length } } : {}),
+      ...(hasMore && offset + query.limit <= MAX_SEARCH_OFFSET ? { nextOffset: offset + query.limit } : {}),
+    }
+  }
+  return { query: asked, merge }
+}
+
+/** The server answers for the account it runs as only; another account's message with the same ids is the archive's. */
+export const withServer = <T extends SearchFound>(found: T, account: AccountKey, server?: ServerStep): T =>
+  server
+    ? {
+        ...found,
+        server: server.report,
+        items: found.items.map((hit) => ({
+          ...hit,
+          source:
+            (keyOf(accountOf(hit)) === keyOf(account) && server.sources.get(sourceKey(hit.chatId, hit.id))) ||
+            "archive",
+        })),
+      }
+    : found

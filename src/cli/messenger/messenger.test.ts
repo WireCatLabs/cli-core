@@ -2605,8 +2605,59 @@ describe("the shared read commands", () => {
     )
     expect(result.code).toBe(0)
     const answer = JSON.parse(result.stdout[0] ?? "")
-    expect(answer.items.find(({ ref }: { ref: string }) => ref.endsWith("/40"))).toMatchObject({ found_in: "server" })
+    expect(answer.items[0]).toMatchObject({ ref: expect.stringMatching(/\/40$/), found_in: "server", ingested: false })
+    expect(answer.next[0]).toMatchObject({
+      step: "messages.sync",
+      args: { query: "chapter" },
+      safe_to_auto_execute: true,
+      line: expect.stringContaining("messages sync --query chapter"),
+    })
     expect(searchMessages).toHaveBeenCalledWith({ text: "chapter" }, expect.objectContaining({ limit: 100 }))
+    const server = async () => ({ ...fake, searchMessages })
+    const shown = await call(["search", "messages", "chapter"], server, env, { tty: true }, { serverSearch: true })
+    expect(shown.stdout.join("")).toContain("(on the messenger's server, not stored)")
+    const all = await call(["search", "all", "chapter", "--json"], server, env, {}, { serverSearch: true })
+    expect(all.code, all.stderr.join("\n")).toBe(0)
+    const everything = JSON.parse(all.stdout[0] ?? "")
+    expect(everything.items.find(({ ref }: { ref: string }) => ref.endsWith("/40"))).toMatchObject({
+      found_in: "server",
+      ingested: false,
+    })
+    expect(everything.next[0]).toMatchObject({ step: "messages.sync", args: { query: "chapter" } })
+    const archive = await call(
+      ["search", "messages", "chapter", "--backend", "archive", "--json"],
+      server,
+      env,
+      {},
+      { serverSearch: true },
+    )
+    expect(JSON.parse(archive.stdout[0] ?? "").items.map(({ ref }: { ref: string }) => ref)).not.toContainEqual(
+      expect.stringMatching(/\/40$/),
+    )
+
+    const synced = await call(
+      ["messages", "sync", "--query", "chapter", "--json"],
+      server,
+      env,
+      {},
+      { serverSearch: true },
+    )
+    expect(synced.code, synced.stderr.join("\n")).toBe(0)
+    expect(JSON.parse(synced.stdout[0] ?? "").item).toMatchObject({
+      query: "chapter",
+      returned: 1,
+      new: 1,
+      complete: true,
+    })
+    const again = JSON.parse(
+      (await call(["search", "messages", "chapter", "--json"], server, env, {}, { serverSearch: true })).stdout[0] ??
+        "",
+    )
+    expect(again.items.find(({ ref }: { ref: string }) => ref.endsWith("/40"))).toMatchObject({ found_in: "both" })
+    expect(again.items.some(({ ingested }: { ingested?: boolean }) => ingested === false)).toBe(false)
+    expect(again.next ?? []).not.toContainEqual(expect.objectContaining({ args: { query: "chapter" } }))
+    const mixed = await call(["messages", "sync", "Book", "--query", "chapter", "--json"], server, env)
+    expect(mixed.code).toBe(2)
     const without = await call(["search", "messages", "chapter", "--backend", "both"], async () => fake, env)
     expect(without.code).not.toBe(0)
     expect(without.stderr.join("\n")).toContain("--backend")

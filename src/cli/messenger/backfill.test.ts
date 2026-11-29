@@ -612,7 +612,7 @@ describe("store fetch in the background", () => {
     expect(Date.now() - Date.parse(since)).toBeGreaterThan(89 * 86_400_000)
     expect(Date.now() - Date.parse(since)).toBeLessThan(91 * 86_400_000)
     expect([neither.code, both.code]).toEqual([2, 2])
-    expect(neither.stderr).toContain("name a chat, or --all for every chat")
+    expect(neither.stderr).toContain("name a chat, --all for every chat, or --query for a search's finds")
     await call(["messages", "sync", "--all", "--with-muted", "--background", "--json"], idle, setup(), { spawnJob })
     expect(calls[1]?.argv).toContain("--with-muted")
     expect(calls[0]?.argv).not.toContain("--with-muted")

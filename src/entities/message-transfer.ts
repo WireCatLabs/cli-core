@@ -94,4 +94,26 @@ export const messageSyncAll = v.strictObject({
   tasks,
 })
 export const messageSyncStarted = v.strictObject({ job: id, pid: count, chat: text, log: text })
-export const messageSync = v.union([messageSyncEstimate, messageSyncChat, messageSyncAll, messageSyncStarted])
+/** `messages sync --query`: what the messenger's server returned for the query, stored. */
+export const messageSyncQuery = v.strictObject({
+  query: text,
+  calls: count,
+  returned: count,
+  /** Of them, the messages the store did not hold before. */
+  new: count,
+  complete: v.boolean(),
+  failed: v.array(
+    v.strictObject({
+      chat: v.nullable(id),
+      reason: v.picklist(["rate_limited", "search_failed", "time_or_abort_bound"]),
+      error: v.optional(v.strictObject({ code: text, reason: v.optional(text) })),
+    }),
+  ),
+})
+export const messageSync = v.union([
+  messageSyncEstimate,
+  messageSyncChat,
+  messageSyncAll,
+  messageSyncStarted,
+  messageSyncQuery,
+])
