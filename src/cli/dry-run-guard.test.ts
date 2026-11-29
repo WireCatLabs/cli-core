@@ -2,14 +2,14 @@ import { existsSync, mkdtempSync, readdirSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { captureStreams } from "@wirecat/cli-base"
-import { metaOf } from "@wirecat/cli-base/commands"
+import { annotate, metaOf } from "@wirecat/cli-base/commands"
 import { writes } from "@wirecat/cli-base/standards"
 import { Command } from "commander"
 import { describe, expect, it, vi } from "vitest"
 import { app, sharedCommands } from "../testing/shared-program.js"
 import { provide } from "./context.js"
 import { honoursDryRun } from "./dry-run-guard.js"
-import { changesAuthority } from "./effects.js"
+import { changesAuthority, REMOTE_WRITE } from "./effects.js"
 import { run } from "./program.js"
 import { settingsFor } from "./settings.js"
 import { configCommand, modelCatalogueCommand, skillCommand, upgradeCommand } from "./shared-command-exports.js"
@@ -181,5 +181,18 @@ describe("run under --dry-run", () => {
       configuration_read: true,
     })
     expect((await preview(true)).effects).toMatchObject({ messenger_contacted: false, service_contacted: false })
+  })
+})
+
+describe("a factory that returns the program it was given", () => {
+  it("**has every command of that program honour --dry-run**, the ones it found there too", async () => {
+    const wiped = vi.fn()
+    const wipe = annotate(new Command("wipe"), { effects: REMOTE_WRITE }).action(wiped)
+    const { program } = foreignHost([wipe])
+    const given = honoursDryRun((into: Command) => into)(program)
+
+    expect(given).toBe(program)
+    await program.parseAsync(["node", "host", "--dry-run", "--json", "wipe"]).catch(() => undefined)
+    expect(wiped).not.toHaveBeenCalled()
   })
 })

@@ -5,6 +5,7 @@ import { CliError } from "@wirecat/cli-base"
 import type { CommandOutput } from "@wirecat/cli-base/commands"
 import { MAX_NEXT_STEPS, type Meta, type NextStep } from "@wirecat/cli-base/standards"
 import * as v from "valibot"
+import { RECORD_ENTITIES } from "../cli/context.js"
 import { answerSchema, listOf } from "../cli/envelope.js"
 import { nextStep } from "../cli/steps.js"
 import { ENTITIES, type EntityName } from "../entities/index.js"
@@ -351,6 +352,10 @@ const asAgentSees = (schema: unknown, inRecord = false): unknown => {
   )
 }
 
+/** Only a read of records goes out lean (`RECORD_ENTITIES`); a write's receipt or a report keeps every field. */
+const leanSchema = (one: McpCommand, schema: unknown) =>
+  !one.writes && RECORD_ENTITIES.has(one.answers?.split(".")[0] ?? "") ? asAgentSees(schema) : schema
+
 /** Every command a line, grouped by the first word; the CLI's own upkeep in one line, `api *` as a count. */
 const listingOf = (commands: Record<string, McpCommand>, prefix: string) => {
   const all = search(commands, "")
@@ -395,7 +400,7 @@ export const searchAnswer = (
       items: [
         {
           ...fullMatch(command, one),
-          output: asAgentSees(toJsonSchema(one.output ?? (one.answers ? entityAnswer(one.answers) : ANSWER))),
+          output: leanSchema(one, toJsonSchema(one.output ?? (one.answers ? entityAnswer(one.answers) : ANSWER))),
         },
       ],
       limit: 1,

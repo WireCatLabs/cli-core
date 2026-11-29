@@ -43,6 +43,11 @@ const identityIn = (args: readonly unknown[]): Identity | undefined => {
 
 /** Wraps a shared command's factory so every command it builds or adds honours a global `--dry-run`. */
 export const honoursDryRun = <A extends unknown[], R>(factory: (...args: A) => R) =>
-  onBuilt(factory, (command, args) => {
-    command.hook("preAction", previewWrites(identityIn(args)?.messenger !== false))
-  })
+  onBuilt(
+    factory,
+    (command, args) => {
+      command.hook("preAction", previewWrites(identityIn(args)?.messenger !== false))
+    },
+    // A factory that returns the program it was given has every command of it honour the flag, as it always did.
+    { returned: true },
+  )
