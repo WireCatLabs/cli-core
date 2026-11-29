@@ -4,5 +4,17 @@
     "pr": 3485,
     "until": "2026-12-06",
     "reason": "#3485 rewords meetings list (its finds are never stored) and adds meetings sync --query; wcat's reviewed overrides in src/contract-overrides/meetings.ts still name the old core definitions"
+  },
+  {
+    "repo": "ydisk-cli",
+    "pr": 3481,
+    "until": "2026-12-13",
+    "reason": "Parity raises cli-base to cli-core's 3.1.0, whose patch-first levels (#3481, cli-base#761) read an Added as a patch; scripts/release.test.ts still expects an Added to be a minor. The CLI passes on its own cli-base 2.1.0 and adopts the new levels when it moves to cli-base 3.1."
+  },
+  {
+    "repo": "files-cli",
+    "pr": 3481,
+    "until": "2026-12-13",
+    "reason": "Parity raises cli-base to cli-core's 3.1.0, whose patch-first levels (#3481, cli-base#761) read an Added as a patch; scripts/release.test.ts still expects an Added to be a minor. The CLI passes on its own cli-base 2.1.0 and adopts the new levels when it moves to cli-base 3.1."
   }
 ]
