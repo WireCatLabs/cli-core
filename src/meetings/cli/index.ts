@@ -306,14 +306,12 @@ const addMeetingCommandsDefinition = (program: Command, deps: MeetingCommandDeps
             )
           const targeted = access(command, undefined)
           await deps.inRun(command, async () => {
-            if (opts.meeting !== undefined) {
-              const kept = await syncMeetingShow(source, deps.store, deps.accountId, opts.meeting, targeted)
-              print(await meetingShowAnswer(deps.store, kept), command)
-              return
-            }
-            const query = meetingsQuery(opts.query)
-            const { report, ...rest } = await syncMeetingsList(source, deps.store, deps.accountId, query, targeted)
-            print({ item: { query: opts.query, ...report }, ...rest }, command)
+            print(
+              opts.meeting !== undefined
+                ? await syncMeetingShow(source, deps.store, deps.accountId, opts.meeting, targeted)
+                : await syncMeetingsList(source, deps.store, deps.accountId, meetingsQuery(opts.query), targeted),
+              command,
+            )
           })
           return
         }

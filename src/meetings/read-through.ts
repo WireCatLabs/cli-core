@@ -68,6 +68,8 @@ interface ServerStep {
   found: Map<number, Exclude<FoundIn, "archive">>
   /** What the service returned that the store does not hold; a read stores none of it. */
   unstored: FoundMeeting[]
+  /** What a targeted sync kept, as `meetings sync` counts it. */
+  kept: MeetingIngestion
   missing: Missing[]
   /** What the host's `meta` says of it: not complete when the service could not be read, cut at the call cap. */
   meta?: Partial<Meta>
@@ -208,6 +210,7 @@ const stepFor = (backend: Backend): ServerStep => ({
   },
   found: new Map(),
   unstored: [],
+  kept: { meetings: 0, participants: 0, transcriptRows: 0, summaries: 0, warnings: [] },
   missing: [],
 })
 
@@ -237,6 +240,12 @@ const keep = async (
   step.found.set(details.meeting.id, stored ? "both" : "server")
   step.report.returned += 1
   if (!stored) step.report.new += 1
+  step.kept.meetings += 1
+  step.kept.participants += details.participants.length
+  step.kept.transcriptRows += details.transcripts
+    .filter(({ transcript }) => transcript.supersededAt === null)
+    .reduce((sum, { rows }) => sum + rows.length, 0)
+  step.kept.summaries += details.summaries.length
   return details
 }
 
@@ -322,6 +331,11 @@ export const askServerForList = async (
         } catch (error) {
           step.report.failed += 1
           failure ??= error
+          if (keeping)
+            step.kept.warnings.push({
+              externalId: found.meeting.occurrence.id,
+              message: error instanceof Error ? error.message : String(error),
+            })
         }
       }
       cursor = answer.next
@@ -449,22 +463,24 @@ const listThrough = async (
     return { ...list, items: mark(list), ...extras }
   }
   // Both lists run newest first, so the page is cut from the two merged; a meeting the store holds comes first on a tie.
-  const held =
+  const heldList =
     access.backend === "server" && !ids.length
-      ? []
-      : mark(
-          await meetingsList(store, {
-            ...zoned,
-            ...(access.backend === "server" ? { ids } : {}),
-            offset: 0,
-            limit: offset + limit,
-          }),
-        )
-  const heldMore = held.length >= offset + limit
+      ? undefined
+      : await meetingsList(store, {
+          ...zoned,
+          ...(access.backend === "server" ? { ids } : {}),
+          offset: 0,
+          limit: offset + limit,
+        })
+  const held = heldList ? mark(heldList) : []
   const merged = [...held, ...unstored].sort((a, b) => startOf(b) - startOf(a))
   const items = merged.slice(offset, offset + limit)
-  return { ...listPage(items, { limit, offset, hasMore: heldMore || merged.length > offset + limit }), ...extras }
+  const hasMore = heldList?.page.has_more === true || merged.length > offset + limit
+  return { ...listPage(items, { limit, offset, hasMore }), ...extras }
 }
+
+/** The query a `meetings list` without words stands for, so its step reaches the same meetings. */
+const EVERY_MEETING = "started_at:[* TO *]"
 
 /** The step that stores what a read showed from the service and did not store. */
 export const meetingsSyncStep = (args: { query?: string; meeting?: string }, why: string): NextStep => ({
@@ -487,7 +503,8 @@ export const withListSyncStep = <T extends { items: MeetingItem[]; next?: NextSt
     ...answer,
     next: [
       meetingsSyncStep(
-        { query },
+        // A plain `meetings sync` reads on from its position and may never reach what the list showed.
+        { query: query.trim() || EVERY_MEETING },
         `${waiting} of these meetings are on the service, not stored; this stores them, and the list then shows them from the store`,
       ),
       ...(answer.next ?? []),
@@ -495,9 +512,18 @@ export const withListSyncStep = <T extends { items: MeetingItem[]; next?: NextSt
   }
 }
 
+/** What `meetings sync` answers: the meetings it kept and what came with them. */
+export interface MeetingIngestion {
+  meetings: number
+  participants: number
+  transcriptRows: number
+  summaries: number
+  warnings: { externalId: string; message: string }[]
+}
+
 /**
  * `meetings sync --query`: asks the service as `meetings list <query>` does and keeps what it returns, so the store's
- * list shows it. The sync's saved position stays where it was.
+ * list shows it, answered as `meetings sync` answers. The sync's saved position stays where it was.
  */
 export const syncMeetingsList = async (
   source: MeetingSource | undefined,
@@ -505,11 +531,11 @@ export const syncMeetingsList = async (
   accountId: number,
   query: QueryAst | undefined,
   access: Omit<MeetingServerAccess, "backend">,
-): Promise<{ report: MeetingServerReport; missing?: Missing[]; meta?: Partial<Meta> }> => {
+): Promise<MeetingIngestion & { missing?: Missing[]; meta?: Partial<Meta> }> => {
   const step = await askServerForList(source, store, accountId, query, { ...access, backend: "server" }, true)
   if (!step) throw new Error("a server-only read always asks the service")
   return {
-    report: step.report,
+    ...step.kept,
     ...(step.missing.length ? { missing: step.missing } : {}),
     ...(step.meta ? { meta: step.meta } : {}),
   }
@@ -546,6 +572,8 @@ export interface MeetingShowThrough {
   meta?: Partial<Meta>
   /** The service's id, when its read holds what the store does not: `meetings sync --meeting` stores it. */
   newer?: string
+  /** What `meetings sync --meeting` kept. */
+  kept?: MeetingIngestion
 }
 
 const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString())
@@ -683,7 +711,12 @@ const showThrough = async (
     true,
   )
   const fresh = (await store.meeting(details.meeting.id)) ?? details
-  return { details: fresh, foundIn: step.found.get(details.meeting.id) ?? "server", server: step.report }
+  return {
+    details: fresh,
+    foundIn: step.found.get(details.meeting.id) ?? "server",
+    server: step.report,
+    kept: step.kept,
+  }
 }
 
 /** `meetings show`, which writes nothing: see `showThrough`. */
@@ -696,13 +729,16 @@ export const meetingShowThrough = (
 ): Promise<MeetingShowThrough> => showThrough(source, store, accountId, meeting, access, false)
 
 /** `meetings sync --meeting`: reads the meeting from the service as `meetings show` does, and keeps it. */
-export const syncMeetingShow = (
+export const syncMeetingShow = async (
   source: MeetingSource | undefined,
   store: MeetingStore,
   accountId: number,
   meeting: string,
   access: Omit<MeetingServerAccess, "backend">,
-): Promise<MeetingShowThrough> => showThrough(source, store, accountId, meeting, { ...access, backend: "server" }, true)
+): Promise<MeetingIngestion> => {
+  const shown = await showThrough(source, store, accountId, meeting, { ...access, backend: "server" }, true)
+  return shown.kept ?? stepFor("server").kept
+}
 
 /** `meetings show`'s answer, CLI and MCP alike: the item, what is missing, and the step that stores a newer read. */
 export const meetingShowAnswer = async (

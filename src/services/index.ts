@@ -664,7 +664,10 @@ export {
   type HitSource,
   SERVER_BOUNDS,
   SERVER_SEARCH_KEY,
+  type ServerFinds,
   type ServerSearched,
+  searchServer,
+  syncServer,
 } from "./server-search.js"
 export type {
   StoredMeetingProjectCandidateOptions,

@@ -124,6 +124,8 @@ const searchAction = (messenger: Messenger) =>
       ...(typedLimit === undefined ? {} : { limit: typedLimit }),
     }
     let limit = context.settings.limit
+    // What was searched, a saved search's text included: the sync step stores what this query found.
+    let searched = words.join(" ")
     const found: SearchFound = await context.withServices(async (services) => {
       if (saved === undefined) {
         return services.messages.search({
@@ -143,6 +145,7 @@ const searchAction = (messenger: Messenger) =>
       }
       const { id, params } = await services.searches.resolve(saved, { ...typed, text: words.join(" ") })
       limit = params.limit ?? limit
+      if (params.text !== undefined) searched = params.text
       return services.messages.search({
         kind: "messages",
         ...syncRequest(this, context),
@@ -287,7 +290,7 @@ const searchAction = (messenger: Messenger) =>
           again,
           archiveOnly: !discover && Boolean(messenger.serverSearch) && backendRequest(this).backend === "archive",
         },
-        given.join(" "),
+        searched,
         skips,
       ),
       view,

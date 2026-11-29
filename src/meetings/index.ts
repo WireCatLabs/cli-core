@@ -323,13 +323,19 @@ export type {
 export {
   askServerForList,
   MEETING_SERVER_BOUNDS,
+  type MeetingIngestion,
   type MeetingListThrough,
   type MeetingServerAccess,
   type MeetingServerReport,
   type MeetingServerSkip,
   type MeetingShowThrough,
+  meetingShowAnswer,
   meetingShowThrough,
   meetingsListThrough,
+  meetingsSyncStep,
+  syncMeetingShow,
+  syncMeetingsList,
+  withListSyncStep,
 } from "./read-through.js"
 export {
   listed,
