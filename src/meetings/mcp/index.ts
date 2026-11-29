@@ -2,11 +2,10 @@ import { errorObjectOf, type FailureContext, mcpErrorResult } from "@wirecat/cli
 import { exportMeeting, type MeetingExportFormat } from "../export.js"
 import { BACKENDS, type Backend } from "../index.js"
 import { MEETING_QUERY } from "../item.js"
-import { meetingShowThrough, meetingsListThrough } from "../read-through.js"
+import { meetingShowAnswer, meetingShowThrough, meetingsListThrough, withListSyncStep } from "../read-through.js"
 import {
   MeetingError,
   meetingDetailsAnswer,
-  meetingDetailsBody,
   meetingPeople,
   meetingSummaryAnswer,
   meetingsList,
@@ -24,14 +23,14 @@ const backend = {
   type: "string",
   enum: [...BACKENDS],
   description:
-    "where to read: the store (archive), the service (server), or both, kept in the store; without it both, and the " +
+    "where to read: the store (archive), the service (server), or both, never stored; without it both, and the " +
     "store alone when the service cannot be asked, said in `missing`",
 }
 export const meetingTools = [
   {
     name: "meetings_list",
     description:
-      "meetings, newest first: the service's, kept in the store, and the stored ones, as `backend` says; each item " +
+      "meetings, newest first: the stored ones and the service's, never stored, as `backend` says; each item " +
       "says found_in archive, server or both when the service was asked. `query` narrows them by field:value terms " +
       `(Lucene: AND OR NOT, [a TO b], > <) over ${MEETING_QUERY.fields.map((field) => field.name).join(", ")}, ` +
       "e.g. started_at:[2026-10-01 TO 2026-10-31]",
@@ -95,7 +94,7 @@ export const meetingTools = [
   ...tool,
   description: `${description}. ${UNTRUSTED_NEUTRAL}`,
   inputSchema: { type: "object", properties, required, additionalProperties: false },
-  // A read of the service keeps what it returns, as `meetings list` does, which still counts as a read (WC-CMD-17).
+  // A read of the service stores nothing (WC-CMD-17).
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: remote },
 }))
 
@@ -233,7 +232,7 @@ export const callMeetingTool = async (
           { ...listFilter, accountId: bound },
           access,
         )
-        result = answer
+        result = withListSyncStep(answer, (args.query as string | undefined) ?? "")
         break
       }
       case "meeting_show": {
@@ -241,13 +240,10 @@ export const callMeetingTool = async (
           result = { ...(await meetingDetailsAnswer(store, args.meeting as number, filter.accountId)), ...unasked }
           break
         }
-        const shown = await meetingShowThrough(source, store, bound, String(args.meeting), access)
-        const { item } = await meetingDetailsBody(store, shown.details)
-        result = {
-          item: shown.foundIn ? { ...item, found_in: shown.foundIn } : item,
-          ...(shown.missing ? { missing: shown.missing } : {}),
-          ...(shown.meta ? { meta: shown.meta } : {}),
-        }
+        result = await meetingShowAnswer(
+          store,
+          await meetingShowThrough(source, store, bound, String(args.meeting), access),
+        )
         break
       }
       case "meeting_transcript":

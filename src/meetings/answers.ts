@@ -161,7 +161,7 @@ export type MeetingItemBody<T> = Omit<ItemEnvelope<T>, "meta">
 /** Other people's text in each meetings answer: names they gave the service, what they said and wrote. */
 export const TRANSCRIPT_UNTRUSTED = ["lines.text", "lines.speaker"]
 export const SUMMARY_UNTRUSTED = ["title", "overview", "sections.label", "sections.text", "next_steps", "content"]
-const DETAILS_UNTRUSTED = [
+export const DETAILS_UNTRUSTED = [
   "series_title",
   "participants.name",
   "participants.email",

@@ -2605,7 +2605,12 @@ describe("the shared read commands", () => {
     )
     expect(result.code).toBe(0)
     const answer = JSON.parse(result.stdout[0] ?? "")
-    expect(answer.items[0]).toMatchObject({ ref: expect.stringMatching(/\/40$/), found_in: "server", ingested: false })
+    expect(answer.items[0]).toMatchObject({
+      ref: expect.stringMatching(/\/40$/),
+      chat_title: "Book club",
+      found_in: "server",
+      ingested: false,
+    })
     expect(answer.next[0]).toMatchObject({
       step: "messages.sync",
       args: { query: "chapter" },

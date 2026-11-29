@@ -313,8 +313,11 @@ const decideUnstored = async (asked: Asked, request: SearchQuery, deps: ServiceD
             withExcerpt(item, request.text ?? ""),
           )
       // The scratch store's score ranks against a handful of messages, so it says nothing beside the real store's.
+      // A chat the server named on a hit alone is not in the scratch store, so its title comes from the hit.
+      const titles = new Map([...fresh.values()].flat().map((hit) => [hit.chatId, hit.chatTitle]))
       return items.map(({ score: _, context: _context, thread: _thread, followUps: _later, ...hit }: FoundMessage) => ({
         ...hit,
+        chatTitle: hit.chatTitle ?? titles.get(hit.chatId) ?? null,
         source: "server" as const,
         ingested: false as const,
       }))

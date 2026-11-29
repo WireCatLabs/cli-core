@@ -12,12 +12,19 @@ import type { MeetingManagement } from "../meeting-management.js"
 import type { MeetingParticipantSearchOptions } from "../participant-search.js"
 import { type MeetingBudget, pull } from "../pull.js"
 import { eventItem } from "../read-answers.js"
-import { type MeetingServerAccess, meetingShowThrough, meetingsListThrough } from "../read-through.js"
+import {
+  type MeetingServerAccess,
+  meetingShowAnswer,
+  meetingShowThrough,
+  meetingsListThrough,
+  syncMeetingShow,
+  syncMeetingsList,
+  withListSyncStep,
+} from "../read-through.js"
 import {
   listed,
   MEETING_QUERY_GUIDE,
   MeetingError,
-  meetingDetailsBody,
   meetingPeople,
   meetingSummaryAnswer,
   meetingsQuery,
@@ -90,7 +97,7 @@ const lookbackDays = (text: string) => {
   return Number(text)
 }
 const LOCAL_READ: Effects = { remote: "none", local: "read" }
-/** Reads the service; what it returns is kept as `sync` keeps it, which counts as a read (WC-CMD-17). */
+/** Reads the service and stores nothing (WC-CMD-17); `meetings sync --query` or `--meeting` stores what it showed. */
 const REMOTE_READ: Effects = { remote: "read", local: "read" }
 const backendOf = (value: string): Backend => {
   if (!(BACKENDS as readonly string[]).includes(value))
@@ -101,12 +108,13 @@ const backendOf = (value: string): Backend => {
 const backendOption = (command: Command) =>
   command.option(
     "--backend <archive|server|both>",
-    "where to read: the store (archive), the service (server), or both, kept in the store (default: both)",
+    "where to read: the store (archive), the service (server), or both, never stored (default: both)",
     backendOf,
   )
 const BACKEND_HELP =
-  "--backend both asks the service with the part of the query it can filter, keeps what it returns, then runs the " +
-  "whole query over the store; each item says found_in archive, server or both. --offline reads the store only."
+  "--backend both asks the service with the part of the query it can filter and stores nothing: what the store lacks " +
+  "is shown with found_in server and ingested false, and meetings sync --query or --meeting stores it; each item says " +
+  "found_in archive, server or both. --offline reads the store only."
 const LOCAL_WRITE: Effects = { remote: "none", local: "write" }
 const FETCH: Effects = { remote: "read", local: "write" }
 
@@ -131,7 +139,9 @@ const addMeetingCommandsDefinition = (program: Command, deps: MeetingCommandDeps
     }
   }
   const list = queryWordsAfterOptions(
-    group.command("list").description("meetings, newest first: the service's and the stored ones, kept in the store"),
+    group
+      .command("list")
+      .description("meetings, newest first: the stored ones and the service's, which it never stores"),
   )
     .argument("[query...]", "field:value terms that narrow the list — the fields are below")
     .addHelpText("after", `\n${fieldsHelp(MEETING_QUERY, MEETING_QUERY_GUIDE)}\n${BACKEND_HELP}`)
@@ -149,7 +159,7 @@ const addMeetingCommandsDefinition = (program: Command, deps: MeetingCommandDeps
       const { limit, page } = deps.pagingOf(command)
       await deps.inRun(command, async () => {
         // The standard envelope has no place for the counts; what the reader must know is in `missing` and `meta`.
-        const { server: _server, ...answer } = await meetingsListThrough(
+        const { server: _server, ...listed } = await meetingsListThrough(
           deps.source,
           deps.store,
           {
@@ -160,7 +170,7 @@ const addMeetingCommandsDefinition = (program: Command, deps: MeetingCommandDeps
           },
           access(command, opts.backend),
         )
-        print(answer, command)
+        print(withListSyncStep(listed, words.join(" ")), command)
       })
     })
   backendOption(
@@ -179,15 +189,7 @@ const addMeetingCommandsDefinition = (program: Command, deps: MeetingCommandDeps
         meeting,
         access(command, opts.backend),
       )
-      const { item } = await meetingDetailsBody(deps.store, shown.details)
-      print(
-        {
-          item: shown.foundIn ? { ...item, found_in: shown.foundIn } : item,
-          ...(shown.missing ? { missing: shown.missing } : {}),
-          ...(shown.meta ? { meta: shown.meta } : {}),
-        },
-        command,
-      )
+      print(await meetingShowAnswer(deps.store, shown), command)
     })
   })
   output(
@@ -278,23 +280,58 @@ const addMeetingCommandsDefinition = (program: Command, deps: MeetingCommandDeps
     )
     .option("--lookback-days <days>", "revisit recent occurrences for late transcripts (0–31)", lookbackDays)
     .option("--rescan", "read the last 30 days again, not only what came after the last sync")
-    .action(async (opts: { sinceTime?: number; lookbackDays?: number; rescan?: boolean }, command: Command) => {
-      const source = deps.source
-      if (!source) throw new MeetingError("configuration_error", "meeting source is unavailable")
-      await deps.inRun(command, async () =>
-        print(
-          await pull(source, deps.store, {
-            accountId: deps.accountId,
-            since: opts.sinceTime === undefined ? undefined : new Date(opts.sinceTime).toISOString(),
-            now: deps.now?.(),
-            ...(opts.lookbackDays === undefined ? {} : { lookbackMs: opts.lookbackDays * 86400000 }),
-            ...(opts.rescan ? { rescan: true } : {}),
-            ...(deps.budgetOf ? { budget: deps.budgetOf(command) } : {}),
-          }),
-          command,
-        ),
-      )
-    })
+    .option(
+      "--query <query>",
+      "store what `meetings list <query>` finds on the service and shows unstored; the sync's position stays",
+    )
+    .option(
+      "--meeting <id>",
+      "store one meeting as `meetings show` reads it, with its people, transcript and documents: its number, ref or " +
+        "the service's id",
+    )
+    .action(
+      async (
+        opts: { sinceTime?: number; lookbackDays?: number; rescan?: boolean; query?: string; meeting?: string },
+        command: Command,
+      ) => {
+        const source = deps.source
+        if (!source) throw new MeetingError("configuration_error", "meeting source is unavailable")
+        if (opts.query !== undefined || opts.meeting !== undefined) {
+          if (opts.query !== undefined && opts.meeting !== undefined)
+            throw new MeetingError("validation_error", "give --query or --meeting, not both")
+          if (opts.sinceTime !== undefined || opts.lookbackDays !== undefined || opts.rescan)
+            throw new MeetingError(
+              "validation_error",
+              "--query and --meeting store what a read found; not with --since-time, --lookback-days or --rescan",
+            )
+          const targeted = access(command, undefined)
+          await deps.inRun(command, async () => {
+            if (opts.meeting !== undefined) {
+              const kept = await syncMeetingShow(source, deps.store, deps.accountId, opts.meeting, targeted)
+              print(await meetingShowAnswer(deps.store, kept), command)
+              return
+            }
+            const query = meetingsQuery(opts.query)
+            const { report, ...rest } = await syncMeetingsList(source, deps.store, deps.accountId, query, targeted)
+            print({ item: { query: opts.query, ...report }, ...rest }, command)
+          })
+          return
+        }
+        await deps.inRun(command, async () =>
+          print(
+            await pull(source, deps.store, {
+              accountId: deps.accountId,
+              since: opts.sinceTime === undefined ? undefined : new Date(opts.sinceTime).toISOString(),
+              now: deps.now?.(),
+              ...(opts.lookbackDays === undefined ? {} : { lookbackMs: opts.lookbackDays * 86400000 }),
+              ...(opts.rescan ? { rescan: true } : {}),
+              ...(deps.budgetOf ? { budget: deps.budgetOf(command) } : {}),
+            }),
+            command,
+          ),
+        )
+      },
+    )
   const importCommand = annotate(group.command("import"), {
     effects: LOCAL_WRITE,
     output: { entity: "meeting_ingestion" },

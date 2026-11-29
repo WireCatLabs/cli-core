@@ -133,7 +133,6 @@ export const meetingsList = async (store: MeetingStore, filter: MeetingFilter = 
   validateFilter(filter)
   const limit = positiveInteger(filter.limit ?? 100)
   const offset = filter.offset ?? 0
-  const page = Math.floor(offset / limit) + 1
   if (!Number.isSafeInteger(offset + limit + 1))
     throw new MeetingError("validation_error", "pagination exceeds safe integer range")
   const rows = await store.meetings({ ...filter, limit: limit + 1, offset })
@@ -145,9 +144,20 @@ export const meetingsList = async (store: MeetingStore, filter: MeetingFilter = 
     if (!owner) throw new MeetingError("not_found", `meeting account ${accountId} is not in the store`)
     owners.set(accountId, owner)
   }
-  const has_more = rows.length > limit
+  return listPage(
+    shown.map((row) => meetingItem(row, owners.get(row.accountId) as MeetingOwner)),
+    { limit, offset, hasMore: rows.length > limit },
+  )
+}
+
+/** One page of `meetings list`, and the step to the next one when there is more. */
+export const listPage = (
+  items: MeetingItem[],
+  { limit, offset, hasMore: has_more }: { limit: number; offset: number; hasMore: boolean },
+): MeetingList => {
+  const page = Math.floor(offset / limit) + 1
   return {
-    items: shown.map((row) => meetingItem(row, owners.get(row.accountId) as MeetingOwner)),
+    items,
     page: { mode: "page", limit, has_more, ...(has_more ? { next_page: page + 1 } : {}) },
     ...(has_more
       ? {

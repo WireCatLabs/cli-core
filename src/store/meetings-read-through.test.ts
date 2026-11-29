@@ -163,7 +163,7 @@ describe("meetings list reads the service and the store at once", () => {
     expect((await run("--offline", "list", "started_at>2d", "--json")).meta).toBeUndefined()
   })
 
-  it("answers one list: service-only, store-only and shared meetings, each once, with where it was found", async () => {
+  it("answers one list: service-only, store-only and shared meetings, each once, storing none of them", async () => {
     const { source } = serviceOf([ROADMAP, WEEKLY])
     const { store, accountId, keep, run } = await fixture(source)
     await keep(WEEKLY)
@@ -182,15 +182,58 @@ describe("meetings list reads the service and the store at once", () => {
       skipped: null,
       calls: 1,
       returned: 2,
-      new: 0,
+      new: 1,
       failed: 0,
       complete: true,
     })
-    expect(await store.meetings.meetings({ accountId })).toHaveLength(3)
+    expect(await store.meetings.meetings({ accountId })).toHaveLength(2)
     expect(answer.items.find(({ title }) => title === "Example roadmap review")).toMatchObject({
+      ref: null,
+      id: null,
       provider_id: "svc-1",
       participants_count: 1,
+      ingested: false,
     })
+    expect(answer.next).toEqual([
+      expect.objectContaining({ step: "meetings.sync", command: "meetings sync", args: {} }),
+    ])
+
+    const narrowed = await run("list", "provider_id:svc-1", "--json")
+    expect(titles(narrowed)).toEqual([["Example roadmap review", "server"]])
+    expect(narrowed.next).toEqual([
+      expect.objectContaining({ args: { query: "provider_id:svc-1" }, safe_to_auto_execute: true }),
+    ])
+    const byNumber = await run("list", "id:1", "--json")
+    expect(titles(byNumber)).toEqual([["Example weekly sync", "both"]])
+    expect(byNumber.missing).toEqual([{ field: "server", why: expect.stringContaining("not stored") }])
+
+    const synced = (await run("sync", "--query", "provider_id:svc-1", "--json")) as unknown as {
+      item: Record<string, unknown>
+    }
+    expect(synced.item).toMatchObject({ query: "provider_id:svc-1", returned: 1, new: 1, complete: true })
+    expect(await store.meetings.meetings({ accountId })).toHaveLength(3)
+    const after = await run("list", "--json")
+    expect(titles(after)).toEqual([
+      ["Example retro", "archive"],
+      ["Example weekly sync", "both"],
+      ["Example roadmap review", "both"],
+    ])
+    expect(after.next).toBeUndefined()
+  })
+
+  it("pages through the store's and the service's meetings merged newest first", async () => {
+    const { source } = serviceOf([ROADMAP, found("svc-2", "Example kickoff", "2026-11-13T10:00:00Z")])
+    const { keep, run } = await fixture(source)
+    await keep(LOCAL)
+    const first = await run("list", "--limit", "2", "--json")
+    expect(titles(first)).toEqual([
+      ["Example kickoff", "server"],
+      ["Example retro", "archive"],
+    ])
+    expect(first.page).toMatchObject({ has_more: true, next_page: 2 })
+    const second = await run("list", "--limit", "2", "--page", "2", "--json")
+    expect(titles(second)).toEqual([["Example roadmap review", "server"]])
+    expect(second.page).toMatchObject({ has_more: false })
   })
 
   it("keeps the row sync writes, whichever comes first", async () => {
@@ -503,18 +546,53 @@ describe("what a live read keeps, and what it says it could not read", () => {
 })
 
 describe("meetings show reads the meeting again from the service", () => {
-  it("shows by the service's id a meeting not stored yet, and keeps its transcript and documents", async () => {
+  it("shows by the service's id a meeting not stored yet, stores nothing, and sync --meeting keeps it whole", async () => {
     const { source, got } = serviceOf([])
     const { store, accountId, run } = await fixture(source)
-    const answer = (await run("show", "svc-9", "--json")) as unknown as { item: Record<string, unknown> }
+    const answer = (await run("show", "svc-9", "--json")) as unknown as Record<string, unknown> & {
+      item: Record<string, unknown>
+    }
     expect(got).toEqual(["svc-9"])
-    expect(answer.item).toMatchObject({ provider_id: "svc-9", title: "Example planning", found_in: "server" })
-    expect(answer.item.transcripts).toHaveLength(1)
+    expect(answer.item).toMatchObject({
+      ref: null,
+      id: null,
+      event_id: null,
+      provider_id: "svc-9",
+      title: "Example planning",
+      found_in: "server",
+      ingested: false,
+      transcripts: [],
+      documents: [{ file_id: "drive-file-1", role: "transcript", document: null }],
+    })
+    expect(answer.missing).toEqual([{ field: "transcripts", why: expect.stringContaining("1 line(s)") }])
+    expect(answer.next).toEqual([
+      expect.objectContaining({ step: "meetings.sync", args: { meeting: "svc-9" }, safe_to_auto_execute: true }),
+    ])
+    expect(await store.meetings.meetingByExternalId?.(accountId, "svc-9")).toBeNull()
+
+    await run("sync", "--meeting", "svc-9", "--json")
     const kept = await store.meetings.meetingByExternalId?.(accountId, "svc-9")
     expect(kept?.documents).toMatchObject([{ fileId: "drive-file-1", role: "transcript" }])
-    const again = (await run("show", String(kept?.meeting.id))) as unknown as { item: Record<string, unknown> }
+    expect(kept?.transcripts).toHaveLength(1)
+    const again = (await run("show", String(kept?.meeting.id))) as unknown as Record<string, unknown> & {
+      item: Record<string, unknown>
+    }
     expect(again.item).toMatchObject({ provider_id: "svc-9", found_in: "both" })
-    expect(got).toEqual(["svc-9", "svc-9"])
+    expect(again.item.transcripts).toHaveLength(1)
+    expect(again.next).toBeUndefined()
+    expect(got).toEqual(["svc-9", "svc-9", "svc-9"])
+  })
+
+  it("shows a stored meeting from the store and names the sync when the service's read is newer", async () => {
+    const { source } = serviceOf([ROADMAP])
+    const { store, keep, run } = await fixture(source)
+    const details = await keep(ROADMAP)
+    const shown = (await run("show", String(details.meeting.id), "--json")) as unknown as Record<string, unknown> & {
+      item: Record<string, unknown>
+    }
+    expect(shown.item).toMatchObject({ id: String(details.meeting.id), found_in: "both", transcripts: [] })
+    expect(shown.next).toEqual([expect.objectContaining({ args: { meeting: "svc-1" } })])
+    expect((await store.meetings.meeting(details.meeting.id))?.transcripts).toHaveLength(0)
   })
 
   it("takes the meeting: ref, answers from the store when offline, and refuses an unknown id", async () => {
@@ -1081,15 +1159,18 @@ describe("the MCP meetings_list and meeting_show read the service as the CLI doe
     expect(asked).toHaveLength(1)
 
     const roadmap = answer.items.find(({ title }) => title === "Example roadmap review")
-    const shown = await tool("meeting_show", { meeting: Number(roadmap?.id) }, store, { source, accountId })
+    expect(roadmap).toMatchObject({ id: null, ingested: false })
+    expect(listed.structuredContent).toMatchObject({ next: [expect.objectContaining({ step: "meetings.sync" })] })
+    const weekly = answer.items.find(({ title }) => title === "Example weekly sync")
+    const shown = await tool("meeting_show", { meeting: Number(weekly?.id) }, store, { source, accountId })
     expect(shown.structuredContent).toMatchObject({
-      item: { title: "Example roadmap review", found_in: "both", untrusted: expect.arrayContaining(["title"]) },
+      item: { title: "Example weekly sync", found_in: "both", untrusted: expect.arrayContaining(["title"]) },
     })
-    expect(got).toEqual(["svc-1"])
+    expect(got).toEqual(["both-1"])
 
     const archived = await tool("meetings_list", { backend: "archive" }, store, { source, accountId })
     expect([asked.length, got.length]).toEqual([1, 1])
-    expect((archived.structuredContent as { items: unknown[] }).items).toHaveLength(3)
+    expect((archived.structuredContent as { items: unknown[] }).items).toHaveLength(2)
   })
 
   it("answers from the store with a missing line when the service fails, and refuses a typed backend server", async () => {
