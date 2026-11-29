@@ -1,4 +1,4 @@
-### Changed — may break callers
+### Changed — experimental
 
 - **Someone who writes to you in a private chat you never answered is a stranger now**, as the owner ruled on
   2026-11-29. The people list treats Telegram, WhatsApp and MAX private chats the way it already treats mail: a
