@@ -36,6 +36,8 @@ export interface MailServerAccess {
   offline: boolean
   permissions: Readonly<Record<PermissionKey, Level>>
   defaults?: Readonly<Record<PermissionKey, Level>>
+  /** @deprecated Ignored: the search writes nothing, so `<PREFIX>_READ_ONLY` no longer turns it off. */
+  readOnly?: boolean
   /** The mailbox and the folders a search reads, closed after the search. */
   open: () => Promise<{ source: MailSource; folders: string[]; close?: () => Promise<void> }>
   /** This mailbox's own default for the time bound, for a server whose search is slow; `--server-time` wins. */
@@ -315,11 +317,11 @@ export const searchMailServer = async (
   mailbox: AccountKey,
   access: MailServerAccess,
   request: MailServerRequest,
-  strict: (scratch: MessageStore) => Promise<StoredHit[]>,
+  strict?: (scratch: MessageStore) => Promise<StoredHit[]>,
 ): Promise<MailServerFinds | undefined> => {
   const asked = await askMailServer(store, mailbox, access, request)
   if (!asked) return undefined
-  if (!("threads" in asked) || !asked.threads.length) return { ...asked, unstored: [] }
+  if (!("threads" in asked) || !asked.threads.length || !strict) return { ...asked, unstored: [] }
   const folder = mkdtempSync(join(tmpdir(), "mail-server-finds-"))
   try {
     const scratch = await openStore({ path: join(folder, "finds.db"), warn: () => {} })
