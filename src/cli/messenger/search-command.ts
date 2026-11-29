@@ -1,7 +1,6 @@
 import { CliError, singleLine } from "@wirecat/cli-base"
 import { annotate } from "@wirecat/cli-base/commands"
 import { Command } from "commander"
-import { SAVE_HELP } from "../../meetings/index.js"
 import { searchNotesOf } from "../../services/notes-search.js"
 import type { SearchAllFound, SearchAllItem } from "../../services/search-all.js"
 import { LOCAL_READ, REMOTE_READ } from "../effects.js"
@@ -81,7 +80,6 @@ const allCommand = (messenger: Messenger): Command => {
         "or notes reads one kind with all its fields",
     )
     .argument("<query...>", 'strict Lucene query: words, "phrases", AND/OR/NOT, field groups and date ranges')
-    .addHelpText("after", SAVE_HELP)
     .addHelpText(
       "after",
       `transcript: narrows a message search to voice transcripts, content: to the text of files, filename: to their names — \`${messenger.app.command} search all 'content:invoice'\`.

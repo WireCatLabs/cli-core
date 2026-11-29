@@ -2,7 +2,6 @@ import { CliError } from "@wirecat/cli-base"
 import { annotate } from "@wirecat/cli-base/commands"
 import { Command } from "commander"
 import { isLocator, parseLocator } from "../../domain/locator.js"
-import { SAVE_HELP } from "../../meetings/index.js"
 import { renderMessages } from "../../render/messages.js"
 import { renderThreadLinks } from "../../render/thread-context.js"
 import { chatCoverage } from "../../services/chat-coverage.js"
@@ -64,7 +63,6 @@ export const messagesCommand = (messenger: Messenger): Command => {
     }),
   )
     .description("a chat's messages, oldest to newest")
-    .addHelpText("after", SAVE_HELP)
     .addHelpText("after", queryHelp(history))
     .argument("<chat>", messenger.chatArgument)
     .argument(
@@ -207,7 +205,6 @@ export const messagesCommand = (messenger: Messenger): Command => {
     ),
   )
     .description("a message and what came either side of it, oldest first")
-    .addHelpText("after", SAVE_HELP)
     .argument("<chat>", `${messenger.chatArgument}; or a msg: locator, with no message id after it`)
     .argument("[message]", "the message id")
     .option("--before-n <n>", "how many before it", count, 5)

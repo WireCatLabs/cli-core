@@ -9,7 +9,6 @@ import { allAnswer, offsetOf, SOURCE_SEARCHED, type SourceSearched } from "../..
 import { searchAllLine, searchAllOptions } from "../../cli/messenger/search-command.js"
 import { deniedKinds } from "../../cli/search-left-out.js"
 import { commandAt, rootOf } from "../../cli/steps.js"
-import { SAVE_HELP } from "../../meetings/index.js"
 import type { AppIdentity } from "../../ports/app.js"
 import { meaningLane } from "../../services/messages-meaning.js"
 import { searchAll } from "../../services/search-all.js"
@@ -36,7 +35,6 @@ export const addSearchAll = (searches: Command, { within, app, zone, example }: 
         "its fields",
     )
     .argument("<query...>", 'strict Lucene query: words, "phrases", AND/OR/NOT, field groups and date ranges')
-    .addHelpText("after", SAVE_HELP)
     .addHelpText("after", "--json: the list is items; each result's reference is ref, with its kind.")
   searches.addCommand(searchAllOptions(all))
   example(all, "search all roadmap", 'search all "quarterly review" --source telegram,gcal --json')

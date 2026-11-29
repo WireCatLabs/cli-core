@@ -2,7 +2,6 @@ import { CliError } from "@wirecat/cli-base"
 import { annotate } from "@wirecat/cli-base/commands"
 import { Command } from "commander"
 import { parseLocator } from "../../domain/locator.js"
-import { SAVE_HELP } from "../../meetings/index.js"
 import { syncsOneChat } from "../../ports/traits.js"
 import { renderMessages } from "../../render/messages.js"
 import { renderThreadLinks } from "../../render/thread-context.js"
@@ -61,7 +60,6 @@ export const messagesSearchCommand = (messenger: Messenger): Command => {
         "local archive; results are evidence, not confirmed answers",
     )
     .option("--timezone <zone>", "the IANA timezone for calendar date boundaries")
-    .addHelpText("after", SAVE_HELP)
     .addHelpText(
       "after",
       `${

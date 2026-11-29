@@ -23,7 +23,6 @@ import {
   meetingsQuery,
   meetingTranscriptAnswer,
 } from "../reads.js"
-import { SAVE_HELP } from "../save-hints.js"
 import type { MeetingSource } from "../source.js"
 import type { MeetingStore } from "../store.js"
 import { addMeetingManagementCommands } from "./management.js"
@@ -169,7 +168,7 @@ const addMeetingCommandsDefinition = (program: Command, deps: MeetingCommandDeps
       annotate(group.command("show"), { effects: REMOTE_READ, partial: true, output: { entity: "meeting_details" } })
         .description("show a meeting, read again from the service with its people, transcript and documents")
         .argument("<meeting>", "the stored meeting's number, its meeting: ref, or the service's id (provider_id)")
-        .addHelpText("after", `${SAVE_HELP}\n${BACKEND_HELP}`),
+        .addHelpText("after", BACKEND_HELP),
     ),
   ).action(async (meeting: string, opts: { backend?: Backend }, command: Command) => {
     await deps.inRun(command, async () => {
@@ -195,8 +194,7 @@ const addMeetingCommandsDefinition = (program: Command, deps: MeetingCommandDeps
     annotate(group.command("transcript"), { effects: LOCAL_READ, output: { entity: "meeting_transcript" } })
       .description("show current meeting transcripts")
       .argument("<meeting>", "stored meeting id", integer)
-      .option("--history", "include superseded transcript versions")
-      .addHelpText("after", SAVE_HELP),
+      .option("--history", "include superseded transcript versions"),
   ).action(async (id: number, opts: { history?: boolean }, command: Command) => {
     print(await meetingTranscriptAnswer(deps.store, id, deps.accountId, { history: opts.history }), command)
   })

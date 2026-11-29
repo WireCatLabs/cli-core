@@ -10,7 +10,6 @@ import { searchAllOptions } from "../../cli/messenger/search-command.js"
 import { deniedKinds } from "../../cli/search-left-out.js"
 import { commandAt, lineOf, rootOf } from "../../cli/steps.js"
 import { DEAL_KINDS } from "../../domain/deals.js"
-import { SAVE_HELP } from "../../meetings/index.js"
 import type { AppIdentity } from "../../ports/app.js"
 import { meaningLane } from "../../services/messages-meaning.js"
 import { crmAccounts, type SearchedResource, searchAll } from "../../services/search-all.js"
@@ -60,8 +59,7 @@ export const addCrmSearchAll = (
       "after",
       `\nIt finds ${deals} by the meaning of their activities too, in other words or another language, once ` +
         "`sync --embed` has built their vectors with a downloaded model; until then it says it searched by words " +
-        "only.\n" +
-        SAVE_HELP,
+        "only.",
     )
   searches.addCommand(searchAllOptions(all, SEARCHED))
   example(all, "search all Example LLC", "search all website --only crm --json")
