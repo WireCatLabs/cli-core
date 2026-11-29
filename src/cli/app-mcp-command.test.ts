@@ -35,7 +35,8 @@ const answering = (name: string, effects: typeof FETCH, answer: (command: Comman
 
 const events = () => {
   const group = new Command("events").description("events")
-  group.addCommand(answering("list", REMOTE_READ, () => ({ events: 2 })))
+  group.addCommand(answering("list", REMOTE_READ, () => ({ events: 2, cancelled: null, tags: [] })))
+  group.addCommand(answering("update", REMOTE_WRITE, () => ({ updated: true, note: null })))
   group.addCommand(answering("delete", REMOTE_WRITE, () => ({ deleted: true })))
   return group
 }
@@ -123,6 +124,16 @@ describe("appMcpCommand", () => {
     expect(serve?.options.map((one) => one.long)).toEqual(
       expect.arrayContaining(["--permission", "--profiles", "--http", "--port", "--public-url"]),
     )
+  })
+
+  it("answers a read lean and a write whole", async () => {
+    const { text } = await serve(
+      ["work", "mcp", "serve"],
+      [call(2, "cal_read", "events list"), call(3, "cal_write", "events update")],
+    )
+    expect(text(2)).toMatchObject({ item: { events: 2 } })
+    expect(text(2).item).toEqual({ events: 2 })
+    expect(text(3)).toMatchObject({ item: { updated: true, note: null } })
   })
 
   it("**serves the profile's commands with search, read and write**; a fetch is a read, a delete the profile denies is refused", async () => {

@@ -43,7 +43,8 @@ const shaped = (hit: Item, detail: Detail): Item => {
 
 /**
  * Flags whose absence already says `false`. A tri-state one keeps its `false`: `read`, `flagged`, `is_bot` and
- * `outgoing` are `null` when unknown, so their `false` is a fact.
+ * `outgoing` are `null` when unknown, and `muted`, `archived` and `marked_unread` absent where the messenger does not
+ * say, so their `false` is a fact.
  */
 const ABSENT_IS_FALSE = new Set([
   "sender_is_me",
@@ -53,12 +54,8 @@ const ABSENT_IS_FALSE = new Set([
   "bulk",
   "new_sender",
   "demoted",
-  "archived",
-  "muted",
-  "marked_unread",
   "hidden",
   "deleted",
-  "has_photo",
   "custom",
   "primary",
   "subject_is_owner",
