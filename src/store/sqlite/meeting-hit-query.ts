@@ -3,7 +3,7 @@ import type { QueryAst, QueryNode } from "@wirecat/cli-base/query"
 import { isNumberWord, widenWords } from "../../search/garbled.js"
 import { knownRussianWord } from "../../search/russian-dictionary.js"
 import type { Stemmer } from "../../search/stem.js"
-import type { CacheDatabase, SqlValue } from "../driver.js"
+import { type CacheDatabase, changeVersion, type SqlValue } from "../driver.js"
 import { fold, normalize } from "../normalize.js"
 import { meetingStemmableText } from "./meeting-stem-state.js"
 
@@ -32,6 +32,24 @@ interface State {
 }
 
 const quote = (word: string): string => `"${word.replaceAll('"', '""')}"`
+
+/**
+ * The words the meeting index holds, kept while nothing changes the store: reading them takes about 100 ms on a store
+ * of 80,000 words, and search all asks once per meeting account.
+ */
+const vocabularies = new WeakMap<CacheDatabase, { version: string; terms: { term: string; docs: number }[] }>()
+
+const vocabularyOf = (database: CacheDatabase): { term: string; docs: number }[] => {
+  const version = changeVersion(database)
+  const known = vocabularies.get(database)
+  if (known?.version === version) return known.terms
+  const terms = database
+    .prepare("SELECT term,doc FROM meeting_words_vocab WHERE col='normalized_text'")
+    .all()
+    .map((row) => ({ term: String(row.term), docs: Number(row.doc) }))
+  vocabularies.set(database, { version, terms })
+  return terms
+}
 
 /** The candidates `from:` picks among: a linked person with all their identities, else one identity or name. */
 const speakers = (database: CacheDatabase, accountId: number) => {
@@ -179,10 +197,7 @@ export const resolveMeetingQuery = (
   if (stemmer && state.through > 0 && widening.length) {
     const widened = widenWords(
       widening,
-      database
-        .prepare("SELECT term,doc FROM meeting_words_vocab WHERE col='normalized_text'")
-        .all()
-        .map((row) => ({ term: String(row.term), docs: Number(row.doc) })),
+      vocabularyOf(database),
       (word) => [...new Set(stemmer.explain(word).map((part) => part.stem))],
       knownRussianWord,
     )

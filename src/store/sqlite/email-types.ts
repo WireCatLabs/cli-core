@@ -3,7 +3,7 @@ import { SENDER_BOT_PREFIX } from "../../domain/person-kinds.js"
 import { listIdOf } from "../../mail/headers.js"
 import { MAIL_TYPES, type MailType, type MailTypeOf, mailTypeOf, schemaTypesOf } from "../../mail/mail-types.js"
 import { sortRuleFor } from "../../mail/sort-rules.js"
-import { type CacheDatabase, isQueryOnly } from "../driver.js"
+import { type CacheDatabase, changeVersion, isQueryOnly } from "../driver.js"
 import { typeRulesOf } from "./mail-sorting.js"
 import { NEWSLETTER_ONLY } from "./sender-bots.js"
 import { LIST_ID, LIST_SENDERS, REACHES, type Reach, senderKey } from "./sender-signals.js"
@@ -248,13 +248,8 @@ export const typeWhere = (database: CacheDatabase, filter: TypeFilter): { sql: s
  */
 const worked = new WeakMap<CacheDatabase, { version: string; types: Map<number, MailTypeOf> }>()
 
-/** `data_version` moves when another connection commits, `total_changes()` when this one writes. */
-const versionOf = (database: CacheDatabase): string =>
-  `${Object.values(database.prepare("PRAGMA data_version").get() ?? {})[0]}:` +
-  `${Object.values(database.prepare("SELECT total_changes()").get() ?? {})[0]}`
-
 const untypedOf = (database: CacheDatabase, check: () => void): Map<number, MailTypeOf> => {
-  const version = versionOf(database)
+  const version = changeVersion(database)
   const known = worked.get(database)
   if (known?.version === version) return known.types
   const ids = database

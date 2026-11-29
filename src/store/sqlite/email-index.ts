@@ -200,12 +200,15 @@ export const drainEmailIndex = (
         )
         .run(),
     )
-  // Attachments saved before their text was cut into pieces get them here, once.
+  // Attachments saved before their text was cut into pieces get them here, once. The ones without pieces are picked
+  // from the indexes first: checking the text of every attachment read about 50 MB of a large store at each search.
   const unchunked = database
     .prepare(
-      `SELECT DISTINCT e.id, e.account_id FROM attachments a JOIN emails e ON a.attachable_type = 'email' AND e.id = a.attachable_id
-        WHERE a.text <> '' AND e.deleted_at IS NULL
-          AND NOT EXISTS (SELECT 1 FROM chunks k WHERE k.chunkable_type = 'attachment' AND k.chunkable_id = a.id)`,
+      `WITH bare(id) AS MATERIALIZED (SELECT a.id FROM attachments a WHERE a.attachable_type = 'email'
+          AND NOT EXISTS (SELECT 1 FROM chunks k WHERE k.chunkable_type = 'attachment' AND k.chunkable_id = a.id))
+        SELECT DISTINCT e.id, e.account_id FROM bare JOIN attachments a ON a.id = bare.id
+          JOIN emails e ON e.id = a.attachable_id
+        WHERE a.text <> '' AND e.deleted_at IS NULL`,
     )
     .all()
   if (unchunked.length)

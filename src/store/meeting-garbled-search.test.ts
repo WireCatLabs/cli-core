@@ -135,3 +135,18 @@ it("lists corrections only from the account searched", async () => {
   const found = await store.meetings.searchHits("риелтор", { accountId })
   expect(found.items.flatMap((hit) => hit.corrections ?? []).flatMap((fix) => fix.to)).not.toContain("риелтер")
 })
+
+it("widens to a spelling saved after an earlier search on the same open store", async () => {
+  const { store, accountId } = await fixture()
+  const fixes = async () =>
+    (await store.meetings.searchHits("нотариус", { accountId })).items.flatMap((hit) => hit.corrections ?? [])
+  expect(await fixes()).toEqual([])
+  await store.meetings.saveMeeting({
+    ...meetingOf(accountId, ["Позвали натариуса на пятницу"]),
+    meeting: { ...meetingOf(accountId, []).meeting, accountId, externalId: "later-meeting" },
+  })
+  let result: { remaining: number }
+  do result = await store.meetings.indexSearch({ accountId, limit: 50 })
+  while (result.remaining)
+  expect(await fixes()).toEqual([{ from: "нотариус", to: ["натариуса"] }])
+})
