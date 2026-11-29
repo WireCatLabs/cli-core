@@ -1,6 +1,6 @@
 [
   { "cli": "mail", "repo": "mail-cli", "pr": true },
-  { "cli": "memo", "repo": "cli-memo", "pr": true },
+  { "cli": "wcat-wirecat", "repo": "wirecat", "pr": true },
   { "cli": "tg", "repo": "tg-cli", "pr": true },
   { "cli": "max", "repo": "max-cli", "pr": true },
   { "cli": "wa", "repo": "whatsapp-cli", "pr": true },
@@ -17,5 +17,6 @@
   { "cli": "notion", "repo": "notion-cli" },
   { "cli": "slack", "repo": "slack-cli" },
   { "cli": "wordpress", "repo": "wordpress-cli" },
-  { "cli": "ydisk", "repo": "ydisk-cli" }
+  { "cli": "ydisk", "repo": "ydisk-cli" },
+  { "cli": "files", "repo": "files-cli" }
 ]
