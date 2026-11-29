@@ -67,7 +67,7 @@ import { documentLink } from "./document-link.js"
 import { domainList } from "./domain-list.js"
 import { evidence } from "./evidence.js"
 import { fact } from "./fact.js"
-import { reference, untrusted } from "./fields.js"
+import { about, reference, untrusted } from "./fields.js"
 import { folder } from "./folder.js"
 import { hit } from "./hit.js"
 import { identity } from "./identity.js"
@@ -439,8 +439,7 @@ export const ENTITIES = {
       "follow_ups",
       "email",
     ]).entries,
-    /** The files the message carries; absent when it has none. */
-    attachments: v.optional(v.array(hitFile)),
+    attachments: about(v.optional(v.array(hitFile)), "The files the message carries; absent when it has none."),
     untrusted,
   }),
   // Typed loosely: the inferred type of `ENTITIES` would pass the size the compiler writes out (TS7056).

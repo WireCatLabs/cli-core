@@ -1,5 +1,5 @@
 import * as v from "valibot"
-import { count, id, reference, text, time } from "./fields.js"
+import { about, count, id, reference, text, time } from "./fields.js"
 
 /** A file kept elsewhere — Google Drive, a notes folder, a message. */
 export const document = v.strictObject({
@@ -9,9 +9,7 @@ export const document = v.strictObject({
   url: v.nullable(text),
   mime: v.optional(text),
   size: v.optional(count),
-  /** When its source last changed it. */
-  source_modified_at: v.nullable(time),
-  /** When the store last read it; not the source's time. */
-  stored_at: v.optional(v.nullable(time)),
+  source_modified_at: about(v.nullable(time), "When its source last changed it."),
+  stored_at: about(v.optional(v.nullable(time)), "When the store last read it; not the source's time."),
   owners: v.optional(v.array(text)),
 })

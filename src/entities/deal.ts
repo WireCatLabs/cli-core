@@ -1,7 +1,7 @@
 import * as v from "valibot"
 import { CRM_ACTIVITY_KINDS, type CrmActivityKind } from "../domain/crm.js"
 import { DEAL_ROLES } from "../domain/deals.js"
-import { count, id, reference, text, time, untrusted } from "./fields.js"
+import { about, count, id, reference, text, time, untrusted } from "./fields.js"
 import { recordedMeeting } from "./recorded-meeting.js"
 
 const nullableText = v.nullable(text)
@@ -31,8 +31,7 @@ const activity: v.GenericSchema<DealActivity> = v.strictObject({
   body: nullableText,
   due_at: v.nullable(time),
   done: v.boolean(),
-  /** The identity `<account>/user/<id>` responsible for it. */
-  assignee: nullableText,
+  assignee: about(nullableText, "The identity `<account>/user/<id>` responsible for it."),
   created_at: time,
   updated_at: time,
 })
@@ -61,17 +60,20 @@ export const deal = v.strictObject({
   ref: reference,
   kind: v.picklist(["deal", "lead"]),
   title: text,
-  /** One line with the stage, amount and status. */
-  summary: text,
+  summary: about(text, "One line with the stage, amount and status."),
   pipeline: reference,
   pipeline_name: text,
   stage: text,
-  /** The base stage `stage` maps to, once the owner confirmed it; `null` while unsorted. */
-  base_stage: v.nullable(v.strictObject({ ref: reference, name: text })),
+  base_stage: about(
+    v.nullable(v.strictObject({ ref: reference, name: text })),
+    "The base stage `stage` maps to, once the owner confirmed it; `null` while unsorted.",
+  ),
   status: outcome,
   organization: v.nullable(party),
-  /** A CRM copy's own person and company as the CRM keeps them on it, such as a lead's with nobody linked yet. */
-  contact_name: nullableText,
+  contact_name: about(
+    nullableText,
+    "A CRM copy's own person and company as the CRM keeps them on it, such as a lead's with nobody linked yet.",
+  ),
   company_name: nullableText,
   currency: nullableText,
   amount: nullableText,
@@ -79,24 +81,20 @@ export const deal = v.strictObject({
   closed_date: day,
   closed_reason: nullableText,
   rank: v.nullable(v.number()),
-  /** A lead's deal, once it became one. */
-  deal: v.nullable(reference),
-  /** The CRM account it is a copy from; `null` for the owner's own. */
-  account: crmAccount,
+  deal: about(v.nullable(reference), "A lead's deal, once it became one."),
+  account: about(crmAccount, "The CRM account it is a copy from; `null` for the owner's own."),
   external_id: nullableText,
-  /** A CRM copy's assignee, the identity `<account>/user/<id>`. */
-  assignee: nullableText,
-  /**
-   * A CRM copy's own fields by code; a list field's value is its option's label, `option_id` its id. `amount_note` is
-   * WireCat's own note, not a CRM field: the CRM's amount the store could not keep, and why.
-   */
-  provider_metadata: v.record(
-    v.string(),
-    v.strictObject({
-      label: v.nullable(v.string()),
-      value: v.unknown(),
-      option_id: v.optional(v.union([v.string(), v.array(v.string())])),
-    }),
+  assignee: about(nullableText, "A CRM copy's assignee, the identity `<account>/user/<id>`."),
+  provider_metadata: about(
+    v.record(
+      v.string(),
+      v.strictObject({
+        label: v.nullable(v.string()),
+        value: v.unknown(),
+        option_id: v.optional(v.union([v.string(), v.array(v.string())])),
+      }),
+    ),
+    "A CRM copy's own fields by code; a list field's value is its option's label, `option_id` its id. `amount_note` is WireCat's own note, not a CRM field: the CRM's amount the store could not keep, and why.",
   ),
   people: v.array(v.strictObject({ ...party.entries, role: v.picklist(DEAL_ROLES) })),
   author: v.strictObject({
@@ -113,15 +111,18 @@ export const deal = v.strictObject({
   project_name: nullableText,
   created_at: time,
   updated_at: time,
-  /** `show` of a CRM copy whose `activities` setting is on: its activities and tasks, open ones first. */
-  activities: v.optional(v.array(activity)),
-  /** `show` of a CRM copy: the newest recorded meetings and calls of its people, in its account's scope. */
-  meetings: v.optional(v.array(recordedMeeting)),
-  /**
-   * `show` of a CRM copy: every stage it entered, oldest first. Once the CRM's own history names any, it alone is
-   * listed, from as far back as it was read; the copy's changes between syncs are left out.
-   */
-  stage_history: v.optional(v.array(stageEntry)),
+  activities: about(
+    v.optional(v.array(activity)),
+    "`show` of a CRM copy whose `activities` setting is on: its activities and tasks, open ones first.",
+  ),
+  meetings: about(
+    v.optional(v.array(recordedMeeting)),
+    "`show` of a CRM copy: the newest recorded meetings and calls of its people, in its account's scope.",
+  ),
+  stage_history: about(
+    v.optional(v.array(stageEntry)),
+    "`show` of a CRM copy: every stage it entered, oldest first. Once the CRM's own history names any, it alone is listed, from as far back as it was read; the copy's changes between syncs are left out.",
+  ),
   untrusted,
 })
 
@@ -169,16 +170,21 @@ const pipelineStage = v.strictObject({
   position: count,
   outcome,
   external_id: nullableText,
-  /** Open deals or leads in it now. */
-  open: count,
-  /** With a funnel: rows that got this far, and the share of them that reached the next stage. */
-  reached: v.optional(count),
+  open: about(count, "Open deals or leads in it now."),
+  reached: about(
+    v.optional(count),
+    "With a funnel: rows that got this far, and the share of them that reached the next stage.",
+  ),
   conversion: v.optional(v.nullable(v.number())),
-  /** With a funnel: rows standing in it now, and their sum per currency, never converted. */
-  items: v.optional(count),
+  items: about(
+    v.optional(count),
+    "With a funnel: rows standing in it now, and their sum per currency, never converted.",
+  ),
   amounts: v.optional(v.array(amount)),
-  /** With a funnel: the median days a row of the window stayed in it before it moved on. */
-  median_days: v.optional(v.nullable(v.number())),
+  median_days: about(
+    v.optional(v.nullable(v.number())),
+    "With a funnel: the median days a row of the window stayed in it before it moved on.",
+  ),
 })
 
 /** One stage in a pipeline's answer, typed by name for the same reason as `activity`. */
@@ -207,18 +213,23 @@ export const pipeline = v.strictObject({
   external_id: nullableText,
   stages: v.array(pipelineStageAnswer),
   created_at: time,
-  /** `show`: the rows made in the window. */
-  totals: v.optional(v.strictObject({ items: count, open: count, won: count, lost: count, win_rate: winRate })),
+  totals: about(
+    v.optional(v.strictObject({ items: count, open: count, won: count, lost: count, win_rate: winRate })),
+    "`show`: the rows made in the window.",
+  ),
   window: v.optional(v.strictObject({ since: v.nullable(time), until: v.nullable(time) })),
   since: v.optional(day),
-  /** `show`: rows closed on a day in the window, in the owner's zone. */
-  closed: v.optional(pipelineClosed),
-  /** `show`: days from made to won, of the rows won in the window. */
-  cycle: v.optional(v.strictObject({ median_days: v.nullable(v.number()), items: count })),
+  closed: about(v.optional(pipelineClosed), "`show`: rows closed on a day in the window, in the owner's zone."),
+  cycle: about(
+    v.optional(v.strictObject({ median_days: v.nullable(v.number()), items: count })),
+    "`show`: days from made to won, of the rows won in the window.",
+  ),
   owners: v.optional(v.array(pipelineOwner)),
   lost_reasons: v.optional(v.array(v.strictObject({ reason: text, items: count }))),
-  /** `show`: rows whose stages came from the CRM's own history, and from the copy's diffs. */
-  history: v.optional(v.strictObject({ exact: count, copy: count })),
+  history: about(
+    v.optional(v.strictObject({ exact: count, copy: count })),
+    "`show`: rows whose stages came from the CRM's own history, and from the copy's diffs.",
+  ),
   untrusted,
 })
 
@@ -236,7 +247,9 @@ export const stage: v.GenericSchema<StageAnswer> = v.strictObject({
   pipeline: reference,
   pipeline_name: text,
   kind: v.picklist(["deal", "lead"]),
-  /** A CRM's stage: the task its `stage-tasks` rule opens when a row enters it, or `null`. */
-  stage_task: v.optional(v.nullable(v.strictObject({ title: text, due_days: count }))),
+  stage_task: about(
+    v.optional(v.nullable(v.strictObject({ title: text, due_days: count }))),
+    "A CRM's stage: the task its `stage-tasks` rule opens when a row enters it, or `null`.",
+  ),
   untrusted,
 })
