@@ -5,7 +5,7 @@
   ended with "record it with `wcat facts add` or `wcat memories add`". The owner's ruling: each channel answers only
   about itself, and wcat is the one place that unifies every source. wcat keeps its own line.
 
-### Removed
+### Deprecated
 
-- **`SAVE_HELP` and `SAVE_INSTRUCTION` from `@wirecat/cli-core/meetings`.** No WireCat tool imports them; wcat has its
-  own copy.
+- **`SAVE_HELP` and `SAVE_INSTRUCTION` in `@wirecat/cli-core/meetings` are now empty strings** and go in the next
+  major. No WireCat tool imports them; wcat has its own copy.
