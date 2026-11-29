@@ -783,7 +783,7 @@ export const searchNotes = async (
   const titled =
     titleText === undefined
       ? { hits: [], capped: false }
-      : await titleLane(store, titleText, source, (refs) =>
+      : await titleLane(store, titleText, { source, exact }, (refs) =>
           matching(store, refs, filter === undefined ? undefined : parsedQuery(filter), scope),
         )
   const slice = meaning === undefined && titled.hits.length === 0

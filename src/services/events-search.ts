@@ -224,7 +224,7 @@ export const searchEvents = async (
       if (!skipsMeaning(error)) throw error
       meaningSkipped = error.message
     }
-  const titled = newest ? [] : await titleHits(store, query, accountIds)
+  const titled = newest || exact ? [] : await titleHits(store, query, accountIds)
   const whole = meaning !== undefined || titled.length > 0
   const found = await store.calendar.search({
     root,

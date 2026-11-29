@@ -55,7 +55,7 @@ export const equalTitleFirst = <T extends { note: Note }>(hits: [string, T][], w
 export const titleLane = async (
   store: MessageStore,
   text: string,
-  source: Note["source"] | undefined,
+  { source, exact }: { source: Note["source"] | undefined; exact: boolean },
   match: (refs: string[]) => Promise<Map<string, { note: Note; at: string }>>,
 ): Promise<{ hits: { ref: string; note: Note; at: string; tier: TitleTier }[]; capped: boolean }> => {
   const kinds = source === "file" ? (["document"] as const) : source === "internal" ? (["note"] as const) : KINDS
@@ -64,7 +64,8 @@ export const titleLane = async (
       (await store.titles.holding(kind, text)).map(({ id, tier }) => ({ ref: `${kind}:${id}`, tier })),
     ),
   )
-  const held = lists.flat()
+  // `--exact` asks for words as written: a word's start or a piece inside one is not one.
+  const held = lists.flat().filter(({ tier }) => !exact || WHOLE_WORD_TIERS.includes(tier))
   const found = await match(held.map(({ ref }) => ref))
   const hits = held
     .flatMap((hit) => {

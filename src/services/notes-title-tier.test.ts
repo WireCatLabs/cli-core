@@ -153,9 +153,9 @@ describe("a 3+ letter piece inside a title (NEED-167 A)", () => {
     expect(await titles(store, "a")).toEqual([])
   })
 
-  it("finds them with --exact too, which asks for word forms as written, not whole titles", async () => {
+  it("leaves pieces out with --exact, which asks for words as written", async () => {
     const { store } = await seeded([{ title: "AsicMinerValue", text: "synthetic" }])
-    expect(await titles(store, "miner", { exact: true })).toEqual(["AsicMinerValue"])
+    expect(await titles(store, "miner", { exact: true })).toEqual([])
     expect(await titles(store, "asicminervalue", { exact: true })).toEqual(["AsicMinerValue"])
   })
 })

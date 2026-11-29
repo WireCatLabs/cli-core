@@ -121,10 +121,7 @@ describe("searchEvents", () => {
       ["Standup", ["words"]],
       ["AsicMinerValue sync", ["title"]],
     ])
-    expect((await searchEvents(store, "miner", { exact: true })).items.map(({ title }) => title)).toEqual([
-      "Standup",
-      "AsicMinerValue sync",
-    ])
+    expect((await searchEvents(store, "miner", { exact: true })).items.map(({ title }) => title)).toEqual(["Standup"])
     expect((await searchEvents(store, "er")).items).toEqual([])
   })
 

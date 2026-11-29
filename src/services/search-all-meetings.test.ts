@@ -453,15 +453,13 @@ describe("meetings in search all", () => {
     ])
   })
 
-  it("matches a title's whole words with --exact, and a 3+ letter piece inside one", async () => {
+  it("matches a title's whole words with --exact", async () => {
     const { store, save } = await fixture()
     await save(alice, "titled", ["nothing to see"], 1000, { title: "Needle review" })
     const titles = async (text: string) =>
       meetingHits((await searchAll(store, caller, meetingsOnly({ text, exact: true }))).items).map(({ title }) => title)
     expect(await titles("needle")).toEqual(["Needle review"])
-    // NEED-167 A: a 3+ letter piece inside a title matches with --exact too, below the whole words.
-    expect(await titles("need")).toEqual(["Needle review"])
-    expect(await titles("ne")).toEqual([])
+    expect(await titles("need")).toEqual([])
     expect(await titles('"needle review"')).toEqual(["Needle review"])
   })
 

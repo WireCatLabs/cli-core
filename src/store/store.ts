@@ -43,6 +43,7 @@ import { knowledgeStoreOver } from "./sqlite/knowledge.js"
 export { SCOPES } from "./sqlite/knowledge.js"
 export {
   TITLE_CAP,
+  TITLE_INDEXES,
   TITLE_TIERS,
   type TitleKind,
   type TitleTier,

@@ -303,7 +303,8 @@ const accountHits = async (
     }))
       if (!exact || holdsExactly(query.root, titleWords(meeting.title ?? "")))
         keep({ item: titleItem(account, meeting, text), tier: 1, started: meeting.startedAt ?? 0 })
-  const typed = titles ? plainQueryText(text) : undefined
+  // `--exact` asks for words as written: a piece inside a title is not one.
+  const typed = titles && !exact ? plainQueryText(text) : undefined
   const pieces = typed === undefined ? [] : await store.titles.holding("meeting", typed)
   const titled = new Set(ranked.map(({ item }) => item.meetingId))
   // NEED-167 A: a piece inside a title ranks below every passage, whole word, word start or other form.
