@@ -20,6 +20,7 @@ import { lackedNeed } from "../cli/messenger/lacks.js"
 import { syncsFirst } from "../cli/messenger/search-sync-options.js"
 import { stdinFieldOf } from "../cli/stdin-field.js"
 import { rootOf } from "../cli/steps.js"
+import { isUpkeep } from "../cli/upkeep.js"
 import { warmEmbedders } from "../embeddings/embed.js"
 import { mcpUrlOf } from "../http/public-url.js"
 import { readOnlyLockOf } from "../ports/app.js"
@@ -317,6 +318,7 @@ export const createServer = (
     availability: one.availability,
     input: one.input,
     ...(one.output ? { output: outputOf(one.output), answers: answersOf(one.output) } : {}),
+    ...(isUpkeep(findCommand(root, one.path)) ? { upkeep: true } : {}),
     run: async (args, ctx) => {
       const startedAt = Date.now()
       // The caller's trace reaches the run, its send journal lines and its record, as `TRACEPARENT` does.

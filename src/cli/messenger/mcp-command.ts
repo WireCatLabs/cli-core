@@ -20,6 +20,7 @@ import { MCP_HTTP_DEFAULT_PORT, mcpServerCommand } from "../mcp-server-command.j
 import { rootOf } from "../profile.js"
 import { type GlobalFlags, NoProfileHere, namedProfile, type ResolveOptions, type Settings } from "../settings.js"
 import { nextStep } from "../steps.js"
+import { upkeepCommand } from "../upkeep.js"
 import { recalledAccount } from "./accounts.js"
 import { type Messenger, type MessengerContext, messengerContext } from "./context.js"
 
@@ -205,7 +206,7 @@ const messengerHost = (messenger: Messenger): McpHost => ({
 
 export const mcpCommand = (messenger: Messenger): Command => mcpGroup(messengerHost(messenger))
 
-export const mcpGroup = (host: McpHost): Command => {
+export const mcpGroup = upkeepCommand((host: McpHost): Command => {
   const { app } = host
   const flagged = (command: Command) => withFlags(command, host.permissionExample)
   const command = annotate(new Command("mcp"), { effects: LOCAL_READ, mcp: false })
@@ -488,7 +489,7 @@ export const mcpGroup = (host: McpHost): Command => {
     }),
   )
   return command
-}
+})
 
 /** How the startup and status lines name a set, so the owner sees which accounts an agent reaches. */
 export const profileSetLabel = (set: ProfileSet): string => {

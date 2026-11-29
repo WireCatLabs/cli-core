@@ -4,13 +4,14 @@ import { FloodMemory, floodPathFor, holdEnd } from "../../sends/flood.js"
 import { DEFAULT_PACE, Pacer, pacePathFor } from "../../sends/pace.js"
 import { grantsAuthority, LOCAL_WRITE } from "../effects.js"
 import { itemOf, renderAnswer, snakeKeys } from "../envelope.js"
+import { upkeepCommand } from "../upkeep.js"
 import { type Messenger, messengerContext } from "./context.js"
 
 /**
  * The owner's way out of a remembered wait or a hold on writes, once they know it is over. An agent gets it only
  * under `mcp.authority`: one that could lift a hold would send straight into a spam limit again.
  */
-export const floodCommand = (messenger: Messenger): Command => {
+export const floodCommand = upkeepCommand((messenger: Messenger): Command => {
   const { app } = messenger
   const name = messenger.name ?? app.command
   return new Command("flood")
@@ -44,4 +45,4 @@ export const floodCommand = (messenger: Messenger): Command => {
           )
         }),
     )
-}
+})

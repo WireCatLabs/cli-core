@@ -37,25 +37,6 @@ const NEAR = 0.45
 /** About 10,000 tokens, where Claude Code starts to warn; an answer past it is cut where a page can carry the rest. */
 export const AGENT_ANSWER_CHARS = 40_000
 const ANSWER = answerSchema()
-/** Groups that run the CLI rather than the service: one line of names in the listing, not a line each. */
-const SERVICE_GROUPS = new Set([
-  "commands",
-  "config",
-  "doctor",
-  "flood",
-  "guide",
-  "mcp",
-  "metadata",
-  "models",
-  "runs",
-  "schedule",
-  "server",
-  "session",
-  "skill",
-  "store",
-  "sync",
-  "upgrade",
-])
 
 // The listing shows an agent only what it acts on; the server still checks every answer against the full envelope,
 // and tools_search with `schema` gives one command's. meta.ranking alone took 2,800 characters of every connect.
@@ -102,6 +83,8 @@ export interface McpCommand {
   output?: v.GenericSchema
   /** The name of the entity it answers with, `message_write`, when it declares one. */
   answers?: string
+  /** One of cli-core's commands that run the CLI itself (config, sign-in, the store): one name in the listing. */
+  upkeep?: boolean
   /** `run` checks the arguments itself, and records a refusal. */
   checked?: boolean
   run: (args: Record<string, unknown>, ctx: ServerContext) => Promise<CallToolResult>
@@ -202,7 +185,7 @@ const scored = (commands: Record<string, McpCommand>, query: string): Scored[] =
       .map((entry, index) => {
         const found = weighed[index] ?? []
         const matched = found.filter(({ weight }) => weight > 0).length
-        const exact = normal(entry[0]) === named || (entry[1].aliases ?? []).some((alias) => normal(alias) === named)
+        const exact = isNamed(entry, named)
         return {
           entry,
           exact,
@@ -321,17 +304,63 @@ const fullMatch = (command: string, one: McpCommand) => ({
   arguments: argumentsOf(one),
 })
 
+const API_ROOM = 2_000
+
+/**
+ * The generated `api *` commands as names, each reachable by its own name; past `room` characters, the names that fit
+ * and how to find the rest.
+ */
+const apiGroup = (api: [string, McpCommand][], prefix: string, room: number) => {
+  const find = `${prefix}_tools_search with "api" and words of the task, for example "${api[0]?.[0]}"`
+  const commands: string[] = []
+  let size = find.length + API_ROOM
+  for (const [command] of api) {
+    size += command.length + 3
+    if (size > room) break
+    commands.push(command)
+  }
+  return {
+    group: "api",
+    count: api.length,
+    commands,
+    ...(commands.length < api.length ? { find } : {}),
+  }
+}
+
+const isNamed = ([command, one]: [string, McpCommand], named: string) =>
+  normal(command) === named || (one.aliases ?? []).some((alias) => normal(alias) === named)
+
+/** An agent's read leaves out empty fields (`agentView`), so no field of a record is sure to be there. */
+const asAgentSees = (schema: unknown, inRecord = false): unknown => {
+  if (Array.isArray(schema)) return schema.map((one) => asAgentSees(one, inRecord))
+  if (schema === null || typeof schema !== "object") return schema
+  return Object.fromEntries(
+    Object.entries(schema)
+      .filter(([key]) => !(inRecord && key === "required"))
+      .map(([key, value]) => [
+        key,
+        key === "properties" && value !== null && typeof value === "object"
+          ? Object.fromEntries(
+              Object.entries(value).map(([name, inner]) => [
+                name,
+                asAgentSees(inner, inRecord || name === "item" || name === "items"),
+              ]),
+            )
+          : asAgentSees(value, inRecord),
+      ]),
+  )
+}
+
 /** Every command a line, grouped by the first word; the CLI's own upkeep in one line, `api *` as a count. */
 const listingOf = (commands: Record<string, McpCommand>, prefix: string) => {
   const all = search(commands, "")
   const api = all.filter(([command]) => isApi(command))
   // An upkeep command that is refused or asks first keeps its own line, so the listing still says so.
   const service = all.filter(
-    ([command, one]) =>
-      !isApi(command) && SERVICE_GROUPS.has(command.split(" ")[0] ?? "") && !("availability" in availabilityOf(one)),
+    ([command, one]) => !isApi(command) && one.upkeep === true && !("availability" in availabilityOf(one)),
   )
   const own = all.filter(([command]) => !isApi(command) && !service.some(([named]) => named === command))
-  return [
+  const rows = [
     ...own.map(([command, one]) => ({
       command,
       // A listing is a line a command: the shorter text, since memo's descriptions alone took 55,000 characters.
@@ -340,16 +369,12 @@ const listingOf = (commands: Record<string, McpCommand>, prefix: string) => {
       ...availabilityOf(one),
     })),
     ...(service.length ? [{ group: "service", commands: service.map(([command]) => command) }] : []),
-    ...(api.length
-      ? [
-          {
-            group: "api",
-            count: api.length,
-            find: `${prefix}_tools_search with words that start with "api", for example "${api[0]?.[0]}"`,
-          },
-        ]
-      : []),
   ]
+  const listed = [
+    ...rows,
+    ...(api.length ? [apiGroup(api, prefix, AGENT_ANSWER_CHARS - JSON.stringify(rows).length)] : []),
+  ]
+  return listed
 }
 
 /**
@@ -363,15 +388,14 @@ export const searchAnswer = (
   { query = "", schema = false }: { query?: string; schema?: boolean } = {},
 ) => {
   if (schema) {
-    const command = Object.keys(commands).find((one) => normal(one) === normal(query))
-    const one = command === undefined ? undefined : commands[command]
+    const [command, one] = Object.entries(commands).find((entry) => isNamed(entry, normal(query))) ?? []
     if (command === undefined || !one)
       throw new CliError("validation_error", `schema needs a command's exact name; "${query}" is none`)
     const { next: _none, ...list } = listOf(`${prefix}_tools_search`, {
       items: [
         {
           ...fullMatch(command, one),
-          output: toJsonSchema(one.output ?? (one.answers ? entityAnswer(one.answers) : ANSWER)),
+          output: asAgentSees(toJsonSchema(one.output ?? (one.answers ? entityAnswer(one.answers) : ANSWER))),
         },
       ],
       limit: 1,
@@ -379,19 +403,32 @@ export const searchAnswer = (
     })
     return list
   }
+  if (normal(query) === "api") {
+    const api = search(commands, "").filter(([command]) => isApi(command))
+    if (api.length) return unpaged(prefix, [apiGroup(api, prefix, AGENT_ANSWER_CHARS)], false)
+  }
   const found = query.trim() ? matchesOf(commands, query) : []
   const items = query.trim()
     ? found
         .slice(0, MATCHES)
         .map(([command, one], index) => (index < FULL_MATCHES ? fullMatch(command, one) : shortMatch(command, one)))
     : listingOf(commands, prefix)
-  // The tool takes no page: more matches mean narrower words, so the list carries no page.next to rerun.
-  const { next: _paging, ...list } = listOf(`${prefix}_tools_search`, {
+  return unpaged(prefix, items, found.length > items.length)
+}
+
+// The tool takes no page: more matches mean narrower words, so the list carries no page to read on.
+const unpaged = (prefix: string, items: unknown[], more: boolean) => {
+  const {
+    next: _paging,
+    page,
+    ...list
+  } = listOf(`${prefix}_tools_search`, {
     items,
-    limit: Math.max(items.length, query.trim() ? MATCHES : 1),
-    has_more: found.length > items.length,
+    limit: Math.max(items.length, 1),
+    has_more: more,
   })
-  return list
+  const { next_page: _none, ...shown } = page as typeof page & { next_page?: number }
+  return { ...list, page: shown }
 }
 
 const nearest = (commands: Record<string, McpCommand>, asked: string): string[] => {
@@ -550,12 +587,15 @@ export const registerCommands = (
         `Find the command for a task — ${tasks} — before calling ` +
         `${prefix}_read or ${prefix}_write with it. Up to ${MATCHES} matches, best first: each gives its command, ` +
         `what it does and whether it writes; the first ${FULL_MATCHES} also give their arguments. A command's exact ` +
-        "name ranks it first, with its arguments. With no words, lists every command a line, by group.",
+        'name ranks it first. With no words, lists every command a line, by group; "api" lists the api commands.',
       inputSchema: toStandardJsonSchema(
         v.strictObject({
           query: v.optional(v.pipe(v.string(), v.description("words that describe the task"))),
           schema: v.optional(
-            v.pipe(v.boolean(), v.description("with a command's exact name as query: also the schema of its answer")),
+            v.pipe(
+              v.boolean(),
+              v.description("with a command's exact name as query: also its answer's schema, as an agent reads it"),
+            ),
           ),
         }),
       ),

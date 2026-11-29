@@ -12,11 +12,17 @@
   the command is refused or asks first (`level: "ask"`). A command allowed without a question has no `availability`
   field. A caller that read `availability.available` takes an absent field as `true`.
 - **`tools_search` with no words lists each command in one line, grouped by its first word.** Each line has
-  `command`, `does` (the shorter of its title and description), and `writes: true` for a command that writes. The CLI's own upkeep commands (`store`, `runs`,
-  `doctor`, `schedule`, `session`, `skill`, `config` and the like) come as one `{ group: "service", commands: [...] }`
-  item, except those that are refused or ask first, which keep their own line. Generated `api *` commands come as one
-  `{ group: "api", count, find }` item. A caller that collected every name from `items[].command` now finds the upkeep
-  names under `commands` and no `api *` names; linear's listing was 95,000 characters.
+  `command`, `does` (the shorter of its title and description), and `writes: true` for a command that writes.
+  cli-core's own upkeep commands (config, sign-in, the store, runs, doctor, schedule, skill and the like) come as one
+  `{ group: "service", commands: [...] }` item, except those that are refused or ask first, which keep their own line.
+  A command is upkeep when a cli-core factory for upkeep built it, not by its name: a CLI's own command is never
+  upkeep, even under a cli-core group, and a command cli-core registers as a feature (the bot's `commands` menu) is
+  not either. Generated `api *` commands come as one `{ group: "api", count, commands: [...] }` item with their names;
+  past what fits in 40,000 characters it names as many as fit and adds `find`. linear's listing was 95,000
+  characters; it is now 21,000.
+- **`tools_search` with the bare word `api` lists every `api *` name**, with no cap of 5, as one `api` group item.
+- **`tools_search` carries no `page.next_page` and no `page.next` step**: the tool takes no page. `has_more: true` means
+  more matches exist, and narrower words find them.
 - **Generated `api *` commands rank below the hand-written ones.** A search shows them only when the words start with
   `api`, or when no hand-written command scores near the best one; when no hand-written command matched every word,
   the best `api *` command still takes the last place. hubspot's "find contact" gave eight `api contacts-*` commands
@@ -26,16 +32,28 @@
   tie goes to the command that holds the task's words in more places; `notes` and the task's "note" are one word.
   On 45 task queries over 15 CLIs, no query lost its right command, 1 more shows it and 2 more show it first.
 
+- **What a caller of `<cli>_tools_search` changes:**
+  - A match's `output` is gone: pass `schema: true` with the command's exact name to get it.
+  - `availability` is absent when the command is allowed with no question: take an absent field as available.
+  - The listing's upkeep commands are names under the `service` group item, not lines of their own.
+  - The listing's `api *` commands are names under the `api` group item, not lines of their own. The test helper's
+    `commands()` returns the names of both groups, so a caller that collected names from `items[].command` reads
+    `items[].commands` too.
+
 ### Added
 
-- **`tools_search` takes `schema: true`** with a command's exact name as `query`: that command's match, with the JSON
-  Schema of its answer as `output`. It is for a developer or an agent that writes a script.
-- **An MCP answer over 40,000 characters is cut where a page can carry the rest.** A list paged by `page` and `limit`
-  keeps as many rows as fit, says `has_more: true`, and gets a `page.next` step that starts at the first row left
-  out, so no row is lost or repeated. A list that pages by cursor, or one thing, comes whole: `meta.issues` names
-  `answer.too-large`, and a list also gets an `output.limit` step with a limit that fits. `meta` is otherwise left as
-  the command gave it. 40,000 characters is about 10,000 tokens, where Claude Code starts to warn.
+- **`tools_search` takes `schema: true`** with a command's exact name or alias as `query`: that command's match, with
+  the JSON Schema of its answer as `output`. The schema is the answer as an agent reads it: a record's fields are
+  all optional, since a read leaves out its empty ones. It is for a developer or an agent that writes a script.
+- **An MCP read's answer over 40,000 characters is cut where a page can carry the rest.** A list paged by `page` and
+  `limit` keeps as many rows as fit, says `has_more: true`, and gets a `page.next` step that starts at the first row
+  left out, so no row is lost or repeated. A list read with `all: true` is cut the same way, and its `page.next`
+  leaves out `all`. A list that pages by cursor, or one thing, comes whole, since its data is complete: a list gets an
+  `output.limit` step with a limit that fits, and `meta` stays as the command gave it. A write's answer is never cut
+  and gets no step. 40,000 characters is about 10,000 tokens, where Claude Code starts to warn.
 - **The app server names each command's declared entity**, as the messenger server does, so an app CLI's matches
   carry `answers`, and `schema: true` gives the entity's envelope instead of the generic one.
+- **A read over the three-tool surface of `registerCommands` goes out lean** (`agentView`), as the server's own
+  commands do, when the registration passes `view`.
 - **The server instructions say that a field that is absent has no value**, and that a match shows availability only
   when the command is refused or asks first.

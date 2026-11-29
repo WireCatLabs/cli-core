@@ -757,6 +757,19 @@ describe("the MCP server", () => {
     }
   })
 
+  it("**lists cli-core's own upkeep under service** by what built it, and the messenger's commands a line each", async () => {
+    const { raw } = await connect()
+    const result = await raw.callTool({ name: "chat_tools_search", arguments: {} })
+    const { items } = JSON.parse((result.content as { text: string }[])[0]?.text ?? "") as {
+      items: { command?: string; group?: string; commands?: string[] }[]
+    }
+    const service = items.find((one) => one.group === "service")?.commands ?? []
+
+    expect(service).toEqual(expect.arrayContaining(["config show", "store info", "runs list", "doctor"]))
+    expect(service).not.toContain("chats list")
+    expect(items.map((one) => one.command)).toContain("chats list")
+  })
+
   it("keeps writes discoverable but unavailable on a read-only profile", async () => {
     const { client } = await connect(scripted(), { config: READ_ONLY })
     const tools = await client.listed()

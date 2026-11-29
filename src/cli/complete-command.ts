@@ -8,6 +8,7 @@ import { environmentOf, outputFor } from "./context.js"
 import { LOCAL_READ } from "./effects.js"
 import { commandWords, liftProfile, rootOf, usableProfileName } from "./profile.js"
 import type { Configuration } from "./settings.js"
+import { upkeepCommand } from "./upkeep.js"
 
 const SHELLS = ["zsh", "bash", "fish", "powershell"]
 
@@ -31,57 +32,61 @@ export interface AppCompletionOptions {
  * ⚠ **A Tab never connects and never creates anything**, and nothing goes to stderr: a shell shows whatever it is
  * given.
  */
-export const appCompleteCommand = (
-  app: Pick<AppIdentity, "command" | "envPrefix">,
-  config: Pick<Configuration, "configuredProfiles">,
-  options: AppCompletionOptions = {},
-): Command =>
-  annotate(new Command("complete"), {
-    literal_after_dashes: true,
-    effects: LOCAL_READ,
-    mcp: false,
-    examples: [`${app.command} complete zsh`],
-  })
-    .description(`shell completion: \`${app.command} complete zsh\` prints the script to source`)
-    .argument("[words...]", "zsh for the shell script, or command words to complete")
-    .allowUnknownOption()
-    .helpOption(false)
-    .action(async function (this: Command, words: string[]) {
-      const root = rootOf(this)
-      const { streams } = outputFor(this)
-      const env = environmentOf(this).env ?? process.env
-
-      // Commander drops the `--` from the operands, so only the raw words tell a request from a shell name.
-      const raw = (root as Command & { rawArgs: string[] }).rawArgs
-      if (!raw.includes("--")) {
-        if (words.includes("--help") || words.includes("-h")) this.help()
-        const [shell] = words
-        if (!shell || !SHELLS.includes(shell)) {
-          throw new CliError("validation_error", `name a shell: ${app.command} complete ${SHELLS.join(" | ")}`)
-        }
-        // tab writes the script through console.log; stdout is where a `source <(…)` reads it.
-        script(shell as "zsh", app.command, app.command)
-        return
-      }
-
-      // The last word is still being typed, so it is never taken for a profile: `mess` is on its way to `messages`.
-      const { profile, rest } =
-        words.length > 1 ? liftProfile(words, commandWords(root)) : { profile: undefined, rest: words }
-      const lock = env[`${app.envPrefix}_PROFILE_LOCK`]
-      const wanted = profile ?? lock ?? env[`${app.envPrefix}_PROFILE`]
-      const usable = wanted && readable(wanted, lock) ? wanted : undefined
-      const own = await (async () => options.sources?.({ profile: usable, words: rest, env }))().catch(() => undefined)
-      const suggestions = suggest({
-        commands: describeProgram(root),
-        globalOptions: describeOptions(root),
-        words: rest.length > 0 ? rest : [""],
-        sources: {
-          ...(profile === undefined ? { firstWord: () => profileNames(config, env) } : {}),
-          ...own,
-        },
-      })
-      streams.data(formatSuggestions(suggestions))
+export const appCompleteCommand = upkeepCommand(
+  (
+    app: Pick<AppIdentity, "command" | "envPrefix">,
+    config: Pick<Configuration, "configuredProfiles">,
+    options: AppCompletionOptions = {},
+  ): Command =>
+    annotate(new Command("complete"), {
+      literal_after_dashes: true,
+      effects: LOCAL_READ,
+      mcp: false,
+      examples: [`${app.command} complete zsh`],
     })
+      .description(`shell completion: \`${app.command} complete zsh\` prints the script to source`)
+      .argument("[words...]", "zsh for the shell script, or command words to complete")
+      .allowUnknownOption()
+      .helpOption(false)
+      .action(async function (this: Command, words: string[]) {
+        const root = rootOf(this)
+        const { streams } = outputFor(this)
+        const env = environmentOf(this).env ?? process.env
+
+        // Commander drops the `--` from the operands, so only the raw words tell a request from a shell name.
+        const raw = (root as Command & { rawArgs: string[] }).rawArgs
+        if (!raw.includes("--")) {
+          if (words.includes("--help") || words.includes("-h")) this.help()
+          const [shell] = words
+          if (!shell || !SHELLS.includes(shell)) {
+            throw new CliError("validation_error", `name a shell: ${app.command} complete ${SHELLS.join(" | ")}`)
+          }
+          // tab writes the script through console.log; stdout is where a `source <(…)` reads it.
+          script(shell as "zsh", app.command, app.command)
+          return
+        }
+
+        // The last word is still being typed, so it is never taken for a profile: `mess` is on its way to `messages`.
+        const { profile, rest } =
+          words.length > 1 ? liftProfile(words, commandWords(root)) : { profile: undefined, rest: words }
+        const lock = env[`${app.envPrefix}_PROFILE_LOCK`]
+        const wanted = profile ?? lock ?? env[`${app.envPrefix}_PROFILE`]
+        const usable = wanted && readable(wanted, lock) ? wanted : undefined
+        const own = await (async () => options.sources?.({ profile: usable, words: rest, env }))().catch(
+          () => undefined,
+        )
+        const suggestions = suggest({
+          commands: describeProgram(root),
+          globalOptions: describeOptions(root),
+          words: rest.length > 0 ? rest : [""],
+          sources: {
+            ...(profile === undefined ? { firstWord: () => profileNames(config, env) } : {}),
+            ...own,
+          },
+        })
+        streams.data(formatSuggestions(suggestions))
+      }),
+)
 
 /** A half-typed or odd first word, or another profile than a locked one, gets no names rather than an error. */
 const readable = (profile: string, lock: string | undefined): boolean => {

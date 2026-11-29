@@ -26,6 +26,7 @@ import type { TokenStorage } from "./profile-token.js"
 import type { ServiceApiManifest } from "./service-api-manifest.js"
 import type { GlobalFlags, ResolveOptions, Settings } from "./settings.js"
 import { storageOf, unknownSignIn } from "./token-session.js"
+import { upkeepCommand } from "./upkeep.js"
 
 /**
  * The authorization code flow an OpenAPI spec declares; a GraphQL service (Linear) writes the same object by hand.
@@ -175,7 +176,7 @@ const PASTE_PROMPT = "the address the browser shows after you allow access, when
  * removes the owner's sign-in.
  * @experimental
  */
-export const oauthSessionCommand = (options: OAuthSessionOptions): Command => {
+export const oauthSessionCommand = upkeepCommand((options: OAuthSessionOptions): Command => {
   const { app, providerId, service } = options
   const codec = options.codec ?? standardCodec(providerId)
   const pathsOf = (env: NodeJS.ProcessEnv) => ({ appName: app.appName, prefix: app.envPrefix, env })
@@ -437,4 +438,4 @@ export const oauthSessionCommand = (options: OAuthSessionOptions): Command => {
     .addCommand(status)
     .addCommand(end)
     .addCommand(list)
-}
+})

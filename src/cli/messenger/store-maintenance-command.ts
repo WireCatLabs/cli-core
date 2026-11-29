@@ -62,6 +62,7 @@ import { inStoreBackups } from "../path-options.js"
 import { commandAt, lineOf, nextStep } from "../steps.js"
 import { storeInfoCommand } from "../store-info.js"
 import { storeRecoverCommand } from "../store-recover.js"
+import { upkeepCommand } from "../upkeep.js"
 import { answerOf } from "./ask.js"
 import type { Messenger } from "./context.js"
 import { ENCRYPT_OPTION, passwordOf } from "./password.js"
@@ -236,14 +237,16 @@ const EXAMPLES: Record<string, string> = {
  * Mounts the store file's commands — `store info`, `check`, `backup`, `restore`, `repair` and the rest — on a CLI's
  * `store` group, with examples under `profile`. Every WireCat tool shares the one file, so any of them looks after it.
  */
-export const addStoreMaintenanceCommands = (store: Command, owner: StoreOwner, profile: string): Command => {
-  for (const command of storeMaintenanceCommands(owner)) store.addCommand(command)
-  for (const [path, args] of Object.entries(EXAMPLES)) {
-    const command = commandAt(store, path)
-    if (command) annotate(command, { examples: [`${owner.app.command} ${profile} store ${path} ${args}`.trimEnd()] })
-  }
-  return store
-}
+export const addStoreMaintenanceCommands = upkeepCommand(
+  (store: Command, owner: StoreOwner, profile: string): Command => {
+    for (const command of storeMaintenanceCommands(owner)) store.addCommand(command)
+    for (const [path, args] of Object.entries(EXAMPLES)) {
+      const command = commandAt(store, path)
+      if (command) annotate(command, { examples: [`${owner.app.command} ${profile} store ${path} ${args}`.trimEnd()] })
+    }
+    return store
+  },
+)
 
 /** Renaming tables under a running `serve` would pull them from under its statements. */
 const refuseWhileServing = (command: Command, owner: StoreOwner) => {

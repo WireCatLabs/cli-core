@@ -10,10 +10,11 @@ import { typedQuery, withQuery } from "../list-query.js"
 import { answerLocally } from "../local-times.js"
 import { configuredLimit, positiveCount } from "../paging.js"
 import { lineOf } from "../steps.js"
+import { upkeepCommand } from "../upkeep.js"
 import { RUNS_QUERY, runListFilter } from "./query.js"
 
 /** Reading the log is not itself worth recording, so **nothing here starts a run**. */
-export const runsCommand = (app: AppIdentity): Command => {
+export const runsCommand = upkeepCommand((app: AppIdentity): Command => {
   const command = new Command("runs").description("recorded runs — what this tool did, and when")
   const dir = (from: Command) => runsDirFor(app, environmentOf(from).env ?? process.env)
   const runOrRefuse = (from: Command, id: string) => {
@@ -103,7 +104,7 @@ export const runsCommand = (app: AppIdentity): Command => {
     })
 
   return command
-}
+})
 
 /** What went wrong, and nothing that went right. */
 const notable = (event: Record<string, unknown>): boolean =>

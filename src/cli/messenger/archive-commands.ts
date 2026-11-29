@@ -15,6 +15,7 @@ import type { LeftChat } from "../../store/chats.js"
 import { destroysNothing, LOCAL_READ, LOCAL_WRITE, ownerOnlyOption } from "../effects.js"
 import { itemOf, listOf, renderAnswer, snakeKeys } from "../envelope.js"
 import { commandAt, lineOf } from "../steps.js"
+import { upkeepCommand } from "../upkeep.js"
 import { jobsCommand } from "./backfill-command.js"
 import { type Messenger, messengerContext } from "./context.js"
 import { admitPassword, linesOf, openFolder, runFileFor, saveManifest, sealRun, writeChanges } from "./export-folder.js"
@@ -26,7 +27,7 @@ import { storeImportCommand } from "./store-import-command.js"
 import { addStoreMaintenanceCommands } from "./store-maintenance-command.js"
 
 /** `store`: the local store of messages — what it holds, filling it, reading it out, and looking after the file. */
-export const storeCommand = (messenger: Messenger): Command => {
+export const storeCommand = upkeepCommand((messenger: Messenger): Command => {
   const store = new Command("store")
     .description("the local store of messages")
     .addCommand(statusCommand(messenger))
@@ -56,7 +57,7 @@ export const storeCommand = (messenger: Messenger): Command => {
     if (command) annotate(command, { examples: [`${messenger.app.command} personal store ${path} ${args}`.trimEnd()] })
   }
   return store
-}
+})
 
 /**
  * What the local store holds, per chat — read from the store alone. Whether a fetch reached a

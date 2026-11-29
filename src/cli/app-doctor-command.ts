@@ -21,6 +21,7 @@ import { privateFiles } from "./messenger/private-files.js"
 import { unknownPermissionIssues } from "./permission-keys.js"
 import { profileFree } from "./profile.js"
 import type { Configuration } from "./settings.js"
+import { upkeepCommand } from "./upkeep.js"
 
 export interface AppDoctorOptions {
   /**
@@ -197,48 +198,46 @@ export const appDoctorReport = (
  * say the same thing: the state from disk, and only with `--online` a call out. Here that call is `options.online`
  * and, with `options.packageName`, whether npm has a newer version.
  */
-export const appDoctorCommand = (
-  app: AppIdentity,
-  configuration: Configuration | null,
-  options: AppDoctorOptions = {},
-) =>
-  profileFree(
-    annotate(new Command("doctor"), {
-      effects: REMOTE_READ,
-      examples: [`${app.command} doctor`, `${app.command} doctor --json`],
-    }),
-  )
-    .description(DOCTOR_SUMMARY)
-    .option("--online", DOCTOR_ONLINE_OPTION)
-    .action(async function (this: Command) {
-      const environment = environmentOf<BaseEnvironment & { fetch?: FetchLike }>(this)
-      const env = environment.env ?? process.env
-      const { report, fixes } = appDoctorReport(app, configuration, env, this, options)
-      const local = await localCheck(env, this, options)
-      const answer = async () => {
-        const online = this.opts<{ online?: boolean }>().online
-          ? await onlineCheck(app, env, environment.fetch ?? hostFetch({ hosts: ["registry.npmjs.org"] }), options)
-          : undefined
-        const output = outputFor(this)
-        renderAnswer(
-          this,
-          output,
-          itemOf(
-            { ...report, ...local.fields, ...(online ? { online } : {}) },
-            { meta: clockMeta(Date.now(), timezoneOf()) },
-          ),
-          options.view && ((body) => options.view?.((body as { item: Record<string, unknown> }).item) ?? ""),
-        )
-        for (const note of new Set([...fixes.map((fix) => `to make it private: ${fix}`), ...local.notes]))
-          output.renderer.note(note)
-        if (local.failing) setExitCode(this, 1)
-      }
-      // A call out is recorded and ended by `--timeout` as any other command's; a config that will not load opens no
-      // run, and doctor still answers.
-      if (this.opts<{ online?: boolean }>().online && !("settings" in report)) await inCommandRun(this, answer)
-      else await answer()
-    })
-    .addCommand(reportsCommand(app, configuration, options))
+export const appDoctorCommand = upkeepCommand(
+  (app: AppIdentity, configuration: Configuration | null, options: AppDoctorOptions = {}) =>
+    profileFree(
+      annotate(new Command("doctor"), {
+        effects: REMOTE_READ,
+        examples: [`${app.command} doctor`, `${app.command} doctor --json`],
+      }),
+    )
+      .description(DOCTOR_SUMMARY)
+      .option("--online", DOCTOR_ONLINE_OPTION)
+      .action(async function (this: Command) {
+        const environment = environmentOf<BaseEnvironment & { fetch?: FetchLike }>(this)
+        const env = environment.env ?? process.env
+        const { report, fixes } = appDoctorReport(app, configuration, env, this, options)
+        const local = await localCheck(env, this, options)
+        const answer = async () => {
+          const online = this.opts<{ online?: boolean }>().online
+            ? await onlineCheck(app, env, environment.fetch ?? hostFetch({ hosts: ["registry.npmjs.org"] }), options)
+            : undefined
+          const output = outputFor(this)
+          renderAnswer(
+            this,
+            output,
+            itemOf(
+              { ...report, ...local.fields, ...(online ? { online } : {}) },
+              { meta: clockMeta(Date.now(), timezoneOf()) },
+            ),
+            options.view && ((body) => options.view?.((body as { item: Record<string, unknown> }).item) ?? ""),
+          )
+          for (const note of new Set([...fixes.map((fix) => `to make it private: ${fix}`), ...local.notes]))
+            output.renderer.note(note)
+          if (local.failing) setExitCode(this, 1)
+        }
+        // A call out is recorded and ended by `--timeout` as any other command's; a config that will not load opens no
+        // run, and doctor still answers.
+        if (this.opts<{ online?: boolean }>().online && !("settings" in report)) await inCommandRun(this, answer)
+        else await answer()
+      })
+      .addCommand(reportsCommand(app, configuration, options)),
+)
 
 const INCLUDES = [
   "the version, the runtime and the operating system",

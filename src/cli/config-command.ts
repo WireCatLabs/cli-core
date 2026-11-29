@@ -29,6 +29,7 @@ import {
   storeSettings,
   storeSettingsOf,
 } from "./store-settings.js"
+import { upkeepCommand } from "./upkeep.js"
 
 /**
  * The settings in force and where each came from, and changing them. Printed whole: no field the
@@ -45,206 +46,208 @@ export interface OwnerOnlySettings {
   permissions?: readonly string[]
 }
 
-export const configCommand = (
-  app: AppIdentity,
-  config: Configuration,
-  {
-    permissionKey = config.permissions,
-    ownerOnly = {},
-  }: { permissionKey?: PermissionKeySource | undefined; ownerOnly?: OwnerOnlySettings } = {},
-): Command => {
-  const command = new Command("config").description("the settings in force, and where each one came from")
+export const configCommand = upkeepCommand(
+  (
+    app: AppIdentity,
+    config: Configuration,
+    {
+      permissionKey = config.permissions,
+      ownerOnly = {},
+    }: { permissionKey?: PermissionKeySource | undefined; ownerOnly?: OwnerOnlySettings } = {},
+  ): Command => {
+    const command = new Command("config").description("the settings in force, and where each one came from")
 
-  // Only a messenger has bots, and with them the personal and bot sections of the file. Elsewhere the options stay
-  // accepted, so a script that passes one still runs, but help, `commands --json` and MCP leave them out.
-  const bots = app.messenger !== false
-  const kindOption = (flags: string, description: string) => new Option(flags, description).hideHelp(!bots)
-  const show = annotate(command.command("show"), {
-    effects: LOCAL_READ,
-    examples: [`${app.command} personal config show`],
-  }).description("the profile, the profiles that exist, and each setting with where it came from")
-  show.addOption(
-    kindOption("--bot", "the settings a bot command on this profile gets, rather than the personal account's"),
-  )
-  show.action(async function (this: Command) {
-    const bot = this.opts<{ bot?: boolean }>().bot === true
-    const context = baseContext(this, (flags, options) =>
-      config.resolveSettings(flags, {
-        ...options,
-        readOnly: true,
-        needsProfile: false,
-        withIssues: true,
-        ...(bot ? { kind: "bot" } : {}),
-      }),
+    // Only a messenger has bots, and with them the personal and bot sections of the file. Elsewhere the options stay
+    // accepted, so a script that passes one still runs, but help, `commands --json` and MCP leave them out.
+    const bots = app.messenger !== false
+    const kindOption = (flags: string, description: string) => new Option(flags, description).hideHelp(!bots)
+    const show = annotate(command.command("show"), {
+      effects: LOCAL_READ,
+      examples: [`${app.command} personal config show`],
+    }).description("the profile, the profiles that exist, and each setting with where it came from")
+    show.addOption(
+      kindOption("--bot", "the settings a bot command on this profile gets, rather than the personal account's"),
     )
-    const { settings, renderer, env } = context
-    const overridden = pathsAreOverridden({ appName: app.appName, prefix: app.envPrefix, env })
-
-    renderAnswer(
-      this,
-      context,
-      itemOf({
-        profile: settings.sources.profile === NONE_NAMED ? null : settings.profile,
-        profile_from: settings.sources.profile,
-        kind: settings.kind,
-        permissions: settings.permissions,
-        permission_sources: settings.permissionSources,
-        profiles: settings.profilesHere,
-        config_file: settings.configPath,
-        config_found: settings.configFound,
-        paths_overridden: overridden,
-        settings: [...config.allSettings, "command_timeout_ms"]
-          .filter((setting) => bot || setting !== "read_other_bots")
-          .map((setting) => {
-            const declared = config.declaredSettings.find(({ key }) => key === `defaults.${setting}`)
-            return {
-              ...sourced(settings, setting),
-              ...(declared ? { default: declared.default, description: declared.description } : {}),
-            }
-          }),
-        store_settings: (await storeSettings(env)).filter(({ setting }) => offersStoreSetting(app, setting)),
-      }),
-    )
-
-    for (const issue of [
-      ...(settings.configIssues ?? []),
-      ...unknownPermissionIssues(this, settings, app.command, permissionKey),
-    ])
-      renderer.warn(`${issue.what}, so it is left out${issue.fix ? ` — \`${issue.fix}\` ${fixVerb(issue)}s it` : ""}`)
-    if (overridden) {
-      renderer.note(
-        `${envName(app, "CONFIG_DIR")}, ${envName(app, "STATE_DIR")} or ${envName(app, "CACHE_DIR")} is set — ` +
-          "a session is still read from the usual keyring entry, but a sign-in made with them is kept apart, in a " +
-          "temporary entry that session end removes",
-      )
-    }
-  })
-
-  for (const action of ["set", "unset"] as const) {
-    const sub = grantsAuthority(
-      annotate(command.command(action), {
-        effects: LOCAL_WRITE,
-        examples: [`${app.command} personal config ${action} limit${action === "set" ? " 20" : ""}`],
-      }),
-    )
-      .argument("<setting>", `one of: ${[...config.allSettings, ...storeSettingsOf(app)].join(", ")}`)
-      .option("--defaults", "change what every profile gets, rather than this profile")
-      .addOption(kindOption("--personal", "only for personal accounts — the personal section of the file"))
-      .addOption(kindOption("--bot", "only for bots — the bot section of the file"))
-    if (action === "set")
-      sub
-        .argument("<value>", "a number, true or false; for a group tg:work,max:Alice,email:me@x")
-        .description("save a setting to the configuration file")
-    else sub.description("remove a setting from the configuration file")
-
-    sub.action(async function (this: Command, setting: string, given: unknown) {
-      const {
-        defaults: everyone,
-        personal,
-        bot,
-      } = this.opts<{ defaults?: boolean; personal?: boolean; bot?: boolean }>()
+    show.action(async function (this: Command) {
+      const bot = this.opts<{ bot?: boolean }>().bot === true
       const context = baseContext(this, (flags, options) =>
-        config.resolveSettings(flags, { ...options, needsProfile: false, withIssues: true }),
+        config.resolveSettings(flags, {
+          ...options,
+          readOnly: true,
+          needsProfile: false,
+          withIssues: true,
+          ...(bot ? { kind: "bot" } : {}),
+        }),
       )
       const { settings, renderer, env } = context
-      if (isStoreSetting(setting) && !offersStoreSetting(app, setting))
-        throw new CliError(
-          "validation_error",
-          `no setting called "${setting}" here — it belongs to the messenger CLIs; one of: ${[...config.allSettings, ...storeSettingsOf(app)].join(", ")}`,
-        )
-      if (isStoreSetting(setting)) {
-        // A guard against a change by mistake, not a boundary: an agent can drop its markers or write the store file.
-        if (isOwnerOnlyStoreSetting(setting) && (environmentOf(this).agent || agentOf(env)))
-          throw new CliError(
-            "permission_error",
-            `${setting} is the owner's to set, in a terminal: an agent's run is stopped from changing it by mistake`,
-            {
-              setting,
-            },
-          )
-        if (everyone || personal || bot)
-          throw new CliError(
-            "validation_error",
-            `${setting} is store-wide — --defaults, --personal and --bot do not apply`,
-          )
-        const lock = envName(app, "PROFILE_LOCK")
-        if (env[lock]) {
-          throw new CliError(
-            "permission_error",
-            `this process is locked to profile ${settings.profile} (${lock}) — ${setting} changes every profile, tg and MAX`,
-          )
-        }
-        const changed = await changeStoreSetting(app, env, setting, action === "set" ? String(given) : undefined)
-        renderAnswer(
-          this,
-          context,
-          itemOf(changed.result, {
-            next:
-              "reindex" in changed
-                ? [nextStep("store.reindex", { args: {} })]
-                : "rebuild" in changed
-                  ? [nextStep("mentions.rebuild", { args: { kind: "phone" } })]
-                  : [],
-          }),
-        )
-        renderer.note(changed.note)
-        return
-      }
-      const defaults = everyone === true
-      // The unset `doctor` gives for a problem outside any profile: one with no profile typed reaches it, whatever
-      // profile the environment names.
-      const root =
-        action === "unset" &&
-        !defaults &&
-        !personal &&
-        !bot &&
-        settings.sources.profile !== "first word" &&
-        (settings.configIssues ?? []).some((issue) => issue.fix === `${app.command} config unset ${setting}`)
-      if (!root && !defaults && settings.sources.profile === NONE_NAMED)
-        config.resolveSettings(this.optsWithGlobals(), { env, withIssues: true })
-      if (personal && bot)
-        throw new CliError("validation_error", "--personal and --bot name different sections; use one")
-      const kind = bot ? "bot" : personal ? "personal" : undefined
-      const lock = envName(app, "PROFILE_LOCK")
-      if ((defaults || root) && env[lock]) {
-        // The defaults are every other profile's settings too, and the top of the file is everyone's.
-        throw new CliError(
-          "permission_error",
-          `this process is locked to profile ${settings.profile} (${lock}) — ${root ? setting : "--defaults"} changes other profiles`,
-        )
-      }
-      // An agent's own shell counts too: Hermes and OpenClaw run the tool there for anyone their chat accepts (SEC-116).
-      if (environmentOf(this).agent || agentOf(env)) {
-        refuseGuardedKey(setting, action === "set" ? String(given) : undefined, ownerOnly)
-        refuseLoosening(settings.permissions, setting, action === "set" ? String(given) : undefined, {
-          wide: Boolean(everyone || root || personal || bot),
-        })
-      }
-      if (action === "set") refuseUnknownKey(this, setting, String(given), permissionKey)
-      const saved = config.changeSetting(settings.configPath, {
-        profile: defaults || root ? undefined : settings.profile,
-        setting,
-        value: action === "set" ? String(given) : undefined,
-        kind,
-        root,
-      })
+      const overridden = pathsAreOverridden({ appName: app.appName, prefix: app.envPrefix, env })
+
       renderAnswer(
         this,
         context,
         itemOf({
+          profile: settings.sources.profile === NONE_NAMED ? null : settings.profile,
+          profile_from: settings.sources.profile,
+          kind: settings.kind,
+          permissions: settings.permissions,
+          permission_sources: settings.permissionSources,
+          profiles: settings.profilesHere,
           config_file: settings.configPath,
-          scope: root ? "file" : scopeOf(kind, defaults ? undefined : settings.profile),
-          setting,
-          value: saved,
+          config_found: settings.configFound,
+          paths_overridden: overridden,
+          settings: [...config.allSettings, "command_timeout_ms"]
+            .filter((setting) => bot || setting !== "read_other_bots")
+            .map((setting) => {
+              const declared = config.declaredSettings.find(({ key }) => key === `defaults.${setting}`)
+              return {
+                ...sourced(settings, setting),
+                ...(declared ? { default: declared.default, description: declared.description } : {}),
+              }
+            }),
+          store_settings: (await storeSettings(env)).filter(({ setting }) => offersStoreSetting(app, setting)),
         }),
       )
-    })
-  }
 
-  command.addCommand(migrateCommand(app, config))
-  command.addCommand(repairCommand(app, config))
-  return command
-}
+      for (const issue of [
+        ...(settings.configIssues ?? []),
+        ...unknownPermissionIssues(this, settings, app.command, permissionKey),
+      ])
+        renderer.warn(`${issue.what}, so it is left out${issue.fix ? ` — \`${issue.fix}\` ${fixVerb(issue)}s it` : ""}`)
+      if (overridden) {
+        renderer.note(
+          `${envName(app, "CONFIG_DIR")}, ${envName(app, "STATE_DIR")} or ${envName(app, "CACHE_DIR")} is set — ` +
+            "a session is still read from the usual keyring entry, but a sign-in made with them is kept apart, in a " +
+            "temporary entry that session end removes",
+        )
+      }
+    })
+
+    for (const action of ["set", "unset"] as const) {
+      const sub = grantsAuthority(
+        annotate(command.command(action), {
+          effects: LOCAL_WRITE,
+          examples: [`${app.command} personal config ${action} limit${action === "set" ? " 20" : ""}`],
+        }),
+      )
+        .argument("<setting>", `one of: ${[...config.allSettings, ...storeSettingsOf(app)].join(", ")}`)
+        .option("--defaults", "change what every profile gets, rather than this profile")
+        .addOption(kindOption("--personal", "only for personal accounts — the personal section of the file"))
+        .addOption(kindOption("--bot", "only for bots — the bot section of the file"))
+      if (action === "set")
+        sub
+          .argument("<value>", "a number, true or false; for a group tg:work,max:Alice,email:me@x")
+          .description("save a setting to the configuration file")
+      else sub.description("remove a setting from the configuration file")
+
+      sub.action(async function (this: Command, setting: string, given: unknown) {
+        const {
+          defaults: everyone,
+          personal,
+          bot,
+        } = this.opts<{ defaults?: boolean; personal?: boolean; bot?: boolean }>()
+        const context = baseContext(this, (flags, options) =>
+          config.resolveSettings(flags, { ...options, needsProfile: false, withIssues: true }),
+        )
+        const { settings, renderer, env } = context
+        if (isStoreSetting(setting) && !offersStoreSetting(app, setting))
+          throw new CliError(
+            "validation_error",
+            `no setting called "${setting}" here — it belongs to the messenger CLIs; one of: ${[...config.allSettings, ...storeSettingsOf(app)].join(", ")}`,
+          )
+        if (isStoreSetting(setting)) {
+          // A guard against a change by mistake, not a boundary: an agent can drop its markers or write the store file.
+          if (isOwnerOnlyStoreSetting(setting) && (environmentOf(this).agent || agentOf(env)))
+            throw new CliError(
+              "permission_error",
+              `${setting} is the owner's to set, in a terminal: an agent's run is stopped from changing it by mistake`,
+              {
+                setting,
+              },
+            )
+          if (everyone || personal || bot)
+            throw new CliError(
+              "validation_error",
+              `${setting} is store-wide — --defaults, --personal and --bot do not apply`,
+            )
+          const lock = envName(app, "PROFILE_LOCK")
+          if (env[lock]) {
+            throw new CliError(
+              "permission_error",
+              `this process is locked to profile ${settings.profile} (${lock}) — ${setting} changes every profile, tg and MAX`,
+            )
+          }
+          const changed = await changeStoreSetting(app, env, setting, action === "set" ? String(given) : undefined)
+          renderAnswer(
+            this,
+            context,
+            itemOf(changed.result, {
+              next:
+                "reindex" in changed
+                  ? [nextStep("store.reindex", { args: {} })]
+                  : "rebuild" in changed
+                    ? [nextStep("mentions.rebuild", { args: { kind: "phone" } })]
+                    : [],
+            }),
+          )
+          renderer.note(changed.note)
+          return
+        }
+        const defaults = everyone === true
+        // The unset `doctor` gives for a problem outside any profile: one with no profile typed reaches it, whatever
+        // profile the environment names.
+        const root =
+          action === "unset" &&
+          !defaults &&
+          !personal &&
+          !bot &&
+          settings.sources.profile !== "first word" &&
+          (settings.configIssues ?? []).some((issue) => issue.fix === `${app.command} config unset ${setting}`)
+        if (!root && !defaults && settings.sources.profile === NONE_NAMED)
+          config.resolveSettings(this.optsWithGlobals(), { env, withIssues: true })
+        if (personal && bot)
+          throw new CliError("validation_error", "--personal and --bot name different sections; use one")
+        const kind = bot ? "bot" : personal ? "personal" : undefined
+        const lock = envName(app, "PROFILE_LOCK")
+        if ((defaults || root) && env[lock]) {
+          // The defaults are every other profile's settings too, and the top of the file is everyone's.
+          throw new CliError(
+            "permission_error",
+            `this process is locked to profile ${settings.profile} (${lock}) — ${root ? setting : "--defaults"} changes other profiles`,
+          )
+        }
+        // An agent's own shell counts too: Hermes and OpenClaw run the tool there for anyone their chat accepts (SEC-116).
+        if (environmentOf(this).agent || agentOf(env)) {
+          refuseGuardedKey(setting, action === "set" ? String(given) : undefined, ownerOnly)
+          refuseLoosening(settings.permissions, setting, action === "set" ? String(given) : undefined, {
+            wide: Boolean(everyone || root || personal || bot),
+          })
+        }
+        if (action === "set") refuseUnknownKey(this, setting, String(given), permissionKey)
+        const saved = config.changeSetting(settings.configPath, {
+          profile: defaults || root ? undefined : settings.profile,
+          setting,
+          value: action === "set" ? String(given) : undefined,
+          kind,
+          root,
+        })
+        renderAnswer(
+          this,
+          context,
+          itemOf({
+            config_file: settings.configPath,
+            scope: root ? "file" : scopeOf(kind, defaults ? undefined : settings.profile),
+            setting,
+            value: saved,
+          }),
+        )
+      })
+    }
+
+    command.addCommand(migrateCommand(app, config))
+    command.addCommand(repairCommand(app, config))
+    return command
+  },
+)
 
 const migrateCommand = (app: AppIdentity, config: Configuration): Command =>
   profileFree(

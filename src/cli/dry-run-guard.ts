@@ -1,17 +1,12 @@
 import { metaOf } from "@wirecat/cli-base/commands"
 import { writes } from "@wirecat/cli-base/standards"
-import { Command } from "commander"
+import type { Command } from "commander"
+import { onBuilt } from "./built-commands.js"
 import { outputFor } from "./context.js"
 import { changesAuthority } from "./effects.js"
 import { itemOf, renderAnswer, snakeKeys } from "./envelope.js"
 import { previewBody } from "./preview.js"
 import { shareShadowedOptions } from "./shadowed-options.js"
-
-const descendants = (command: Command, into = new Set<Command>()): Set<Command> => {
-  into.add(command)
-  for (const child of command.commands) descendants(child, into)
-  return into
-}
 
 /**
  * `run` previews a `--dry-run` before any action; a CLI with its own program may let a command through to its
@@ -47,19 +42,7 @@ const identityIn = (args: readonly unknown[]): Identity | undefined => {
 }
 
 /** Wraps a shared command's factory so every command it builds or adds honours a global `--dry-run`. */
-export const honoursDryRun =
-  <A extends unknown[], R>(factory: (...args: A) => R) =>
-  (...args: A): R => {
-    const first = args[0]
-    const before = first instanceof Command ? descendants(first) : new Set<Command>()
-    const result = factory(...args)
-    const roots = new Set<Command>()
-    if (result instanceof Command) roots.add(result)
-    else if (Array.isArray(result)) for (const one of result) if (one instanceof Command) roots.add(one)
-    if (first instanceof Command)
-      for (const command of descendants(first))
-        if (!before.has(command) && command.parent && before.has(command.parent)) roots.add(command)
-    const hook = previewWrites(identityIn(args)?.messenger !== false)
-    for (const root of roots) for (const command of descendants(root)) command.hook("preAction", hook)
-    return result
-  }
+export const honoursDryRun = <A extends unknown[], R>(factory: (...args: A) => R) =>
+  onBuilt(factory, (command, args) => {
+    command.hook("preAction", previewWrites(identityIn(args)?.messenger !== false))
+  })

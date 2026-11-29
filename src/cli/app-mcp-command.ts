@@ -6,6 +6,7 @@ import { baseContext, environmentOf } from "./context.js"
 import { type McpHost, mcpGroup } from "./messenger/mcp-command.js"
 import { refuseUnknownPermissionKeys } from "./permission-keys.js"
 import type { Configuration } from "./settings.js"
+import { upkeepCommand } from "./upkeep.js"
 
 export interface AppMcpOptions {
   /** `Google Calendar`: what the instructions call the service. */
@@ -29,55 +30,57 @@ export interface AppMcpOptions {
  * and answers as a messenger's `mcpCommand`, with `--profiles` and `--permission`, served by the CLI's own program
  * (`createAppServer`). gcal, drive and zoom mount this instead of an `mcp` of their own.
  */
-export const appMcpCommand = (app: AppIdentity, configuration: Configuration, options: AppMcpOptions): Command => {
-  const server = (): AppServerOptions => ({
-    app,
-    name: options.name,
-    untrusted: options.untrusted,
-    resolveSettings: configuration.resolveSettings,
-    permissions: configuration.permissions,
-    ...(options.skill ? { skill: options.skill } : {}),
-    ...(options.availability ? { availability: options.availability } : {}),
-  })
-  // `mcp serve` has no key of its own, so the shared check before a run never looks at the keys --permission names.
-  const checked = (self: Command, context: ReturnType<McpHost["context"]>) =>
-    refuseUnknownPermissionKeys(self, context.settings, app.command, configuration.permissions)
-  const host: McpHost = {
-    app,
-    name: options.name,
-    resolveSettings: configuration.resolveSettings,
-    context: (self, given) =>
-      baseContext(self, (flags, resolve) =>
-        configuration.resolveSettings(flags, { ...resolve, needsProfile: given?.needsProfile ?? true }),
-      ),
-    permissionExample: options.permissionExample,
-    serveStdio: async (self, context) => {
-      checked(self, context)
-      const { serveAppOverStdio } = await import("../mcp/app-server.js")
-      await serveAppOverStdio(self, context, server())
-    },
-    serveHttp: async (self, context, http) => {
-      checked(self, context)
-      const { serveAppOverHttp } = await import("../mcp/app-server.js")
-      await serveAppOverHttp(self, context, server(), http)
-    },
-    instructions: async (profiles) => {
-      const { appInstructions } = await import("../mcp/instructions.js")
-      return appInstructions({
-        command: app.command,
-        name: options.name,
-        profile: profiles,
-        untrusted: options.untrusted,
-      })
-    },
-    signedIn: (self, profile, env) => {
-      if (!options.signedIn) return undefined
-      try {
-        return options.signedIn(profile, env, environmentOf(self).keyring)
-      } catch {
-        return false
-      }
-    },
-  }
-  return mcpGroup(host)
-}
+export const appMcpCommand = upkeepCommand(
+  (app: AppIdentity, configuration: Configuration, options: AppMcpOptions): Command => {
+    const server = (): AppServerOptions => ({
+      app,
+      name: options.name,
+      untrusted: options.untrusted,
+      resolveSettings: configuration.resolveSettings,
+      permissions: configuration.permissions,
+      ...(options.skill ? { skill: options.skill } : {}),
+      ...(options.availability ? { availability: options.availability } : {}),
+    })
+    // `mcp serve` has no key of its own, so the shared check before a run never looks at the keys --permission names.
+    const checked = (self: Command, context: ReturnType<McpHost["context"]>) =>
+      refuseUnknownPermissionKeys(self, context.settings, app.command, configuration.permissions)
+    const host: McpHost = {
+      app,
+      name: options.name,
+      resolveSettings: configuration.resolveSettings,
+      context: (self, given) =>
+        baseContext(self, (flags, resolve) =>
+          configuration.resolveSettings(flags, { ...resolve, needsProfile: given?.needsProfile ?? true }),
+        ),
+      permissionExample: options.permissionExample,
+      serveStdio: async (self, context) => {
+        checked(self, context)
+        const { serveAppOverStdio } = await import("../mcp/app-server.js")
+        await serveAppOverStdio(self, context, server())
+      },
+      serveHttp: async (self, context, http) => {
+        checked(self, context)
+        const { serveAppOverHttp } = await import("../mcp/app-server.js")
+        await serveAppOverHttp(self, context, server(), http)
+      },
+      instructions: async (profiles) => {
+        const { appInstructions } = await import("../mcp/instructions.js")
+        return appInstructions({
+          command: app.command,
+          name: options.name,
+          profile: profiles,
+          untrusted: options.untrusted,
+        })
+      },
+      signedIn: (self, profile, env) => {
+        if (!options.signedIn) return undefined
+        try {
+          return options.signedIn(profile, env, environmentOf(self).keyring)
+        } catch {
+          return false
+        }
+      },
+    }
+    return mcpGroup(host)
+  },
+)

@@ -28,6 +28,7 @@ import { bufferedInput } from "./input-policy.js"
 import { rememberAccount } from "./messenger/accounts.js"
 import { ProfileTokenStore } from "./profile-token.js"
 import { fromFile, NONE_NAMED } from "./settings.js"
+import { upkeepCommand } from "./upkeep.js"
 
 type Answers = Record<string, unknown>
 
@@ -52,7 +53,7 @@ const settingJsonSchema = (schema: v.GenericSchema): Record<string, unknown> => 
 }
 
 /** The setup group a CLI gets by describing its flow: `show`, `apply`, `run` and the terminal walk-through. */
-export const setupCommand = (setup: Setup): Command => {
+export const setupCommand = upkeepCommand((setup: Setup): Command => {
   const { app, configuration, check, ownerOnly = {} } = setup.definition
   const cli = app.command
   const { document } = setup
@@ -490,4 +491,4 @@ export const setupCommand = (setup: Setup): Command => {
   }
 
   return group
-}
+})

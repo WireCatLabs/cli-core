@@ -11,6 +11,7 @@ import { DEFAULT_OUTPUT_BYTES } from "../cli/execution.js"
 import type { CommandPermissions } from "../cli/permission-keys.js"
 import type { GlobalFlags, ResolveOptions, Settings } from "../cli/settings.js"
 import { rootOf } from "../cli/steps.js"
+import { isUpkeep } from "../cli/upkeep.js"
 import { mcpUrlOf } from "../http/public-url.js"
 import { type AppIdentity, readOnlyLockOf } from "../ports/app.js"
 import { type AgentProgram, type CommandAvailability, runCommandForAgent, toolsFromCommands } from "./agent.js"
@@ -49,12 +50,12 @@ export interface AppServerOptions {
 /** `mcp` itself is left out: an agent cannot start a server from inside one. */
 const EXCLUDED = [["mcp"]]
 
-// cli-base's command description leaves aliases out, so they are read from the tree itself.
-const aliasesOf = (root: Command, path: readonly string[]): { aliases?: readonly string[] } => {
+// cli-base's command description leaves aliases and upkeep out, so they are read from the tree itself.
+const treeFacts = (root: Command, path: readonly string[]): { aliases?: readonly string[]; upkeep?: true } => {
   let at: Command | undefined = root
   for (const name of path) at = at?.commands.find((child) => child.name() === name)
   const aliases = at?.aliases() ?? []
-  return aliases.length > 0 ? { aliases } : {}
+  return { ...(aliases.length > 0 ? { aliases } : {}), ...(isUpkeep(at) ? { upkeep: true as const } : {}) }
 }
 
 /**
@@ -101,7 +102,7 @@ export const createAppServer = (command: Command, context: BaseContext, options:
         title: one.title,
         description: one.description,
         ...(one.keywords ? { keywords: one.keywords } : {}),
-        ...aliasesOf(root, one.path),
+        ...treeFacts(root, one.path),
         writes: one.writes,
         availability: availability(one),
         input: one.input,

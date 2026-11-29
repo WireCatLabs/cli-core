@@ -21,6 +21,7 @@ import { serviceApiCall } from "./service-api-call.js"
 import { type ServiceApiManifest, siteValue } from "./service-api-manifest.js"
 import type { GlobalFlags, ResolveOptions, Settings } from "./settings.js"
 import { sharedCommand } from "./shared-contracts.js"
+import { upkeepCommand } from "./upkeep.js"
 
 export interface TokenSessionOptions {
   app: AppIdentity
@@ -347,8 +348,8 @@ const tokenSessionCommandDefinition = (options: TokenSessionOptions): Command =>
 }
 
 /** cli-core's own command (WC-CMD-34): a CLI changes it only through its options. */
-export const tokenSessionCommand: (options: TokenSessionOptions) => Command = honoursDryRun(
-  sharedCommand(tokenSessionCommandDefinition),
+export const tokenSessionCommand: (options: TokenSessionOptions) => Command = upkeepCommand(
+  honoursDryRun(sharedCommand(tokenSessionCommandDefinition)),
 )
 
 const SITE = "site"

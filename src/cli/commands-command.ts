@@ -14,6 +14,7 @@ import { commandsText } from "./help/commands-text.js"
 import { notLocalPaths } from "./path-options.js"
 import { rootOf } from "./profile.js"
 import { hasSharedContract } from "./shared-contracts.js"
+import { upkeepCommand } from "./upkeep.js"
 
 /**
  * The major version of the JSON every command prints. The output types live in this package, so the
@@ -26,7 +27,7 @@ export const CONTRACT = 3
  * The discovery surface an agent reads instead of `--help`. It opens no store, no session and no
  * settings file without a named profile. A named profile adds availability without hiding commands.
  */
-export const commandsCommand = (app: AppIdentity): Command => {
+export const commandsCommand = upkeepCommand((app: AppIdentity): Command => {
   const command = notLocalPaths(annotate(new Command("commands"), { effects: NO_EFFECTS }), "path")
     .description(DISCOVERY_DESCRIPTIONS.commands)
     .hook("preAction", (_command, action) => {
@@ -105,7 +106,7 @@ export const commandsCommand = (app: AppIdentity): Command => {
       }),
   )
   return command
-}
+})
 
 const scopeOf = (root: Command, all: CommandInfo[], path: string[]) => {
   let parent = root

@@ -22,6 +22,7 @@ import { listQuery, nativeTerms, termField, typedQuery, withQuery } from "./list
 import { localOnlyCommand } from "./local-only-command.js"
 import { pictureReadingCommand } from "./picture-reading-command.js"
 import { harderConsentsCommand } from "./search-harder-consents-command.js"
+import { upkeepCommand } from "./upkeep.js"
 
 /** @experimental */
 export const MODEL_CATALOGUE_QUERY = defineQuery({
@@ -54,7 +55,7 @@ export interface ModelCatalogueOptions {
 }
 
 /** Provider composition supplies I/O and supported kinds; parsing, receipts and download policy stay shared. */
-export const modelCatalogueCommand = (app: AppIdentity, options: ModelCatalogueOptions): Command => {
+export const modelCatalogueCommand = upkeepCommand((app: AppIdentity, options: ModelCatalogueOptions): Command => {
   if (options.kinds.length === 0) throw new CliError("configuration_error", "declare at least one supported model kind")
   const audio = (id: string, env: NodeJS.ProcessEnv) => {
     const model = speechModel(id)
@@ -189,7 +190,7 @@ export const modelCatalogueCommand = (app: AppIdentity, options: ModelCatalogueO
     for (const command of models.commands.flatMap((one) => (one.commands.length ? one.commands : [one])))
       command.option("--json", "print JSON")
   return models
-}
+})
 
 const PROVIDER = /^[a-z0-9][a-z0-9.:-]*$/
 

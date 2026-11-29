@@ -4,9 +4,10 @@ import { Command } from "commander"
 import { FETCH, LOCAL_READ } from "../effects.js"
 import { itemOf, renderAnswer, snakeKeys } from "../envelope.js"
 import { positiveCount } from "../paging.js"
+import { upkeepCommand } from "../upkeep.js"
 import { type Messenger, messengerContext, refuseLocalWrite } from "./context.js"
 
-export const metadataCommand = (messenger: Messenger): Command => {
+export const metadataCommand = upkeepCommand((messenger: Messenger): Command => {
   const tool = messenger.app.command
   const command = new Command("metadata").description("cached group/channel descriptions for local automatic tags")
   annotate(command.command("show"), {
@@ -64,4 +65,4 @@ export const metadataCommand = (messenger: Messenger): Command => {
       renderAnswer(this, context, itemOf(snakeKeys({ chats: items, has_more: chats.length > limit })))
     })
   return command
-}
+})

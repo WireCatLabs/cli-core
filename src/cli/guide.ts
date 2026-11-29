@@ -9,6 +9,7 @@ import { environmentOf, outputFor } from "./context.js"
 import { NO_EFFECTS } from "./effects.js"
 import { itemOf, listOf, renderAnswer } from "./envelope.js"
 import { commandWords, PROFILE_FREE, usableProfileName } from "./profile.js"
+import { upkeepCommand } from "./upkeep.js"
 
 export interface GuideStep {
   /** The command as a person types it: the tool's name first, no profile — `tg review --since 1d`. */
@@ -168,7 +169,7 @@ const scenarioText = (cli: string, scenario: Scenario, profile: boolean): string
  * each step as a command and why, and what to look at. The files are parsed when the command runs, never when the
  * program is built. `checkGuide` validates them in the tool's CI.
  */
-export const guideCommand = (app: Pick<AppIdentity, "command">, options: GuideOptions): Command => {
+export const guideCommand = upkeepCommand((app: Pick<AppIdentity, "command">, options: GuideOptions): Command => {
   const first = firstScenarioName(options.directory)
   const command = annotate(new Command("guide"), {
     effects: NO_EFFECTS,
@@ -216,7 +217,7 @@ export const guideCommand = (app: Pick<AppIdentity, "command">, options: GuideOp
     })
   guides.set(command, options)
   return command
-}
+})
 
 const OPERATORS: Record<string, string> = {
   ">": "redirects output to a file",

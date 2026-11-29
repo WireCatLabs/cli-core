@@ -56,6 +56,7 @@ import {
   textModelItem,
 } from "../model-catalogue-command.js"
 import { nextStep } from "../steps.js"
+import { upkeepCommand } from "../upkeep.js"
 import type { Messenger } from "./context.js"
 
 /**
@@ -239,7 +240,7 @@ const modelKeysCommand = (messenger: Messenger, tool: string): Command => {
   return key
 }
 
-export const modelsCommand = (messenger: Messenger): Command => {
+export const modelsCommand = upkeepCommand((messenger: Messenger): Command => {
   const tool = `${messenger.app.command} personal`
   const models = new Command("models").description("models that run on this machine")
   models.addCommand(modelKeysCommand(messenger, tool))
@@ -365,7 +366,7 @@ export const modelsCommand = (messenger: Messenger): Command => {
       })
     })
   return models
-}
+})
 
 /** `images models`: registered with picture search, the only thing these models serve. */
 export const imageModelsCommand = (messenger: Messenger): Command => {

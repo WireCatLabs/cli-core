@@ -55,6 +55,7 @@ import { listQuery, typedQuery, withQuery } from "../list-query.js"
 import { SCHEDULE_HARNESSES_QUERY, SCHEDULES_QUERY, scheduleFilter } from "../messenger/list-result-queries.js"
 import type { DeclaredSetting } from "../setting-defaults.js"
 import { lineOf } from "../steps.js"
+import { upkeepCommand } from "../upkeep.js"
 import { agentStart, guardSchedule, sealOf } from "./agent-start.js"
 import {
   AGENT_MODELS,
@@ -591,439 +592,440 @@ export const runScheduleNow = async (
  * (macOS) or Task Scheduler (Windows). Every timer runs `schedule exec <file>`; the schedule file holds
  * the rest, so what runs and with which variables is the same on all three.
  */
-export const scheduleCommandFor = ({
-  app,
-  context: contextOf,
-  newMail,
-  agentInput,
-  limits: configured,
-  agentRuns = [],
-}: ScheduleHost): Command => {
-  const agentClis = [app, ...agentRuns]
-  const messenger = app.messenger !== false
-  const commandExample = messenger ? "messages list <chat> --limit 50" : "doctor"
-  const command = new Command("schedule").description(
-    `run a ${app.command} command or an agent later or on a timer (systemd, launchd, Task Scheduler); an agent cannot send`,
-  )
-
-  const prepare = (self: Command, resolving: { needsProfile?: boolean } = {}) => {
-    const context = contextOf(self, resolving)
-    const system = environmentOf<BaseEnvironment & { system?: ServerSystem }>(self).system ?? thisMachine()
-    const site: ScheduleSite = {
-      app,
-      system,
-      env: context.env,
-      profile: context.profile,
-      agentRuns,
-      limits: configured?.(self) ?? {},
-    }
-    const state = scheduleState(site)
-    const say = (value: object, lines: string[]) => renderAnswer(self, context, itemOf(value), () => lines.join("\n"))
-    const timer = () => timerFor(app, system, context.env)
-    const environment = () => scheduleEnvironment(site)
-    const save = async (schedule: Schedule) => {
-      const { file, timer: where, replaced } = await writeSchedule(site, schedule)
-      say(scheduleAnswer(schedule, { file, timer: where, replaced }), [
-        `${replaced ? "Replaced" : "Added"} ${schedule.name}: ${describeWhen(schedule.when)}${schedule.paused ? ", paused" : ""}.`,
-        `It runs: ${schedule.kind === "agent" ? shown(schedule.argv) : `${app.command} ${shown(schedule.argv)}`}`,
-        `Output: ${join(dirname(file), "runs")} · now: ${lineOf(self, `schedule run ${schedule.name}`)} · stop: ${lineOf(self, `schedule remove ${schedule.name}`)}`,
-      ])
-    }
-    return { context, system, state, say, timer, environment, save, site }
-  }
-  /**
-   * Why a run does not start now, or nothing: an agent whose runs reached the day's cost cap waits for tomorrow, and
-   * one gated on mail waits for mail past its holder's mark — on its timer, until enough of it waits.
-   */
-  /** A schedule's own limits, else the config file's, else the defaults. */
-  const limitsOf = (self: Command, schedule: Schedule) => ({
-    ...SCHEDULE_DEFAULTS,
-    ...given(configured?.(self) ?? {}),
-    ...given({
-      mailWaitMinutes: schedule.mailWaitMinutes,
-      mailBatch: schedule.mailBatch,
-      maxCostPerDay: schedule.maxCostPerDay,
-    }),
-  })
-  /** An agent that reports no cost answers null for what it spent and for its caps: unknown, not $0 and not capped. */
-  const agentCostsOf = (self: Command, state: string, schedule: Schedule) => {
-    const harness =
-      schedule.agent && isHarness(schedule.agent.harness) ? schedule.agent.harness : harnessOfArgv(schedule.argv)
-    const costed = harness !== null && reportsCost(harness)
-    return {
-      harness,
-      reportsCost: costed,
-      spentTodayUsd: costed ? spentToday(scheduleFile(state, schedule.name)) : null,
-      maxCostUsd: costed ? runCapOf(schedule.argv) : null,
-      maxCostPerDayUsd: costed ? limitsOf(self, schedule).maxCostPerDay : null,
-    }
-  }
-  const waits = async (
-    self: Command,
-    file: string,
-    { timed }: { timed: boolean },
-  ): Promise<{ why: string; reason: SkipReason } | undefined> => {
-    if (!existsSync(file)) return undefined
-    const schedule = readSchedule(file)
-    const { mailWaitMinutes, mailBatch, maxCostPerDay } = limitsOf(self, schedule)
-    const capped = dayCapReached(file, schedule, maxCostPerDay)
-    if (capped) return capped
-    const holder = schedule.onNewMail
-    if (holder === undefined || !newMail) return undefined
-    const waiting = await newMail(self, holder)
-    if (waiting.unmarked) return undefined
-    if (waiting.emails === 0) {
-      const why = `no mail stored past ${holder}'s mark`
-      recordSkip(file, why, SKIP_REASONS.mailNone)
-      return { why, reason: SKIP_REASONS.mailNone }
-    }
-    const waited = waiting.oldestStoredAt === null ? 0 : Date.now() - waiting.oldestStoredAt
-    if (!timed || waiting.emails >= mailBatch || waited >= mailWaitMinutes * 60_000) return undefined
-    const why =
-      `${waiting.emails} email(s) wait past ${holder}'s mark; it starts at ${mailBatch}, ` +
-      `or once the oldest has waited ${mailWaitMinutes}m`
-    recordSkip(file, why, SKIP_REASONS.mailBelowThreshold)
-    return { why, reason: SKIP_REASONS.mailBelowThreshold }
-  }
-
-  withWhen(
-    grantsAuthority(
-      annotate(command.command("command"), {
-        literal_after_dashes: true,
-        effects: LOCAL_WRITE,
-        examples: [
-          `${app.command} personal schedule command health --every 1h -- doctor`,
-          `${app.command} personal schedule command morning-check --at 08:00 -- doctor`,
-        ],
-      }),
+export const scheduleCommandFor = upkeepCommand(
+  ({ app, context: contextOf, newMail, agentInput, limits: configured, agentRuns = [] }: ScheduleHost): Command => {
+    const agentClis = [app, ...agentRuns]
+    const messenger = app.messenger !== false
+    const commandExample = messenger ? "messages list <chat> --limit 50" : "doctor"
+    const command = new Command("schedule").description(
+      `run a ${app.command} command or an agent later or on a timer (systemd, launchd, Task Scheduler); an agent cannot send`,
     )
-      .description(
-        `run ${app.command} <args…> on a timer — reads save what they read, so this is how ${messenger ? "a chat's history fills the store" : "the store stays current"}`,
-      )
-      .argument("<name>", "lowercase letters, digits and dashes")
-      .argument("<args...>", `the ${app.command} command after its name, e.g. -- ${commandExample}`),
-  ).action(async function (this: Command, name: string, args: string[]) {
-    const { environment, save } = prepare(this)
-    if (args[0] === "schedule") throw new CliError("validation_error", "a schedule cannot run schedule")
-    await save({
-      name: scheduleName(name),
-      kind: "command",
-      argv: args,
-      when: whenOf(this.opts<WhenOptions>(), COMMAND_MINIMUM_MINUTES),
-      environment: environment(),
-      createdAt: new Date().toISOString(),
-      ...deliveryOf(this.opts<WhenOptions>()),
-    })
-  })
 
-  withWhen(
-    grantsAuthority(
-      annotate(command.command("agent"), {
-        effects: LOCAL_WRITE,
-        examples: [
-          `${app.command} personal schedule agent review claude "review what came in overnight and draft replies" --at 08:30`,
-          `${app.command} personal schedule agent triage gemini "list what needs an answer today" --every 2h`,
-          `${app.command} personal schedule agent weekly claude "review the week's open threads" --at 09:00 --model opus`,
-        ],
-      }),
-    )
-      .description(
-        `start an agent (${HARNESSES.join(", ")}) with a prompt on a timer; it runs with ${agentClis.map((one) => `${one.envPrefix}_READ_ONLY=1`).join(" and ")}, so it reads and drafts and cannot send, and its own limits hold it to these CLIs' commands; an agent with no such limit is refused (\`schedule agents list\` says which) — its answer is kept and you are notified`,
-      )
-      .argument("<name>", "lowercase letters, digits and dashes")
-      .addArgument(new Argument("<harness>", "the agent to start").choices(HARNESSES))
-      .argument("<prompt>", `what to do, e.g. "${promptExample(app)}"`)
-      .option(
-        "--model <model>",
-        `the model it runs on: an alias such as sonnet, or a model id; "" for the agent's own default (default sonnet for claude, the agent's own for the others, or the config file's)`,
-      )
-      .addOption(
-        new Option("--max-cost <usd>", "claude only: stop a run that costs more than this, in US dollars").argParser(
-          Number,
-        ),
-      )
-      .option(
-        "--allow-dangerous",
-        "start an agent its own limits cannot hold to these CLIs' commands, where `schedule agents list` says allowed_with_ack: it may then run any program inside its sandbox",
-      )
-      .addOption(
-        new Option(
-          "--max-cost-per-day <usd>",
-          `${COSTED} only, as the others report no cost: start no run for the rest of the day once its runs cost this much, in US dollars; 0 for no cap (default ${SCHEDULE_DEFAULTS.maxCostPerDay}, or the config file's)`,
-        ).argParser(Number),
-      ),
-  ).action(async function (this: Command, name: string, harness: Harness, prompt: string) {
-    const { site, save } = prepare(this)
-    const options = this.opts<
-      WhenOptions & {
-        model?: string
-        maxCost?: number
-        maxCostPerDay?: number
-        onNewMail?: string
-        mailWait?: string
-        mailBatch?: string
-        allowDangerous?: boolean
+    const prepare = (self: Command, resolving: { needsProfile?: boolean } = {}) => {
+      const context = contextOf(self, resolving)
+      const system = environmentOf<BaseEnvironment & { system?: ServerSystem }>(self).system ?? thisMachine()
+      const site: ScheduleSite = {
+        app,
+        system,
+        env: context.env,
+        profile: context.profile,
+        agentRuns,
+        limits: configured?.(self) ?? {},
       }
-    >()
-    if (options.onNewMail !== undefined && !HOLDER.test(options.onNewMail))
-      throw new CliError("validation_error", `--on-new-mail takes a holder: lower-case letters, digits and dashes`)
-    if ((options.mailWait !== undefined || options.mailBatch !== undefined) && options.onNewMail === undefined)
-      throw new CliError("validation_error", "--mail-wait and --mail-batch shape a run gated by --on-new-mail")
-    if (options.maxCostPerDay !== undefined && !(Number.isFinite(options.maxCostPerDay) && options.maxCostPerDay >= 0))
-      throw new CliError("validation_error", "--max-cost-per-day takes US dollars, 0 or more")
-    if (!reportsCost(harness) && (options.maxCost || options.maxCostPerDay))
-      throw new CliError(
-        "validation_error",
-        `${harness} reports no cost, so --max-cost and --max-cost-per-day cannot stop it; leave them out (${COSTED} reports one)`,
-        { reason: "agent.cost-unknown" },
-      )
-    const mailBatch = options.mailBatch === undefined ? undefined : Number(options.mailBatch)
-    if (mailBatch !== undefined && !(Number.isSafeInteger(mailBatch) && mailBatch >= 1))
-      throw new CliError("validation_error", "--mail-batch takes a count of emails, 1 or more")
-    const mailWaitMinutes =
-      options.mailWait === undefined ? undefined : Math.ceil(parseDuration(options.mailWait, "--mail-wait") / 60_000)
-    await save(
-      agentSchedule(site, {
-        name,
+      const state = scheduleState(site)
+      const say = (value: object, lines: string[]) => renderAnswer(self, context, itemOf(value), () => lines.join("\n"))
+      const timer = () => timerFor(app, system, context.env)
+      const environment = () => scheduleEnvironment(site)
+      const save = async (schedule: Schedule) => {
+        const { file, timer: where, replaced } = await writeSchedule(site, schedule)
+        say(scheduleAnswer(schedule, { file, timer: where, replaced }), [
+          `${replaced ? "Replaced" : "Added"} ${schedule.name}: ${describeWhen(schedule.when)}${schedule.paused ? ", paused" : ""}.`,
+          `It runs: ${schedule.kind === "agent" ? shown(schedule.argv) : `${app.command} ${shown(schedule.argv)}`}`,
+          `Output: ${join(dirname(file), "runs")} · now: ${lineOf(self, `schedule run ${schedule.name}`)} · stop: ${lineOf(self, `schedule remove ${schedule.name}`)}`,
+        ])
+      }
+      return { context, system, state, say, timer, environment, save, site }
+    }
+    /**
+     * Why a run does not start now, or nothing: an agent whose runs reached the day's cost cap waits for tomorrow, and
+     * one gated on mail waits for mail past its holder's mark — on its timer, until enough of it waits.
+     */
+    /** A schedule's own limits, else the config file's, else the defaults. */
+    const limitsOf = (self: Command, schedule: Schedule) => ({
+      ...SCHEDULE_DEFAULTS,
+      ...given(configured?.(self) ?? {}),
+      ...given({
+        mailWaitMinutes: schedule.mailWaitMinutes,
+        mailBatch: schedule.mailBatch,
+        maxCostPerDay: schedule.maxCostPerDay,
+      }),
+    })
+    /** An agent that reports no cost answers null for what it spent and for its caps: unknown, not $0 and not capped. */
+    const agentCostsOf = (self: Command, state: string, schedule: Schedule) => {
+      const harness =
+        schedule.agent && isHarness(schedule.agent.harness) ? schedule.agent.harness : harnessOfArgv(schedule.argv)
+      const costed = harness !== null && reportsCost(harness)
+      return {
         harness,
-        prompt,
-        when: whenOf(options, options.onNewMail ? GATED_AGENT_MINIMUM_MINUTES : AGENT_MINIMUM_MINUTES),
-        ...(options.model === undefined ? {} : { model: options.model }),
-        ...(options.maxCost ? { maxCost: options.maxCost } : {}),
-        ...(options.maxCostPerDay === undefined ? {} : { maxCostPerDay: options.maxCostPerDay }),
-        ...(options.allowDangerous ? { allowDangerous: true } : {}),
-        ...(options.onNewMail ? { onNewMail: options.onNewMail } : {}),
-        ...(mailWaitMinutes === undefined ? {} : { mailWaitMinutes }),
-        ...(mailBatch === undefined ? {} : { mailBatch }),
-        ...deliveryOf(options),
-      }),
-    )
-  })
-  if (newMail)
-    command.commands
-      .find((one) => one.name() === "agent")
-      ?.option(
-        "--on-new-mail <holder>",
-        `run only when mail is stored past this holder's mark — after a sync brought new mail; may check every ${GATED_AGENT_MINIMUM_MINUTES}m`,
-      )
-      .option(
-        "--mail-wait <duration>",
-        `with --on-new-mail: start once the oldest waiting email has waited this long (default ${SCHEDULE_DEFAULTS.mailWaitMinutes}m, or the config file's)`,
-      )
-      .option(
-        "--mail-batch <n>",
-        `with --on-new-mail: or once this many emails wait (default ${SCHEDULE_DEFAULTS.mailBatch}, or the config file's)`,
-      )
-
-  withQuery(
-    annotate(command.command("list"), {
-      effects: LOCAL_READ,
-      examples: [`${app.command} personal schedule list`, `${app.command} personal schedule list kind:agent`],
-    }),
-    SCHEDULES_QUERY,
-  )
-    .description("the schedules, when they run and how their last run went")
-    .action(function (this: Command, words: string[]) {
-      const filter = scheduleFilter(words)
-      const { context, state } = prepare(this)
-      const rows = listSchedules(state, filter).map((schedule) => ({
-        name: schedule.name,
-        kind: schedule.kind,
-        when: describeWhen(schedule.when),
-        ...(schedule.paused ? { paused: true } : {}),
-        notify: notifyOf(schedule),
-        ...(schedule.to?.length ? { deliverTo: schedule.to } : {}),
-        last: lastRun(scheduleFile(state, schedule.name)) ?? null,
-        ...(schedule.kind === "agent" ? agentCostsOf(this, state, schedule) : {}),
-      }))
-      const answer = listOf("schedule list", {
-        items: rows.map((row) => snakeKeys(row)),
-        limit: Math.max(1, rows.length),
-        has_more: false,
-      })
-      renderAnswer(this, context, answer, () => {
-        if (rows.length === 0) {
-          context.renderer.note(`no schedules — \`${lineOf(this, "schedule command|agent")}\` adds one`)
-          return ""
-        }
-        return rows
-          .map(({ name, kind, harness, when, paused, notify, deliverTo, last, spentTodayUsd, maxCostPerDayUsd }) =>
-            [
-              name,
-              kind === "agent" ? `agent ${harness ?? "unknown"}` : kind,
-              paused ? `${when}, paused` : when,
-              `notify ${notify}`,
-              ...(deliverTo ? [`to ${deliverTo.join(", ")}`] : []),
-              last
-                ? `last ${last.at.slice(0, 16).replace("T", " ")} exit ${last.exitCode}` +
-                  (last.failures
-                    ? ` — failing since ${(last.failingSince ?? last.at).slice(0, 16).replace("T", " ")}, ` +
-                      `${last.failures} in a row${last.reason ? `: ${last.reason}` : ""} — ${last.output}`
-                    : "")
-                : "not run yet",
-              ...(spentTodayUsd
-                ? [`today ${usd(spentTodayUsd)}${maxCostPerDayUsd ? ` of ${usd(maxCostPerDayUsd)}` : ""}`]
-                : []),
-              ...(last?.skipped
-                ? [`skipped ${last.skipped.at.slice(0, 16).replace("T", " ")}: ${last.skipped.why}`]
-                : []),
-              ...(last?.deliveries ?? [])
-                .filter((one) => !one.ok)
-                .map((one) => `not delivered to ${one.to}: ${one.reason}${one.error ? ` (${one.error})` : ""}`),
-            ].join("  "),
-          )
-          .join("\n")
-      })
-    })
-
-  withQuery(
-    annotate(command.command("agents").description("the coding agents an agent schedule may start").command("list"), {
-      effects: LOCAL_READ,
-      examples: [`${app.command} schedule agents list`, `${app.command} schedule agents list --json`],
-    }),
-    SCHEDULE_HARNESSES_QUERY,
-  )
-    .description("the agents a schedule may start, and which are on PATH here")
-    .action(function (this: Command, words: string[]) {
-      listQuery(typedQuery(words), SCHEDULE_HARNESSES_QUERY, "schedule agents list")
-      const { context, system } = prepare(this, { needsProfile: false })
-      const rows = harnessesOn(context.env, system.platform)
-      const answer = listOf("schedule agents list", {
-        items: rows.map((row) => snakeKeys(row)),
-        limit: rows.length,
-        has_more: false,
-      })
-      renderAnswer(this, context, answer, () =>
-        rows
-          .map(({ id, name, installed, path, reportsCost }) =>
-            [id, name, installed ? path : "not on PATH", reportsCost ? "reports cost" : "cost unknown"].join("  "),
-          )
-          .join("\n"),
-      )
-    })
-
-  annotate(command.command("run"), {
-    effects: REMOTE_WRITE,
-    examples: [`${app.command} personal schedule run health`],
-  })
-    .description("run a schedule now, as its timer would, and wait for it; a paused one runs too")
-    .argument("<name>", "the schedule's name, as `schedule list` shows it")
-    .option("--no-notify", "keep the result here: send it along none of its routes")
-    .option(
-      "--deliver-to <route>",
-      "send it along only this one of its own routes; repeat it for more",
-      (route: string, routes: string[] = []) => [...routes, routeText(parseRoute(route))],
-    )
-    .action(async function (this: Command, name: string, given: { notify: boolean; deliverTo?: string[] }) {
-      const { state, say, site } = prepare(this)
-      const file = scheduleFile(state, scheduleName(name))
-      const routes = given.notify ? given.deliverTo : []
-      if (!given.notify && given.deliverTo)
-        throw new CliError(
-          "validation_error",
-          "--no-notify sends nothing; leave out --deliver-to, or leave out --no-notify",
-        )
-      const skip = await waits(this, file, { timed: false })
-      if (skip !== undefined) {
-        return say({ name, skipped: true, why: skip.why, reason: skip.reason }, [`${name}: skipped — ${skip.why}`])
+        reportsCost: costed,
+        spentTodayUsd: costed ? spentToday(scheduleFile(state, schedule.name)) : null,
+        maxCostUsd: costed ? runCapOf(schedule.argv) : null,
+        maxCostPerDayUsd: costed ? limitsOf(self, schedule).maxCostPerDay : null,
       }
-      const last = await runScheduleNow(this, site, file, {
-        ...(agentInput ? { agentInput } : {}),
-        ...(routes ? { routes } : {}),
-      })
-      if (!("exitCode" in last)) {
-        const { why, reason } = last.skipped
-        return say({ name, skipped: true, why, reason }, [`${name}: skipped — ${why}`])
-      }
-      say(snakeKeys({ name, ...last }) as object, [`${name}: exit ${last.exitCode} — ${last.output}`])
-      if (last.exitCode !== 0) setExitCode(this, 1)
-    })
-
-  grantsAuthority(
-    annotate(command.command("remove"), {
-      effects: LOCAL_WRITE,
-      examples: [`${app.command} personal schedule remove health`],
-    }),
-  )
-    .description("stop a schedule and remove its timer; its past output stays")
-    .argument("<name>", "the schedule's name, as `schedule list` shows it")
-    .action(async function (this: Command, name: string) {
-      const { state, say, site } = prepare(this)
-      if (!existsSync(scheduleFile(state, scheduleName(name))))
-        throw new CliError("not_found", `no schedule ${name} — \`${lineOf(this, "schedule list")}\``)
-      await removeSchedule(site, name)
-      say({ name, removed: true }, [`Removed ${name}.`])
-    })
-
-  const setPaused = (paused: boolean) =>
-    async function (this: Command, name: string) {
-      const { state, say, site } = prepare(this)
-      const file = scheduleFile(state, scheduleName(name))
-      if (!existsSync(file))
-        throw new CliError("not_found", `no schedule ${name} — \`${lineOf(this, "schedule list")}\``)
-      const { schedule, timer } = await pauseSchedule(site, name, paused)
-      say({ name, paused, timer }, [
-        paused
-          ? `Paused ${name}: no timer starts it; ${lineOf(this, `schedule run ${name}`)} still does.`
-          : `Resumed ${name}: ${describeWhen(schedule.when)}.`,
-      ])
     }
-  grantsAuthority(
-    annotate(command.command("pause"), {
-      effects: LOCAL_WRITE,
-      examples: [`${app.command} personal schedule pause health`],
-    }),
-  )
-    .description("take a schedule off its timer and keep it; run runs it, resume puts it back")
-    .argument("<name>", "the schedule's name, as `schedule list` shows it")
-    .action(setPaused(true))
-  grantsAuthority(
-    annotate(command.command("resume"), {
-      effects: LOCAL_WRITE,
-      examples: [`${app.command} personal schedule resume health`],
-    }),
-  )
-    .description("put a paused schedule back on its timer")
-    .argument("<name>", "the schedule's name, as `schedule list` shows it")
-    .action(setPaused(false))
+    const waits = async (
+      self: Command,
+      file: string,
+      { timed }: { timed: boolean },
+    ): Promise<{ why: string; reason: SkipReason } | undefined> => {
+      if (!existsSync(file)) return undefined
+      const schedule = readSchedule(file)
+      const { mailWaitMinutes, mailBatch, maxCostPerDay } = limitsOf(self, schedule)
+      const capped = dayCapReached(file, schedule, maxCostPerDay)
+      if (capped) return capped
+      const holder = schedule.onNewMail
+      if (holder === undefined || !newMail) return undefined
+      const waiting = await newMail(self, holder)
+      if (waiting.unmarked) return undefined
+      if (waiting.emails === 0) {
+        const why = `no mail stored past ${holder}'s mark`
+        recordSkip(file, why, SKIP_REASONS.mailNone)
+        return { why, reason: SKIP_REASONS.mailNone }
+      }
+      const waited = waiting.oldestStoredAt === null ? 0 : Date.now() - waiting.oldestStoredAt
+      if (!timed || waiting.emails >= mailBatch || waited >= mailWaitMinutes * 60_000) return undefined
+      const why =
+        `${waiting.emails} email(s) wait past ${holder}'s mark; it starts at ${mailBatch}, ` +
+        `or once the oldest has waited ${mailWaitMinutes}m`
+      recordSkip(file, why, SKIP_REASONS.mailBelowThreshold)
+      return { why, reason: SKIP_REASONS.mailBelowThreshold }
+    }
 
-  annotate(command.command("exec"), {
-    effects: REMOTE_WRITE,
-    // An agent runs a saved schedule by its name with `schedule run`, never a file it names.
-    mcp: false,
-    examples: [`${app.command} schedule exec ~/.local/share/${app.appName}/schedules/health/schedule.json`],
-  })
-    .description("what a timer runs, given the schedule's file; to run one by hand, use run")
-    .argument("<file>", "the schedule's schedule.json in the state folder, as the timer passes it")
-    .argument("[seal]", "the file's SHA-256 as it was saved, which the timer passes; a file that differs does not run")
-    .action(async function (this: Command, file: string, seal: string | undefined) {
-      // A timer starts it with no profile named; the schedule's own environment carries the profile.
-      const { context, system, timer } = prepare(this, { needsProfile: false })
-      const folder = realPathOf(schedulesDir(scheduleState({ app, env: context.env })))
-      const real = realPathOf(file)
-      if (real === folder || !inside(real, folder))
-        throw new CliError("permission_error", `schedule exec runs only a schedule saved in ${folder}, not ${file}`, {
-          reason: "schedule.outside-folder",
-        })
-      // A timer left behind by a pause that could not remove it must not run the schedule.
-      if (existsSync(file) && readSchedule(file).paused) return
-      const checked = guardSchedule(file, { app, env: context.env, platform: system.platform, agentRuns }, { seal })
-      if ((await waits(this, file, { timed: true })) !== undefined) return
-      const last = await untilChildEnds(this, (signal) =>
-        runSchedule(app, system, context.env, file, {
-          ...(checked ? { schedule: checked } : {}),
-          timer: timer(),
-          agentRuns,
-          ownerLanguage: ownerLanguageOf,
-          reportTemplates: reportTemplatesOf,
-          ...(agentInput ? { agentInput } : {}),
-          untilUnlocked: true,
-          skipRepeatedInput: true,
-          ...(signal ? { signal } : {}),
+    withWhen(
+      grantsAuthority(
+        annotate(command.command("command"), {
+          literal_after_dashes: true,
+          effects: LOCAL_WRITE,
+          examples: [
+            `${app.command} personal schedule command health --every 1h -- doctor`,
+            `${app.command} personal schedule command morning-check --at 08:00 -- doctor`,
+          ],
         }),
       )
-      if (last.exitCode !== 0) setExitCode(this, 1)
+        .description(
+          `run ${app.command} <args…> on a timer — reads save what they read, so this is how ${messenger ? "a chat's history fills the store" : "the store stays current"}`,
+        )
+        .argument("<name>", "lowercase letters, digits and dashes")
+        .argument("<args...>", `the ${app.command} command after its name, e.g. -- ${commandExample}`),
+    ).action(async function (this: Command, name: string, args: string[]) {
+      const { environment, save } = prepare(this)
+      if (args[0] === "schedule") throw new CliError("validation_error", "a schedule cannot run schedule")
+      await save({
+        name: scheduleName(name),
+        kind: "command",
+        argv: args,
+        when: whenOf(this.opts<WhenOptions>(), COMMAND_MINIMUM_MINUTES),
+        environment: environment(),
+        createdAt: new Date().toISOString(),
+        ...deliveryOf(this.opts<WhenOptions>()),
+      })
     })
 
-  return command
-}
+    withWhen(
+      grantsAuthority(
+        annotate(command.command("agent"), {
+          effects: LOCAL_WRITE,
+          examples: [
+            `${app.command} personal schedule agent review claude "review what came in overnight and draft replies" --at 08:30`,
+            `${app.command} personal schedule agent triage gemini "list what needs an answer today" --every 2h`,
+            `${app.command} personal schedule agent weekly claude "review the week's open threads" --at 09:00 --model opus`,
+          ],
+        }),
+      )
+        .description(
+          `start an agent (${HARNESSES.join(", ")}) with a prompt on a timer; it runs with ${agentClis.map((one) => `${one.envPrefix}_READ_ONLY=1`).join(" and ")}, so it reads and drafts and cannot send, and its own limits hold it to these CLIs' commands; an agent with no such limit is refused (\`schedule agents list\` says which) — its answer is kept and you are notified`,
+        )
+        .argument("<name>", "lowercase letters, digits and dashes")
+        .addArgument(new Argument("<harness>", "the agent to start").choices(HARNESSES))
+        .argument("<prompt>", `what to do, e.g. "${promptExample(app)}"`)
+        .option(
+          "--model <model>",
+          `the model it runs on: an alias such as sonnet, or a model id; "" for the agent's own default (default sonnet for claude, the agent's own for the others, or the config file's)`,
+        )
+        .addOption(
+          new Option("--max-cost <usd>", "claude only: stop a run that costs more than this, in US dollars").argParser(
+            Number,
+          ),
+        )
+        .option(
+          "--allow-dangerous",
+          "start an agent its own limits cannot hold to these CLIs' commands, where `schedule agents list` says allowed_with_ack: it may then run any program inside its sandbox",
+        )
+        .addOption(
+          new Option(
+            "--max-cost-per-day <usd>",
+            `${COSTED} only, as the others report no cost: start no run for the rest of the day once its runs cost this much, in US dollars; 0 for no cap (default ${SCHEDULE_DEFAULTS.maxCostPerDay}, or the config file's)`,
+          ).argParser(Number),
+        ),
+    ).action(async function (this: Command, name: string, harness: Harness, prompt: string) {
+      const { site, save } = prepare(this)
+      const options = this.opts<
+        WhenOptions & {
+          model?: string
+          maxCost?: number
+          maxCostPerDay?: number
+          onNewMail?: string
+          mailWait?: string
+          mailBatch?: string
+          allowDangerous?: boolean
+        }
+      >()
+      if (options.onNewMail !== undefined && !HOLDER.test(options.onNewMail))
+        throw new CliError("validation_error", `--on-new-mail takes a holder: lower-case letters, digits and dashes`)
+      if ((options.mailWait !== undefined || options.mailBatch !== undefined) && options.onNewMail === undefined)
+        throw new CliError("validation_error", "--mail-wait and --mail-batch shape a run gated by --on-new-mail")
+      if (
+        options.maxCostPerDay !== undefined &&
+        !(Number.isFinite(options.maxCostPerDay) && options.maxCostPerDay >= 0)
+      )
+        throw new CliError("validation_error", "--max-cost-per-day takes US dollars, 0 or more")
+      if (!reportsCost(harness) && (options.maxCost || options.maxCostPerDay))
+        throw new CliError(
+          "validation_error",
+          `${harness} reports no cost, so --max-cost and --max-cost-per-day cannot stop it; leave them out (${COSTED} reports one)`,
+          { reason: "agent.cost-unknown" },
+        )
+      const mailBatch = options.mailBatch === undefined ? undefined : Number(options.mailBatch)
+      if (mailBatch !== undefined && !(Number.isSafeInteger(mailBatch) && mailBatch >= 1))
+        throw new CliError("validation_error", "--mail-batch takes a count of emails, 1 or more")
+      const mailWaitMinutes =
+        options.mailWait === undefined ? undefined : Math.ceil(parseDuration(options.mailWait, "--mail-wait") / 60_000)
+      await save(
+        agentSchedule(site, {
+          name,
+          harness,
+          prompt,
+          when: whenOf(options, options.onNewMail ? GATED_AGENT_MINIMUM_MINUTES : AGENT_MINIMUM_MINUTES),
+          ...(options.model === undefined ? {} : { model: options.model }),
+          ...(options.maxCost ? { maxCost: options.maxCost } : {}),
+          ...(options.maxCostPerDay === undefined ? {} : { maxCostPerDay: options.maxCostPerDay }),
+          ...(options.allowDangerous ? { allowDangerous: true } : {}),
+          ...(options.onNewMail ? { onNewMail: options.onNewMail } : {}),
+          ...(mailWaitMinutes === undefined ? {} : { mailWaitMinutes }),
+          ...(mailBatch === undefined ? {} : { mailBatch }),
+          ...deliveryOf(options),
+        }),
+      )
+    })
+    if (newMail)
+      command.commands
+        .find((one) => one.name() === "agent")
+        ?.option(
+          "--on-new-mail <holder>",
+          `run only when mail is stored past this holder's mark — after a sync brought new mail; may check every ${GATED_AGENT_MINIMUM_MINUTES}m`,
+        )
+        .option(
+          "--mail-wait <duration>",
+          `with --on-new-mail: start once the oldest waiting email has waited this long (default ${SCHEDULE_DEFAULTS.mailWaitMinutes}m, or the config file's)`,
+        )
+        .option(
+          "--mail-batch <n>",
+          `with --on-new-mail: or once this many emails wait (default ${SCHEDULE_DEFAULTS.mailBatch}, or the config file's)`,
+        )
+
+    withQuery(
+      annotate(command.command("list"), {
+        effects: LOCAL_READ,
+        examples: [`${app.command} personal schedule list`, `${app.command} personal schedule list kind:agent`],
+      }),
+      SCHEDULES_QUERY,
+    )
+      .description("the schedules, when they run and how their last run went")
+      .action(function (this: Command, words: string[]) {
+        const filter = scheduleFilter(words)
+        const { context, state } = prepare(this)
+        const rows = listSchedules(state, filter).map((schedule) => ({
+          name: schedule.name,
+          kind: schedule.kind,
+          when: describeWhen(schedule.when),
+          ...(schedule.paused ? { paused: true } : {}),
+          notify: notifyOf(schedule),
+          ...(schedule.to?.length ? { deliverTo: schedule.to } : {}),
+          last: lastRun(scheduleFile(state, schedule.name)) ?? null,
+          ...(schedule.kind === "agent" ? agentCostsOf(this, state, schedule) : {}),
+        }))
+        const answer = listOf("schedule list", {
+          items: rows.map((row) => snakeKeys(row)),
+          limit: Math.max(1, rows.length),
+          has_more: false,
+        })
+        renderAnswer(this, context, answer, () => {
+          if (rows.length === 0) {
+            context.renderer.note(`no schedules — \`${lineOf(this, "schedule command|agent")}\` adds one`)
+            return ""
+          }
+          return rows
+            .map(({ name, kind, harness, when, paused, notify, deliverTo, last, spentTodayUsd, maxCostPerDayUsd }) =>
+              [
+                name,
+                kind === "agent" ? `agent ${harness ?? "unknown"}` : kind,
+                paused ? `${when}, paused` : when,
+                `notify ${notify}`,
+                ...(deliverTo ? [`to ${deliverTo.join(", ")}`] : []),
+                last
+                  ? `last ${last.at.slice(0, 16).replace("T", " ")} exit ${last.exitCode}` +
+                    (last.failures
+                      ? ` — failing since ${(last.failingSince ?? last.at).slice(0, 16).replace("T", " ")}, ` +
+                        `${last.failures} in a row${last.reason ? `: ${last.reason}` : ""} — ${last.output}`
+                      : "")
+                  : "not run yet",
+                ...(spentTodayUsd
+                  ? [`today ${usd(spentTodayUsd)}${maxCostPerDayUsd ? ` of ${usd(maxCostPerDayUsd)}` : ""}`]
+                  : []),
+                ...(last?.skipped
+                  ? [`skipped ${last.skipped.at.slice(0, 16).replace("T", " ")}: ${last.skipped.why}`]
+                  : []),
+                ...(last?.deliveries ?? [])
+                  .filter((one) => !one.ok)
+                  .map((one) => `not delivered to ${one.to}: ${one.reason}${one.error ? ` (${one.error})` : ""}`),
+              ].join("  "),
+            )
+            .join("\n")
+        })
+      })
+
+    withQuery(
+      annotate(command.command("agents").description("the coding agents an agent schedule may start").command("list"), {
+        effects: LOCAL_READ,
+        examples: [`${app.command} schedule agents list`, `${app.command} schedule agents list --json`],
+      }),
+      SCHEDULE_HARNESSES_QUERY,
+    )
+      .description("the agents a schedule may start, and which are on PATH here")
+      .action(function (this: Command, words: string[]) {
+        listQuery(typedQuery(words), SCHEDULE_HARNESSES_QUERY, "schedule agents list")
+        const { context, system } = prepare(this, { needsProfile: false })
+        const rows = harnessesOn(context.env, system.platform)
+        const answer = listOf("schedule agents list", {
+          items: rows.map((row) => snakeKeys(row)),
+          limit: rows.length,
+          has_more: false,
+        })
+        renderAnswer(this, context, answer, () =>
+          rows
+            .map(({ id, name, installed, path, reportsCost }) =>
+              [id, name, installed ? path : "not on PATH", reportsCost ? "reports cost" : "cost unknown"].join("  "),
+            )
+            .join("\n"),
+        )
+      })
+
+    annotate(command.command("run"), {
+      effects: REMOTE_WRITE,
+      examples: [`${app.command} personal schedule run health`],
+    })
+      .description("run a schedule now, as its timer would, and wait for it; a paused one runs too")
+      .argument("<name>", "the schedule's name, as `schedule list` shows it")
+      .option("--no-notify", "keep the result here: send it along none of its routes")
+      .option(
+        "--deliver-to <route>",
+        "send it along only this one of its own routes; repeat it for more",
+        (route: string, routes: string[] = []) => [...routes, routeText(parseRoute(route))],
+      )
+      .action(async function (this: Command, name: string, given: { notify: boolean; deliverTo?: string[] }) {
+        const { state, say, site } = prepare(this)
+        const file = scheduleFile(state, scheduleName(name))
+        const routes = given.notify ? given.deliverTo : []
+        if (!given.notify && given.deliverTo)
+          throw new CliError(
+            "validation_error",
+            "--no-notify sends nothing; leave out --deliver-to, or leave out --no-notify",
+          )
+        const skip = await waits(this, file, { timed: false })
+        if (skip !== undefined) {
+          return say({ name, skipped: true, why: skip.why, reason: skip.reason }, [`${name}: skipped — ${skip.why}`])
+        }
+        const last = await runScheduleNow(this, site, file, {
+          ...(agentInput ? { agentInput } : {}),
+          ...(routes ? { routes } : {}),
+        })
+        if (!("exitCode" in last)) {
+          const { why, reason } = last.skipped
+          return say({ name, skipped: true, why, reason }, [`${name}: skipped — ${why}`])
+        }
+        say(snakeKeys({ name, ...last }) as object, [`${name}: exit ${last.exitCode} — ${last.output}`])
+        if (last.exitCode !== 0) setExitCode(this, 1)
+      })
+
+    grantsAuthority(
+      annotate(command.command("remove"), {
+        effects: LOCAL_WRITE,
+        examples: [`${app.command} personal schedule remove health`],
+      }),
+    )
+      .description("stop a schedule and remove its timer; its past output stays")
+      .argument("<name>", "the schedule's name, as `schedule list` shows it")
+      .action(async function (this: Command, name: string) {
+        const { state, say, site } = prepare(this)
+        if (!existsSync(scheduleFile(state, scheduleName(name))))
+          throw new CliError("not_found", `no schedule ${name} — \`${lineOf(this, "schedule list")}\``)
+        await removeSchedule(site, name)
+        say({ name, removed: true }, [`Removed ${name}.`])
+      })
+
+    const setPaused = (paused: boolean) =>
+      async function (this: Command, name: string) {
+        const { state, say, site } = prepare(this)
+        const file = scheduleFile(state, scheduleName(name))
+        if (!existsSync(file))
+          throw new CliError("not_found", `no schedule ${name} — \`${lineOf(this, "schedule list")}\``)
+        const { schedule, timer } = await pauseSchedule(site, name, paused)
+        say({ name, paused, timer }, [
+          paused
+            ? `Paused ${name}: no timer starts it; ${lineOf(this, `schedule run ${name}`)} still does.`
+            : `Resumed ${name}: ${describeWhen(schedule.when)}.`,
+        ])
+      }
+    grantsAuthority(
+      annotate(command.command("pause"), {
+        effects: LOCAL_WRITE,
+        examples: [`${app.command} personal schedule pause health`],
+      }),
+    )
+      .description("take a schedule off its timer and keep it; run runs it, resume puts it back")
+      .argument("<name>", "the schedule's name, as `schedule list` shows it")
+      .action(setPaused(true))
+    grantsAuthority(
+      annotate(command.command("resume"), {
+        effects: LOCAL_WRITE,
+        examples: [`${app.command} personal schedule resume health`],
+      }),
+    )
+      .description("put a paused schedule back on its timer")
+      .argument("<name>", "the schedule's name, as `schedule list` shows it")
+      .action(setPaused(false))
+
+    annotate(command.command("exec"), {
+      effects: REMOTE_WRITE,
+      // An agent runs a saved schedule by its name with `schedule run`, never a file it names.
+      mcp: false,
+      examples: [`${app.command} schedule exec ~/.local/share/${app.appName}/schedules/health/schedule.json`],
+    })
+      .description("what a timer runs, given the schedule's file; to run one by hand, use run")
+      .argument("<file>", "the schedule's schedule.json in the state folder, as the timer passes it")
+      .argument(
+        "[seal]",
+        "the file's SHA-256 as it was saved, which the timer passes; a file that differs does not run",
+      )
+      .action(async function (this: Command, file: string, seal: string | undefined) {
+        // A timer starts it with no profile named; the schedule's own environment carries the profile.
+        const { context, system, timer } = prepare(this, { needsProfile: false })
+        const folder = realPathOf(schedulesDir(scheduleState({ app, env: context.env })))
+        const real = realPathOf(file)
+        if (real === folder || !inside(real, folder))
+          throw new CliError("permission_error", `schedule exec runs only a schedule saved in ${folder}, not ${file}`, {
+            reason: "schedule.outside-folder",
+          })
+        // A timer left behind by a pause that could not remove it must not run the schedule.
+        if (existsSync(file) && readSchedule(file).paused) return
+        const checked = guardSchedule(file, { app, env: context.env, platform: system.platform, agentRuns }, { seal })
+        if ((await waits(this, file, { timed: true })) !== undefined) return
+        const last = await untilChildEnds(this, (signal) =>
+          runSchedule(app, system, context.env, file, {
+            ...(checked ? { schedule: checked } : {}),
+            timer: timer(),
+            agentRuns,
+            ownerLanguage: ownerLanguageOf,
+            reportTemplates: reportTemplatesOf,
+            ...(agentInput ? { agentInput } : {}),
+            untilUnlocked: true,
+            skipRepeatedInput: true,
+            ...(signal ? { signal } : {}),
+          }),
+        )
+        if (last.exitCode !== 0) setExitCode(this, 1)
+      })
+
+    return command
+  },
+)

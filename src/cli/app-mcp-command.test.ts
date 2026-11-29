@@ -172,6 +172,18 @@ describe("appMcpCommand", () => {
     expect(text(5)).toMatchObject({ error: { code: "permission_error" } })
   })
 
+  it("**lists cli-core's doctor under service** and the CLI's own commands a line each", async () => {
+    const { text } = await serve(
+      ["work", "mcp", "serve"],
+      [{ id: 2, method: "tools/call", params: { name: "cal_tools_search", arguments: {} } }],
+    )
+    const { items } = text(2) as { items: { command?: string; group?: string; commands?: string[] }[] }
+
+    expect(items.find((one) => one.group === "service")?.commands).toContain("doctor")
+    expect(items.map((one) => one.command)).toEqual(expect.arrayContaining(["events list", "sync"]))
+    expect(items.map((one) => one.command)).not.toContain("doctor")
+  })
+
   it("**a CLI's own availability stops a command** the permissions allow, with its reason", async () => {
     const { text } = await serve(["work", "mcp", "serve"], [call(2, "cal_read", "events list")], home(), (path) =>
       path.join(" ") === "events list"

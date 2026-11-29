@@ -20,6 +20,7 @@ import { itemOf, renderAnswer, snakeKeys } from "../envelope.js"
 import { unknownPermissionIssues } from "../permission-keys.js"
 import { NONE_NAMED } from "../settings.js"
 import { nextStep } from "../steps.js"
+import { upkeepCommand } from "../upkeep.js"
 import { recalledAccount } from "./accounts.js"
 import { type DoctorCheck, type Messenger, messengerContext } from "./context.js"
 import { type PrivateFiles, privateFiles, withSqliteSidecars } from "./private-files.js"
@@ -32,7 +33,7 @@ import { storeSummary } from "./store-maintenance-command.js"
  * a configuration that will not load, a store written by a newer version, a keyring that will not
  * open — each is a field in the answer, never an exception.
  */
-export const doctorCommand = (messenger: Messenger): Command => {
+export const doctorCommand = upkeepCommand((messenger: Messenger): Command => {
   const command = annotate(new Command("doctor"), { effects: REMOTE_READ })
     .description(DOCTOR_SUMMARY)
     .option("--online", DOCTOR_ONLINE_OPTION)
@@ -63,7 +64,7 @@ export const doctorCommand = (messenger: Messenger): Command => {
     })
   command.addCommand(reportCommand(messenger))
   return command
-}
+})
 
 /** @experimental */
 export const DOCTOR_DEEP_OPTION =

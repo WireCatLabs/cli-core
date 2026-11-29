@@ -15,6 +15,7 @@ import { type BaseEnvironment, environmentOf } from "../context.js"
 import { destroysNothing, grantsAuthority, LOCAL_READ, LOCAL_WRITE } from "../effects.js"
 import { itemOf, renderAnswer, snakeKeys } from "../envelope.js"
 import { nextStep } from "../steps.js"
+import { upkeepCommand } from "../upkeep.js"
 import { wholeList } from "./chat-answers.js"
 import { type Messenger, type MessengerContext, messengerContext } from "./context.js"
 
@@ -112,7 +113,7 @@ const lockProcess =
  * under linger) until `uninstall`. What the server does stays each CLI's; `options.process` says how to find,
  * start and stop it.
  */
-export const serverCommand = (messenger: Messenger, options: ServerOptions = {}): Command => {
+export const serverCommand = upkeepCommand((messenger: Messenger, options: ServerOptions = {}): Command => {
   const { app } = messenger
   const command = new Command("server")
     .summary("manage this profile's background server")
@@ -458,7 +459,7 @@ export const serverCommand = (messenger: Messenger, options: ServerOptions = {})
     })
 
   return command
-}
+})
 
 const wholeNumber = (value: string): number => {
   const parsed = Number(value)

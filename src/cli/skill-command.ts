@@ -5,6 +5,7 @@ import type { AppIdentity } from "../ports/app.js"
 import { environmentOf, outputFor } from "./context.js"
 import { grantsAuthority } from "./effects.js"
 import { printItem } from "./envelope.js"
+import { upkeepCommand } from "./upkeep.js"
 
 const skillSources = new WeakMap<Command, URL>()
 // zm and memo mount their own `skill` command in place of this one (`customizeSharedCommand`), from the same file.
@@ -20,7 +21,7 @@ export const skillSourceOf = (program: Command, appName: string): URL | undefine
  * `skill show` and `skill install`. `skill` is the CLI's own SKILL.md, shipped beside `dist/` in the
  * package and in a checkout alike, so the skill printed is always this version's.
  */
-export const skillCommand = (app: AppIdentity, skill: URL): Command => {
+export const skillCommand = upkeepCommand((app: AppIdentity, skill: URL): Command => {
   const command = sharedSkillCommand(
     app,
     skill,
@@ -50,7 +51,7 @@ export const skillCommand = (app: AppIdentity, skill: URL): Command => {
       ],
     })
   return command
-}
+})
 
 /**
  * Skills this package ships for the messenger CLIs, printed by `skill show <name>`: `skills/` beside `dist/` and `src/`.

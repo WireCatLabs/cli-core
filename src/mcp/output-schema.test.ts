@@ -41,7 +41,19 @@ describe("the answer a command declares", () => {
     const declared = outputOf({ entity: "chat" })
 
     expect(toJsonSchema(declared)).toEqual(toJsonSchema(answerSchema(ENTITIES.chat)))
-    expect(await searched(declared)).toEqual(toJsonSchema(answerSchema(ENTITIES.chat)))
+    const shown = JSON.stringify(await searched(declared))
+    const full = JSON.stringify(toJsonSchema(answerSchema(ENTITIES.chat)))
+    expect(shown.replace(/,?"required":\[[^\]]*\]/g, "")).toEqual(full.replace(/,?"required":\[[^\]]*\]/g, ""))
+  })
+
+  it("shows the record as an agent reads it, every field optional, and the envelope as it is", async () => {
+    const shown = (await searched(outputOf({ entity: "chat" }))) as {
+      anyOf: { required?: string[]; properties: { items?: { items: object }; item?: object } }[]
+    }
+    const [list, one] = shown.anyOf
+    expect(list?.required).toContain("items")
+    expect(JSON.stringify(list?.properties.items)).not.toContain('"required"')
+    expect(JSON.stringify(one?.properties.item)).not.toContain('"required"')
   })
 
   it("is any envelope for a command that declares none", async () => {

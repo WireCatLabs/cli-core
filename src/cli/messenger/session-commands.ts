@@ -9,6 +9,7 @@ import { itemOf, renderAnswer } from "../envelope.js"
 import { queryTerms, withQuery } from "../list-query.js"
 import { profileFree } from "../profile.js"
 import { NONE_NAMED } from "../settings.js"
+import { upkeepCommand } from "../upkeep.js"
 import { ACCOUNT_PROFILES_QUERY } from "./account-profile-query.js"
 import { recalledAccount } from "./accounts.js"
 import { accountAnswer, wholeList } from "./chat-answers.js"
@@ -58,7 +59,7 @@ export const listProfiles = async (command: Command, messenger: Messenger, words
  * `session status` and `session list`, for a messenger's own `session` group beside its `start` and `end`
  * (WC-ACCT-12). Both read this computer; only `status --check` asks the messenger.
  */
-export const messengerSessionCommands = (messenger: Messenger): Command[] => {
+export const messengerSessionCommands = upkeepCommand((messenger: Messenger): Command[] => {
   const cli = messenger.app.command
   const status = annotate(new Command("status"), {
     effects: REMOTE_READ,
@@ -114,4 +115,4 @@ export const messengerSessionCommands = (messenger: Messenger): Command[] => {
       await listProfiles(this, messenger, words, "session list")
     })
   return [status, list]
-}
+})

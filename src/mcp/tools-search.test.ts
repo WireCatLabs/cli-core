@@ -152,6 +152,7 @@ describe("a tools_search answer", () => {
     expect(items).toHaveLength(1)
     expect(items[0]).toMatchObject({ command: "messages send", output: { anyOf: expect.any(Array) } })
     expect(() => answer(many, "send", true)).toThrow(/exact name/)
+    expect(answer(catalogue, "contacts show", true).items[0]).toMatchObject({ command: "people show" })
   })
 })
 
@@ -179,24 +180,54 @@ describe("generated api commands", () => {
   it("are one line of the listing, with how to find them", () => {
     const { items } = answer({
       ...crm,
-      "store info": command("store", "the local store"),
-      doctor: command("d", "check"),
+      "store info": command("store", "the local store", { upkeep: true }),
+      doctor: command("d", "check", { upkeep: true }),
+      "commands list": command("the bot's menu", "the commands the bot shows its users"),
     })
 
     expect(items).toEqual([
+      { command: "commands list", does: "the bot's menu" },
       { command: "deals list", does: "deals" },
       { command: "people list", does: "list people" },
       { group: "service", commands: ["doctor", "store info"] },
-      { group: "api", count: 4, find: expect.stringContaining('start with "api"') },
+      {
+        group: "api",
+        count: 4,
+        commands: ["api contacts-create", "api contacts-get", "api contacts-search", "api line-items-list"],
+      },
     ])
+  })
+
+  it("**are all named for the bare word `api`**, past 5, and as many as fit with how to find the rest", () => {
+    const wide = Object.fromEntries(
+      Array.from({ length: 3000 }, (_, at) => [`api operation-${String(at).padStart(4, "0")}`, command("op", "op")]),
+    )
+    const named = (catalogue: Record<string, McpCommand>) =>
+      answer(catalogue, "api").items[0] as Record<string, unknown>
+
+    expect(named(crm)).toEqual({ group: "api", count: 4, commands: expect.arrayContaining(["api contacts-get"]) })
+    const many = named(wide)
+    expect((many.commands as string[]).length).toBeGreaterThan(5)
+    expect((many.commands as string[]).length).toBeLessThan(3000)
+    expect(many.find).toContain('"api"')
+    expect(JSON.stringify(answer(wide, "api")).length).toBeLessThanOrEqual(AGENT_ANSWER_CHARS)
+    expect(JSON.stringify(answer({ ...crm, ...wide }, "")).length).toBeLessThanOrEqual(AGENT_ANSWER_CHARS)
+  })
+
+  it("carry no page to read on: the tool takes none", () => {
+    const { page, next } = answer(crm, "contacts") as { page: Record<string, unknown>; next?: unknown }
+
+    expect(page).not.toHaveProperty("next_page")
+    expect(next).toBeUndefined()
   })
 
   it("leave an upkeep command its own line when it is refused or asks first", () => {
     const asked = command("set", "change a setting", {
       writes: true,
+      upkeep: true,
       availability: () => ({ available: true, permission: "config.set", level: "ask" }),
     })
-    const { items } = answer({ "config set": asked, "config show": command("show", "settings") })
+    const { items } = answer({ "config set": asked, "config show": command("show", "settings", { upkeep: true }) })
 
     expect(items).toEqual([
       { command: "config set", does: "set", writes: true, availability: expect.anything() },
@@ -215,19 +246,28 @@ describe("an answer too large for an agent", () => {
   const paged = v.object({
     page: v.optional(v.number()),
     limit: v.optional(v.number()),
+    all: v.optional(v.boolean()),
     cursor: v.optional(v.string()),
+    filter: v.optional(v.unknown()),
   })
   const served = async () => {
     const server = new McpServer({ name: "chat", version: "0" })
     registerCommands(server, "chat", {
       "rows list": command("list rows", "rows by page", {
         input: paged,
-        run: async ({ page = 1, limit = 100 }) => {
-          const [at, size] = [Number(page), Number(limit)]
+        run: async ({ page, limit = 100, all }) => {
+          if (all && page !== undefined) throw new Error("--all and --page ask for different things")
+          if (all) return kept(answered(listOf("rows list", { items: rows, limit: rows.length, has_more: false })))
+          const [at, size] = [Number(page ?? 1), Number(limit)]
           const items = rows.slice((at - 1) * size, at * size)
           const more = at * size < rows.length
           return kept(answered(listOf("rows list", { items, limit: size, page: at, has_more: more, args: {} })))
         },
+      }),
+      "rows import": command("import rows", "rows written", {
+        input: paged,
+        writes: true,
+        run: async () => answered(listOf("rows import", { items: rows, limit: rows.length, has_more: false })),
       }),
       "feed list": command("list the feed", "rows by cursor", {
         input: paged,
@@ -239,8 +279,8 @@ describe("an answer too large for an agent", () => {
     await server.connect(serverSide)
     const client = new Client({ name: "fixture", version: "0" })
     await client.connect(clientSide)
-    return async (command: string, args: Record<string, unknown>) => {
-      const result = await client.callTool({ name: "chat_read", arguments: { command, arguments: args } })
+    return async (command: string, args: Record<string, unknown>, tool = "chat_read") => {
+      const result = await client.callTool({ name: tool, arguments: { command, arguments: args } })
       const text = (result.content as { text: string }[])[0]?.text ?? ""
       return { text, isError: result.isError, body: JSON.parse(text) }
     }
@@ -269,20 +309,54 @@ describe("an answer too large for an agent", () => {
     },
   )
 
-  it("**is not cut where a cursor ends the page**: whole, `meta` kept, the issue named and a limit that fits", async () => {
+  it("**cuts a list read with `all`** to a page whose page.next reads on without `all`", async () => {
+    const read = await served()
+    const first = await read("rows list", { all: true })
+    expect(first.isError).toBeFalsy()
+    expect(first.body.items.length).toBeLessThan(rows.length)
+    const seen: number[] = first.body.items.map(({ id }: { id: number }) => id)
+    let step = first.body.next.find(({ step }: { step: string }) => step === "page.next")
+    expect(step.args).not.toHaveProperty("all")
+    while (step) {
+      const { isError, body } = await read("rows list", step.args)
+      expect(isError).toBeFalsy()
+      seen.push(...body.items.map(({ id }: { id: number }) => id))
+      step = body.page.has_more ? body.next.find(({ step }: { step: string }) => step === "page.next") : undefined
+    }
+
+    expect(seen).toEqual(rows.map(({ id }) => id))
+  })
+
+  it("**is not cut where a cursor ends the page**: whole, `meta` as it was, and a limit that fits", async () => {
     const read = await served()
     const { isError, body } = await read("feed list", { limit: 100 })
 
     expect(isError).toBeFalsy()
     expect(body.items).toHaveLength(100)
     expect(body.page).toMatchObject({ mode: "cursor", has_more: true, next_cursor: "c2" })
-    expect(body.meta).toEqual({
-      ...(last.meta as object),
-      issues: [{ code: "invalid_response", reason: "answer.too-large", source: "feed list" }],
-    })
+    expect(body.meta).toEqual(last.meta)
     expect(body.next.map(({ step }: { step: string }) => step)).toEqual(["page.next", "output.limit"])
     expect(body.next[0].args).toMatchObject({ cursor: "c2" })
     expect(body.next[1].args.limit).toBeLessThan(100)
+    expect(body.next[1].why).toMatch(/characters.*limit \d+/)
+  })
+
+  it("**never cuts or steps a write's answer**: it says what was written", async () => {
+    const read = await served()
+    const { isError, body } = await read("rows import", {}, "chat_write")
+
+    expect(isError).toBeFalsy()
+    expect(body.items).toHaveLength(rows.length)
+    expect(body.next).toBeUndefined()
+  })
+
+  it("goes out whole with a smaller limit when the step cannot carry the arguments", async () => {
+    const read = await served()
+    const { isError, body } = await read("rows list", { page: 3, limit: 100, filter: { text: "a\nb" } })
+
+    expect(isError).toBeFalsy()
+    expect(body.items).toHaveLength(100)
+    expect(body.next.at(-1)).toMatchObject({ step: "output.limit" })
   })
 })
 
