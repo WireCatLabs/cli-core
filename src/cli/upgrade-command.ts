@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process"
 import { CliError, type Renderer, type RenderFormat, type Streams } from "@wirecat/cli-base"
 import { annotate } from "@wirecat/cli-base/commands"
+import type { FetchLike } from "@wirecat/cli-base/http"
 import { Command } from "commander"
 import {
   type AfterUpgradeSystem,
@@ -18,6 +19,7 @@ import {
   type ServerRestarts,
   upgradePackage,
 } from "../services/package-upgrade.js"
+import { deprecationLine, npmRegistry, wireCatDeprecations } from "../update/deprecation.js"
 import { type BaseEnvironment, environmentOf } from "./context.js"
 import { grantsAuthority, LOCAL_WRITE } from "./effects.js"
 import { itemOf, renderAnswer, snakeKeys } from "./envelope.js"
@@ -115,8 +117,16 @@ export const upgradeCommand = upkeepCommand(
           )
         const context = contextFor(this)
         const { renderer } = context
-        const environment = environmentOf<BaseEnvironment & { afterUpgrade?: Partial<AfterUpgradeSystem> }>(this)
+        const environment = environmentOf<
+          BaseEnvironment & { afterUpgrade?: Partial<AfterUpgradeSystem>; fetch?: FetchLike; scriptPath?: string }
+        >(this)
         const env = environment.env ?? process.env
+        const deprecated = wireCatDeprecations({
+          packageName,
+          version: app.version,
+          fetch: environment.fetch ?? npmRegistry(),
+          ...(environment.scriptPath ? { script: environment.scriptPath } : {}),
+        })
         // Built before the install: after it, the old process may no longer find its own lazily loaded files.
         const system = { ...thisSystem(packageName, app.command), ...environment.afterUpgrade }
         const afterUpdate = async (): Promise<ServerRestarts> => {
@@ -129,8 +139,18 @@ export const upgradeCommand = upkeepCommand(
         }
         const { result, reason, left, timedOut } = await upgradePackage(
           { current: app.version, command: app.command, packageName, check: check === true },
-          { ...context, afterUpdate, onInstall: (argv) => renderer.note(`running: ${argv.join(" ")}`) },
+          {
+            ...context,
+            latest: async () => (await Promise.all([context.latest(), deprecated]))[0],
+            afterUpdate,
+            onInstall: (argv) => renderer.note(`running: ${argv.join(" ")}`),
+          },
         )
+        const found = await deprecated
+        for (const one of found)
+          renderer.warn(
+            one.remove === undefined ? `${deprecationLine(one)}; upgrading does not change that` : deprecationLine(one),
+          )
         if (reason === "held_back" && result.heldBack) renderer.warn(heldBackAdvice(result, result.heldBack))
         if (reason === "unavailable") renderer.warn("npm did not answer, so nothing was run")
         else if (reason === "up_to_date") renderer.note(`${app.command} ${app.version} is the newest`)
@@ -152,7 +172,12 @@ export const upgradeCommand = upkeepCommand(
         }
         for (const line of mcpWarnings(app.command, app.version, result.mcpServers ?? [], result.staleSessions))
           renderer.warn(line)
-        renderAnswer(this, context, itemOf(snakeKeys(result)), () => summary(app.command, result))
+        renderAnswer(
+          this,
+          context,
+          itemOf(snakeKeys(found.length > 0 ? { ...result, deprecated: found } : result)),
+          () => summary(app.command, result),
+        )
       }),
 )
 

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { captureStreams } from "@wirecat/cli-base"
 import { describe, expect, it, vi } from "vitest"
+import { fakeRegistry, MEMO_MESSAGE, pnpmGlobal } from "../../test/deprecation.fixture.js"
 import type { AfterUpgradeSystem } from "../background/after-upgrade.js"
 import { holdLock, lockPath } from "../background/lock.js"
 import type { PackageUpgradePorts } from "../services/package-upgrade.js"
@@ -301,6 +302,58 @@ describe("after the install", () => {
     expect(result.stderr.join("\n")).toContain(
       "the server for profile personal did not restart in time and may still run tg 1.0.0 — `tg personal server status`",
     )
+  })
+})
+
+describe("upgrade and what npm deprecated", () => {
+  const OWN = "@wirecat/tg-cli"
+  const upgrade = async (argv: string[], registry: ReturnType<typeof fakeRegistry>, ports: PackageUpgradePorts) => {
+    const app = { command: "tg", appName: "tg-cli", envPrefix: "TG", version: "1.0.0", description: "Synthetic CLI" }
+    const streams = captureStreams()
+    const scriptPath = pnpmGlobal(OWN, { "@wirecat/cli-memo": "0.157.0", "@wirecat/files-cli": "0.3.0" })
+    const code = await run(
+      argv,
+      { app, commands: () => [upgradeCommand(app, OWN, (from) => ({ ...outputFor(from), ...ports }))] },
+      { streams, tty: false, env: process.env, fetch: registry.fetch, scriptPath } as never,
+    )
+    return { code, stdout: streams.stdout, stderr: streams.stderr }
+  }
+  const memoLine =
+    `@wirecat/cli-memo (installed 0.157.0) is deprecated on npm: ${MEMO_MESSAGE} — ` +
+    "`pnpm remove -g @wirecat/cli-memo` removes it"
+
+  it("**names a deprecated WireCat CLI installed beside it**, with npm's message and how to remove it", async () => {
+    const registry = fakeRegistry({ "@wirecat/cli-memo": MEMO_MESSAGE })
+    const ports = { ...fake(), installer: () => "pnpm" as const, latest: async () => "1.0.0" }
+    const { code, stdout, stderr } = await upgrade(["upgrade", "--json"], registry, ports)
+    expect(code).toBe(0)
+    expect(stderr).toContain(memoLine)
+    expect(itemOf(stdout[0]).deprecated).toEqual([
+      {
+        package: "@wirecat/cli-memo",
+        installed: "0.157.0",
+        message: MEMO_MESSAGE,
+        remove: "pnpm remove -g @wirecat/cli-memo",
+      },
+    ])
+  })
+
+  it("**says its own latest version is deprecated, and that upgrading does not change that**", async () => {
+    const registry = fakeRegistry({ [OWN]: "tg is now wcat" })
+    const ports = { ...fake(), installer: () => "pnpm" as const }
+    const { stderr, stdout } = await upgrade(["upgrade", "--check", "--json"], registry, ports)
+    expect(stderr).toContain("@wirecat/tg-cli is deprecated on npm: tg is now wcat; upgrading does not change that")
+    expect(itemOf(stdout[0])).toMatchObject({ latest: "2.0.0", newer: true, updated: false })
+    expect(ports.install).not.toHaveBeenCalled()
+  })
+
+  it("**says nothing when npm cannot be reached** or nothing is deprecated, and the answer keeps its shape", async () => {
+    for (const registry of [fakeRegistry({ "@wirecat/cli-memo": MEMO_MESSAGE }, { down: true }), fakeRegistry({})]) {
+      const { code, stdout, stderr } = await upgrade(["upgrade", "--check", "--json"], registry, fake())
+      expect(code).toBe(0)
+      expect(stderr).toEqual([])
+      expect(itemOf(stdout[0])).not.toHaveProperty("deprecated")
+    }
   })
 })
 

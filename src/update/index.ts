@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs"
 import { fileURLToPath } from "node:url"
-import { type FetchLike, hostFetch } from "@wirecat/cli-base/http"
+import type { FetchLike } from "@wirecat/cli-base/http"
 import {
   type Installer,
   installerOf,
@@ -8,8 +8,7 @@ import {
   runUpdate as runPackageManager,
   updateNotice as sharedNotice,
 } from "@wirecat/cli-base/update"
-
-const npmRegistry = () => hostFetch({ hosts: ["registry.npmjs.org"] })
+import { npmRegistry } from "./deprecation.js"
 
 /** npm, the clock, the terminal and the package manager as `<app> upgrade` sees them — faked in a test. */
 export interface UpdateEnvironment {

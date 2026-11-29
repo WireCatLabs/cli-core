@@ -2,15 +2,24 @@ import { existsSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 import { CliError, configFilePath, resolvePaths } from "@wirecat/cli-base"
 import { annotate } from "@wirecat/cli-base/commands"
-import { type FetchLike, hostFetch } from "@wirecat/cli-base/http"
+import type { FetchLike } from "@wirecat/cli-base/http"
 import { timezoneOf } from "@wirecat/cli-base/query"
 import { clockMeta } from "@wirecat/cli-base/standards"
-import { isNewer, latestVersion } from "@wirecat/cli-base/update"
+import { isNewer } from "@wirecat/cli-base/update"
 import { Command } from "commander"
 import type { OAuthClientReport } from "../constants/index.js"
 import { enginesReport } from "../engines/report.js"
 import { type AppIdentity, envName, readOnlyLockOf } from "../ports/app.js"
 import { storePath } from "../store/path.js"
+import {
+  type Deprecation,
+  deprecationLine,
+  deprecationsOf,
+  installedWireCatClis,
+  latestRelease,
+  npmRegistry,
+  type Release,
+} from "../update/deprecation.js"
 import type { ConfigIssue } from "./config-issues.js"
 import { type BaseEnvironment, environmentOf, inCommandRun, outputFor, setExitCode } from "./context.js"
 import { doctorReportsCommand } from "./doctor-reports-command.js"
@@ -72,26 +81,43 @@ const localCheck = async (env: NodeJS.ProcessEnv, command: Command, options: App
   }
 }
 
-const onlineCheck = async (app: AppIdentity, env: NodeJS.ProcessEnv, fetcher: FetchLike, options: AppDoctorOptions) => {
+const onlineCheck = async (
+  app: AppIdentity,
+  env: NodeJS.ProcessEnv,
+  fetcher: FetchLike,
+  options: AppDoctorOptions,
+  script: string | undefined,
+) => {
   const started = Date.now()
-  let service: Record<string, unknown> = { ok: true }
-  if (options.online)
+  const { packageName } = options
+  const service = async (): Promise<Record<string, unknown>> => {
+    if (!options.online) return { ok: true }
     try {
-      service = await options.online(env)
+      return await options.online(env)
     } catch (error) {
-      service = {
+      return {
         ok: false,
         error_code: error instanceof CliError ? error.code : "generic_failure",
         error: error instanceof Error ? error.message : String(error),
       }
     }
-  const latest = options.packageName
-    ? await latestVersion(options.packageName, fetcher, { timeoutMs: 3000 })
-    : undefined
+  }
+  const [checked, release, others] = await Promise.all([
+    service(),
+    packageName ? latestRelease(packageName, fetcher) : Promise.resolve<Release | undefined>(undefined),
+    packageName ? deprecationsOf(installedWireCatClis(script, packageName), fetcher) : Promise.resolve([]),
+  ])
+  const latest = release?.version
+  const deprecated: Deprecation[] = [
+    ...(packageName && release?.deprecated
+      ? [{ package: packageName, installed: app.version, message: release.deprecated }]
+      : []),
+    ...others,
+  ]
   return {
-    ...service,
+    ...checked,
     duration_ms: Date.now() - started,
-    ...(options.packageName
+    ...(packageName
       ? {
           version: {
             current: app.version,
@@ -100,6 +126,7 @@ const onlineCheck = async (app: AppIdentity, env: NodeJS.ProcessEnv, fetcher: Fe
           },
         }
       : {}),
+    ...(deprecated.length > 0 ? { deprecated } : {}),
   }
 }
 
@@ -209,13 +236,13 @@ export const appDoctorCommand = upkeepCommand(
       .description(DOCTOR_SUMMARY)
       .option("--online", DOCTOR_ONLINE_OPTION)
       .action(async function (this: Command) {
-        const environment = environmentOf<BaseEnvironment & { fetch?: FetchLike }>(this)
+        const environment = environmentOf<BaseEnvironment & { fetch?: FetchLike; scriptPath?: string }>(this)
         const env = environment.env ?? process.env
         const { report, fixes } = appDoctorReport(app, configuration, env, this, options)
         const local = await localCheck(env, this, options)
         const answer = async () => {
           const online = this.opts<{ online?: boolean }>().online
-            ? await onlineCheck(app, env, environment.fetch ?? hostFetch({ hosts: ["registry.npmjs.org"] }), options)
+            ? await onlineCheck(app, env, environment.fetch ?? npmRegistry(), options, environment.scriptPath)
             : undefined
           const output = outputFor(this)
           renderAnswer(
@@ -229,6 +256,7 @@ export const appDoctorCommand = upkeepCommand(
           )
           for (const note of new Set([...fixes.map((fix) => `to make it private: ${fix}`), ...local.notes]))
             output.renderer.note(note)
+          for (const one of online?.deprecated ?? []) output.renderer.warn(deprecationLine(one))
           if (local.failing) setExitCode(this, 1)
         }
         // A call out is recorded and ended by `--timeout` as any other command's; a config that will not load opens no

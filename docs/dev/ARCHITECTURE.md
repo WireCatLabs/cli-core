@@ -1225,6 +1225,17 @@ stdio (Linux `/proc`, macOS `ps`, Windows `Get-CimInstance`) and names them with
 agent app that started them restarts them. Where it cannot list processes it says so. Both run in the
 old process after its files were replaced, so they import nothing lazily.
 
+`upgrade`, `doctor --online` (a messenger's and `appDoctorCommand`'s) and nothing else say what npm deprecated
+(`src/update/deprecation.ts`): the running package's latest version, and every WireCat CLI installed beside it,
+each with npm's message, on stderr and as `deprecated` in that command's answer (only when there is one). "Beside it"
+is the same global folder, found from the running file's real path for pnpm (`<global>/.pnpm/…` →
+`<global>/node_modules/@wirecat/*`), npm and Bun (`…/node_modules/@wirecat/*`). A package without `bin`, or one
+the running package or another found there depends on, is a library and is skipped: npm and Bun hoist cli-core
+and cli-base beside the CLIs. A CLI installed by another package manager, a checkout, npx and pnpm's global virtual store
+(`store/v11/links/…`) find none. Each request is the `/<package>/latest` manifest cli-base's `latestVersion` asks
+for, which carries `deprecated`; they run together with a 3 s limit each, and any failure is silence. A messenger's
+doctor finds its package in `WIRECAT_TOOLS` by its command. The daily notice and every other command are unchanged.
+
 
 ## Agent conversation linking over MCP
 

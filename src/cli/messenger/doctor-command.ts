@@ -2,17 +2,20 @@ import { existsSync } from "node:fs"
 import { dirname } from "node:path"
 import { configFilePath, resolvePaths } from "@wirecat/cli-base"
 import { annotate } from "@wirecat/cli-base/commands"
+import type { FetchLike } from "@wirecat/cli-base/http"
 import { Command } from "commander"
 import { engineStates } from "../../attachments/extract.js"
 import { enginesReport } from "../../engines/report.js"
 import type { AccountStanding, MessengerAdapter } from "../../ports/messenger.js"
+import { WIRECAT_TOOLS } from "../../ports/wirecat-tools.js"
 import { providerErrorKey } from "../../runs/events.js"
 import { type ProviderWarnings, providerLogPathFor, providerWarnings } from "../../runs/provider-log.js"
 import { listRuns, runsDirFor, runtime } from "../../runs/run.js"
 import { FloodMemory, floodPathFor } from "../../sends/flood.js"
 import { SendJournal, sendsPathFor } from "../../sends/journal.js"
 import { storePath } from "../../store/path.js"
-import { type BaseContext, baseContext, environmentOf, outputFor } from "../context.js"
+import { type Deprecation, deprecationLine, npmRegistry, wireCatDeprecations } from "../../update/deprecation.js"
+import { type BaseContext, type BaseEnvironment, baseContext, environmentOf, outputFor } from "../context.js"
 import { doctorReportsCommand } from "../doctor-reports-command.js"
 import { DOCTOR_ONLINE_OPTION, DOCTOR_SUMMARY } from "../doctor-text.js"
 import { REMOTE_READ } from "../effects.js"
@@ -40,10 +43,17 @@ export const doctorCommand = upkeepCommand((messenger: Messenger): Command => {
     .action(async function (this: Command) {
       const { online } = this.opts<{ online?: boolean }>()
       const { report, renderer, fixes = [] } = await diagnose(this, messenger)
+      let deprecated: Deprecation[] = []
       if (online && renderer) {
+        const found = deprecations(this, messenger)
         const checked = await onlineCheck(this, messenger, rememberedOf(report))
         const checks = await extraChecks(this, messenger)
-        report.online = checks.length > 0 ? { ...checked, checks } : checked
+        deprecated = await found
+        report.online = {
+          ...checked,
+          ...(checks.length > 0 ? { checks } : {}),
+          ...(deprecated.length > 0 ? { deprecated } : {}),
+        }
         report.login = { state: checked.ok ? "ok" : "failed" }
         const flood = report.flood as { path: string } | undefined
         if (flood) report.flood = floodState(followStanding(new FloodMemory(flood.path), checked.standing))
@@ -57,6 +67,7 @@ export const doctorCommand = upkeepCommand((messenger: Messenger): Command => {
       )
       for (const fix of fixes) (renderer ?? output.renderer).note(`to make it private: ${fix}`)
       for (const line of damageNotes(report.store)) (renderer ?? output.renderer).note(line)
+      for (const one of deprecated) (renderer ?? output.renderer).warn(deprecationLine(one))
       const block = report[messenger.provider]
       if (messenger.doctorNotes && block && typeof block === "object" && !("error" in block))
         for (const line of messenger.doctorNotes(block as Record<string, unknown>))
@@ -388,6 +399,18 @@ const onlineCheck = async (command: Command, messenger: Messenger, remembered: s
       error: messageOf(error),
     }
   }
+}
+
+const deprecations = (command: Command, { app }: Messenger): Promise<Deprecation[]> => {
+  const packageName = WIRECAT_TOOLS.find((tool) => tool.command === app.command)?.package
+  if (!packageName) return Promise.resolve([])
+  const environment = environmentOf<BaseEnvironment & { fetch?: FetchLike; scriptPath?: string }>(command)
+  return wireCatDeprecations({
+    packageName,
+    version: app.version,
+    fetch: environment.fetch ?? npmRegistry(),
+    ...(environment.scriptPath ? { script: environment.scriptPath } : {}),
+  })
 }
 
 const extraChecks = async (command: Command, messenger: Messenger): Promise<readonly DoctorCheck[]> => {

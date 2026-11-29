@@ -3,6 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { CliError, captureStreams } from "@wirecat/cli-base"
 import { describe, expect, it } from "vitest"
+import { fakeRegistry, MEMO_MESSAGE, pnpmGlobal } from "../../../test/deprecation.fixture.js"
 import type { Chat } from "../../domain/models.js"
 import type { MessengerAdapter } from "../../ports/messenger.js"
 import { providerLogPathFor, writeProviderWarning } from "../../runs/provider-log.js"
@@ -55,6 +56,7 @@ const call = async (
   env: NodeJS.ProcessEnv,
   connect: Messenger["connect"],
   own: Partial<Messenger> = {},
+  options: Record<string, unknown> = {},
 ) => {
   const messenger: Messenger = {
     app,
@@ -76,6 +78,7 @@ const call = async (
       streams,
       tty: false,
       env,
+      ...options,
     },
   )
   const body = streams.stdout[0] ? JSON.parse(streams.stdout[0]) : undefined
@@ -393,6 +396,29 @@ describe("doctor", () => {
       doctorOnline: async () => [{ name: "bot", ok: true, detail: "never asked" }],
     })
     expect(without.answer.online).toBeUndefined()
+  })
+})
+
+describe("doctor --online and what npm deprecated", () => {
+  const tg = { app: { ...app, command: "tg" } }
+  const scriptPath = () => pnpmGlobal("@wirecat/tg-cli", { "@wirecat/cli-memo": "0.157.0" })
+
+  it("**warns of a deprecated WireCat CLI installed beside it**, and only with --online", async () => {
+    const { env } = setup()
+    const registry = fakeRegistry({ "@wirecat/cli-memo": MEMO_MESSAGE })
+    const options = { fetch: registry.fetch, scriptPath: scriptPath() }
+    const online = await call(["doctor", "--online", "--json"], env, async () => connection, tg, options)
+    expect(online.answer.online.deprecated).toEqual([
+      expect.objectContaining({ package: "@wirecat/cli-memo", message: MEMO_MESSAGE }),
+    ])
+    expect(online.stderr).toContain(
+      `@wirecat/cli-memo (installed 0.157.0) is deprecated on npm: ${MEMO_MESSAGE} — ` +
+        "`pnpm remove -g @wirecat/cli-memo` removes it",
+    )
+
+    const offline = await call(["doctor", "--json"], env, refused, tg, options)
+    expect(offline.stderr.join("\n")).not.toContain("deprecated")
+    expect(registry.asked.sort()).toEqual(["@wirecat/cli-memo", "@wirecat/tg-cli"])
   })
 })
 
