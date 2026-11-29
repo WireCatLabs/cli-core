@@ -1,6 +1,7 @@
 import { CliError } from "@wirecat/cli-base"
 import { calendarKey } from "../domain/calendar.js"
 import { parseLocator } from "../domain/locator.js"
+import type { Page } from "../domain/models.js"
 import { isImportedProvider, kindIn, UNKNOWN_PROVIDER } from "../domain/providers.js"
 import { type MessengerTraits, syncsOneChat } from "../ports/traits.js"
 import type { SkippedSource } from "../search/account-list.js"
@@ -29,6 +30,7 @@ import { withExcerpt } from "./excerpt.js"
 import { mailAround, mergeMail, withMailThreads } from "./mail-search.js"
 import { chatAmong, chatsMatchingIn, senderAmong, sendersMatching } from "./message-resolution.js"
 import type { SearchFound, SearchQuery } from "./messages.js"
+import { plainQueryText } from "./notes-title-tier.js"
 import { accountsOfKind, listedAccounts, MAIL } from "./search-kind.js"
 
 const PERSON_FIELDS = new Set(["from", "to", "cc", "bcc"])
@@ -277,6 +279,7 @@ export const prepareLucene = async (
     ...(request.timeLimitMs === undefined ? {} : { timeLimitMs: request.timeLimitMs }),
     ...(request.spentMs === undefined ? {} : { spentMs: request.spentMs }),
     newest: request.newest,
+    ...(request.newestRows === undefined ? {} : { newestRows: request.newestRows }),
     ...(stemmer ? { stemmer } : {}),
     ...(unstemmed ? { unstemmed: true } : {}),
     ...(request.only ? { only: request.only } : {}),
@@ -484,6 +487,27 @@ const queryOf = (timezone: string, newest?: boolean, stemming?: QueryStemming): 
   order: newest ? "newest" : "relevance",
   ...(stemming ? { stemming } : {}),
 })
+/**
+ * A 3+ letter piece inside a mail's subject finds it too (NEED-167 A), below every hit by words: `miner` finds
+ * "AsicMinerValue". Plain words only, never with `exact`, which asks for the words as written.
+ */
+const withSubjectPieces = async (
+  store: MessageStore,
+  request: SearchQuery,
+  mailAccounts: AccountKey[],
+  found: Page<ScoredHit>,
+): Promise<Page<ScoredHit>> => {
+  const typed = request.exact || request.text === undefined ? undefined : plainQueryText(request.text)
+  if (!mailAccounts.length || typed === undefined || found.items.length > request.limit) return found
+  const room = request.limit - found.items.length
+  const held = new Set(found.items.map(({ locator }) => locator))
+  const pieces = (await store.queries.mailBySubject(typed, mailAccounts, room + 1)).filter(
+    ({ locator }) => !held.has(locator),
+  )
+  if (!pieces.length) return found
+  return { items: [...found.items, ...pieces.slice(0, room)], hasMore: found.hasMore || pieces.length > room }
+}
+
 export const searchLucene = async (
   store: MessageStore,
   account: AccountKey,
@@ -510,11 +534,12 @@ export const searchLucene = async (
       throw error
     }
   }
-  const found = !prepared.scopeAccounts.length
+  const byWords = !prepared.scopeAccounts.length
     ? { items: [], hasMore: false }
     : mailAccounts.length
       ? mergeMail(await execute(prepared.execution), await inMailTables(), request.limit, request.newest)
       : await execute(prepared.execution)
+  const found = await withSubjectPieces(store, request, mailAccounts, byWords)
   // Coverage counts messenger chats fetched from a server; mail is imported whole, so for mail it says nothing.
   const { completeness, coverage } =
     request.kind === "mail" ? { completeness: [], coverage: undefined } : await coverageOf(store, prepared, messenger)

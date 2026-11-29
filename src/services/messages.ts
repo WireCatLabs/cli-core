@@ -101,6 +101,13 @@ export interface SearchQuery {
   offset?: number
   /** Newest first instead of best first. */
   newest?: boolean
+  /**
+   * For typing as you go: the words as typed and the words they begin, with no respelling, no chat named by a word and
+   * no count of every hit; `total` is then only what the page shows.
+   */
+  quick?: boolean
+  /** Only the newest this many messages or mails, by when they were stored: a 1–2 letter quick search. */
+  newestRows?: number
   /** Bare words and quotes match their exact form only: the default field becomes `exact`. */
   exact?: boolean
   /** Messages before and after each hit, from the store. */
@@ -352,7 +359,6 @@ export const messagesService = (deps: ServiceDeps): MessagesService => {
   const unifiedMessages =
     (store: MessageStore, account: AccountKey) =>
     async (query: SearchQuery): Promise<SearchFound> => {
-      await topUp(store)
       // `search all` adds meaning itself, and a reranker's load would cost it seconds on every question.
       const { found, server } = await serverThenStore(store, account, query, false)
       return withServer(found, account, server)
@@ -624,8 +630,6 @@ export const messagesService = (deps: ServiceDeps): MessagesService => {
         const account = await deps.account()
         if (query.thread) threadBounds(query.thread)
         const refreshed = await refreshSearch(deps, query)
-        // The server step reads the indexes to translate the query, so they are topped up first.
-        if (query.backend !== undefined && query.backend !== "archive") await topUp(store)
         const { found, server } = await serverThenStore(store, account, query)
         if (query.kind !== "mail") await remember(store, "search", query)
         return withServer(withRefresh(found, refreshed), account, server)

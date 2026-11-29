@@ -18,6 +18,7 @@ import {
   type Leaf,
   MAIL,
   MESSAGES,
+  newestRowsOf,
   present,
   quoted,
   SPEECH,
@@ -235,8 +236,9 @@ const compileQuery = (context: StoreContext, execution: QueryExecution, boundedA
   const timeLimit: Fragment[] = database.timeLimit
     ? [{ sql: `${TIME_LIMIT_FUNCTION}(?)`, params: [until], exact: true }]
     : []
+  const { newer, newestOnly } = newestRowsOf(database, corpus.rows, execution.newestRows)
   let where = combine(
-    [{ sql: "m.deleted_at IS NULL", params: [], exact: true }, scope, expression, ...timeLimit],
+    [{ sql: "m.deleted_at IS NULL", params: [], exact: true }, scope, expression, ...timeLimit, ...newestOnly],
     "AND",
   )
   if (execution.conversationIds !== undefined || execution.conversationSince !== undefined) {
@@ -301,11 +303,11 @@ const compileQuery = (context: StoreContext, execution: QueryExecution, boundedA
     if (node.kind === "predicate") {
       const { fts, stems, elsewhere: other, begins } = fragments.get(node)?.fragment ?? {}
       if (fts === undefined) return undefined
-      const words = `SELECT rowid AS id FROM ${corpus.words} WHERE ${corpus.words} MATCH ?`
+      const words = `SELECT rowid AS id FROM ${corpus.words} WHERE ${corpus.words} MATCH ?${newer}`
       const own =
         isStemmed(node) && stems
           ? {
-              sql: `${words} UNION SELECT rowid FROM ${corpus.stems} WHERE ${corpus.stems} MATCH ?`,
+              sql: `${words} UNION SELECT rowid FROM ${corpus.stems} WHERE ${corpus.stems} MATCH ?${newer}`,
               params: [`normalized_text : (${begins ?? fts})`, `stems : (${stems})`] as SqlValue[],
             }
           : { sql: words, params: [`normalized_text : (${begins ?? fts})`] as SqlValue[] }
@@ -357,7 +359,7 @@ const compileQuery = (context: StoreContext, execution: QueryExecution, boundedA
     : { sql: [], params: [] }
   if (ranking && !execution.newest) {
     ranked.sql.push(
-      `f(id, rank) AS MATERIALIZED (SELECT rowid, bm25(${rankIndex.table}, 1.0, 0.0) FROM ${rankIndex.table} WHERE ${rankIndex.table} MATCH ?)`,
+      `f(id, rank) AS MATERIALIZED (SELECT rowid, bm25(${rankIndex.table}, 1.0, 0.0) FROM ${rankIndex.table} WHERE ${rankIndex.table} MATCH ?${newer})`,
     )
     ranked.params.push(`${rankIndex.column} : (${ranking})`)
   }
@@ -387,12 +389,12 @@ const compileQuery = (context: StoreContext, execution: QueryExecution, boundedA
     !mail &&
     withRarity(database, corpus.words, [...fragments.values()], ranked)
   if (exactTier) {
-    ranked.sql.push(`x(id) AS MATERIALIZED (SELECT rowid FROM ${corpus.words} WHERE ${corpus.words} MATCH ?)`)
+    ranked.sql.push(`x(id) AS MATERIALIZED (SELECT rowid FROM ${corpus.words} WHERE ${corpus.words} MATCH ?${newer})`)
     ranked.params.push(`normalized_text : (${exactTier})`)
   }
   const beginsOrder = beginsTier && beginsTier !== exactTier ? "m.id IN (SELECT id FROM b) DESC," : ""
   if (beginsOrder) {
-    ranked.sql.push(`b(id) AS MATERIALIZED (SELECT rowid FROM ${corpus.words} WHERE ${corpus.words} MATCH ?)`)
+    ranked.sql.push(`b(id) AS MATERIALIZED (SELECT rowid FROM ${corpus.words} WHERE ${corpus.words} MATCH ?${newer})`)
     ranked.params.push(`normalized_text : (${beginsTier})`)
   }
   const withRanking = ranked.sql.length ? `WITH ${ranked.sql.join(", ")} ` : ""

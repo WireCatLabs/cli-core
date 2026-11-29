@@ -12,6 +12,9 @@ export const COMMAND_SERVER_PROTOCOL = 1
 export const COMMAND_SERVER_IDLE_MS = 10 * 60_000
 /** Requests one server runs at once; Desktop's Memory page asks for 7 reads together. */
 export const COMMAND_SERVER_CONCURRENT = 8
+/** How long no request runs before the idle work starts, and how often it runs again while nothing comes. */
+export const COMMAND_SERVER_QUIET_MS = 1_000
+export const COMMAND_SERVER_IDLE_EVERY_MS = 30_000
 
 // They swap or rewrite the store's file, which the connections of the other requests in this process hold open.
 const runsAlone = (command: Command): boolean => commandPathOf(command)[0] === "store"
@@ -63,6 +66,13 @@ export interface ServeOptions {
   concurrent?: number
   /** Ends the server after the requests under way. */
   signal?: AbortSignal
+  /**
+   * Work for the time no request runs, such as the store's index upkeep: it starts once the server has been quiet a
+   * moment, again every `idleEveryMs` while it stays so, and should stop soon after `busy()` turns true.
+   */
+  idle?: (busy: () => boolean) => Promise<void>
+  quietMs?: number
+  idleEveryMs?: number
 }
 
 const refusal = (cli: string, message: string): string =>
@@ -102,6 +112,9 @@ export const serveCommands = async ({
   idleMs = COMMAND_SERVER_IDLE_MS,
   concurrent = COMMAND_SERVER_CONCURRENT,
   signal,
+  idle,
+  quietMs = COMMAND_SERVER_QUIET_MS,
+  idleEveryMs = COMMAND_SERVER_IDLE_EVERY_MS,
 }: ServeOptions): Promise<number> => {
   const send = (value: object) => write(`${JSON.stringify(value)}\n`)
   await send({ ready: true, protocol: COMMAND_SERVER_PROTOCOL, version, concurrent })
@@ -117,12 +130,27 @@ export const serveCommands = async ({
     let timer: NodeJS.Timeout | undefined
     let ending = false
     let done = false
+    let idleTimer: NodeJS.Timeout | undefined
+    let idling: Promise<void> | undefined
+    const busy = () => done || ending || active > 0 || waiting.length > 0
+    // The idle work never fails the server, and the server ends only after it has stopped.
+    const runIdle = () => {
+      idleTimer = undefined
+      if (!idle || busy() || idling) return
+      idling = idle(busy)
+        .catch(() => undefined)
+        .finally(() => {
+          idling = undefined
+          if (!busy()) idleTimer = setTimeout(runIdle, idleEveryMs)
+        })
+    }
     const finish = () => {
       if (done) return
       done = true
       clearTimeout(timer)
+      clearTimeout(idleTimer)
       lines.close()
-      resolve(0)
+      void (idling ?? Promise.resolve()).then(() => resolve(0))
     }
     const settle = () => {
       if (running === 0 && drained) {
@@ -136,6 +164,8 @@ export const serveCommands = async ({
       else {
         clearTimeout(timer)
         timer = setTimeout(finish, idleMs)
+        clearTimeout(idleTimer)
+        if (idle) idleTimer = setTimeout(runIdle, quietMs)
       }
     }
     const start = (line: string) => {
@@ -195,6 +225,7 @@ export const serveCommands = async ({
     lines.on("line", (line) => {
       if (done || ending || line.trim() === "") return
       clearTimeout(timer)
+      clearTimeout(idleTimer)
       waiting.push(line)
       pump()
     })

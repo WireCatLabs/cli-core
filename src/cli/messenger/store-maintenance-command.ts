@@ -567,22 +567,15 @@ const migrateCommand = (owner: StoreOwner): Command =>
           rollback: { store: path, warn: (line) => renderer.warn(line), withoutCopy: !backup },
         })
         if (notice) renderer.warn(notice)
-        const { normalized, indexed, terms } = buildWordIndex(database, (note) => renderer.note(note))
+        const words = buildWordIndex(database, (note) => renderer.note(note))
         const stemmed = buildStems(database, (note) => renderer.note(note))
         const notes = buildNoteIndex(database, (note) => renderer.note(note))
-        return {
-          path,
-          exists: true,
-          from,
-          to: schemaOf(database).version,
-          normalized,
-          indexed,
-          terms: terms + fillSourceTerms(database, { onBatch: (step, done) => renderer.note(`${done} ${step}`) }),
-          ...stemmed,
-          ...notes,
-        }
+        return { path, exists: true, from, to: schemaOf(database).version, ...words, ...stemmed, ...notes }
       })
-      result(this, answer)
+      // Every other index a search reads, and the typo vocabulary of every source.
+      const store = await openStore({ path, command: owner.app.command, version: owner.app.version })
+      const { done: _, ...upkeep } = await store.searchIndex.upkeep().finally(() => store.close())
+      result(this, { ...answer, upkeep })
     })
 
 /** Normalizes, indexes and builds the typo vocabulary, saying how far each has gone. */

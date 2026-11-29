@@ -27,6 +27,8 @@ export interface MeetingSearchOptions {
    */
   titles?: boolean
   signal?: AbortSignal
+  /** Typing as you go: the words as typed and the words they begin, never widened by the vocabulary or a typo fix. */
+  quick?: boolean
 }
 
 export interface MeetingSearchPage {

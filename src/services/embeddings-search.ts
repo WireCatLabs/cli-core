@@ -212,9 +212,6 @@ export const embeddingsSearch = (deps: ServiceDeps): Pick<EmbeddingsService, "se
     const store = await deps.store()
     const account = await deps.account()
     const target = embeddingTarget(deps, choice)
-    const stop = Date.now() + 200
-    await store.searchIndex.fillSearchIndex({ until: () => Date.now() >= stop })
-    await store.searchIndex.fillStems({ until: () => Date.now() >= stop })
     const prepared = await prepareLucene(
       store,
       account,

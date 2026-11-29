@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs"
 import { CliError } from "@wirecat/cli-base"
 import type { Command } from "commander"
 import { servingProfiles } from "../../background/lock.js"
@@ -23,6 +24,7 @@ import { RecipientList, recipientsPathFor } from "../../sends/recipients.js"
 import { OFFLINE, type ServiceDeps, type ServiceMessenger, type Services, servicesFor } from "../../services/index.js"
 import type { PurposeConfig } from "../../services/project-purposes.js"
 import type { OpenRecognizer } from "../../speech/transcribe.js"
+import { storePath } from "../../store/path.js"
 import { type AccountKey, type DeletionScope, type MessageStore, openStore } from "../../store/store.js"
 import { type BaseContext, type BaseEnvironment, baseContext, environmentOf } from "../context.js"
 import { engineInstall } from "../engines.js"
@@ -392,12 +394,13 @@ export interface MessengerContext extends BaseContext {
   /** Answers from the message store alone, for `--offline`. Never connects and needs no credentials. */
   withStore: <T>(
     work: (store: MessageStore, account: AccountKey) => Promise<T>,
-    options?: { name?: string },
+    options?: { name?: string; readOnly?: boolean },
   ) => Promise<T>
   /** The shared use cases, over a connection and a store each opened only if a service asks for it. */
   withServices: <T>(
     work: (services: Services, connect?: ReadConnection) => Promise<T>,
-    options?: { name?: string },
+    /** `readOnly`: the store opens query-only when its file exists, for a search, which never writes (NEED-169 A). */
+    options?: { name?: string; readOnly?: boolean },
   ) => Promise<T>
 }
 
@@ -805,11 +808,16 @@ export const messengerContext = (
         },
         { unbounded: options.listen === true },
       ),
-    withStore: (work, { name } = {}) =>
+    withStore: (work, { name, readOnly = false } = {}) =>
       base.run(
         async () => {
           const account = accountFor()
-          const store = await openStore({ env: base.env, command: app.command, version: app.version })
+          const store = await openStore({
+            env: base.env,
+            command: app.command,
+            version: app.version,
+            ...(readOnly && existsSync(storePath(base.env)) ? { readOnly } : {}),
+          })
           try {
             return await work(store, account)
           } finally {
@@ -818,7 +826,7 @@ export const messengerContext = (
         },
         name === undefined ? {} : { name },
       ),
-    withServices: (work, { name } = {}) =>
+    withServices: (work, { name, readOnly = false } = {}) =>
       base.run(
         async (events) => {
           let held: ReturnType<typeof connected> | undefined
@@ -826,7 +834,13 @@ export const messengerContext = (
           let warned: Promise<MessageStore> | undefined
           let released: Promise<void> | undefined
           const releaseConnection = () => (released ??= held?.close() ?? Promise.resolve())
-          const openOnce = () => (store ??= openStore({ env: base.env, command: app.command, version: app.version }))
+          const openOnce = () =>
+            (store ??= openStore({
+              env: base.env,
+              command: app.command,
+              version: app.version,
+              ...(readOnly && existsSync(storePath(base.env)) ? { readOnly } : {}),
+            }))
           const deps: ServiceDeps = {
             messenger,
             profile,

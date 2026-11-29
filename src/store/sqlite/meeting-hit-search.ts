@@ -165,7 +165,7 @@ export function meetingHitSearchOver(context: StoreContext): MeetingSearchStore 
       return read(database, () => {
         checkMeetingCancelled(input.signal)
         const state = meetingStemState(database, input.accountId)
-        const tree = resolveMeetingQuery(database, input.accountId, ast, state)
+        const tree = resolveMeetingQuery(database, input.accountId, ast, state, { quick: input.quick === true })
         const key = fingerprint(JSON.stringify(tree), input, state.identity)
         const after = cursorOf(input.after, key)
         const pending = database

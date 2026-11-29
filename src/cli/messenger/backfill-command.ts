@@ -13,6 +13,7 @@ import { JOBS_QUERY, jobItems } from "../../services/job-query.js"
 import { dateWindow } from "../../services/moment.js"
 import { validateCatchUpBounds } from "../../services/search-catchup.js"
 import { applyTaskRulesSinceLastPass, type RuleResult } from "../../services/task-rules.js"
+import { indexAfterSync } from "../../store/search-index.js"
 import { stepLines } from "../../terminal/step-lines.js"
 import { type BaseEnvironment, environmentOf } from "../context.js"
 import { destroysNothing, FETCH, LOCAL_READ, LOCAL_WRITE } from "../effects.js"
@@ -325,6 +326,7 @@ export const syncCommand = (messenger: Messenger): Command => {
             ? await context.withStore((store, account) => store.chats.setHistoryIncluded(account, synced, true))
             : undefined
         const tasks = await taskRulesAfterSync(context)
+        await context.withStore((store) => indexAfterSync(store, { signal: stop.signal }))
         const prepared = "prepared" in result ? result.prepared : undefined
         const unprepared = prepared && !prepared.complete && "chat" in result && result.chat !== null
         const point = reviewPoint(messenger.app, context.settings.profile, context.env)

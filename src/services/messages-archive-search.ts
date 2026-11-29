@@ -12,7 +12,7 @@ import { countLucene, type MessageStats, type StatsGrouping, searchLucene, stats
 import { namedChat, queryWords, without } from "./named-chat.js"
 import { readThreadContext, threadBounds } from "./thread-context.js"
 
-/** How long a search may spend building the word index, then the stems, first (phase 2 plan S3: about 200 ms). */
+/** How long a step before a sync's server search may spend building the word index, then the stems. */
 export const SEARCH_FILL_MS = 200
 
 export const statsStore = async (
@@ -20,12 +20,7 @@ export const statsStore = async (
   account: AccountKey,
   request: SearchQuery & { by: StatsGrouping },
   messenger: Saved = {},
-): Promise<MessageStats> => {
-  const stop = Date.now() + SEARCH_FILL_MS
-  await store.searchIndex.fillSearchIndex({ until: () => Date.now() >= stop })
-  await store.searchIndex.fillStems({ until: () => Date.now() >= stop })
-  return statsLucene(store, account, request, messenger)
-}
+): Promise<MessageStats> => statsLucene(store, account, request, messenger)
 
 const withThreads = async (store: MessageStore, found: SearchFound, request: SearchQuery): Promise<SearchFound> => {
   if (!request.thread) return found
@@ -47,7 +42,7 @@ const withThreads = async (store: MessageStore, found: SearchFound, request: Sea
  * `search messages` over a store, from the account given — or from `query.accounts`, which a caller such
  * as a bot's search passes after checking it may read them.
  */
-// A large file builds its word index a slice per search as well as in `store migrate` (NEED-453 A).
+// Before a sync's server search, which reads the indexes to translate the query. A search never writes (NEED-169 A).
 export const topUp = async (store: MessageStore) => {
   const stop = Date.now() + SEARCH_FILL_MS
   await store.searchIndex.fillSearchIndex({ until: () => Date.now() >= stop })
@@ -101,24 +96,26 @@ export const searchStore = async (
   const discovery = found.query?.discovery
   const total = discovery
     ? totalOf(discovery.candidates, found.items.length, found.hasMore, !discovery.truncated)
-    : totalOf(
-        await countLucene(
-          store,
-          account,
-          {
-            ...(request.discover ? discoveryRequest(request) : request),
-            limit: request.limit + offset,
-            spentMs: performance.now() - started,
-          },
-          messenger,
-          TOTAL_CAP,
-        ).catch((error: unknown) => {
-          if (isQueryLimit(error)) return undefined
-          throw error
-        }),
-        found.items.length,
-        found.hasMore,
-      )
+    : request.quick
+      ? totalOf(undefined, found.items.length, found.hasMore)
+      : totalOf(
+          await countLucene(
+            store,
+            account,
+            {
+              ...(request.discover ? discoveryRequest(request) : request),
+              limit: request.limit + offset,
+              spentMs: performance.now() - started,
+            },
+            messenger,
+            TOTAL_CAP,
+          ).catch((error: unknown) => {
+            if (isQueryLimit(error)) return undefined
+            throw error
+          }),
+          found.items.length,
+          found.hasMore,
+        )
   return {
     ...found,
     ...(named ? { named: { word: named.word, chatId: named.chatId, title: named.title } } : {}),
@@ -140,12 +137,16 @@ const OPERATORS = /(?<![\p{L}\p{N}])(?:AND|OR|NOT)(?![\p{L}\p{N}])/u
 const helpPlainWords = async (store: MessageStore, account: AccountKey, request: SearchQuery, messenger: Saved) => {
   const none = { text: request.text, respelled: new Map<string, string[]>(), named: undefined }
   const { text } = request
-  if (text === undefined || request.exact || request.discover || request.kind === "mail" || request.only) return none
+  if (text === undefined || request.exact || request.quick || request.discover || request.only) return none
   const chat = /(?<!\S)chat:\S+/gu
   const bare = text.replace(chat, " ")
   if (!PLAIN.test(bare) || OPERATORS.test(bare)) return none
   const words = queryWords(bare)
-  const respellings = await respelled(store.searchIndex, words)
+  // Mail corrects a word to words mail holds; the messages' own list would bring chat words into a mail search.
+  const respellings = await respelled(
+    request.kind === "mail" ? store.searchIndex.mailVocabulary() : store.searchIndex,
+    words,
+  )
   let helped = text
   for (const [word, forms] of respellings)
     helped = helped.replace(
@@ -153,7 +154,7 @@ const helpPlainWords = async (store: MessageStore, account: AccountKey, request:
       `(${[word, ...forms].join(" OR ")})`,
     )
   const named =
-    request.chat === undefined && bare === text
+    request.chat === undefined && bare === text && request.kind !== "mail"
       ? await namedChat(store, account, messenger, request.accounts, words).catch((error: unknown) => {
           if (isQueryLimit(error)) return undefined
           throw error
@@ -177,7 +178,6 @@ const searchPage = async (
     throw new CliError("validation_error", "discover takes a boolean")
   if (request.discover && request.backend === "server")
     throw new CliError("validation_error", "discovery searches the local archive; use backend archive")
-  await topUp(store)
   const found = request.discover
     ? await searchDiscovery(store, account, { ...request, thread: undefined }, messenger, meaning, rerank)
     : await searchLucene(store, account, request, messenger)

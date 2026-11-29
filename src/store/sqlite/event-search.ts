@@ -177,7 +177,6 @@ export const eventSearchOver = (context: StoreContext): EventSearch => {
 
   return {
     search: async (query) => {
-      drain()
       const offset = query.offset ?? 0
       const candidates = query.candidates ?? QUERY_LIMITS.candidates
       const root = await respelledQuery(context, query.root, SOURCE_WORDS.events)
@@ -231,7 +230,6 @@ export const eventSearchOver = (context: StoreContext): EventSearch => {
         })
     },
     embedded: async (model, { accountIds } = {}) => {
-      drain()
       const scope = live(accountIds)
       return (
         database
@@ -243,7 +241,6 @@ export const eventSearchOver = (context: StoreContext): EventSearch => {
       )
     },
     nearest: async (model, query, { limit, accountIds }) => {
-      drain()
       const scope = live(accountIds)
       const page = database.prepare(
         `SELECT k.id, k.chunkable_id AS owner, v.vector

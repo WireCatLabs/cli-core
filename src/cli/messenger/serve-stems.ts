@@ -13,13 +13,14 @@ export interface StemFills {
   start(): void
   /** Clears the timer and waits for a slice in progress. */
   stop(): Promise<void>
-  summary(): { stemmed: number }
+  /** `stemmed`: the messages stemmed; `indexed`: every other row the upkeep built into a word index. */
+  summary(): { stemmed: number; indexed: number }
 }
 
 /**
- * `serve`'s fill of stems still building — after an upgrade changed the default stemmers, a large store
- * would otherwise wait for a search or `store migrate`. A short slice per interval, so the store stays free
- * for everything else; it ends when the stems are ready, and never touches stems waiting for a reindex.
+ * `serve`'s upkeep of the search indexes, which searches never build (NEED-169 A): the stems still building after an
+ * upgrade, and every row synced since — notes, events, mail, memories, tasks, meetings, the typo vocabulary. A short
+ * slice per interval, so the store stays free for everything else; stems waiting for a reindex are left alone.
  * @experimental
  */
 export const stemFills = ({
@@ -37,14 +38,16 @@ export const stemFills = ({
   let slice = Promise.resolve()
   let stopped = false
   let stemmed = 0
+  let indexed = 0
 
   const fillOnce = () =>
     withStore(async (store) => {
-      const state = await store.searchIndex.stemsState()
-      if (!state || state.ready || state.cause !== "building") return false
       const stop = Date.now() + sliceMs
-      stemmed += (await store.searchIndex.fillStems({ until: () => stopped || Date.now() >= stop })).stemmed
-      return !(await store.searchIndex.stemsState())?.ready
+      const built = await store.searchIndex.upkeep({ until: () => stopped || Date.now() >= stop })
+      stemmed += built.stems
+      indexed +=
+        built.messages + built.notes + built.events + built.mail + built.memories + built.tasks + built.meetings
+      return !built.done
     })
 
   const tick = () => {
@@ -54,8 +57,9 @@ export const stemFills = ({
         warn({ code: "stems_not_filled", errorCode, text: `the stems were not filled: ${errorCode}` })
         return true
       })
+      // A slice that left work goes on at once; otherwise the next waits for what new syncs bring.
       .then((more) => {
-        if (more && !stopped) timer = setTimeout(tick, everyMs)
+        if (!stopped) timer = setTimeout(tick, more ? 0 : everyMs)
       })
   }
 
@@ -68,6 +72,6 @@ export const stemFills = ({
       clearTimeout(timer)
       await slice
     },
-    summary: () => ({ stemmed }),
+    summary: () => ({ stemmed, indexed }),
   }
 }

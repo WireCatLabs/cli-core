@@ -1,6 +1,11 @@
+import type { Vocabulary } from "../search/correct.js"
 import type { Stemmers } from "../search/stem.js"
 import { isQueryOnly } from "./driver.js"
-import { CORPORA, corpusIndexState, drainCorpus } from "./sqlite/note-index.js"
+import { drainEmailIndex } from "./sqlite/email-index.js"
+import { storeMailTypes } from "./sqlite/email-types.js"
+import { meetingHitIndexOver } from "./sqlite/meeting-hit-index.js"
+import type { Corpus } from "./sqlite/note-index.js"
+import { CORPORA, corpusIndexState, drainCorpus, drainNoteIndex } from "./sqlite/note-index.js"
 import type { StoreContext } from "./sqlite/open.js"
 import type { SearchIndexFill, SearchIndexState } from "./sqlite/search-index.js"
 import * as searchIndex from "./sqlite/search-index.js"
@@ -10,15 +15,59 @@ import { fillStems } from "./sqlite/stems-fill.js"
 import { write } from "./sqlite/transaction.js"
 import * as words from "./sqlite/words.js"
 
+/** What one upkeep slice built, row by row. */
+export interface SearchUpkeep {
+  messages: number
+  stems: number
+  notes: number
+  events: number
+  mail: number
+  memories: number
+  tasks: number
+  meetings: number
+  terms: number
+  /** Nothing is left: every index is current. */
+  done: boolean
+}
+
+/** Rows a search does not find by their words yet, by the kind searched; zeros are left out. */
+export type NotIndexed = Partial<
+  Record<"messages" | "notes" | "events" | "mail" | "memories" | "tasks" | "meetings", number>
+>
+
+/** How long a sync's last step may spend on the indexes its rows queued; `serve` and `store migrate` do the rest. */
+export const AFTER_SYNC_MS = 2_000
+
+/** A sync's last step: the indexes the rows it saved queued, so the next search finds them by their words. */
+export const indexAfterSync = (
+  store: { searchIndex: Pick<SearchIndexStore, "upkeep"> },
+  { budgetMs = AFTER_SYNC_MS, signal }: { budgetMs?: number; signal?: AbortSignal } = {},
+): Promise<SearchUpkeep> => {
+  const stop = Date.now() + budgetMs
+  return store.searchIndex.upkeep({ until: () => signal?.aborted === true || Date.now() >= stop })
+}
+
+const UPKEEP_CORPORA = { events: CORPORA.event, memories: CORPORA.memory, tasks: CORPORA.task } as const
+
+const pendingOf = (database: Parameters<typeof corpusIndexState>[0], corpus: { type: string; queued?: string }) =>
+  Number(
+    database
+      .prepare(`SELECT count(*) AS n FROM ${corpus.type}_index_pending WHERE indexable_type = ?`)
+      .get(corpus.queued ?? corpus.type)?.n ?? 0,
+  )
+
 /** @experimental */
 export interface SearchIndexStore {
   /** Of `terms`, those the index knows as a word or the beginning of one. */
   knownTerms(terms: string[]): Promise<Set<string>>
-  /** Known words sharing these trigrams, within the lengths, most shared first. */
+  /** Known words sharing these trigrams, within the lengths, most shared first; `near` drops one before its lookup. */
   termCandidates(
     trigrams: string[],
     lengths: { shortest: number; longest: number },
+    near?: (term: string) => boolean,
   ): Promise<{ term: string; docs: number }[]>
+  /** The typo vocabulary of mail alone: a mail search corrects a word only to a word some mail holds. */
+  mailVocabulary(): Vocabulary
   /** How far the word index is built; `undefined` on a file before it existed. */
   searchIndexState(): Promise<SearchIndexState | undefined>
   /**
@@ -42,6 +91,14 @@ export interface SearchIndexStore {
   stemmers(): Promise<Stemmers | null | undefined>
   /** Saves them; stems built by other choices wait for `store rebuild` or `store migrate`. */
   saveStemmers(stemmers: Stemmers): Promise<void>
+  /**
+   * Builds every word index a search reads — the messages' words and stems, voice-note transcripts, notes, documents,
+   * events, mail, memories, tasks and the typo vocabulary of every source — until done or `until` says stop. Searches
+   * never do this: `serve`, `commands --serve` when idle, a sync and `store migrate` do. Nothing on a read-only open.
+   */
+  upkeep(options?: { until?: () => boolean }): Promise<SearchUpkeep>
+  /** Rows written since the last upkeep, which a search does not find by their words yet; cheap, every search asks. */
+  notIndexed(): Promise<NotIndexed>
 }
 
 export const searchIndexStoreOver = (context: StoreContext): SearchIndexStore => {
@@ -49,7 +106,9 @@ export const searchIndexStoreOver = (context: StoreContext): SearchIndexStore =>
   const stemmerFor = stems.stemmerCache()
   return {
     knownTerms: async (terms) => words.knownTerms(context, terms),
-    termCandidates: async (trigrams, lengths) => words.termCandidates(context, trigrams, lengths),
+    termCandidates: async (trigrams, lengths, near) =>
+      words.termCandidates(context, trigrams, lengths, undefined, near),
+    mailVocabulary: () => words.vocabularyOver(context, words.SOURCE_WORDS.mail),
     searchIndexState: async () => searchIndex.searchIndexState(database),
     fillSearchIndex: async ({ until } = {}) =>
       isQueryOnly(database)
@@ -68,5 +127,79 @@ export const searchIndexStoreOver = (context: StoreContext): SearchIndexStore =>
     },
     stemmers: async () => stems.savedStemmers(database),
     saveStemmers: async (stemmers) => write(database, () => stems.saveStoreStemmers(database, stemmers, context.now())),
+    upkeep: async ({ until = () => false } = {}) => {
+      const built: SearchUpkeep = {
+        messages: 0,
+        stems: 0,
+        notes: 0,
+        events: 0,
+        mail: 0,
+        memories: 0,
+        tasks: 0,
+        meetings: 0,
+        terms: 0,
+        done: false,
+      }
+      if (isQueryOnly(database)) return built
+      const index = searchIndex.fillSearchIndex(database, { now: context.now, until })
+      built.messages = index.normalized + index.indexed + index.terms
+      const filled = fillStems(database, { now: context.now, until })
+      built.stems = filled.stemmed + filled.drained
+      if (!until()) built.stems += drainCorpus(database, CORPORA.transcript, stemmerFor, { until })
+      if (!until()) built.notes = drainNoteIndex(database, stemmerFor, { until })
+      for (const [kind, corpus] of Object.entries(UPKEEP_CORPORA) as [keyof typeof UPKEEP_CORPORA, Corpus][])
+        if (!until()) built[kind] = drainCorpus(database, corpus, stemmerFor, { until })
+      if (!until()) {
+        built.mail = drainEmailIndex(database, stemmerFor, until)
+        storeMailTypes(database, until)
+      }
+      for (const { id } of database
+        .prepare("SELECT DISTINCT account_id AS id FROM meetings WHERE deleted_at IS NULL ORDER BY account_id")
+        .all()) {
+        if (until()) break
+        built.meetings += await meetingIndexFor(context)(Number(id), until)
+      }
+      // The vocabulary scan reads every source's word list, so it runs only after new words came in, or once a process.
+      const indexed = Object.values(built).reduce<number>((sum, n) => sum + (typeof n === "number" ? n : 0), 0)
+      if (indexed > 0) termsCurrent.delete(database)
+      if (!termsCurrent.has(database) && !until()) {
+        built.terms = words.fillSourceTerms(database, { until })
+        if (!until()) termsCurrent.add(database)
+      }
+      built.done = !until() && Object.keys(notIndexedOf(database)).length === 0
+      return built
+    },
+    notIndexed: async () => notIndexedOf(database),
   }
+}
+
+/** One meeting account's word index, a batch per write, as `search meetings` built it before it stopped writing. */
+const meetingIndexFor = (context: StoreContext) => {
+  const index = meetingHitIndexOver(context)
+  return async (accountId: number, until: () => boolean): Promise<number> => {
+    let done = 0
+    for (;;) {
+      if (until()) return done
+      const { indexed, remaining } = await index.indexSearch({ accountId, limit: 200, maxReadBytes: 64 * 1024 ** 2 })
+      done += indexed
+      if (remaining === 0 || indexed === 0) return done
+    }
+  }
+}
+
+/** Connections whose scan of every source's words for the typo vocabulary found nothing new since their last upkeep. */
+const termsCurrent = new WeakSet<object>()
+
+const notIndexedOf = (database: StoreContext["database"]): NotIndexed => {
+  const state = searchIndex.searchIndexState(database)
+  const counts: NotIndexed = {
+    messages: state ? Math.max(0, state.watermark - state.filledThrough) + state.pendingNormalization : 0,
+    notes: pendingOf(database, CORPORA.document) + pendingOf(database, CORPORA.note),
+    events: pendingOf(database, CORPORA.event),
+    mail: pendingOf(database, CORPORA.email),
+    memories: pendingOf(database, CORPORA.memory),
+    tasks: pendingOf(database, CORPORA.task),
+    meetings: Number(database.prepare("SELECT count(*) AS n FROM meeting_index_pending").get()?.n ?? 0),
+  }
+  return Object.fromEntries(Object.entries(counts).filter(([, n]) => (n ?? 0) > 0)) as NotIndexed
 }

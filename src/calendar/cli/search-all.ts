@@ -45,6 +45,7 @@ export const addSearchAll = (searches: Command, { within, app, zone, example }: 
       limit?: number
       page?: number
       exact?: boolean
+      quick?: boolean
       timezone?: string
     }>()
     let lines = ""
@@ -77,6 +78,7 @@ export const addSearchAll = (searches: Command, { within, app, zone, example }: 
             limit,
             ...(offset === undefined ? {} : { offset }),
             ...(opts.exact ? { exact: true } : {}),
+            ...(opts.quick ? { quick: true } : {}),
             timezone: opts.timezone ?? zone(),
             env,
             only,
@@ -103,6 +105,7 @@ export const addSearchAll = (searches: Command, { within, app, zone, example }: 
           ...(opts.only === undefined ? {} : { only: opts.only.join(",") }),
           ...(opts.source === undefined ? {} : { source: opts.source }),
           ...(opts.exact ? { exact: true } : {}),
+          ...(opts.quick ? { quick: true } : {}),
           ...(opts.timezone === undefined ? {} : { timezone: opts.timezone }),
         }
         if (!found.items.length) note("nothing found in what the local store holds")

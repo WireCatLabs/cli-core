@@ -482,6 +482,7 @@ export const allAnswer = (
   const notes = meaningGap(found.notes?.meaningSkipped, exact)
   const messages = messageMeaningGap(found.messages?.meaningSkipped, "found_by")
   const archive = coverageGaps({ coverage: found.coverage }, found.items.length)
+  const waiting = found.notIndexed
   return listOf(command, {
     items: found.items.map(allHitItem),
     limit,
@@ -497,8 +498,33 @@ export const allAnswer = (
       ...messages.next.filter((step) => !notes.next.some((asked) => JSON.stringify(asked) === JSON.stringify(step))),
       ...archive.next,
       ...limited.next,
+      ...(waiting
+        ? [
+            {
+              kind: "command" as const,
+              step: "store.migrate",
+              command: "store migrate",
+              args: {},
+              line: waiting.command,
+              why: "builds the search index of the rows synced since it was last built",
+              safe_to_auto_execute: true,
+            },
+          ]
+        : []),
     ],
     missing: [
+      ...(waiting
+        ? [
+            {
+              field: "items",
+              why:
+                `${waiting.rows} rows synced since the search index was last built are not found by their words yet ` +
+                `(${Object.entries(waiting.by)
+                  .map(([kind, rows]) => `${kind} ${rows}`)
+                  .join(", ")}); \`${waiting.command}\` builds it`,
+            },
+          ]
+        : []),
       ...(Array.isArray(found.meetings) ? found.meetings : [])
         .filter(({ indexing }) => indexing === "pending")
         .map(({ provider, account }) => ({

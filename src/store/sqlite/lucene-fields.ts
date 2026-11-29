@@ -878,3 +878,17 @@ export const FIELD_COMPILERS: Readonly<Record<string, FieldCompiler>> = {
   reach: mailType("reaches"),
   subject,
 }
+
+/**
+ * A 1–2 letter quick search reads only the newest `newestRows` rows: `newer` bounds each index's own MATCH, an integer
+ * the store computed and so written into the SQL text, and `newestOnly` the rows themselves.
+ */
+export const newestRowsOf = (database: CacheDatabase, rows: string, newestRows: number | undefined) => {
+  if (newestRows === undefined) return { newer: "", newestOnly: [] as Fragment[] }
+  const top = Number(database.prepare(`SELECT coalesce(max(id), 0) AS n FROM ${rows}`).get()?.n ?? 0)
+  const floor = Math.trunc(top - newestRows)
+  return {
+    newer: ` AND rowid > ${floor}`,
+    newestOnly: [{ sql: "m.id > ?", params: [floor], exact: true }] as Fragment[],
+  }
+}

@@ -56,15 +56,14 @@ export const resolveMeetingSelection = async (
   return { input, selection }
 }
 
+/** A search never writes (NEED-169 A): rows still queued wait for the store's upkeep (`store migrate`, `serve`). */
 export const searchMeetingHits = async (
   store: Pick<MessageStore, "meetings"> & { knowledge?: MessageStore["knowledge"] },
   query: string,
   request: MeetingHitSearchRequest,
-  options: { refreshIndex?: boolean } = {},
 ) => {
   const lifted = liftMeetingFields(plainQuery(query, MEETING_FIELD_NAMES), request)
   const { input, selection } = await resolveMeetingSelection(store, lifted.request)
-  if (options.refreshIndex !== false) await refreshMeetingIndex(store.meetings, input.accountId, input.signal)
   const result = await store.meetings.searchHits(lifted.query, { ...input, titles: true })
   input.signal?.throwIfAborted()
   return { ...result, selection }

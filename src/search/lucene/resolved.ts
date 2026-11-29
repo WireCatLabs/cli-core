@@ -40,6 +40,11 @@ export interface QueryExecution {
   unstemmed?: boolean
   /** `mail` searches the mail tables; the default is messages. */
   corpus?: "messages" | "mail"
+  /**
+   * Only the newest this many rows of the corpus, by id: what a 1–2 letter quick search reads, so a word start that
+   * begins a fifth of all words stays as quick on a million messages as on a thousand.
+   */
+  newestRows?: number
   /** Rank each chat's hits by how rare the query words they hold are (`wordRarity`); today's order picks the chats. */
   rareWordsFirst?: boolean
 }

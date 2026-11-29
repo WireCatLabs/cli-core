@@ -70,6 +70,7 @@ export const addCrmSearchAll = (
       limit?: number
       page?: number
       exact?: boolean
+      quick?: boolean
       timezone?: string
     }>()
     await within(leaf, async (run: CrmRun) => {
@@ -122,6 +123,7 @@ export const addCrmSearchAll = (
           limit,
           ...(offset === undefined ? {} : { offset }),
           ...(opts.exact ? { exact: true } : {}),
+          ...(opts.quick ? { quick: true } : {}),
           ...(opts.timezone === undefined ? {} : { timezone: opts.timezone }),
           env,
           only,
@@ -158,6 +160,7 @@ export const addCrmSearchAll = (
         ...(opts.only === undefined ? {} : { only: opts.only.join(",") }),
         ...(opts.source === undefined ? {} : { source: opts.source }),
         ...(opts.exact ? { exact: true } : {}),
+        ...(opts.quick ? { quick: true } : {}),
       }
       const body = allAnswer(
         "search all",

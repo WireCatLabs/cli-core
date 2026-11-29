@@ -1,3 +1,4 @@
+import { accessSync, constants, existsSync } from "node:fs"
 import { PassThrough } from "node:stream"
 import { CliError, catchCrashes } from "@wirecat/cli-base"
 import { asOwnProcess } from "../runs/scope.js"
@@ -10,6 +11,38 @@ import {
   inCommandServerRequest,
 } from "./command-server-request.js"
 import type { CliEntry, EntryContext, EntryIo, firstRunAt } from "./entry.js"
+
+/** One slice of upkeep holds the store's write lock and the event loop, so a request that comes waits for it at most. */
+const IDLE_SLICE_MS = 50
+
+/**
+ * Desktop keeps this server running, so the rows a sync wrote since are indexed here while no request runs: searches
+ * never write (NEED-169 A). Only a store file that exists and that this user may write; anything else waits for
+ * `store migrate`.
+ */
+const indexWhileIdle = async (entry: CliEntry, env: NodeJS.ProcessEnv, busy: () => boolean): Promise<void> => {
+  const { storePath } = await import("../store/path.js")
+  const file = storePath(env)
+  if (!existsSync(file)) return
+  try {
+    accessSync(file, constants.W_OK)
+  } catch {
+    return
+  }
+  const { openStore } = await import("../store/store.js")
+  const store = await openStore({ env, command: entry.app.command, version: entry.app.version, warn: () => {} })
+  try {
+    for (;;) {
+      if (busy()) return
+      const stop = Date.now() + IDLE_SLICE_MS
+      const built = await store.searchIndex.upkeep({ until: () => busy() || Date.now() >= stop })
+      if (built.done) return
+      await new Promise((resolve) => setImmediate(resolve))
+    }
+  } finally {
+    await store.close()
+  }
+}
 
 /** What `startCli` already has, handed in so the two modules do not import each other. */
 export interface EntryParts {
@@ -155,6 +188,7 @@ export const serveEntry = async (
       concurrent: COMMAND_SERVER_CONCURRENT,
       version: entry.app.version,
       signal: stopper.signal,
+      ...(entry.sqlite ? { idle: (busy: () => boolean) => indexWhileIdle(entry, io.env, busy) } : {}),
     })
     io.setExitCode(0)
   } finally {

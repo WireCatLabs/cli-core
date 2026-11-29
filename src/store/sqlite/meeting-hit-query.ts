@@ -154,6 +154,7 @@ export const resolveMeetingQuery = (
   accountId: number,
   ast: QueryAst,
   state: State,
+  { quick = false }: { quick?: boolean } = {},
 ): Resolved => {
   const all: Word[] = []
   const wordsOf = (value: string, exact: boolean): Word[] => {
@@ -202,7 +203,8 @@ export const resolveMeetingQuery = (
       for (const term of node.words) widening.push(term)
   }
   collect(tree)
-  if (stemmer && state.through > 0 && widening.length) {
+  // The vocabulary walk and the typo trigrams are the slow half of a short query: a quick search skips both.
+  if (stemmer && state.through > 0 && widening.length && !quick) {
     const widened = widenWords(
       widening,
       vocabularyOf(database),

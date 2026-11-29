@@ -159,7 +159,7 @@ const storeOver = (context: StoreContext): MessageStore => {
   const contextIndex = once(() => contextIndexOver(context, stemmerFor))
   const contextRecords = once(() => contextRecordsOver(context))
   const searches = once(() => searchesStoreOver(context))
-  const queries = once(() => queriesStoreOver(context, stemmerFor))
+  const queries = once(() => queriesStoreOver(context))
   const searchIndex = once(() => searchIndexStoreOver(context))
   const botUpdates = once(() => botUpdateStoreOver(context, pruneLogsWhenDue))
   const involvements = once(() => involvementStoreOver(context))

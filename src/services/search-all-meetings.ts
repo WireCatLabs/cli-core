@@ -58,6 +58,8 @@ export interface MeetingLaneRequest {
   /** The query as `search all` reads it: fields meetings lack are refused, not read as words. */
   text: string
   exact?: boolean
+  /** Typing as you go: no widening by the vocabulary, no typo or garbled-speech lookups. */
+  quick?: boolean
   /** `text` is a question's words, any of which finds a passage; a title must hold every one. */
   question?: boolean
   timezone?: string
@@ -278,7 +280,7 @@ const accountHits = async (
   account: StoredAccount,
   query: QueryAst,
   input: MeetingHitSearchRequest,
-  { text, window, signal, question, exact }: MeetingLaneRequest,
+  { text, window, signal, question, exact, quick }: MeetingLaneRequest,
 ) => {
   const ranked: Ranked[] = []
   const perMeeting = new Map<number, number>()
@@ -325,6 +327,7 @@ const accountHits = async (
     try {
       found = await store.meetings.searchHits(query, {
         ...input,
+        ...(quick ? { quick } : {}),
         limit: rows,
         ...(after === undefined ? {} : { after }),
       })

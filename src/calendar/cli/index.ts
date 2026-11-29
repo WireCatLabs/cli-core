@@ -17,6 +17,7 @@ import { secretInput } from "../../runs/run-context.js"
 import { searchEvents } from "../../services/events-search.js"
 import { dateWindow } from "../../services/moment.js"
 import { embedEvents } from "../../services/notes-search.js"
+import { indexAfterSync } from "../../store/search-index.js"
 import type { AccountKey, MessageStore } from "../../store/store.js"
 import { BUSY_QUERY, BUSY_QUERY_NOTE, busyAnswer, busyQuery, workingHoursOf } from "../busy.js"
 import { type CalendarFeeds, isFeedCalendar, isPlainHttp, syncWithFeeds } from "../feeds.js"
@@ -370,6 +371,7 @@ const addCalendarCommandsDefinition = (program: Command, options: CalendarComman
           ...(opts.allowDeletions ? { allowDeletions: opts.allowDeletions } : {}),
           ...(run.expand ? { expand: run.expand } : {}),
         })
+        if (run.messages && !report.stopped) await indexAfterSync(run.messages, signal ? { signal } : {})
         // A run its budget stopped has no time left for the model; the run that finishes the round embeds.
         const embeddings =
           opts.embed && !report.stopped && run.messages

@@ -15,7 +15,7 @@ export const createMeetingBatchReader = (
     index: (options) => store.meetings.indexSearch({ ...options, accountId, limit: 1000 }),
     search: (query, options) => {
       validateMeetingHitSearch(query, options)
-      return searchMeetingHits(store, query, { ...options, accountId }, { refreshIndex: false })
+      return searchMeetingHits(store, query, { ...options, accountId })
     },
     passage: (reference, options) => readMeetingPassage(store.meetings, accountId, reference, options),
   }

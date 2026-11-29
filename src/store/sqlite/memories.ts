@@ -588,7 +588,6 @@ export const memoriesStoreOver = (
       { subject: subjectRef, scope, anyWord, without = [], words: parsed, limit: asked = 20, offset: from = 0 } = {},
     ) => {
       const subject = subjectRef === undefined ? undefined : requiredThing(database, subjectRef)
-      drainCorpus(database, CORPORA.memory, stemmerFor)
       const wordsOf = (typed: string) =>
         normalize(typed)
           .split(/\s+/)

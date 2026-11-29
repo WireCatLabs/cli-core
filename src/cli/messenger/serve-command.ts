@@ -241,7 +241,7 @@ export const serveCommand = (messenger: Messenger): Command => {
         kept: counts,
         ...rules.summary(),
         ...(members.summary().fetched + members.summary().failed > 0 ? { members: members.summary() } : {}),
-        ...(stems.summary().stemmed > 0 ? { stems: stems.summary() } : {}),
+        ...(stems.summary().stemmed + stems.summary().indexed > 0 ? { stems: stems.summary() } : {}),
         ...(catchingUp.summary() ? { caught_up: catchingUp.summary() } : {}),
         ...tasks.summary(),
       }),
