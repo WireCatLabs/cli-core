@@ -4,6 +4,7 @@ import { fold } from "../normalize.js"
 import type { AccountKey } from "../types.js"
 import type { StoreContext } from "./open.js"
 import { pageOfRows } from "./rows-page.js"
+import { TITLE_PIECE_LETTERS } from "./title-trigrams.js"
 
 /** The most rows one `find` answers: a `search all` page read as deep as its offset allows, and one more. */
 export const BUSINESS_FIND_MAX = 2001
@@ -121,8 +122,13 @@ export const businessSearchOver = ({ database }: StoreContext): BusinessSearchSt
         const parts = FIELDS.flatMap((field) => (row[field] == null ? [] : [String(row[field])]))
         // A newline between fields keeps a phrase from matching across two of them.
         const folded = fold(parts.join("\n"))
-        const score = wanted.filter((word) => startsAWord(folded, word)).length
-        if (anyWord ? score === 0 : score < wanted.length) return []
+        // NEED-167 A: a 3+ letter piece inside a word matches too, ranked below a word's start.
+        const marks = wanted.map((word) =>
+          startsAWord(folded, word) ? 1 : [...word].length >= TITLE_PIECE_LETTERS && folded.includes(word) ? 0.5 : 0,
+        )
+        const held = marks.filter((mark) => mark > 0).length
+        if (anyWord ? held === 0 : held < wanted.length) return []
+        const score = marks.reduce<number>((sum, mark) => sum + mark, 0)
         const source = String(row.source)
         return [
           {

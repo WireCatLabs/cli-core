@@ -24,6 +24,13 @@ export const fts = (name, doc, cols) => {
     sql: words ? `${sql};\nCREATE VIRTUAL TABLE ${name}_vocab USING fts5vocab(${name}, 'col')` : sql,
   }
 }
+/** A trigram index over a table's title columns, external content as `chats_fts`: rowid = the row's id. */
+export const titleFts = (name, of, cols, what) => ({
+  name,
+  virtual: true,
+  doc: `Trigram index over ${what}: a search finds any 3+ letter piece inside it, in any letter case.`,
+  sql: `CREATE VIRTUAL TABLE ${name} USING fts5(${cols}, content='${of}', content_rowid='id', tokenize='trigram')`,
+})
 export const queue = (name, of) => ({
   name,
   doc: `Rows of ${of} waiting to be indexed: triggers enqueue, JS normalizes, stems and writes the index.`,

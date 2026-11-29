@@ -408,14 +408,15 @@ describe("meetings in search all", () => {
     expect(hit).not.toHaveProperty("cueRef")
   })
 
-  it("matches a title's words from their start, as passages are matched", async () => {
+  it("matches a title's words from their start, as passages are matched, and a 3+ letter piece inside one", async () => {
     const { store, save } = await fixture()
     await save(alice, "titled", ["nothing to see"], 1000, { title: "Monday planning" })
     const titles = async (text: string) =>
       meetingHits((await searchAll(store, caller, meetingsOnly({ text }))).items).map(({ title }) => title)
     expect(await titles("plan")).toEqual(["Monday planning"])
     expect(await titles("monday")).toEqual(["Monday planning"])
-    expect(await titles("anning")).toEqual([])
+    expect(await titles("anning")).toEqual(["Monday planning"])
+    expect(await titles("an")).toEqual([])
   })
 
   it("gives a title and a passage of one meeting as two hits", async () => {
@@ -452,13 +453,15 @@ describe("meetings in search all", () => {
     ])
   })
 
-  it("matches a title's whole words with --exact", async () => {
+  it("matches a title's whole words with --exact, and a 3+ letter piece inside one", async () => {
     const { store, save } = await fixture()
     await save(alice, "titled", ["nothing to see"], 1000, { title: "Needle review" })
     const titles = async (text: string) =>
       meetingHits((await searchAll(store, caller, meetingsOnly({ text, exact: true }))).items).map(({ title }) => title)
     expect(await titles("needle")).toEqual(["Needle review"])
-    expect(await titles("need")).toEqual([])
+    // NEED-167 A: a 3+ letter piece inside a title matches with --exact too, below the whole words.
+    expect(await titles("need")).toEqual(["Needle review"])
+    expect(await titles("ne")).toEqual([])
     expect(await titles('"needle review"')).toEqual(["Needle review"])
   })
 

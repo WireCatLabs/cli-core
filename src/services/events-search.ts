@@ -11,7 +11,7 @@ import type { AccountKey, MessageStore } from "../store/store.js"
 import { excerpt } from "./excerpt.js"
 import { meaningModel } from "./meaning-model.js"
 import { localModel, storeQuery, withLocal } from "./notes-search.js"
-import { plainQueryWords } from "./notes-title-tier.js"
+import { plainQueryText, plainQueryWords } from "./notes-title-tier.js"
 
 export interface EventsQuery {
   limit?: number
@@ -57,7 +57,7 @@ export interface FoundEvent {
   occurrences: number
   /** When the store's copy last changed. */
   updated_at: string
-  found_by: ("words" | "meaning")[]
+  found_by: ("title" | "words" | "meaning")[]
   /** The cosine of its series' nearest piece, when meaning found it: comparable with other records under the same model. */
   meaning_score?: number
 }
@@ -151,6 +151,28 @@ const keyOf = ({ event }: { event: EventHit["event"] }) =>
   event.eventSeriesId === null ? `e${event.id}` : `s${event.eventSeriesId}`
 
 /**
+ * The events whose title holds every 3+ letter piece of a plain query, one per series, in the title lane's order:
+ * an equal title, whole words, word starts, then pieces inside a word.
+ */
+const titleHits = async (store: MessageStore, query: string, accountIds: string[] | undefined) => {
+  const text = plainQueryText(query)
+  const held =
+    text === undefined
+      ? []
+      : (await store.titles.holding("event", text)).filter(({ tier }) => tier === "start" || tier === "inside")
+  if (!held.length) return []
+  const order = new Map(held.map(({ id }, at) => [id, at]))
+  const { root } = await storeQuery(store, "in:events")
+  const found = await store.calendar.search({
+    root,
+    ids: held.map(({ id }) => id),
+    limit: held.length,
+    ...(accountIds === undefined ? {} : { accountIds }),
+  })
+  return found.items.toSorted((a, b) => (order.get(a.event.id) ?? held.length) - (order.get(b.event.id) ?? held.length))
+}
+
+/**
  * Calendar events by words and, when the local text model is there and the query is plain words, by meaning, merged
  * by reciprocal rank: title, cleaned description, place and attendees' names. The occurrences of one series are one
  * hit. Working location, focus time, out of office, birthdays and busy-only slots are never found.
@@ -202,10 +224,12 @@ export const searchEvents = async (
       if (!skipsMeaning(error)) throw error
       meaningSkipped = error.message
     }
+  const titled = newest ? [] : await titleHits(store, query, accountIds)
+  const whole = meaning !== undefined || titled.length > 0
   const found = await store.calendar.search({
     root,
-    limit: meaning === undefined ? limit : Math.max(window, CANDIDATES),
-    offset: meaning === undefined ? offset : 0,
+    limit: whole ? Math.max(window, CANDIDATES) : limit,
+    offset: whole ? 0 : offset,
     ...(accountIds === undefined ? {} : { accountIds }),
     ...(newest ? { newest: true } : {}),
     ...(stemmer ? { stemmer } : {}),
@@ -215,7 +239,7 @@ export const searchEvents = async (
   const truncated = found.truncated ? { truncated: true as const } : {}
   const by = meaning === undefined ? "words" : "words and meaning"
   const skipped = meaningSkipped === undefined ? {} : { meaning_skipped: meaningSkipped }
-  if (meaning === undefined)
+  if (!whole)
     return {
       query,
       by,
@@ -234,9 +258,16 @@ export const searchEvents = async (
       ranked.set(keyOf(hit), held)
     })
   add(found.items, "words")
-  add(meaning, "meaning")
-  const cosines = new Map(meaning.map((hit) => [keyOf(hit), hit.score]))
-  const ordered = [...ranked.values()].sort((a, b) => b.score - a.score)
+  if (meaning !== undefined) add(meaning, "meaning")
+  const cosines = new Map((meaning ?? []).map((hit) => [keyOf(hit), hit.score]))
+  const fused = [...ranked.values()].sort((a, b) => b.score - a.score)
+  // NEED-167 A: a piece inside a title ranks below every hit the words found.
+  const last = fused.findLastIndex(({ by }) => by.includes("words"))
+  const ordered = [
+    ...fused.slice(0, last + 1),
+    ...titled.filter((hit) => !ranked.has(keyOf(hit))).map((hit) => ({ hit, score: 0, by: ["title" as const] })),
+    ...fused.slice(last + 1),
+  ]
   const hasMore = ordered.length > window || found.hasMore
   return {
     query,

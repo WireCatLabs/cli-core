@@ -5,7 +5,7 @@ Every table of the shared store (tg, max, memo, zm) as its migrations create it.
 `drizzle/` must agree with it. `pnpm schema:check` fails when they do not, and `src/store/sqlite/schema.test.ts`
 checks every table and column of a new store against this page.
 
-150 tables, 28 full-text indexes.
+150 tables, 38 full-text indexes.
 
 ## Conventions
 
@@ -262,6 +262,14 @@ Full-text index.
 
 ```sql
 CREATE VIRTUAL TABLE identities_fts USING fts5(name, username, content='identities', content_rowid='id', tokenize='trigram')
+```
+
+### `person_names_fts`
+
+Trigram index over people's names: a search finds any 3+ letter piece inside it, in any letter case.
+
+```sql
+CREATE VIRTUAL TABLE person_names_fts USING fts5(name, content='persons', content_rowid='id', tokenize='trigram')
 ```
 
 ### `organizations`
@@ -957,6 +965,14 @@ Stem index, the pair of email_words.
 CREATE VIRTUAL TABLE email_stems USING fts5(stems, scope, content = '', contentless_delete = 1, tokenize = 'unicode61 remove_diacritics 2')
 ```
 
+### `email_subjects_fts`
+
+Trigram index over email subjects: a search finds any 3+ letter piece inside it, in any letter case.
+
+```sql
+CREATE VIRTUAL TABLE email_subjects_fts USING fts5(subject, content='emails', content_rowid='id', tokenize='trigram')
+```
+
 ### `email_index_pending`
 
 Rows of emails waiting to be indexed: triggers enqueue, JS normalizes, stems and writes the index.
@@ -1024,6 +1040,14 @@ Full-text index.
 
 ```sql
 CREATE VIRTUAL TABLE attachment_name_words USING fts5( name, content = '', contentless_delete = 1, tokenize = 'unicode61 remove_diacritics 2')
+```
+
+### `attachment_names_fts`
+
+Trigram index over attachment names and titles: a search finds any 3+ letter piece inside it, in any letter case.
+
+```sql
+CREATE VIRTUAL TABLE attachment_names_fts USING fts5(name, title, content='attachments', content_rowid='id', tokenize='trigram')
 ```
 
 ### `transcript_words`
@@ -1198,6 +1222,22 @@ Stem index, the pair of document_words.
 CREATE VIRTUAL TABLE document_stems USING fts5(stems, scope, content = '', contentless_delete = 1, tokenize = 'unicode61 remove_diacritics 2')
 ```
 
+### `document_titles_fts`
+
+Trigram index over document titles and file names: a search finds any 3+ letter piece inside it, in any letter case.
+
+```sql
+CREATE VIRTUAL TABLE document_titles_fts USING fts5(title, file_name, content='documents', content_rowid='id', tokenize='trigram')
+```
+
+### `file_names_fts`
+
+Trigram index over file names: a search finds any 3+ letter piece inside it, in any letter case.
+
+```sql
+CREATE VIRTUAL TABLE file_names_fts USING fts5(name, content='files', content_rowid='id', tokenize='trigram')
+```
+
 ### `document_trigrams`
 
 Trigram index over the normalized title and text of documents, rowid = document id: a search finds any part of a word, in any letter case.
@@ -1276,6 +1316,14 @@ Trigram index over the normalized title and text of notes, rowid = note id: a se
 
 ```sql
 CREATE VIRTUAL TABLE note_trigrams USING fts5(text, content = '', contentless_delete = 1, tokenize = 'trigram')
+```
+
+### `note_titles_fts`
+
+Trigram index over note titles: a search finds any 3+ letter piece inside it, in any letter case.
+
+```sql
+CREATE VIRTUAL TABLE note_titles_fts USING fts5(title, content='notes', content_rowid='id', tokenize='trigram')
 ```
 
 ### `note_index_pending`
@@ -1368,6 +1416,22 @@ covers stored TEXT bytes, rather than total heap use or rendered JSON; callers s
 Cancellation is cooperative: the signal is checked before and between queries and after value reads.
 An active synchronous SQLite query completes before cancellation is reported; callers await the
 read before closing its connection.
+
+### `event_titles_fts`
+
+Trigram index over event titles: a search finds any 3+ letter piece inside it, in any letter case.
+
+```sql
+CREATE VIRTUAL TABLE event_titles_fts USING fts5(title, content='events', content_rowid='id', tokenize='trigram')
+```
+
+### `meeting_titles_fts`
+
+Trigram index over meeting titles: a search finds any 3+ letter piece inside it, in any letter case.
+
+```sql
+CREATE VIRTUAL TABLE meeting_titles_fts USING fts5(title, content='meetings', content_rowid='id', tokenize='trigram')
+```
 
 ### `calendars`
 
@@ -1781,6 +1845,14 @@ When to remind the owner of a task, and whether the reminder has gone out.
 | `updated_at` | integer | not null |  | when this row last changed here |
 
 *Keys and indexes:* `INDEX (account_id, state, due_at)`, `INDEX (task_id)`
+
+### `task_titles_fts`
+
+Trigram index over task titles: a search finds any 3+ letter piece inside it, in any letter case.
+
+```sql
+CREATE VIRTUAL TABLE task_titles_fts USING fts5(title, content='tasks', content_rowid='id', tokenize='trigram')
+```
 
 ### `projects`
 
@@ -3268,6 +3340,14 @@ Word index over a tracker item's title and text, rowid = `tracker_items.id`.
 ```sql
 CREATE VIRTUAL TABLE tracker_item_words USING fts5(normalized_text, content = '', contentless_delete = 1, tokenize = 'unicode61 remove_diacritics 2', prefix = '3');
 CREATE VIRTUAL TABLE tracker_item_words_vocab USING fts5vocab(tracker_item_words, 'col')
+```
+
+### `tracker_item_titles_fts`
+
+Trigram index over tracker item titles: a search finds any 3+ letter piece inside it, in any letter case.
+
+```sql
+CREATE VIRTUAL TABLE tracker_item_titles_fts USING fts5(title, content='tracker_items', content_rowid='id', tokenize='trigram')
 ```
 
 ## Content

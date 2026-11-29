@@ -41,6 +41,7 @@ import {
 } from "./pipeline-period.js"
 import { type AuthorInfo, isoDate, limitOf, oneOf, type Party, refuse, reviewedRowsOver, text } from "./reviewed.js"
 import { pageOfRows } from "./rows-page.js"
+import { piecesInside } from "./title-trigrams.js"
 import { write } from "./transaction.js"
 
 export interface PipelineStage {
@@ -893,8 +894,14 @@ export const dealOperationsOver = (context: StoreContext) => {
       const queryWith = (fixes: Map<string, string[]>) =>
         probes.map((clause) => clause.map((probe) => [probe, ...(fixes.get(probe.literal) ?? []).map(probeOf)]))
       let found = search(queryWith(new Map()))
+      // NEED-167 A: a 3+ letter piece inside a title, company or contact name matches, after every word match.
+      const held = new Set(found.map(({ row }) => row))
+      const inside = records.flatMap((record) => {
+        const hit = held.has(record.row) ? undefined : piecesInside(probes, record.parts, anyWord === true)
+        return hit ? [{ ...record, score: hit.score, matched: DEAL_PARTS.filter((part) => hit.parts.has(part)) }] : []
+      })
       let corrections: { from: string; to: string[] }[] | undefined
-      if (!found.length && !exact) {
+      if (!found.length && !inside.length && !exact) {
         const docs = new Map<string, number>()
         for (const { parts } of records)
           for (const literal of new Set(parts.flatMap(({ words: held }) => held.map((word) => word.literal))))
@@ -933,8 +940,8 @@ export const dealOperationsOver = (context: StoreContext) => {
           if (close.length) nearFixes.set(literal, close.slice(0, 5))
         }
         if (nearFixes.size) {
-          const held = new Set(found.map(({ row }) => row))
-          near = search(queryWith(nearFixes)).filter(({ row }) => !held.has(row))
+          const shown = new Set([...found, ...inside].map(({ row }) => row))
+          near = search(queryWith(nearFixes)).filter(({ row }) => !shown.has(row))
         }
       }
       const byScore = (a: (typeof found)[number], b: (typeof found)[number]) =>
@@ -942,6 +949,7 @@ export const dealOperationsOver = (context: StoreContext) => {
       const nearCorrections = [...nearFixes].map(([from, to]) => ({ from, to }))
       const ranked = [
         ...found.sort(byScore).map((one) => ({ ...one, fixes: corrections })),
+        ...inside.sort(byScore).map((one) => ({ ...one, fixes: undefined })),
         ...near.sort(byScore).map((one) => ({ ...one, fixes: nearCorrections })),
       ]
         .slice(offset, offset + most + 1)

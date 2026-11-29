@@ -143,11 +143,11 @@ it("finds another form of a word, Russian or English, and a word it begins", asy
   expect(await refsOf("ктп-630")).toEqual([refs.d5])
 })
 
-it("never matches inside a word", async () => {
-  const { refsOf } = await synced()
-  expect(await refsOf("cement")).toEqual([])
-  expect(await refsOf("ice")).toEqual([])
-  expect(await refsOf("ктор")).toEqual([])
+it("matches a 3+ letter piece inside a name, never a shorter one or a phrase out of order (NEED-167 A)", async () => {
+  const { refs, refsOf } = await synced()
+  expect(await refsOf("cement")).toEqual([refs.d3])
+  expect(await refsOf("ice")).toEqual([refs.d3])
+  expect(await refsOf("ic")).toEqual([])
   expect(await refsOf(`"630 ктп"`)).toEqual([])
 })
 

@@ -14,6 +14,7 @@ import { formatMeetingReference, type MeetingReference, parseMeetingReference } 
 import { type SearchTotal, TOTAL_CAP } from "../search/total.js"
 import type { DocumentListRow, ListedAccount, MeetingRow, MeetingRowKind, MessageStore } from "../store/index.js"
 import { storeQuery } from "./notes-search.js"
+import { plainQueryText } from "./notes-title-tier.js"
 
 export type DocumentEntry = v.InferOutput<typeof documentEntry>
 export type DocumentEntryDetails = v.InferOutput<typeof documentEntryDetails>
@@ -120,6 +121,13 @@ export const listDocuments = async (
     })
     ids = found.refs.flatMap((ref) => (ref.startsWith("document:") ? [Number(ref.slice(9))] : []))
     capped = found.hasMore
+    // NEED-167 A: the Documents page finds `miner` in "AsicMinerValue", as `search notes` does.
+    const typed = plainQueryText(request.text)
+    if (typed !== undefined) {
+      const titled = await store.titles.holding("document", typed, { cap: DOCUMENT_TEXT_CANDIDATES })
+      ids = [...new Set([...ids, ...titled.map(({ id }) => id)])]
+      capped ||= titled.length >= DOCUMENT_TEXT_CANDIDATES
+    }
   }
   const page = await store.listings.documents({
     ...(narrowed ? { accountIds: narrowed } : {}),

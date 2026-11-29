@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs"
 import { businessTables } from "./business.mjs"
 import { calendarTables } from "./calendar.mjs"
-import { actor, c, del, fk, fts, id, meta, poly, queue, ts } from "./columns.mjs"
+import { actor, c, del, fk, fts, id, meta, poly, queue, titleFts, ts } from "./columns.mjs"
 import { contentTables } from "./content.mjs"
 import { conversationReadinessTables } from "./conversation-readiness.mjs"
 import { crmTables } from "./crm.mjs"
@@ -559,6 +559,7 @@ const NEW = {
     },
   ],
   actors: [
+    titleFts("person_names_fts", "persons", "name", "people's names"),
     {
       name: "organizations",
       doc: "A company, team, family or community the owner deals with. Projects, work accounts and people's identities belong to one. `metadata.sector` says what it does (`bank`, `airline`, `shop`, …), set from the company domains it holds, the Wikidata list built into the package and the domain-list pack; `metadata.sector_by` is `rules` for a rule's sector, which a newer list changes or removes.",
@@ -763,6 +764,7 @@ const NEW = {
     },
     fts("email_words", "Word index over email subjects and bodies.", "normalized_text, scope"),
     fts("email_stems", "Stem index, the pair of email_words.", "stems, scope"),
+    titleFts("email_subjects_fts", "emails", "subject", "email subjects"),
     queue("email_index_pending", "emails"),
   ],
   documents: [
@@ -852,6 +854,8 @@ const NEW = {
     ...documentHistoryTables,
     fts("document_words", "Word index over documents.", "normalized_text, scope"),
     fts("document_stems", "Stem index, the pair of document_words.", "stems, scope"),
+    titleFts("document_titles_fts", "documents", "title, file_name", "document titles and file names"),
+    titleFts("file_names_fts", "files", "name", "file names"),
     {
       name: "document_trigrams",
       virtual: true,
@@ -895,6 +899,7 @@ const NEW = {
       doc: "Trigram index over the normalized title and text of notes, rowid = note id: a search finds any part of a word, in any letter case.",
       sql: "CREATE VIRTUAL TABLE note_trigrams USING fts5(text, content = '', contentless_delete = 1, tokenize = 'trigram')",
     },
+    titleFts("note_titles_fts", "notes", "title", "note titles"),
     queue("note_index_pending", "notes"),
     {
       name: "memories",
@@ -1140,6 +1145,8 @@ const NEW = {
     },
   ],
   events: [
+    titleFts("event_titles_fts", "events", "title", "event titles"),
+    titleFts("meeting_titles_fts", "meetings", "title", "meeting titles"),
     ...calendarTables,
     fts(
       "event_words",
@@ -1347,6 +1354,7 @@ const NEW = {
     queue("meeting_index_pending", "transcript rows, meeting chat and summaries"),
   ],
   tasks: [
+    titleFts("task_titles_fts", "tasks", "title", "task titles"),
     {
       name: "projects",
       doc: "A place for tasks, with the short key their ids start with (`MEET-12`).",
@@ -1720,6 +1728,7 @@ const GROUPS = [
     "Files of a message, an email or a meeting, with their extracted text.",
     ["attachments", "~attachment_words", "~attachment_name_words"],
     [
+      titleFts("attachment_names_fts", "attachments", "name, title", "attachment names and titles"),
       fts(
         "transcript_words",
         "Word index over voice-note transcripts, rowid = attachment id: the vocabulary garbled spellings are read from.",

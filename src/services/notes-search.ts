@@ -33,7 +33,7 @@ import { openPictureEmbedderFor } from "./document-pictures.js"
 import { documentSource } from "./document-source.js"
 import { type EnrichOptions, type EnrichRun, enrichRecords } from "./enrichment.js"
 import { meaningModel } from "./meaning-model.js"
-import { plainQueryWords, titleQuery, titleTiers } from "./notes-title-tier.js"
+import { equalTitleFirst, plainQueryText, plainQueryWords, titleLane, withTitleHits } from "./notes-title-tier.js"
 import { PICTURE_FLOOR, plainWords } from "./pictures.js"
 import { groupLockOf, listContextOf } from "./search-kind.js"
 
@@ -779,20 +779,17 @@ export const searchNotes = async (
     }
   }
   const titleWords = plainQueryWords(rest)
+  const titleText = plainQueryText(rest)
   const titled =
-    titleWords === undefined
-      ? { items: [], hasMore: false }
-      : await searchNotesQuery(store, {
-          text: [titleQuery(titleWords), filter ?? ""].filter(Boolean).join(" AND "),
-          limit: Math.max(window, CANDIDATES),
-          ...scope,
-        })
-  const tier = titleWords === undefined ? [] : titleTiers(titled.items, titleWords)
-  const tierRefs = new Set(tier.map(({ ref }) => ref))
-  const slice = meaning === undefined && tier.length === 0
+    titleText === undefined
+      ? { hits: [], capped: false }
+      : await titleLane(store, titleText, source, (refs) =>
+          matching(store, refs, filter === undefined ? undefined : parsedQuery(filter), scope),
+        )
+  const slice = meaning === undefined && titled.hits.length === 0
   const matched = await searchNotesQuery(store, {
     text,
-    limit: slice ? limit : Math.max(window, CANDIDATES) + tier.length,
+    limit: slice ? limit : Math.max(window, CANDIDATES) + titled.hits.length,
     offset: slice ? offset : 0,
     exact,
     ...scope,
@@ -800,7 +797,6 @@ export const searchNotes = async (
   const ranked = new Map<string, Held>()
   const add = (list: { ref: string; note: Note; at: string }[], by: "words" | "meaning") =>
     list.forEach(({ ref, note, at }, rank) => {
-      if (tierRefs.has(ref)) return
       const held = ranked.get(ref) ?? { note, at, score: 0, foundBy: [] }
       held.foundBy.push(by)
       ranked.set(ref, held)
@@ -813,17 +809,18 @@ export const searchNotes = async (
     })
   add(matched.items, "words")
   if (meaning !== undefined) add(meaning, "meaning")
-  const ordered = [
-    ...tier.map(({ ref, note, at }): [string, Held] => [ref, { note, at, score: 0, foundBy: ["title"] }]),
-    ...[...ranked.entries()].sort(([, a], [, b]) => b.score - a.score),
-  ]
+  const merged = withTitleHits(
+    [...ranked.entries()].sort(([, a], [, b]) => b.score - a.score),
+    titled.hits.map(({ ref, tier, note, at }) => ({ ref, tier, held: { note, at, score: 0, foundBy: ["title"] } })),
+  )
+  const ordered = titleWords === undefined ? merged : equalTitleFirst(merged, titleWords)
   const page = slice ? ordered : ordered.slice(offset, window)
-  const hasMore = slice ? matched.hasMore : ordered.length > window || matched.hasMore || titled.hasMore
+  const hasMore = slice ? matched.hasMore : ordered.length > window || matched.hasMore || titled.capped
   const total = await notesTotal(
     store,
     text,
     { exact, scope, shown: offset + page.length, hasMore },
-    [...tier.map(({ ref }) => ref), ...(meaningRefs ?? [])],
+    [...titled.hits.map(({ ref }) => ref), ...(meaningRefs ?? [])],
     meaningComplete,
   )
   const hits: FoundNote[] = []

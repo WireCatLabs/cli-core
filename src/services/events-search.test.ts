@@ -111,6 +111,23 @@ describe("searchEvents", () => {
     expect((await searchEvents(store, "ana", { exact: true })).items).toEqual([])
   })
 
+  it("finds a 3+ letter piece inside a title below the word hits, one hit per series (NEED-167 A)", async () => {
+    const store = await calendarStore([
+      ...weekly("w", "AsicMinerValue sync", NOW, 3),
+      entry("m", "Standup", NOW + DAY, { description: "the miner went quiet" }),
+    ])
+    const found = await searchEvents(store, "miner")
+    expect(found.items.map(({ title, found_by }) => [title, found_by])).toEqual([
+      ["Standup", ["words"]],
+      ["AsicMinerValue sync", ["title"]],
+    ])
+    expect((await searchEvents(store, "miner", { exact: true })).items.map(({ title }) => title)).toEqual([
+      "Standup",
+      "AsicMinerValue sync",
+    ])
+    expect((await searchEvents(store, "er")).items).toEqual([])
+  })
+
   it("finds an event by its title, description, place and attendees' names", async () => {
     const store = await calendarStore([
       entry("g1", "Budget review", NOW + DAY, {

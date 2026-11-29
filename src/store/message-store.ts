@@ -54,6 +54,7 @@ import type { RelationsStore } from "./sqlite/reported-relations.js"
 import type { SubscriptionsStore } from "./sqlite/subscriptions.js"
 import type { StoreTaskStore } from "./sqlite/tasks.js"
 import type { TemplateStore } from "./sqlite/templates.js"
+import type { TitleTrigrams } from "./sqlite/title-trigrams.js"
 import type { TrackerStore } from "./sqlite/tracker.js"
 import type { WalletsStore } from "./sqlite/wallets.js"
 import type { SyncStore } from "./sync.js"
@@ -126,6 +127,8 @@ export interface MessageStoreAreas {
    * Every document of every account, and every meeting, call and event as one row each: what a page lists.
    * @experimental */
   readonly listings: DocumentListing & MeetingListing
+  /** A 3+ letter piece inside any title or name, through each kind's trigram index (NEED-167 A). @experimental */
+  readonly titles: TitleTrigrams
   /**
    * Calendars and their entries, the source records of events: the `EventStore` a calendar CLI writes through.
    * @experimental */

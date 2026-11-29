@@ -1,8 +1,15 @@
 import type { CacheDatabase } from "../store/driver.js"
+import { TITLE_INDEXES } from "../store/sqlite/title-trigrams.js"
 import { VERSION_72_TABLES as VERSION_72 } from "./version-72-tables.js"
 
 // What a migration created that replaying it would create again; a migration that only updates rows needs nothing.
 const UNDO: Record<number, string> = {
+  81: Object.values(TITLE_INDEXES)
+    .map(
+      ({ table }) =>
+        `DROP TRIGGER ${table}_ai; DROP TRIGGER ${table}_au; DROP TRIGGER ${table}_ad; DROP TABLE ${table};`,
+    )
+    .join(" "),
   80:
     "DROP TRIGGER person_kind_dialog_reply_ai; DROP TRIGGER person_kind_dialog_reply_ad; " +
     "DROP TRIGGER person_kind_dialog_reply_to_au; DROP TRIGGER person_kind_dialog_reply_from_au; " +

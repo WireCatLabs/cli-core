@@ -41,6 +41,13 @@ import { involvementStoreOver } from "./sqlite/involvements.js"
 import { knowledgeStoreOver } from "./sqlite/knowledge.js"
 
 export { SCOPES } from "./sqlite/knowledge.js"
+export {
+  TITLE_CAP,
+  TITLE_TIERS,
+  type TitleKind,
+  type TitleTier,
+  WHOLE_WORD_TIERS,
+} from "./sqlite/title-trigrams.js"
 
 import { logPruner } from "./sqlite/log-pruning.js"
 import { mailFindingsStoreOver } from "./sqlite/mail-findings.js"
@@ -66,6 +73,7 @@ import * as stems from "./sqlite/stems.js"
 import { subscriptionsStoreOver } from "./sqlite/subscriptions.js"
 import { taskStoreOver } from "./sqlite/tasks.js"
 import { templateStoreOver } from "./sqlite/templates.js"
+import { titleTrigramsOver } from "./sqlite/title-trigrams.js"
 import { trackerStoreOver } from "./sqlite/tracker.js"
 import { walletsStoreOver } from "./sqlite/wallets.js"
 import { storeErrors } from "./store-errors.js"
@@ -160,6 +168,7 @@ const storeOver = (context: StoreContext): MessageStore => {
   const catalog = once(() => catalogStoreOver(context))
   const files = once(() => filesStoreOver(context))
   const listings = once(() => ({ ...documentListingOver(context), ...meetingListingOver(context) }))
+  const titles = once(() => titleTrigramsOver(context))
   const calendar = once(() => ({ ...eventStoreOver(context), ...eventSearchOver(context) }))
   const meetingFindings = once(() => meetingFindingsStoreOver(context))
   const evidenceFindings = once(() => evidenceFindingsStoreOver(context))
@@ -277,6 +286,9 @@ const storeOver = (context: StoreContext): MessageStore => {
     },
     get listings() {
       return listings()
+    },
+    get titles() {
+      return titles()
     },
     get calendar() {
       return calendar()

@@ -14,6 +14,7 @@ import { fold } from "../store/normalize.js"
 import type { AccountKey, MessageStore, StoredAccount } from "../store/store.js"
 import { excerpt } from "./excerpt.js"
 import { resolveMeetingSelection } from "./meeting-hit-search.js"
+import { plainQueryText } from "./notes-title-tier.js"
 import type { Skipped } from "./search-all.js"
 
 export interface MeetingSearchItem {
@@ -302,6 +303,20 @@ const accountHits = async (
     }))
       if (!exact || holdsExactly(query.root, titleWords(meeting.title ?? "")))
         keep({ item: titleItem(account, meeting, text), tier: 1, started: meeting.startedAt ?? 0 })
+  const typed = titles ? plainQueryText(text) : undefined
+  const pieces = typed === undefined ? [] : await store.titles.holding("meeting", typed)
+  const titled = new Set(ranked.map(({ item }) => item.meetingId))
+  // NEED-167 A: a piece inside a title ranks below every passage, whole word, word start or other form.
+  if (pieces.length)
+    for (const meeting of await store.meetings.meetings({
+      accountId: account.id,
+      ids: pieces.map(({ id }) => id),
+      ...(input.since === undefined ? {} : { since: input.since }),
+      ...(input.until === undefined ? {} : { until: input.until }),
+      limit: pieces.length,
+    }))
+      if (!titled.has(meeting.id))
+        keep({ item: titleItem(account, meeting, text), tier: 3, started: meeting.startedAt ?? 0 })
   let after: string | undefined
   let rows = Math.min(PAGE_ROWS, window + 1)
   for (let page = 1; ; page++) {

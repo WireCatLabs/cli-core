@@ -127,3 +127,35 @@ describe("a title that holds the query comes first", () => {
     expect(hits.map(({ folder_id }) => folder_id)).toEqual([folder.id])
   })
 })
+
+describe("a 3+ letter piece inside a title (NEED-167 A)", () => {
+  it("finds it below every hit the words found", async () => {
+    const { store } = await seeded([
+      { title: "AsicMinerValue", text: "synthetic" },
+      { title: "Report", text: "the miner went quiet" },
+    ])
+    const hits = (await searchNotes(store, "miner", { env })).items
+    expect(hits.map(({ title, found_by }) => [title, found_by])).toEqual([
+      ["Report", ["words"]],
+      ["AsicMinerValue", ["title"]],
+    ])
+  })
+
+  it("folds Cyrillic capitals and reads ё and е either way", async () => {
+    const { store } = await seeded([{ title: "НоваяЁЛКА", text: "synthetic" }])
+    expect(await titles(store, "елк")).toEqual(["НоваяЁЛКА"])
+    expect(await titles(store, "ЁЛК")).toEqual(["НоваяЁЛКА"])
+  })
+
+  it("never matches one or two letters inside a title", async () => {
+    const { store } = await seeded([{ title: "Plan", text: "synthetic" }])
+    expect(await titles(store, "an")).toEqual([])
+    expect(await titles(store, "a")).toEqual([])
+  })
+
+  it("finds them with --exact too, which asks for word forms as written, not whole titles", async () => {
+    const { store } = await seeded([{ title: "AsicMinerValue", text: "synthetic" }])
+    expect(await titles(store, "miner", { exact: true })).toEqual(["AsicMinerValue"])
+    expect(await titles(store, "asicminervalue", { exact: true })).toEqual(["AsicMinerValue"])
+  })
+})

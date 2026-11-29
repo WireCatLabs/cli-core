@@ -62,6 +62,16 @@ describe("the documents of every account", () => {
     return { store, notes, drive }
   }
 
+  it("finds a 3+ letter piece inside a title or file name, as search notes does (NEED-167 A)", async () => {
+    const { store, notes } = await setup()
+    await store.notes.saveFileNote({ folderId: notes, path: "AsicMinerValue.md", title: "AsicMinerValue", text: "x" })
+    const titles = async (words: string[]) =>
+      (await listDocuments(store, documentListRequest(words, page))).items.map(({ title }) => title)
+    expect(await titles(["miner"])).toEqual(["AsicMinerValue"])
+    expect(await titles(["ner"])).toEqual(["AsicMinerValue"])
+    expect(await titles(["er"])).toEqual([])
+  })
+
   it("lists every account's documents with their source, folder and kind, and counts them all", async () => {
     const { store } = await setup()
     const found = await listDocuments(store, documentListRequest([], { ...page, limit: 2 }))

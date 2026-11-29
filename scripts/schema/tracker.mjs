@@ -1,4 +1,4 @@
-import { c, fk, fts, id } from "./columns.mjs"
+import { c, fk, fts, id, titleFts } from "./columns.mjs"
 
 export const trackerTables = [
   {
@@ -33,4 +33,5 @@ export const trackerTables = [
     "Word index over a tracker item's title and text, rowid = `tracker_items.id`.",
     "normalized_text",
   ),
+  titleFts("tracker_item_titles_fts", "tracker_items", "title", "tracker item titles"),
 ]

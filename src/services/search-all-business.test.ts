@@ -264,9 +264,10 @@ describe("search all, business lane", () => {
     expect((await business(store, "switch", [ALPHA])).items).toEqual([])
   })
 
-  it("matches a word where a word starts, never inside one", async () => {
+  it("matches a word where a word starts, and a 3+ letter piece inside one (NEED-167 A)", async () => {
     const store = await fixture()
-    expect((await business(store, "outer")).items).toEqual([])
+    expect((await business(store, "outer")).items.map(({ kind }) => kind)).toEqual(["product"])
+    expect((await business(store, "ou")).items).toEqual([])
     expect((await business(store, "rout")).items.map(({ kind }) => kind)).toEqual(["product"])
     expect((await business(store, "77")).items.map(({ kind }) => kind)).toEqual(["invoice"])
   })
