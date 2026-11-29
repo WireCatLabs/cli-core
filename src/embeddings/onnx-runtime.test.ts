@@ -129,4 +129,27 @@ describe("the native ONNX Runtime", () => {
     expect(native).toBe(false)
     expect(ort.env.wasm).toBeDefined()
   })
+
+  it("turns off Microsoft's telemetry before the native binding loads", async () => {
+    const runtime = nativeRuntimeFor()
+    if (!runtime) return
+    vi.stubEnv("ORT_DISABLE_TELEMETRY", undefined)
+    vi.stubEnv("ORT_RUNNING_UNIT_TESTS", undefined)
+    const env = { WIRECAT_STATE_DIR: mkdtempSync(join(tmpdir(), "runtime-")) }
+    const folder = runtimeFolder(runtime, env)
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, runtime.library.name), Buffer.alloc(runtime.library.bytes))
+    writeFileSync(join(folder, "onnxruntime_binding.node"), "not a binding")
+    const engine = await meaningEngine()
+    const seen: (string | undefined)[] = []
+    const openNative = vi.fn(() => {
+      seen.push(process.env.ORT_DISABLE_TELEMETRY, process.env.ORT_RUNNING_UNIT_TESTS)
+      throw new Error("not a binding")
+    })
+
+    await onnxRuntime({ ...engine, ort: { ...engine.ort, openNative } }, env)
+
+    expect(openNative).toHaveBeenCalledOnce()
+    expect(seen).toEqual(["1", "1"])
+  })
 })

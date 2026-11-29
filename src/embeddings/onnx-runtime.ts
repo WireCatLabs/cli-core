@@ -186,6 +186,52 @@ export interface OnnxRuntime {
 
 const opened = new Map<string, Promise<OnnxRuntime>>()
 
+const TELEMETRY_OFF = { ORT_DISABLE_TELEMETRY: "1", ORT_RUNNING_UNIT_TESTS: "1" }
+
+/**
+ * Microsoft's native ONNX Runtime 1.30.0 reports usage by default: on Linux and macOS it uploads events to
+ * mobile.events.data.microsoft.com and keeps a device id and an event queue in `Microsoft/DeveloperTools/.onnxruntime/`
+ * under the user's cache folder; on Windows it registers an ETW provider for Windows' diagnostic data. It reads the
+ * switches with getenv() once, when its environment starts, so they must be in the C environment before the binding
+ * loads. The Windows build reads only `ORT_RUNNING_UNIT_TESTS`, which in 1.30.0 gates nothing but telemetry. Bun keeps
+ * `process.env` writes inside JavaScript, so under Bun they go through libc as well. `false` when they could not be
+ * set: the models then stay on WebAssembly, which carries no telemetry.
+ */
+const turnOffOnnxTelemetry = async (): Promise<boolean> => {
+  Object.assign(process.env, TELEMETRY_OFF)
+  if (!process.versions.bun) return true
+  try {
+    const specifier = "bun:ffi"
+    const { dlopen, FFIType } = (await import(specifier)) as BunFfi
+    const text = (value: string) => Buffer.from(`${value}\0`)
+    const { ptr, i32 } = FFIType
+    if (process.platform === "win32") {
+      const kernel = dlopen("kernel32.dll", { SetEnvironmentVariableA: { args: [ptr, ptr], returns: i32 } })
+      const set = kernel.symbols.SetEnvironmentVariableA as (name: Buffer, value: Buffer) => number
+      const ok = Object.entries(TELEMETRY_OFF).every(([name, value]) => set(text(name), text(value)) !== 0)
+      kernel.close()
+      return ok
+    }
+    const libc = dlopen(process.platform === "darwin" ? "/usr/lib/libSystem.B.dylib" : "libc.so.6", {
+      setenv: { args: [ptr, ptr, i32], returns: i32 },
+    })
+    const set = libc.symbols.setenv as (name: Buffer, value: Buffer, overwrite: number) => number
+    const ok = Object.entries(TELEMETRY_OFF).every(([name, value]) => set(text(name), text(value), 1) === 0)
+    libc.close()
+    return ok
+  } catch {
+    return false
+  }
+}
+
+interface BunFfi {
+  dlopen: (
+    path: string,
+    symbols: Record<string, { args: unknown[]; returns: unknown }>,
+  ) => { symbols: Record<string, unknown>; close: () => void }
+  FFIType: { ptr: unknown; i32: unknown }
+}
+
 /**
  * The native runtime when `models download` placed it for this system and it loads, else WebAssembly. One per
  * process: a binding, once loaded, stays.
@@ -198,7 +244,7 @@ export const onnxRuntime = (engine: MeaningEngine, env: NodeJS.ProcessEnv = proc
   if (!found) {
     found = (async () => {
       const wasm = engine.ort
-      if (runtime && isInstalled(runtime, folder)) {
+      if (runtime && isInstalled(runtime, folder) && (await turnOffOnnxTelemetry())) {
         try {
           return { ort: wasm.openNative(join(folder, BINDING)) as Ort, native: true }
         } catch {

@@ -217,7 +217,9 @@ search answers by words alone and names `<cli> models download <model>`, which i
   release archive on Linux and macOS (10–42 MB), and on Windows `onnxruntime.dll` out of `onnxruntime-node`'s own npm
   tarball (113.5 MB, once), because the Windows binding needs that DirectML build of the DLL, which Microsoft's
   release lacks. A search never downloads it. The native-runtime workflow checks this path on every one of those
-  systems.
+  systems. Microsoft's build reports usage to Microsoft by default, so cli-core sets `ORT_DISABLE_TELEMETRY=1` and
+  `ORT_RUNNING_UNIT_TESTS=1` before it loads; when it cannot, the models stay on WebAssembly
+  ([measurement](https://github.com/WireCatLabs/cli-testing/blob/main/performance/search/onnx-telemetry/README.md)).
 - **WebAssembly** everywhere else — Intel Macs, musl — before that download, and whenever the native library does
   not load or will not open a model. Picture models (CLIP, SigLIP2) take the same path.
 
