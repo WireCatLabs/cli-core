@@ -17,6 +17,7 @@ export const MESSAGE_FIELDS = {
   chatNativeId: sql<string>`${chats.externalId}`.as("chat_native_id"),
   senderNativeId: sql<string | null>`${identities.externalId}`.as("sender_native_id"),
   senderChatNativeId: messages.senderChatExternalId,
+  senderBot: sql<number | null>`${identities.bot}`.as("sender_bot"),
   senderName: messages.senderName,
   sentAt: messages.sentAt,
   editedAt: messages.editedAt,
@@ -39,6 +40,7 @@ export interface MessageRow {
   chatNativeId: string
   senderNativeId: string | null
   senderChatNativeId: string | null
+  senderBot: number | null
   senderName: string | null
   sentAt: number
   editedAt: number | null
@@ -392,6 +394,7 @@ const toMessage = (row: MessageRow, attachments: Attachment[]): Message => {
     senderId: senderChat ?? row.senderNativeId ?? null,
     senderName: row.senderName,
     ...(senderChat ? { senderIsChat: true } : {}),
+    ...(row.senderBot === 1 ? { senderIsBot: true } : {}),
     timestamp: toIso(row.sentAt) as string,
     editedAt: toIso(row.editedAt),
     text: row.text,

@@ -62,4 +62,11 @@ describe("questions with the default asker", () => {
     const found = questions([say("1", "ana", "pay?"), say("2", "me", "yes")], { answerers: none })
     expect(found.map(({ question, answer }) => [question.id, answer?.id])).toEqual([["1", "2"]])
   })
+
+  it("leaves out a bot's question", () => {
+    const found = questions([say("1", "bo", "Choose a plan?", { senderIsBot: true }), say("2", "ana", "pay?")], {
+      answerers: none,
+    })
+    expect(found.map(({ question }) => question.id)).toEqual(["2"])
+  })
 })

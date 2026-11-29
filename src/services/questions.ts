@@ -19,7 +19,8 @@ export const unanswered = (
     .map(({ question }) => question)
 
 /**
- * Every question from others, as `unanswered` reads them, with the message that answered it, if one did.
+ * Every question from others, as `unanswered` reads them, with the message that answered it, if one did. A bot's
+ * message is never one: its menus and prompts wait for nobody (tg-cli #932).
  * With `asker: "owner"` it is the owner's own questions instead, and anyone but the owner answers: by replying to
  * it, or by speaking next. `answerers` is not read then.
  */
@@ -45,7 +46,7 @@ export const questions = (
   }
 
   return messages.flatMap((message, index) => {
-    if (asker === "owner" ? !fromOwner(message) : answers(message)) return []
+    if (asker === "owner" ? !fromOwner(message) : answers(message) || message.senderIsBot === true) return []
     const transcript = "transcript" in message && typeof message.transcript === "string" ? message.transcript : ""
     if (![message.text, transcript].join("\n").replace(LINKS, "").includes("?") && !repliesToAnswerer(message))
       return []

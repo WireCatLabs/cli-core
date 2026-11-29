@@ -246,6 +246,24 @@ describe("serve's rule pass", () => {
     await store.close()
   })
 
+  it("opens no task for a bot's question the store holds, though the arrival does not say it is a bot", async () => {
+    const store = await openStore({ path: join(mkdtempSync(join(tmpdir(), "task-arrival-")), "messages.db") })
+    await dialog(store, "-1001")
+    await store.messages.saveMessages(account, "-1001", [said("1", 1, "Choose a plan?", { senderIsBot: true })], {
+      via: "test",
+    })
+
+    expect(
+      (await store.messages.messages(account, "-1001", { limit: 10 })).items.map((one) => one.senderIsBot),
+    ).toEqual([true])
+    expect(await applyTaskRulesOnArrival(store, account, said("2", 2, "Menu"))).toEqual({
+      added: 0,
+      closed: 0,
+      review: 0,
+    })
+    await store.close()
+  })
+
   it("sees an arrival the store has not saved yet", async () => {
     const store = await openStore({ path: join(mkdtempSync(join(tmpdir(), "task-arrival-")), "messages.db") })
     await dialog(store, "-1001")
