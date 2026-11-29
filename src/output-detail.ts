@@ -63,19 +63,8 @@ const ABSENT_IS_FALSE = new Set([
   "kept_because_failed",
 ])
 
-/** The account an agent's server answers for: an item from it need not repeat its provider and account. */
-export interface OwnAccount {
-  provider: string
-  account: string
-}
-
-/**
- * An agent's read is answered in `agentView`. `own` names the account its server answers for, asked once the
- * command ran: a messenger learns it on its first connection.
- */
-export interface AgentViewOptions {
-  own?: () => OwnAccount | undefined
-}
+/** An agent's read is answered in `agentView`; options may follow, none yet. */
+export type AgentViewOptions = Record<string, never>
 
 const isPlain = (value: unknown): value is Item =>
   isRecord(value) && !Array.isArray(value) && [Object.prototype, null].includes(Object.getPrototypeOf(value))
@@ -86,23 +75,15 @@ const isEmpty = (value: unknown): boolean =>
   (Array.isArray(value) && value.length === 0) ||
   (isPlain(value) && Object.keys(value).length === 0)
 
-// Only a record with a `ref` drops them: the reference still names its provider and account.
-const ownRecord = (record: Item, own: OwnAccount | undefined): Item => {
-  if (!own || typeof record.ref !== "string" || record.provider !== own.provider || record.account !== own.account)
-    return record
-  const { provider: _provider, account: _account, ...rest } = record
-  return rest
-}
-
 // Only an entity record — one with a `ref`, and what it holds — loses its empty fields: an empty field of a report, a
 // check or a count, or an empty result list, is the answer itself, and an agent reads its absence as no answer.
-const leaned = (value: unknown, own: OwnAccount | undefined, inRecord = false): unknown => {
-  if (Array.isArray(value)) return value.map((inner) => leaned(inner, own, inRecord))
+const leaned = (value: unknown, inRecord = false): unknown => {
+  if (Array.isArray(value)) return value.map((inner) => leaned(inner, inRecord))
   if (!isPlain(value)) return value
   const record = inRecord || typeof value.ref === "string"
   return Object.fromEntries(
-    Object.entries(ownRecord(value, own)).flatMap(([key, inner]) => {
-      const kept = leaned(inner, own, record)
+    Object.entries(value).flatMap(([key, inner]) => {
+      const kept = leaned(inner, record)
       return record && (isEmpty(kept) || (kept === false && ABSENT_IS_FALSE.has(key))) ? [] : [[key, kept]]
     }),
   )
@@ -110,14 +91,14 @@ const leaned = (value: unknown, own: OwnAccount | undefined, inRecord = false): 
 
 /**
  * An answer as an agent gets it: inside an entity record of `items` or `item` (one with a `ref`), a field with no value
- * is left out — `null`, `[]`, `{}`, and a flag's `false` — and one from the server's own account drops its provider
- * and account, which the `ref` still carries. `page`, `next`, `meta` and every other field stay whole.
+ * is left out — `null`, `[]`, `{}`, and a flag's `false`. `page`, `next`, `meta` and every other field stay whole. Only
+ * for a command that answers records (`answersRecords`): a report that carries a `ref` keeps its empty lists.
  */
-export const agentView = <T>(value: T, own?: OwnAccount): T => {
-  if (Array.isArray(value)) return leaned(value, own) as T
+export const agentView = <T>(value: T): T => {
+  if (Array.isArray(value)) return leaned(value) as T
   if (!isPlain(value)) return value
-  if (Array.isArray(value.items)) return { ...value, items: leaned(value.items, own) } as T
-  if ("item" in value) return { ...value, item: leaned(value.item, own) } as T
+  if (Array.isArray(value.items)) return { ...value, items: leaned(value.items) } as T
+  if ("item" in value) return { ...value, item: leaned(value.item) } as T
   return value
 }
 

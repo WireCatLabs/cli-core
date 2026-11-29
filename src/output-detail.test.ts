@@ -83,8 +83,6 @@ describe("excerpt", () => {
   })
 })
 
-const own = { provider: "max", account: "7" }
-
 const chatMessage = (id: string, chat = "1001") => ({
   ref: `msg:max/7/${chat}/${id}`,
   id,
@@ -139,28 +137,21 @@ describe("agentView", () => {
         { kind: "file", name: "a.pdf" },
       ],
     }
-    expect(agentView({ items: [item] }, own).items[0]).toMatchObject({
+    expect(agentView({ items: [item] }).items[0]).toMatchObject({
       sender_is_me: true,
       reply_to: { id: "1", text: "hi" },
       attachments: [{ kind: "photo" }, { kind: "file", name: "a.pdf" }],
     })
-    expect(agentView({ items: [item] }, own).items[0]?.reply_to).toEqual({ id: "1", text: "hi" })
+    expect(agentView({ items: [item] }).items[0]?.reply_to).toEqual({ id: "1", text: "hi" })
   })
 
-  it("drops the provider and account only of a ref'd record from the server's own account", () => {
-    const mine = chatMessage("1")
-    const other = { ...chatMessage("2"), ref: "msg:telegram/9/5/2", provider: "telegram", account: "9" }
-    const status = { provider: "max", account: "7", signed_in: true }
-    const [first, second] = agentView({ items: [mine, other] }, own).items
-    expect(first).not.toHaveProperty("provider")
-    expect(first).not.toHaveProperty("account")
-    expect(second).toMatchObject({ provider: "telegram", account: "9" })
-    expect(agentView({ item: status }, own).item).toEqual(status)
-    expect(agentView({ items: [mine] }).items[0]).toMatchObject({ provider: "max", account: "7" })
+  it("keeps every record's provider and account: an absent field has one meaning, no value", () => {
+    const [first] = agentView({ items: [chatMessage("1")] }).items
+    expect(first).toMatchObject({ provider: "max", account: "7" })
   })
 
   it("keeps chat_id and chat_title in each item, one chat or many: the envelope has no place above the items", () => {
-    const items = agentView({ items: [chatMessage("1"), chatMessage("2", "1002")] }, own).items
+    const items = agentView({ items: [chatMessage("1"), chatMessage("2", "1002")] }).items
     expect(items.map(({ chat_id, chat_title }) => [chat_id, chat_title])).toEqual([
       ["1001", "Ivan Example"],
       ["1002", "Ivan Example"],
@@ -177,27 +168,27 @@ describe("agentView", () => {
         args: { chat: "1001" },
       }),
     )
-    const lean = agentView(list, own)
+    const lean = agentView(list)
     expect(lean.page).toEqual(list.page)
     expect(lean.next).toEqual(list.next)
     expect(lean.meta).toEqual(list.meta)
     expect(list.next?.[0]).toMatchObject({ kind: "command", step: "page.next", safe_to_auto_execute: false })
     expect(v.safeParse(answerSchema(), lean).success).toBe(true)
     for (const item of lean.items) expect(v.safeParse(asAgentSees(ENTITIES.message), item).success).toBe(true)
-    const one = agentView(sealed(itemOf(chatMessage("1"))), own)
+    const one = agentView(sealed(itemOf(chatMessage("1"))))
     expect(v.safeParse(answerSchema(), one).success).toBe(true)
     expect(v.safeParse(asAgentSees(ENTITIES.message), one.item).success).toBe(true)
   })
 
   it("keeps the empty fields of a report, a check or a count, and an empty result list", () => {
     const doctor = { item: { version: "1.0.0", profiles: [], account: null, signed_in: false } }
-    expect(agentView(doctor, own)).toEqual(doctor)
+    expect(agentView(doctor)).toEqual(doctor)
     const check = { item: { person: "Olga", registries: [] } }
-    expect(agentView(check, own)).toEqual(check)
+    expect(agentView(check)).toEqual(check)
     const batches = { item: { batch: null } }
-    expect(agentView(batches, own)).toEqual(batches)
+    expect(agentView(batches)).toEqual(batches)
     const agenda = { item: { tasks: [] } }
-    expect(agentView(agenda, own)).toEqual(agenda)
+    expect(agentView(agenda)).toEqual(agenda)
     expect(agentView({ items: [], page: { mode: "page", limit: 20, has_more: false } }).items).toEqual([])
     expect(agentView({ items: [{ chat_id: "7", tracked_at: null }] }).items).toEqual([
       { chat_id: "7", tracked_at: null },
@@ -206,8 +197,8 @@ describe("agentView", () => {
 
   it("leans an entity record a report holds, and leaves the report's own fields", () => {
     const item = { stored: 2, last: null, message: chatMessage("1") }
-    expect(agentView({ item }, own).item).toMatchObject({ stored: 2, last: null, message: { ref: "msg:max/7/1001/1" } })
-    expect(agentView({ item }, own).item.message).not.toHaveProperty("edited_at")
+    expect(agentView({ item }).item).toMatchObject({ stored: 2, last: null, message: { ref: "msg:max/7/1001/1" } })
+    expect(agentView({ item }).item.message).not.toHaveProperty("edited_at")
   })
 
   it("leaves a value that is not an answer as it is", () => {

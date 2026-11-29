@@ -512,7 +512,7 @@ describe("the MCP server", () => {
       membership: "observed_checkpoints",
       continuous_survival: false,
     })
-    expect(retention.body.next?.length ?? 0).toBe((retention.body.item.rows ?? []).length > 0 ? 1 : 0)
+    expect(retention.body.next?.length ?? 0).toBe(retention.body.item.rows.length > 0 ? 1 : 0)
     const dated = await call("stats chats retention", {
       chat: "7",
       since_time: "2026-09-01",
@@ -1002,6 +1002,8 @@ describe("the MCP server", () => {
       closed: false,
       pinned: false,
       unread_count: 0,
+      last_message_at: null,
+      created_at: null,
     }
     expect((await call("search topics", { chat: "7", text: "pis", limit: 5 })).body).toMatchObject({
       items: [shown],
@@ -1046,16 +1048,14 @@ describe("the MCP server", () => {
     const { call } = await connect(scripted())
     const listed = (await call("messages list", { chat: "7" })).body
     const [item] = listed.items
-    expect(item).toMatchObject({ ref: `msg:chat/500/7/${message.id}`, id: message.id, chat_id: "7" })
-    for (const empty of [
-      "provider",
-      "account",
-      "edited_at",
-      "reply_to",
-      "forwarded_from",
-      "attachments",
-      "sender_is_me",
-    ])
+    expect(item).toMatchObject({
+      ref: `msg:chat/500/7/${message.id}`,
+      id: message.id,
+      provider: "chat",
+      account: "500",
+      chat_id: "7",
+    })
+    for (const empty of ["edited_at", "reply_to", "forwarded_from", "attachments", "sender_is_me"])
       expect(item).not.toHaveProperty(empty)
     expect(listed.page).toEqual({ mode: "cursor", limit: 20, has_more: false })
     expect(listed.meta).toMatchObject({ run_id: expect.any(String), duration_ms: expect.any(Number), complete: true })
@@ -1078,7 +1078,7 @@ describe("the MCP server", () => {
     const offered = await client.describe("messages link")
     expect(offered?.writes).toBe(false)
     expect((await call("messages link", { chat: "7", message: "1" })).body).toMatchObject({
-      item: { ref: "msg:chat/500/7/1", url: "https://provider.example/1", access: "restricted" },
+      item: { ref: "msg:chat/500/7/1", url: "https://provider.example/1", access: "restricted", reason: null },
     })
     expect((await call("messages link", { chat: "msg:chat/500/7/1" })).body.item.ref).toBe("msg:chat/500/7/1")
     const mismatch = await client.run({ command: "messages link", arguments: { chat: "msg:chat/other/7/1" } })
@@ -1572,8 +1572,9 @@ describe("the MCP server", () => {
           {} as SendGuard,
         ),
       )
-      const own = { provider: "chat", account: "500" }
-      expect(agentView(threadAnswer(await direct.messages.thread("7", "5"), own), own).item).toEqual(context.body.item)
+      expect(threadAnswer(await direct.messages.thread("7", "5"), { provider: "chat", account: "500" }).item).toEqual(
+        context.body.item,
+      )
     } finally {
       await store.close()
     }
@@ -1990,7 +1991,7 @@ describe("the MCP server", () => {
     expect(await agenda("chat-7")).toEqual([key])
     expect(await agenda("chat-8")).toEqual([])
     const anyClaim = await call("tasks agenda", { within: "3650d", holder: "chat-8", query: "claimed:any" })
-    expect(anyClaim.body.item.tasks?.map((one: { key: string }) => one.key) ?? []).toEqual([key])
+    expect(anyClaim.body.item.tasks.map((one: { key: string }) => one.key)).toEqual([key])
     expect((await call("tasks release", { task: key, holder: "chat-8" })).isError).toBe(true)
     expect((await call("tasks release", { task: key, holder: "chat-7" })).body.item.claimed_by).toBeNull()
     expect(await agenda("chat-8")).toEqual([key])
@@ -3904,7 +3905,7 @@ describe("sending over MCP", () => {
     const shown = await reading.call("topics show", { chat: "Book club", topic: "5" })
     const plainTools = await plain.client.availableCommands()
 
-    expect(shown.body.item).toMatchObject({ id: topic.id, title: topic.title, unread_count: 0 })
+    expect(shown.body.item).toMatchObject({ id: topic.id, title: topic.title, unread_count: 0, created_at: null })
     expect(asked).toEqual([["Book club", "5"]])
     expect(plainTools).not.toContain("topics show")
   })
@@ -4371,7 +4372,7 @@ describe("sending over MCP", () => {
     const plainTools = await plain.client.availableCommands()
 
     expect(listed.body).toMatchObject({
-      items: [{ person_id: "91", name: "Ana", answers: ["MA"], voted_at: vote.votedAt }],
+      items: [{ person_id: "91", name: "Ana", username: null, answers: ["MA"], voted_at: vote.votedAt }],
       page: { has_more: false },
     })
     expect(plainTools).not.toContain("polls voters")

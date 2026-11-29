@@ -83,7 +83,7 @@ export const resolveOutput = ({
   // Only an agent's read is leaned: a script or WireCat Desktop reading `--json` keeps every field it was promised,
   // and a write's receipt keeps its `null`, which says what was cleared.
   const shaped = (value: unknown) =>
-    view && level !== "full" ? agentView(atDetail(value, level), view.own?.()) : atDetail(value, level)
+    view && level !== "full" ? agentView(atDetail(value, level)) : atDetail(value, level)
   const standard =
     format === "pretty"
       ? rendered

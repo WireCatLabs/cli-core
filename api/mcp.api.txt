@@ -14,9 +14,7 @@ AgentTool · interface · writes: boolean;
 AgentTool · interface · input: v.ObjectSchema<v.ObjectEntries, undefined>;
 AgentTool · interface · output?: CommandOutput;
 AgentTool · interface · }
-AgentViewOptions · interface · export interface AgentViewOptions {
-AgentViewOptions · interface · own?: () => OwnAccount | undefined;
-AgentViewOptions · interface · }
+AgentViewOptions · type · export type AgentViewOptions = Record<string, never>;
 BotServerOptions · interface · export interface BotServerOptions {
 BotServerOptions · interface · bot: BotMessenger;
 BotServerOptions · interface · program: AgentProgram;
@@ -52,12 +50,8 @@ CommandAvailability · interface · permission?: string;
 CommandAvailability · interface · level?: Level;
 CommandAvailability · interface · }
 DEFAULT_OUTPUT_BYTES · const · export declare const DEFAULT_OUTPUT_BYTES: number;
-OwnAccount · interface · export interface OwnAccount {
-OwnAccount · interface · provider: string;
-OwnAccount · interface · account: string;
-OwnAccount · interface · }
 RunBotCommand · type · export type RunBotCommand = AgentProgram["run"];
-agentView · const · export declare const agentView: <T>(value: T, own?: OwnAccount) => T;
+agentView · const · export declare const agentView: <T>(value: T) => T;
 answered · const · export declare const answered: (answer: object, maxBytes?: number, targets?: NonNullable<StepInput["targets"]>, view?: AgentViewOptions) => CallToolResult;
 createBotServer · const · export declare const createBotServer: (options: BotServerOptions) => {
 createBotServer · const · build: () => McpServer;

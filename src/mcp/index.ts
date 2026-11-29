@@ -2,7 +2,7 @@
 
 export { DEFAULT_OUTPUT_BYTES } from "../cli/execution.js"
 export { mcpUrlOf, portOf, publicUrlOf } from "../http/public-url.js"
-export { type AgentViewOptions, agentView, type OwnAccount } from "../output-detail.js"
+export { type AgentViewOptions, agentView } from "../output-detail.js"
 export {
   type AgentAnswer,
   type AgentContext,

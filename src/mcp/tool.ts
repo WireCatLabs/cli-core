@@ -498,8 +498,9 @@ export class BinaryResource {
 }
 
 /**
- * A command's answer as an MCP result: sealed, its next steps judged by `targets`, refused past `maxBytes`. With `view`,
- * a read goes out lean (`agentView`) — for a CLI's own server that runs its commands without cli-core's.
+ * A command's answer as an MCP result: sealed, its next steps judged by `targets`, refused past `maxBytes`. With `view`
+ * it goes out lean (`agentView`) — for a CLI's own server, which passes it only on a read of records (a message, a
+ * chat, a hit), never on a write's receipt or a report.
  */
 export const answered = (
   answer: object,
@@ -547,7 +548,7 @@ export const answered = (
     })
   }
   const judged = sealed(targets ? judgedAnswer(answer, targets) : answer)
-  const body = objectBody(view ? agentView(judged, view.own?.()) : judged)
+  const body = objectBody(view ? agentView(judged) : judged)
   return bounded({ content: [{ type: "text", text: JSON.stringify(body) }], structuredContent: body })
 }
 

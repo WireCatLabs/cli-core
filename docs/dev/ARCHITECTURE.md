@@ -937,9 +937,10 @@ again by each, on a connection of its own.
 The MCP server (`src/mcp/server.ts`) holds one connection for minutes and runs one call at a time. Its tools are
 the CLI's commands (`toolsFromCommands`, `src/mcp/agent.ts`), each run in-process through the CLI's own `run`
 (`runCommandForAgent`) on that connection, so a tool answers and refuses exactly as the command does. A read goes out
-lean (`agentView`, `src/output-detail.ts`, applied in `resolveOutput`): inside an entity record (one with a `ref`) a
-`null`, `[]`, `{}` and a flag's `false` are left out, and one from the server's own account drops its `provider` and
-`account`. A report, a check, a count and an empty list keep every field, and `page`, `next` and `meta` stay whole. A write keeps its whole receipt, and `--json` on stdout is unchanged. What only an
+lean (`agentView`, `src/output-detail.ts`, applied in `resolveOutput`) when the command declares a record entity
+(`RECORD_ENTITIES`, `src/cli/context.ts`: a message, a chat, a person, a deal, an event…): inside a record with a `ref`
+a `null`, `[]`, `{}` and a flag's `false` are left out. A report, a check, a count and an empty list keep every field,
+and `page`, `next` and `meta` stay whole. A write keeps its whole receipt, and `--json` on stdout is unchanged. What only an
 agent needs comes from the command's metadata: `mcp: false` and `ownerOnlyOption` keep a command or an option off
 MCP, `grantsAuthority` offers a command only where the profile allows `mcp.authority`, `bot api` only where it allows `bot.api`, `readsStdin` turns what a command reads on stdin into an input field. Before any call runs, `refuseAgentPaths`
 (`src/cli/path-options.ts`, from `run()`'s `preAction`) checks every local path it names by its real path: no credential

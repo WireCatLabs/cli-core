@@ -37,6 +37,13 @@ const events = () => {
   const group = new Command("events").description("events")
   group.addCommand(answering("list", REMOTE_READ, () => ({ events: 2, cancelled: null, tags: [] })))
   group.addCommand(answering("update", REMOTE_WRITE, () => ({ updated: true, note: null })))
+  group.addCommand(
+    annotate(new Command("show"), { effects: REMOTE_READ, output: { entity: "event" } }).action(function (
+      this: Command,
+    ) {
+      renderAnswer(this, outputFor(this), itemOf({ ref: "event:1", title: "Plan", location: null, attendees: [] }))
+    }),
+  )
   group.addCommand(answering("delete", REMOTE_WRITE, () => ({ deleted: true })))
   return group
 }
@@ -134,6 +141,11 @@ describe("appMcpCommand", () => {
     expect(text(2).item).toEqual({ events: 2, cancelled: null, tags: [] })
     expect(text(3)).toMatchObject({ item: { updated: true, note: null } })
     expect(text(4).item.profiles).toEqual(expect.any(Array))
+  })
+
+  it("answers a read of records lean", async () => {
+    const { text } = await serve(["work", "mcp", "serve"], [call(2, "cal_read", "events show")])
+    expect(text(2).item).toEqual({ ref: "event:1", title: "Plan" })
   })
 
   it("**serves the profile's commands with search, read and write**; a fetch is a read, a delete the profile denies is refused", async () => {

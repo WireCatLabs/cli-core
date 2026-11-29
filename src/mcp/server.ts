@@ -243,10 +243,6 @@ export const createServer = (
     ...(sessionOptions.spawnJob ? { spawnJob: sessionOptions.spawnJob } : {}),
   }
 
-  const viewOf = (one: AgentTool, env: NodeJS.ProcessEnv) => {
-    return one.writes ? {} : { view: { own: () => recalledAccount(app, provider, settings.profile, env) } }
-  }
-
   /**
    * One command at a time, on the session's connection, opened only if the command asks for it. A failure that may
    * have been the connection's drops it, as the session does for its own calls.
@@ -288,7 +284,7 @@ export const createServer = (
         connection,
         environment: agentEnvironment,
         caller,
-        ...viewOf(one, env),
+        ...(one.writes ? {} : { view: {} }),
       }).then(async (answer) => {
         finish?.("error" in answer && !harmless(answer.error.error.code))
         await held?.catch(() => undefined)

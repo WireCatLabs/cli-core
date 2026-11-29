@@ -211,6 +211,38 @@ export const outputFieldsOf = (command: Command): { fields?: string } => {
 /** Whether the run asked for one line per item (WC-OUT-24). */
 export const compactOf = (command: Command): boolean => command.optsWithGlobals()[COMPACT_KEY] === true
 
+/**
+ * The entities whose records an agent's read gets lean: a message, a chat, a person, a deal — not a report, a check
+ * or a count, whose empty fields and lists are the answer, even when it carries a `ref`.
+ */
+const RECORD_ENTITIES = new Set([
+  "message",
+  "chat",
+  "contact",
+  "member",
+  "topic",
+  "attachment",
+  "hit",
+  "meeting_hit",
+  "conversation_hit",
+  "mention",
+  "note",
+  "document",
+  "document_entry",
+  "deal",
+  "lead",
+  "crm_person",
+  "crm_organization",
+  "task",
+  "task_card",
+  "meeting",
+  "event",
+])
+
+/** `view` for a read whose declared entity is a record entity (`RECORD_ENTITIES`); nothing for any other answer. */
+const leanFor = (command: Command, agent: AgentRun): { view?: AgentViewOptions } =>
+  agent.view && RECORD_ENTITIES.has(metaOf(command).output?.entity ?? "") ? { view: agent.view } : {}
+
 /** For the commands that print but never need settings or a connection. */
 export const outputFor = (command: Command) => {
   const { streams, tty, env, agent } = environmentOf(command)
@@ -220,7 +252,7 @@ export const outputFor = (command: Command) => {
     ...outputFieldsOf(command),
     ...detailOf(command.optsWithGlobals<{ brief?: boolean; full?: boolean }>()),
     compact: compactOf(command),
-    ...(agent ? { capture: agent.result, ...(agent.view ? { view: agent.view } : {}) } : {}),
+    ...(agent ? { capture: agent.result, ...leanFor(command, agent) } : {}),
     ...(streams ? { streams } : {}),
     ...(env ? { env } : {}),
     ...(tty === undefined ? {} : { tty }),
@@ -265,9 +297,7 @@ export const baseContext = (command: Command, resolveSettings: Resolve): BaseCon
     compact: compactOf(command),
     ...detailOf(command.optsWithGlobals<{ brief?: boolean; full?: boolean }>()),
     ...outputFieldsOf(command),
-    ...(environment.agent
-      ? { capture: environment.agent.result, ...(environment.agent.view ? { view: environment.agent.view } : {}) }
-      : {}),
+    ...(environment.agent ? { capture: environment.agent.result, ...leanFor(command, environment.agent) } : {}),
     ...(environment.streams ? { streams: environment.streams } : {}),
     ...(environment.tty === undefined ? {} : { tty: environment.tty }),
   })
