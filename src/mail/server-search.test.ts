@@ -214,7 +214,7 @@ describe("mail server search", () => {
     expect(await stored()).toEqual(["m1"])
     const shown = await text("search", "messages", "invoice", "from:ann")
     expect(shown.out).toContain("(on the mail server, not stored)")
-    expect(shown.err).toContain("mail ya sync --query 'invoice from:ann'")
+    expect(shown.err).toContain('mail ya sync --query "invoice from:ann"')
     expect(found.items[0].email.from.ref).toBeNull()
     expect(found.items[0].score).toBeUndefined()
     expect(byRef((await json("search", "messages", "invoice", "--backend", "archive")).items)).toEqual({

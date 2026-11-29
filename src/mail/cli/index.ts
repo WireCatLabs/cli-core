@@ -13,7 +13,6 @@ import { answerLocally, type ShownTime } from "../../cli/local-times.js"
 import { messagesAnswer, offsetOf, shownOf } from "../../cli/messenger/search-answers.js"
 import { backendRequest, noteServer, serverSearchOptions } from "../../cli/messenger/search-backend-options.js"
 import { positiveCount } from "../../cli/paging.js"
-import { lineOf } from "../../cli/steps.js"
 import { marksUntrusted } from "../../cli/untrusted-marks.js"
 import { formatReference, parseReference } from "../../domain/references.js"
 import { count, reference, text, time, untrusted } from "../../entities/fields.js"
@@ -173,8 +172,6 @@ const notStored = ({ score: _, ...hit }: FoundMessage): FoundMessage => ({
     : {}),
 })
 
-const shellQuoted = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`
-
 const searchCommand = (mail: MailReads): Command => {
   const leaf = annotate(new Command("messages"), {
     effects: mail.server ? REMOTE_READ : LOCAL_READ,
@@ -327,7 +324,6 @@ Search guide: https://github.com/WireCatLabs/cli-core/blob/main/docs/search/quer
     const issues = serverIssues(found.server)
     if (issues.length)
       answer.meta = { ...answer.meta, complete: false, issues: [...(answer.meta?.issues ?? []), ...issues] }
-    const store = `sync --query ${shellQuoted(query)}`
     if (waiting)
       answer.next = [
         {
@@ -335,7 +331,7 @@ Search guide: https://github.com/WireCatLabs/cli-core/blob/main/docs/search/quer
           step: "mail.sync",
           command: "sync",
           args: { query },
-          why: `${waiting} emails the server found are not stored; this stores them, and a search then finds them in the store`,
+          why: `${waiting} of the server's finds are not stored; this stores them, and a search then finds them in the store`,
           safe_to_auto_execute: true,
         },
         ...(answer.next ?? []),
@@ -358,10 +354,6 @@ Search guide: https://github.com/WireCatLabs/cli-core/blob/main/docs/search/quer
           )
         const shown = shownOf(found.items.length, (page - 1) * limit, found.total)
         if (shown) output.renderer.note(shown)
-        if (waiting)
-          output.renderer.note(
-            `${waiting} found only on the mail server and not stored — \`${lineOf(this, store)}\` stores them`,
-          )
         return found.items
           .map((item) => `${hitText(item, level, local)}\n${item.ingested === false ? NOT_STORED : ""}`)
           .join("")
