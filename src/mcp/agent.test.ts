@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { toJsonSchema } from "@valibot/to-json-schema"
 import { annotate, annotateOption, describeProgram } from "@wirecat/cli-base/commands"
 import { Argument, Command, Option } from "commander"
+import * as v from "valibot"
 import { describe, expect, it, vi } from "vitest"
 import {
   changesAuthorityAt,
@@ -520,5 +521,54 @@ describe("positional and flag alternatives", () => {
       { profile: "" },
     )
     expect(result).toEqual({ result: { text: "Synthetic text" } })
+  })
+})
+
+describe("ref for the reference a one-record read names otherwise", () => {
+  const tree = () => {
+    const root = new Command("crm")
+    const deals = root.command("deals")
+    annotate(deals.command("show"), { effects: LOCAL_READ, output: { entity: "deal" } })
+      .argument("<deal>", "deal:<id>, as a list shows it")
+      .option("--json")
+    annotate(deals.command("list"), { effects: LOCAL_READ, output: { entity: "deal" } })
+      .argument("<stage>", "the stage")
+      .option("--json")
+    return root
+  }
+  const program = (seen: unknown[]): AgentProgram => ({
+    commands: describeProgram(tree()),
+    run: async (argv, environment) => {
+      const root = tree()
+      const show = root.commands[0]?.commands[0] as Command
+      show.action((deal: string) => {
+        seen.push(deal)
+        environment.agent?.result({ deal })
+      })
+      await root.parseAsync(argv.slice(1), { from: "user" })
+      return 0
+    },
+  })
+  const fields = (command: string) => {
+    const tool = toolsFromCommands(describeProgram(tree())).find((one) => one.command === command)
+    return toJsonSchema(tool?.input ?? v.object({})) as { properties: object; required?: string[] }
+  }
+
+  it("**is offered on a show command of cli-core**, the argument then optional, and on no other", () => {
+    expect(Object.keys(fields("deals show").properties)).toEqual(["deal", "ref", "json"])
+    expect(fields("deals show").required ?? []).toEqual([])
+    expect(Object.keys(fields("deals list").properties)).not.toContain("ref")
+  })
+
+  it("**runs the command with the ref as its argument**, and refuses neither or two that differ", async () => {
+    const seen: unknown[] = []
+    const run = (input: Record<string, unknown>) =>
+      runCommandForAgent(program(seen), ["deals", "show"], input, { profile: "" })
+
+    expect(await run({ ref: "deal:7" })).toEqual({ result: { deal: "deal:7" } })
+    expect(await run({ deal: "deal:7", ref: "deal:7" })).toEqual({ result: { deal: "deal:7" } })
+    expect(JSON.stringify(await run({}))).toMatch(/\\"deal\\" or \\"ref\\" is required/)
+    expect(JSON.stringify(await run({ deal: "deal:7", ref: "deal:8" }))).toMatch(/not both/)
+    expect(seen).toEqual(["deal:7", "deal:7"])
   })
 })

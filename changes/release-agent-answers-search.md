@@ -44,6 +44,12 @@
 
 ### Added
 
+- **Over MCP, a command that reads one record by its reference takes `ref` for it**, as answers name it: 55 calls of
+  `documents show` and 6 of `messages show` passed `ref`. The argument keeps its own name; one of the two is needed,
+  and two that differ are refused. It is on `messages show`, `messages context`, `chats show`, `contacts show`,
+  `conversations show`, `tasks show`, `documents show`, `meetings show`, `meetings passage`, and the CRM's `people`,
+  `organizations`, `deals` and `leads show`. The command line takes the reference as the argument, as before.
+
 - **`tools_search` takes `schema: true`** with a command's exact name or alias as `query`: that command's match, with
   the JSON Schema of its answer as `output`. The schema is the answer as an agent reads it: a record's fields are
   all optional, since a read leaves out its empty ones. It is for a developer or an agent that writes a script.

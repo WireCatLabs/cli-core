@@ -1112,6 +1112,18 @@ describe("the MCP server", () => {
       reason: "query.unsupported-field",
     })
     expect((await call("contacts show", { person: "Olga" })).body.item).toMatchObject({ id: "9", name: "Olga" })
+    expect((await call("contacts show", { ref: "Olga" })).body.item).toMatchObject({ id: "9", name: "Olga" })
+  })
+
+  it("**takes `ref` for the reference a show command names otherwise**, and refuses neither or two", async () => {
+    const { call } = await connect()
+
+    expect((await call("chats show", { ref: "7" })).body.item).toEqual(
+      (await call("chats show", { chat: "7" })).body.item,
+    )
+    expect((await call("chats show", {})).body.error).toMatchObject({ code: "validation_error" })
+    expect((await call("chats show", { chat: "7", ref: "8" })).body.error).toMatchObject({ code: "validation_error" })
+    expect((await call("messages show", { ref: "7", message: "5" })).body.error).toBeUndefined()
   })
 
   it("shows a person's profile with the phone whole, and without it for hide_phone", async () => {
