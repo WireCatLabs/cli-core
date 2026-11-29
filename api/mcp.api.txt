@@ -58,4 +58,8 @@ createBotServer · const · build: () => McpServer;
 createBotServer · const · tools: import("../agent.js").AgentTool[];
 createBotServer · const · offered: string[];
 createBotServer · const · };
+leansRead · const · export declare const leansRead: ({ writes, entity }: {
+leansRead · const · writes: boolean;
+leansRead · const · entity?: string;
+leansRead · const · }) => boolean;
 toolsFromCommands · const · export declare const toolsFromCommands: (commands: readonly CommandInfo[], options?: CatalogueOptions) => AgentTool[];
