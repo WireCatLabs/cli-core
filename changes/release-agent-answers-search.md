@@ -30,7 +30,9 @@
 - **The ranking reads the task more closely.** A word that only starts another (`time` in `timer`) counts half; at most
   2 commands of a group the task does not name are shown, so five `schedule *` siblings no longer hide the answer; a
   tie goes to the command that holds the task's words in more places; `notes` and the task's "note" are one word.
-  On 45 task queries over 15 CLIs, no query lost its right command, 1 more shows it and 2 more show it first.
+  Two words in a row that the task and a command's name, title or description share count too: "who reports to
+  whom" is a phrase of `relationships list`'s help. On 69 judged task queries over 16 CLIs, wcat's among them, no
+  query lost its right command, 1 more shows it and 6 more show it first.
 
 - **What a caller of `<cli>_tools_search` changes:**
   - A match's `output` is gone: pass `schema: true` with the command's exact name to get it.
@@ -51,6 +53,8 @@
   leaves out `all`. A list that pages by cursor, or one thing, comes whole, since its data is complete: a list gets an
   `output.limit` step with a limit that fits, and `meta` stays as the command gave it. A write's answer is never cut
   and gets no step. 40,000 characters is about 10,000 tokens, where Claude Code starts to warn.
+- **`@wirecat/cli-core/mcp` exports `leansRead({ writes, entity })`**: true only for a read whose entity (or a view of
+  it, `message.hit`) is a record, so a CLI's own MCP server leans the answers cli-core's servers lean.
 - **The app server names each command's declared entity**, as the messenger server does, so an app CLI's matches
   carry `answers`, and `schema: true` gives the entity's envelope instead of the generic one.
 - **A read over the three-tool surface of `registerCommands` goes out lean** (`agentView`), as the server's own
