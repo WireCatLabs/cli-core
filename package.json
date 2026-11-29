@@ -89,6 +89,7 @@
     "docs:check": "pnpm build && pnpm docs:check:built",
     "docs:check:built": "node --experimental-strip-types scripts/docs-check.ts && node scripts/search-docs.ts --check && node scripts/standard-docs.ts --check && node scripts/reasons-docs.ts --check",
     "standard:docs": "node scripts/standard-docs.ts",
+    "bench:search-all-quick": "pnpm build && node bench/search-all-quick/bench.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
