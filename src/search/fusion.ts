@@ -4,6 +4,8 @@ export const RRF_K = 60
 export interface FusedFacts {
   /** The hit holds the exact forms of the words, when the search was stemmed. */
   exact?: boolean | undefined
+  /** It holds a word the typed one begins, when the search widened to word starts: after exact hits, before stems. */
+  begins?: boolean | undefined
   /** Its index ranked it by relevance; an unranked hit came by a field, a transcript or a file. */
   ranked: boolean
   /** Milliseconds: what breaks a tie, newest first. */
@@ -25,6 +27,7 @@ export const fuseRanked = <T>(lists: readonly (readonly T[])[], facts: (item: T)
     .sort(
       (a, b) =>
         Number(b.exact === true) - Number(a.exact === true) ||
+        Number(b.begins === true) - Number(a.begins === true) ||
         (ranking ? Number(b.ranked) - Number(a.ranked) || b.vote - a.vote : 0) ||
         b.at - a.at,
     )

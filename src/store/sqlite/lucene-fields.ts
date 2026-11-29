@@ -9,7 +9,7 @@ import type { QueryExecution, ResolvedPredicate } from "../../search/lucene/reso
 import { isStemmed } from "../../search/lucene/resolved.js"
 import { exhausted, QUERY_LIMITS, searchError } from "../../search/lucene/types.js"
 import { inSource } from "../../search/query.js"
-import { START_LETTERS, STEM_SEPARATOR, type Stemmer } from "../../search/stem.js"
+import { STEM_SEPARATOR, type Stemmer, wordStart } from "../../search/stem.js"
 import type { CacheDatabase, SqlValue } from "../driver.js"
 import { fold, normalize } from "../normalize.js"
 import type { TypeFilter } from "./email-types.js"
@@ -30,6 +30,10 @@ export interface Fragment {
   /** A bare word's other places — transcripts, file text, file names — as a set of item ids. */
   elsewhere?: { sql: string; params: SqlValue[] }
 }
+/** Which match of a fragment: its words, its stems, or the words it begins (its words when it begins none). */
+export type TextIndex = "fts" | "stems" | "begins"
+export const textOf = (fragment: Fragment | undefined, index: TextIndex): string | undefined =>
+  index === "begins" ? (fragment?.begins ?? fragment?.fts) : fragment?.[index]
 export interface Leaf {
   node: ResolvedPredicate
   fragment: Fragment
@@ -164,8 +168,11 @@ export interface FieldScope {
   attachmentWords: (match: string, which: "file" | "transcript" | "any") => { sql: string; params: SqlValue[] }
   /** The items whose voice-note transcripts a leaf matches: typed, in another form, or garbled. */
   transcripts: (node: ResolvedPredicate) => { sql: string; params: SqlValue[] }
-  /** With `start`, a word's start: every word in a file, a transcript or a file name that begins so. */
-  everywhere: (node: ResolvedPredicate, fragment: Fragment, start?: string) => Fragment
+  /**
+   * With `start`, a word's start: every word in a file, a transcript or a file name that begins so. `spoken` keeps
+   * the transcripts' own forms of the word too.
+   */
+  everywhere: (node: ResolvedPredicate, fragment: Fragment, start?: string, spoken?: boolean) => Fragment
   /** Counts the patterns' expanded words against the query's budget. */
   expand: (count: number) => number
   /** The emails that pass a filter by type and reach, as SQL over `e`; never writes. */
@@ -256,10 +263,9 @@ const stemmedText: FieldCompiler = (node, scope) => {
     throw new Error("a stemmed leaf reached the compiler without the store's stemmer")
   const text = normalize(node.value)
   const match = ftsMatch(node)
-  // Snowball stems a word's forms apart («журнал» → «журна», «журналом» → «журнал»), so a word of 4 letters or more
-  // also finds every word it begins, as grep finds them; a shorter one would find most of the store.
-  const start =
-    node.operator === "term" && /^[\p{L}\p{N}]+$/u.test(text) && [...text].length >= START_LETTERS ? text : undefined
+  // Snowball stems a word's forms apart («журнал» → «журна», «журналом» → «журнал»), so a word also finds every word
+  // it begins, as grep finds them.
+  const start = node.operator === "term" ? wordStart(text, node === execution.root) : undefined
   const stems = stemsOf(scope, node)
   const byStems =
     stems && node.slop !== undefined
@@ -270,14 +276,19 @@ const stemmedText: FieldCompiler = (node, scope) => {
   // Words OR stems: two spellings can fold one word to different stems, and every exact hit must stay.
   return always(
     /[\p{L}\p{N}]/u.test(text)
-      ? scope.everywhere(node, {
-          sql: `m.id IN (SELECT rowid FROM ${corpus.words} WHERE ${corpus.words} MATCH ?)${byStems ? ` OR ${byStems.sql}` : ""}`,
-          params: [`normalized_text : (${start ? `${match} *` : match})`, ...(byStems?.params ?? [])],
-          exact: true,
-          fts: match,
-          ...(start ? { begins: `${match} *` } : {}),
-          ...(stems ? { stems } : {}),
-        })
+      ? scope.everywhere(
+          node,
+          {
+            sql: `m.id IN (SELECT rowid FROM ${corpus.words} WHERE ${corpus.words} MATCH ?)${byStems ? ` OR ${byStems.sql}` : ""}`,
+            params: [`normalized_text : (${start ? `${match} *` : match})`, ...(byStems?.params ?? [])],
+            exact: true,
+            fts: match,
+            ...(start ? { begins: `${match} *` } : {}),
+            ...(stems ? { stems } : {}),
+          },
+          start,
+          true,
+        )
       : bound("0"),
   )
 }

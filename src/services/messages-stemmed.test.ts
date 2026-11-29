@@ -195,7 +195,8 @@ describe("stemmed strict search", () => {
     database.close()
     // Past the 200 ms fill a search runs first, which would finish seven rows.
     const found = await searchLucene(store, account, { text: "квартира", limit: 10 })
-    expect(found.items.map(({ id }) => Number(id))).toEqual([2])
+    // The word and the words it begins need no stems.
+    expect(found.items.map(({ id }) => Number(id))).toEqual([2, 3])
     expect(found.stemsReady).toBe(false)
     expect(found.query?.stemming).toEqual({ applied: false, reason: "building", done: 0, total: 7, pending: 0 })
   })

@@ -11,7 +11,7 @@ import {
 import type { ResolvedNode, ResolvedPredicate } from "../../search/lucene/resolved.js"
 import { isStemmed } from "../../search/lucene/resolved.js"
 import { exhausted, outOfTime, QUERY_LIMITS, searchError } from "../../search/lucene/types.js"
-import type { Stemmer } from "../../search/stem.js"
+import { type Stemmer, wordStart } from "../../search/stem.js"
 import { isQueryOnly, type SqlValue } from "../driver.js"
 import { normalize } from "../normalize.js"
 import { contextDocumentTime } from "./context-document-source.js"
@@ -87,6 +87,8 @@ interface Fragment {
   /** False when the SQL only narrows the candidates and a JS test decides. */
   exact: boolean
   fts?: string
+  /** What the leaf finds in the word index when that is more than `fts`: the words it begins. */
+  begins?: string
   stems?: string
 }
 
@@ -164,6 +166,7 @@ export interface CorpusRow {
   at: number | null
   relevance: number | null
   exact?: boolean
+  begins?: boolean
 }
 
 /** What one corpus is searched by; `accountIds` narrows a corpus that has accounts. */
@@ -190,7 +193,12 @@ const matchedRows = (context: StoreContext, query: NoteQuery): CorpusRow[] => {
     )
   })
   if (query.newest) return lists.flat().sort((a, b) => (b.at ?? 0) - (a.at ?? 0) || a.id - b.id)
-  return fuseRanked(lists, (row) => ({ exact: row.exact, ranked: row.relevance !== null, at: row.at ?? 0 }))
+  return fuseRanked(lists, (row) => ({
+    exact: row.exact,
+    begins: row.begins,
+    ranked: row.relevance !== null,
+    at: row.at ?? 0,
+  }))
 }
 
 /** Notes matching a parsed query, by the same language as messages: files and written notes, merged. */
@@ -267,11 +275,14 @@ export const searchCorpus = (context: StoreContext, query: CorpusQuery, corpus: 
       const text = normalize(value)
       if (!/[\p{L}\p{N}]/u.test(text)) return bound("0")
       const stems = query.stemmer.phrases(value)
+      const start = operator === "term" ? wordStart(text, node === query.root) : undefined
+      const words = start ? `${quoted(text)} *` : quoted(text)
       return {
         sql: `n.id IN (SELECT rowid FROM ${corpus.words} WHERE ${corpus.words} MATCH ?)${stems ? ` OR n.id IN (SELECT rowid FROM ${corpus.stems} WHERE ${corpus.stems} MATCH ?)` : ""}`,
-        params: [`normalized_text : (${quoted(text)})`, ...(stems ? [`stems : (${stems})`] : [])],
+        params: [`normalized_text : (${words})`, ...(stems ? [`stems : (${stems})`] : [])],
         exact: true,
         fts: quoted(text),
+        ...(start ? { begins: words } : {}),
         ...(stems ? { stems } : {}),
       }
     }
@@ -379,8 +390,11 @@ export const searchCorpus = (context: StoreContext, query: CorpusQuery, corpus: 
       )
     return combine([must.length ? combine(must, "AND") : combine(should, "OR"), ...not], "AND")
   }
-  const required = (node: ResolvedNode, index: "fts" | "stems"): string | undefined => {
-    if (node.kind === "predicate") return fragments.get(node)?.[index]
+  const required = (node: ResolvedNode, index: "fts" | "stems" | "begins"): string | undefined => {
+    if (node.kind === "predicate") {
+      const fragment = fragments.get(node)
+      return index === "begins" ? (fragment?.begins ?? fragment?.fts) : fragment?.[index]
+    }
     const must = node.clauses.filter(({ occur }) => occur === "must")
     const parts = (must.length ? must : node.clauses.filter(({ occur }) => occur === "should")).map(({ node }) =>
       required(node, index),
@@ -410,6 +424,9 @@ export const searchCorpus = (context: StoreContext, query: CorpusQuery, corpus: 
     const where = combine([scope, expression], "AND")
     const ranking = query.newest ? undefined : required(query.root, stemmed ? "stems" : "fts")
     const exactTier = stemmed ? required(query.root, "fts") : undefined
+    // Whole words, then the words they begin, then the other forms by their stems.
+    const startTier = exactTier && required(query.root, "begins")
+    const beginsTier = startTier !== exactTier ? startTier : undefined
     const ctes: string[] = []
     const cteParams: SqlValue[] = []
     if (ranking) {
@@ -423,9 +440,13 @@ export const searchCorpus = (context: StoreContext, query: CorpusQuery, corpus: 
       ctes.push(`x(id) AS MATERIALIZED (SELECT rowid FROM ${corpus.words} WHERE ${corpus.words} MATCH ?)`)
       cteParams.push(`normalized_text : (${exactTier})`)
     }
+    if (beginsTier) {
+      ctes.push(`b(id) AS MATERIALIZED (SELECT rowid FROM ${corpus.words} WHERE ${corpus.words} MATCH ?)`)
+      cteParams.push(`normalized_text : (${beginsTier})`)
+    }
     const order = query.newest
       ? "n.at DESC, n.id"
-      : `${exactTier ? "exact DESC, " : ""}${ranking ? "f.rank IS NULL, f.rank, " : ""}n.at DESC, n.id`
+      : `${exactTier ? "exact DESC, " : ""}${beginsTier ? "n.id IN (SELECT id FROM b) DESC, " : ""}${ranking ? "f.rank IS NULL, f.rank, " : ""}n.at DESC, n.id`
     const offset = query.offset ?? 0
     // With a JS test the SQL only names candidates: every leaf's SQL answer comes along, so the test sees it.
     const leaves = [...fragments.entries()].filter(([node]) => !tests.has(node))
@@ -435,7 +456,7 @@ export const searchCorpus = (context: StoreContext, query: CorpusQuery, corpus: 
     const window = tests.size ? QUERY_LIMITS.candidates + 1 : query.limit + offset + 1
     const rows = database
       .prepare(
-        `${ctes.length ? `WITH ${ctes.join(", ")} ` : ""}SELECT ${tests.size ? "n.*" : "n.id, n.at"}, ${ranking ? "f.rank" : "NULL"} AS relevance${exactTier ? ", n.id IN (SELECT id FROM x) AS exact" : ""}${projection}
+        `${ctes.length ? `WITH ${ctes.join(", ")} ` : ""}SELECT ${tests.size ? "n.*" : "n.id, n.at"}, ${ranking ? "f.rank" : "NULL"} AS relevance${exactTier ? ", n.id IN (SELECT id FROM x) AS exact" : ""}${beginsTier ? ", n.id IN (SELECT id FROM b) AS begins" : ""}${projection}
            FROM ${corpus.view} n${ranking ? " LEFT JOIN f ON f.id = n.id" : ""} WHERE ${where.sql} ORDER BY ${order} LIMIT ?`,
       )
       .all(
@@ -475,6 +496,7 @@ export const searchCorpus = (context: StoreContext, query: CorpusQuery, corpus: 
       at: row.at == null ? null : Number(row.at),
       relevance: row.relevance === null || row.relevance === undefined ? null : Number(row.relevance),
       ...(exactTier ? { exact: Number(row.exact) === 1 } : {}),
+      ...(beginsTier ? { begins: Number(row.begins) === 1 } : {}),
     }))
   })
 }

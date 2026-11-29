@@ -49,13 +49,11 @@ const request = (text: string) => ({ text, limit: 10, timezone: "UTC" })
 const ids = (found: { items: { id: string }[] }) => found.items.map((h) => h.id)
 
 describe("internal combined search", () => {
-  it("merges whole and prefix matches even when whole words already match, with positive scores and labels", async () => {
+  it("finds the words a typed word begins by words alone, with positive scores and labels", async () => {
     const store = await opened()
     const found = await searchCombined(store, account, request("aurora rol"))
     expect(ids(found).sort()).toEqual(["1", "2"])
-    expect(found.items).toEqual(
-      expect.arrayContaining([expect.objectContaining({ match: "beginnings", matches: ["beginnings"] })]),
-    )
+    for (const hit of found.items) expect(hit).toMatchObject({ match: "words", matches: ["words"] })
     for (const hit of found.items) expect(hit.score).toBeGreaterThan(0)
     expect(found.query.combined).toMatchObject({ expanded: true, truncated: false })
     expect(found.coverage?.accounts).toEqual([account])

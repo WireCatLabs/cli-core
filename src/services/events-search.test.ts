@@ -103,6 +103,14 @@ const firstCalendar = async (store: MessageStore) =>
   )[0]?.id as number
 
 describe("searchEvents", () => {
+  it("finds an event by a word's start: 3 letters, or 1–2 when they are the whole query", async () => {
+    const store = await calendarStore([entry("g1", "Call Anastasia", NOW + DAY), entry("g2", "Lunch", NOW + DAY)])
+
+    for (const words of ["ana", "an", "anas"])
+      expect((await searchEvents(store, words)).items.map(({ title }) => title)).toEqual(["Call Anastasia"])
+    expect((await searchEvents(store, "ana", { exact: true })).items).toEqual([])
+  })
+
   it("finds an event by its title, description, place and attendees' names", async () => {
     const store = await calendarStore([
       entry("g1", "Budget review", NOW + DAY, {

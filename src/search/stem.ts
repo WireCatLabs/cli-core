@@ -1,6 +1,7 @@
 import { CliError } from "@wirecat/cli-base"
 import { normalize } from "../store/normalize.js"
 import { type Language, type LanguageOf, languagesOf } from "./languages.js"
+import { isFunctionWord } from "./question-plan.js"
 import EnglishStemmer from "./snowball/english-stemmer.js"
 import RussianStemmer from "./snowball/russian-stemmer.js"
 import SpanishStemmer from "./snowball/spanish-stemmer.js"
@@ -23,11 +24,26 @@ export const DEFAULT_STEMMERS: Stemmers = { cyrillic: "russian", latin: "english
 export const DEFAULT_STEMMERS_VERSION = 2
 
 /**
+ * The fewest letters a searched word has for the longer words it begins to count too: `ana` finds `Anastasia`. The
+ * word indexes keep `prefix='3'`, so a start this long reads an index of its own.
+ */
+export const START_LETTERS = 3
+
+/**
+ * The start a typed word finds longer words by, or `undefined` when it finds only itself: one word of letters or
+ * digits. A word that is the whole query (`alone`) always starts words, so typing «ан», «анд», «андр» keeps finding
+ * «Андрей». Inside a longer query it needs `START_LETTERS` and must not be a function word: «в» and `для*` there find
+ * only noise.
+ */
+export const wordStart = (text: string, alone = false): string | undefined => {
+  if (!/^[\p{L}\p{N}]+$/u.test(text)) return undefined
+  return alone || ([...text].length >= START_LETTERS && !isFunctionWord(text)) ? text : undefined
+}
+
+/**
  * Between the stem sequences of one text when several Latin stemmers give different ones, so a phrase
  * never matches across two sequences. Letters and digits, so `unicode61` keeps it as one token.
  */
-/** The fewest letters a searched word has for the longer words it begins to count too: `рост` finds `ростовщик`. */
-export const START_LETTERS = 4
 export const STEM_SEPARATOR = "0stemsep0"
 
 /** Clear-all rather than LRU: the 1M benchmark corpus holds 523k distinct words, and a Map stays cheap below this. */

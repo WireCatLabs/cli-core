@@ -1,4 +1,5 @@
 import { sep } from "node:path"
+import { wordStart } from "../../search/stem.js"
 import type { CacheDatabase } from "../driver.js"
 import { fold, normalize } from "../normalize.js"
 import type { AccountKey } from "../types.js"
@@ -107,13 +108,12 @@ const rowOf = (row: Record<string, unknown>): Omit<CrmFileRow, "text"> => ({
 
 /** One FTS5 phrase per word, quoted so no word is read as syntax; a word may start a longer one unless `exact`. */
 export const matchOf = (words: readonly string[], anyWord: boolean, exact: boolean): string | undefined => {
-  const phrases = words
-    .map((word) => normalize(word).trim())
-    .filter(Boolean)
-    .map((word) => {
-      const quoted = `"${word.replaceAll('"', '""')}"`
-      return exact || /\s/u.test(word) || word.length < 3 ? quoted : `${quoted}*`
-    })
+  const typed = words.map((word) => normalize(word).trim()).filter(Boolean)
+  const phrases = typed.map((word) => {
+    const quoted = `"${word.replaceAll('"', '""')}"`
+    const starts = /^[\p{L}\p{N}]+$/u.test(word) ? wordStart(word, typed.length === 1) : !/\s/u.test(word)
+    return exact || !starts ? quoted : `${quoted}*`
+  })
   return phrases.length ? [...new Set(phrases)].join(anyWord ? " OR " : " AND ") : undefined
 }
 

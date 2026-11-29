@@ -1,4 +1,3 @@
-import { CliError } from "@wirecat/cli-base"
 import { CHUNK_CHARS, chunkHash, splitSections, splitText } from "../../conversations/chunks.js"
 import type { EntryEventType } from "../../meetings/index.js"
 import { analyzerIdentity, DEFAULT_STEMMERS, type Stemmer, type Stemmers } from "../../search/stem.js"
@@ -16,6 +15,7 @@ import { savedStemmers } from "./stems.js"
 import { PLACEHOLDER_TITLE_SQL } from "./task-titles.js"
 import { write } from "./transaction.js"
 import { dropUnusedVectors } from "./vector-index.js"
+import { isShortQuery } from "./word-start.js"
 
 export interface NoteIndexState {
   /** Rows written since they were indexed. */
@@ -165,21 +165,35 @@ const hasTrigrams = (corpus: Corpus): corpus is Corpus & { type: "note" | "docum
 /**
  * `column` (a note's or document's id) is a row whose title or text holds `search` anywhere, in any letter case;
  * no condition for an empty `search`. A row the trigrams do not hold yet — waiting in its queue, or stored before
- * version 40 and not yet reached by `fillTrigrams` — is matched by its text as SQLite's `lower()` reads it.
+ * version 40 and not yet reached by `fillTrigrams` — is matched by its title and text as SQLite's `lower()` reads them,
+ * which folds ASCII only, so also as typed with a capital first letter: «ян» finds a queued «Ян».
+ * A trigram needs three characters, so 1–2 characters match the start of a word instead: «ан» finds «Анна».
  */
 export const holdingText = (type: "note" | "document", column: string, search: string): Where | undefined => {
   const text = normalize(search)
   if (text === "") return undefined
-  // A trigram index answers a shorter query with nothing, silently.
-  if ([...text].length < 3) throw new CliError("validation_error", "search needs at least three characters")
   const queued = `SELECT id FROM ${type}_index_pending WHERE indexable_type = '${type}'`
   const state = (field: string) => `(SELECT ${field} FROM search_index_state WHERE name = '${type}_trigrams')`
+  const unindexed = `(r.id IN (${queued}) OR (r.id > ${state("filled_through")} AND r.id <= ${state("watermark")}))`
+  const raw = `(coalesce(r.title, '') || char(10) || coalesce(r.body, ''))`
+  const held = `lower(${raw})`
+  const typed = search.trim()
+  const capital = typed.charAt(0).toUpperCase() + typed.slice(1)
+  const quoted = `"${text.replaceAll('"', '""')}"`
+  if (isShortQuery(text))
+    return {
+      sql:
+        `${column} IN (SELECT rowid FROM ${type}_words WHERE ${type}_words MATCH ? AND rowid NOT IN (${queued}) ` +
+        `UNION ALL SELECT r.id FROM ${type}s r WHERE r.id IN (${queued}) ` +
+        `AND (instr(' ' || replace(${held}, char(10), ' '), ' ' || lower(?)) > 0 ` +
+        `OR instr(' ' || replace(${raw}, char(10), ' '), ' ' || ?) > 0))`,
+      params: [`normalized_text : (${quoted} *)`, search, capital],
+    }
   return {
     sql:
       `${column} IN (SELECT rowid FROM ${type}_trigrams WHERE ${type}_trigrams MATCH ? AND rowid NOT IN (${queued}) ` +
-      `UNION ALL SELECT r.id FROM ${type}s r WHERE (r.id IN (${queued}) OR (r.id > ${state("filled_through")} ` +
-      `AND r.id <= ${state("watermark")})) AND instr(lower(coalesce(r.body, '')), lower(?)) > 0)`,
-    params: [`"${text.replaceAll('"', '""')}"`, search],
+      `UNION ALL SELECT r.id FROM ${type}s r WHERE ${unindexed} AND (instr(${held}, lower(?)) > 0 OR instr(${raw}, ?) > 0))`,
+    params: [quoted, search, capital],
   }
 }
 

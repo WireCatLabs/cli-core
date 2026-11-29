@@ -21,6 +21,8 @@ import {
   present,
   quoted,
   SPEECH,
+  type TextIndex,
+  textOf,
 } from "./lucene-fields.js"
 import { GROUPS, type QueryGroup, type QueryGrouping } from "./lucene-groups.js"
 import type { StoreContext } from "./open.js"
@@ -121,11 +123,11 @@ const compileQuery = (context: StoreContext, execution: QueryExecution, boundedA
       part,
     )
   /** A bare word also matches a transcript, a file's text and a word of a file's name. */
-  const everywhere = (node: ResolvedPredicate, fragment: Fragment, start?: string): Fragment => {
+  const everywhere = (node: ResolvedPredicate, fragment: Fragment, start?: string, forms = !start): Fragment => {
     if (!node.implicit || (fragment.sql === "0" && start === undefined)) return fragment
     const match = start === undefined ? ftsMatch(node) : `${quoted(start)} *`
     const files = attachmentWords(match, start === undefined ? "file" : "any")
-    const spoken = start === undefined ? said(node) : undefined
+    const spoken = forms ? said(node) : undefined
     const elsewhere = {
       sql: `${files.sql}${spoken ? ` UNION ${spoken.sql}` : ""} UNION ${namedSql}`,
       params: [...files.params, ...(spoken?.params ?? []), match],
@@ -273,8 +275,8 @@ const compileQuery = (context: StoreContext, execution: QueryExecution, boundedA
   const rowsFrom = `FROM ${corpus.rows} m`
   const joinedFrom = `${rowsFrom} JOIN ${corpus.threads} c ON c.id=m.chat_id JOIN accounts ac ON ac.id=m.account_id LEFT JOIN identities i ON i.id=m.sender_identity_id`
   let baseFrom = joinedFrom
-  const requiredText = (node: ResolvedNode, index: "fts" | "stems" = "fts", partial = false): string | undefined => {
-    if (node.kind === "predicate") return fragments.get(node)?.fragment[index]
+  const requiredText = (node: ResolvedNode, index: TextIndex = "fts", partial = false): string | undefined => {
+    if (node.kind === "predicate") return textOf(fragments.get(node)?.fragment, index)
     const required = node.clauses.filter(({ occur }) => occur === "must")
     const optional = node.clauses.filter(({ occur }) => occur === "should")
     if (required.length) {
@@ -306,7 +308,7 @@ const compileQuery = (context: StoreContext, execution: QueryExecution, boundedA
               sql: `${words} UNION SELECT rowid FROM ${corpus.stems} WHERE ${corpus.stems} MATCH ?`,
               params: [`normalized_text : (${begins ?? fts})`, `stems : (${stems})`] as SqlValue[],
             }
-          : { sql: words, params: [`normalized_text : (${fts})`] as SqlValue[] }
+          : { sql: words, params: [`normalized_text : (${begins ?? fts})`] as SqlValue[] }
       return other ? { sql: `${own.sql} UNION ${other.sql}`, params: [...own.params, ...other.params] } : own
     }
     const required = node.clauses.filter(({ occur }) => occur === "must")
@@ -348,6 +350,8 @@ const compileQuery = (context: StoreContext, execution: QueryExecution, boundedA
   const ranking = byStems ?? (stemmed || elsewhere ? requiredText(execution.root, "fts", true) : undefined)
   const rankIndex = { table: byStems ? corpus.stems : corpus.words, column: byStems ? "stems" : "normalized_text" }
   const exactTier = stemmed ? requiredText(execution.root) : undefined
+  // Whole words, then the words they begin, then the other forms by their stems.
+  const beginsTier = exactTier && requiredText(execution.root, "begins")
   const ranked: { sql: string[]; params: SqlValue[] } = driver
     ? { sql: [`d(id) AS MATERIALIZED (${driver.sql})`], params: [...driver.params] }
     : { sql: [], params: [] }
@@ -386,6 +390,11 @@ const compileQuery = (context: StoreContext, execution: QueryExecution, boundedA
     ranked.sql.push(`x(id) AS MATERIALIZED (SELECT rowid FROM ${corpus.words} WHERE ${corpus.words} MATCH ?)`)
     ranked.params.push(`normalized_text : (${exactTier})`)
   }
+  const beginsOrder = beginsTier && beginsTier !== exactTier ? "m.id IN (SELECT id FROM b) DESC," : ""
+  if (beginsOrder) {
+    ranked.sql.push(`b(id) AS MATERIALIZED (SELECT rowid FROM ${corpus.words} WHERE ${corpus.words} MATCH ?)`)
+    ranked.params.push(`normalized_text : (${beginsTier})`)
+  }
   const withRanking = ranked.sql.length ? `WITH ${ranked.sql.join(", ")} ` : ""
   // Joined, not read by a subquery: inside a window SQLite scanned the whole set once per row.
   const rankedFrom = `${ranking && !execution.newest ? `${from} LEFT JOIN f ON f.id=m.id` : from}${rarity ? " LEFT JOIN rarity ON rarity.id=m.id" : ""}`
@@ -396,7 +405,7 @@ const compileQuery = (context: StoreContext, execution: QueryExecution, boundedA
       ? ""
       : rankMatch
         ? `${rare}f.rank,`
-        : `${exactTier ? "m.id IN (SELECT id FROM x) DESC," : ""}${ranking ? `f.rank IS NULL, ${placeTier}${rare}f.rank,` : `${placeTier}${rare}`}`
+        : `${exactTier ? "m.id IN (SELECT id FROM x) DESC," : ""}${beginsOrder}${ranking ? `f.rank IS NULL, ${placeTier}${rare}f.rank,` : `${placeTier}${rare}`}`
   const ties = "m.sent_at DESC, ac.provider, ac.external_id, c.external_id, m.external_id DESC"
   const order = `${tiers(rarity ? RARITY_ORDER : "")}${ties}`
   // Rarity picks a chat's hits; today's order picks the chats. Rare words of big groups otherwise filled the page,
@@ -452,6 +461,7 @@ const compileQuery = (context: StoreContext, execution: QueryExecution, boundedA
     leaves,
     stemmed,
     exactTier,
+    beginsOrder,
     driver,
     baseFrom,
     filtered,
@@ -576,6 +586,7 @@ const runCompiled = async (
     leaves,
     stemmed,
     exactTier,
+    beginsOrder,
     driver,
     baseFrom,
     filtered,
@@ -617,7 +628,7 @@ const runCompiled = async (
       room > 0
         ? database
             .prepare(
-              `${withRanking}SELECT m.id AS id, ${relevance} AS relevance ${rankedFrom} WHERE ${where.sql} AND m.id NOT IN (SELECT id FROM x) ORDER BY ${ranking ? `f.rank IS NULL, ${placeTier}f.rank,` : placeTier}m.sent_at DESC, ac.provider, ac.external_id, c.external_id, m.external_id DESC LIMIT ?`,
+              `${withRanking}SELECT m.id AS id, ${relevance} AS relevance ${rankedFrom} WHERE ${where.sql} AND m.id NOT IN (SELECT id FROM x) ORDER BY ${beginsOrder}${ranking ? `f.rank IS NULL, ${placeTier}f.rank,` : placeTier}m.sent_at DESC, ac.provider, ac.external_id, c.external_id, m.external_id DESC LIMIT ?`,
             )
             .all(...ranked.params, ...where.params, room)
         : []

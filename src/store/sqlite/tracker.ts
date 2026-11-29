@@ -8,6 +8,7 @@ import {
 } from "../../domain/tracker.js"
 import { START_LETTERS } from "../../search/stem.js"
 import {
+  aloneProbeOf,
   clauseIn,
   type Probe,
   probeOf,
@@ -229,7 +230,7 @@ const deleteComments = (database: CacheDatabase, accountId: number, issues: read
  */
 const queryOf = (words: readonly string[], exact: boolean) => {
   const seen = new Set<string>()
-  const clauses: QueryWord[][] = words
+  const tokens = words
     .map((word) => tokensOf(word).filter((token) => fold(token)))
     .filter((tokens) => {
       const key = tokens.map(fold).join(" ")
@@ -237,14 +238,17 @@ const queryOf = (words: readonly string[], exact: boolean) => {
       seen.add(key)
       return true
     })
-    .map((tokens) => tokens.map((token) => [probeOf(token)]))
+  const alone = tokens.length === 1 && tokens[0]?.length === 1
+  const clauses: QueryWord[][] = tokens.map((clause) =>
+    clause.map((token) => [alone ? aloneProbeOf(token) : probeOf(token)]),
+  )
   if (!clauses.length) return undefined
-  const termOf = ({ literal, stems }: Probe) => {
-    const terms = new Set([exact || literal.length < START_LETTERS ? `"${literal}"` : `"${literal}"*`])
+  const termOf = ({ literal, stems, start }: Probe) => {
+    const terms = new Set([exact || !start ? `"${literal}"` : `"${literal}"*`])
     if (!exact)
       for (const stem of stems) {
-        const start = stem.endsWith("i") ? stem.slice(0, -1) : stem
-        if (start.length >= 3) terms.add(`"${start}"*`)
+        const begins = stem.endsWith("i") ? stem.slice(0, -1) : stem
+        if (begins.length >= START_LETTERS) terms.add(`"${begins}"*`)
       }
     return terms.size > 1 ? `(${[...terms].join(" OR ")})` : [...terms].join("")
   }

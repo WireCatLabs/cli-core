@@ -8,7 +8,7 @@ import { PRESET_VERSION } from "../search/lucene/presets.js"
 import { FIELD_VERSION } from "../search/lucene/registry.js"
 import type { QueryExecution, ResolvedNode, ResolvedPredicate } from "../search/lucene/resolved.js"
 import { exhausted, outOfTime, QUERY_LIMITS } from "../search/lucene/types.js"
-import { isFunctionWord } from "../search/question-plan.js"
+import { wordStart } from "../search/stem.js"
 import { normalize } from "../store/normalize.js"
 import type { AccountKey, MessageStore, ScoredHit } from "../store/store.js"
 import { withExcerpt } from "./excerpt.js"
@@ -87,10 +87,7 @@ export const searchCombined = async (
   check()
   const bySpan = new Map(eligible.map((leaf) => [leaf.span.start, leaf]))
   const widenable = (node: ResolvedNode): node is ResolvedPredicate =>
-    node.kind === "predicate" &&
-    bySpan.has(node.span.start) &&
-    [...normalize(node.value)].length >= 3 &&
-    !isFunctionWord(normalize(node.value))
+    node.kind === "predicate" && bySpan.has(node.span.start) && wordStart(normalize(node.value)) !== undefined
   const beginning = (node: ResolvedPredicate): ResolvedPredicate => ({
     ...node,
     operator: "wildcard",

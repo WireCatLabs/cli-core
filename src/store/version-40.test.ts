@@ -71,12 +71,21 @@ it("**finds notes, documents, annotations and contacts by any part of a word**, 
   expect(contacts.items.map(({ id }) => id)).toEqual(["7"])
 })
 
-it("**refuses a query of one or two characters**, as message search does", async () => {
-  const store = await withContact(fresh())
-  const refused = { code: "validation_error", message: "search needs at least three characters" }
-  await expect(store.notes.notes({ search: "ян" })).rejects.toMatchObject(refused)
-  await expect(store.knowledge.annotations(OWNER, { search: " я " })).rejects.toMatchObject(refused)
-  await expect(store.people.contacts(OWNER, { order: "name", notes: "ab", limit: 10 })).rejects.toMatchObject(refused)
+it("**answers one or two characters with the start of a word**, indexed or still queued, title too", async () => {
+  const path = fresh()
+  const store = await withContact(path)
+  await store.notes.addNote({ text: "Янтарь и Ян" })
+  await store.notes.addNote({ text: "бурьян" })
+  await store.people.addContactNote(OWNER, "7", "about the release")
+  await drain(path)
+  const folder = await store.notes.addFolder({ name: "Vault" })
+  await store.notes.saveFileNote({ folderId: folder.id, path: "y.md", title: "Ян", text: "текст", contentHash: "h" })
+
+  expect(await noteTexts(store, "ян")).toEqual(["Янтарь и Ян", "текст"])
+  const annotations = await store.knowledge.annotations(OWNER, { search: " я " })
+  expect(annotations.items.map(({ text }) => text)).toEqual(["Янтарь и Ян"])
+  const contacts = await store.people.contacts(OWNER, { order: "name", notes: "ab", limit: 10 })
+  expect(contacts.items.map(({ id }) => id)).toEqual(["7"])
 })
 
 it("**forgets the old text of an edited note and every text of a removed one**", async () => {

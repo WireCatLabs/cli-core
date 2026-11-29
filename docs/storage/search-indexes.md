@@ -55,7 +55,7 @@ ptsarev   → message 5      (calendly.com/ptsarev splits into calendly, com, pt
 ab45217   → message 2      (no separator: one word)
 ```
 
-A search for «gestor valencia» looks both lists up and keeps the messages in both. Legacy discovery also tries word beginnings. Strict Lucene reads a bare word of 4 letters or more as the word, the longer words it begins and its stem's forms, so it finds what grep finds at a word's start; a shorter word or a quoted one matches the word and its stem's forms only, and `квартир*` is an explicit pattern.
+A search for «gestor valencia» looks both lists up and keeps the messages in both. Legacy discovery also tries word beginnings. Strict Lucene reads a bare word of 3 letters or more as the word, the longer words it begins and its stem's forms, so it finds what grep finds at a word's start: `ana` finds «Anastasia». A word that is the whole query starts words at any length (`an` finds «Anna», `and` finds «Andrew»); inside a longer query a function word (`для`, `the`, `and`) and a word of 1–2 letters stay whole. A quoted word matches the word and its stem's forms only, and `квартир*` is an explicit pattern. Hits come whole word first, then the words it begins, then the other forms, newest first within each. Messages, mail, notes, documents, events, tracker issues, CRM files and content posts follow the same rule; deals take the 3-letter rule and keep 1–2 letters whole. `--exact` never widens.
 
 **BM25** orders what was found. For each message it adds up, per search word:
 

@@ -151,9 +151,10 @@ it("never matches inside a word", async () => {
   expect(await refsOf(`"630 ктп"`)).toEqual([])
 })
 
-it("matches the start of a word only from four letters on", async () => {
+it("matches the start of a word from three letters on", async () => {
   const { refs, refsOf } = await synced()
-  expect(await refsOf("мон")).toEqual([])
+  expect(await refsOf("мо")).toEqual([])
+  expect(await refsOf("мон")).toEqual([refs.d4])
   expect(await refsOf("монт")).toEqual([refs.d4])
 })
 

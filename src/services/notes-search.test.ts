@@ -104,9 +104,9 @@ describe("the notes' indexes", () => {
   it("**rebuilds the stems on its own** when the stemmer choices change", async () => {
     const store = await open()
     const note = await store.notes.addNote({ text: "running" })
-    expect(await noteIds(store, "run")).toEqual([note.id])
+    expect(await noteIds(store, "runs")).toEqual([note.id])
     await store.searchIndex.saveStemmers({ cyrillic: "russian", latin: "spanish" })
-    expect(await noteIds(store, "run")).toEqual([])
+    expect(await noteIds(store, "runs")).toEqual([])
     expect(await store.notes.indexState()).toMatchObject({
       built: "snowball-3.1.1 cyrillic=russian latin=spanish",
       ready: true,
