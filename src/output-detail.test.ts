@@ -144,7 +144,7 @@ describe("agentView", () => {
       reply_to: { id: "1", text: "hi" },
       attachments: [{ kind: "photo" }, { kind: "file", name: "a.pdf" }],
     })
-    expect(agentView({ items: [item] }, own).items[0].reply_to).toEqual({ id: "1", text: "hi" })
+    expect(agentView({ items: [item] }, own).items[0]?.reply_to).toEqual({ id: "1", text: "hi" })
   })
 
   it("drops the provider and account only of a ref'd record from the server's own account", () => {

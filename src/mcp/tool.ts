@@ -22,6 +22,7 @@ import type { WarmEmbedders } from "../embeddings/embed.js"
 import { ENTITIES, type EntityName } from "../entities/index.js"
 import { storeBusy, storeDamaged } from "../errors/failures.js"
 import { type AppErrors, failureContext } from "../errors/reasons.js"
+import { type AgentViewOptions, agentView } from "../output-detail.js"
 import type { MessengerAdapter } from "../ports/messenger.js"
 import { startRecording } from "../runs/recording.js"
 import { newRunId } from "../runs/run.js"
@@ -496,10 +497,15 @@ export class BinaryResource {
   ) {}
 }
 
+/**
+ * A command's answer as an MCP result: sealed, its next steps judged by `targets`, refused past `maxBytes`. With `view`,
+ * a read goes out lean (`agentView`) — for a CLI's own server that runs its commands without cli-core's.
+ */
 export const answered = (
   answer: object,
   maxBytes = DEFAULT_OUTPUT_BYTES,
   targets?: NonNullable<StepInput["targets"]>,
+  view?: AgentViewOptions,
 ): CallToolResult => {
   const bounded = (result: CallToolResult): CallToolResult => {
     // Measured as the CLI measures what it prints: `structuredContent` repeats the text, and counting both halved the
@@ -540,7 +546,8 @@ export const answered = (
       ],
     })
   }
-  const body = objectBody(sealed(targets ? judgedAnswer(answer, targets) : answer))
+  const judged = sealed(targets ? judgedAnswer(answer, targets) : answer)
+  const body = objectBody(view ? agentView(judged, view.own?.()) : judged)
   return bounded({ content: [{ type: "text", text: JSON.stringify(body) }], structuredContent: body })
 }
 

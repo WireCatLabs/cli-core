@@ -123,6 +123,7 @@ AgentRun · interface · overrides?: readonly string[];
 AgentRun · interface · authority?: boolean;
 AgentRun · interface · botApi?: boolean;
 AgentRun · interface · caller?: RunCaller;
+AgentRun · interface · view?: AgentViewOptions;
 AgentRun · interface · }
 AnswerOutput · interface · export interface AnswerOutput {
 AnswerOutput · interface · renderer: Renderer;
@@ -1801,6 +1802,7 @@ OutputOptions · interface · env?: NodeJS.ProcessEnv;
 OutputOptions · interface · fields?: string;
 OutputOptions · interface · hitDetail?: Detail;
 OutputOptions · interface · capture?: (value: unknown) => void;
+OutputOptions · interface · view?: AgentViewOptions;
 OutputOptions · interface · compact?: boolean;
 OutputOptions · interface · }
 PASTE_QR · const · export declare const PASTE_QR: string;
@@ -4476,7 +4478,7 @@ resolveAISettings · const · export declare const resolveAISettings: (prefix: s
 resolveAISettings · const · values: AISettings;
 resolveAISettings · const · sources: Record<string, string>;
 resolveAISettings · const · };
-resolveOutput · const · export declare const resolveOutput: ({ json, jsonl, quiet, streams, tty, color, fields, hitDetail, env, capture, compact, }?: OutputOptions) => {
+resolveOutput · const · export declare const resolveOutput: ({ json, jsonl, quiet, streams, tty, color, fields, hitDetail, env, capture, view, compact, }?: OutputOptions) => {
 resolveOutput · const · format: "json" | "jsonl" | "pretty";
 resolveOutput · const · color: boolean;
 resolveOutput · const · streams: Streams;
