@@ -10,5 +10,11 @@
     "pr": 3481,
     "until": "2026-12-13",
     "reason": "Parity raises cli-base to cli-core's 3.1.0, whose patch-first levels (#3481, cli-base#761) read an Added as a patch; scripts/release.test.ts still expects an Added to be a minor. The CLI passes on its own cli-base 2.1.0 and adopts the new levels when it moves to cli-base 3.1."
+  },
+  {
+    "repo": "max-cli",
+    "pr": 3492,
+    "until": "2026-12-13",
+    "reason": "Word starts from 3 letters in every engine (#3492, P2): `search messages lat --backend archive` now finds \"latest\" beside \"later\", as P2 means it to. max-cli's src/program.test.ts still expects \"later\" alone, and passes on its own cli-core 3.4.1; it updates the expectation when it adopts 3.5."
   }
 ]
