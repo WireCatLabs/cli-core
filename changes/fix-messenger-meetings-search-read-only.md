@@ -23,7 +23,9 @@
   it before: `via: "search"`, so the sync's ranges and coverage stay. `MessagesService.syncSearch` and `syncServer`
   do it; `searchServer` returns `unstored`.
 - **`meetings sync --query <query>` and `meetings sync --meeting <id>`** keep what `meetings list <query>` and
-  `meetings show <id>` read, the way those commands kept it before, without moving the sync's position:
-  `syncMeetingsList`, `syncMeetingShow`, and `meetingShowAnswer` for a host's own `meetings show`.
+  `meetings show <id>` read, the way those commands kept it before, without moving the sync's position, and answer
+  the counts `meetings sync` answers. A list without words names `--query 'started_at:[* TO *]'`, which reaches the
+  same meetings; a plain `meetings sync` reads on from its position and may not. `syncMeetingsList`,
+  `syncMeetingShow`, and `meetingShowAnswer` for a host's own `meetings show`.
 - A `meeting` has `ingested`, and its `ref` and `id` may be `null` for a meeting read and not stored. A `search all`
   hit has `found_in` and `ingested` for a message.
