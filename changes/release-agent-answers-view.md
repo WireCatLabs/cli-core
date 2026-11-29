@@ -2,8 +2,8 @@
 
 - **An agent's read over MCP leaves out the fields that have no value.** Inside `items` or `item`, a `null`, an
   empty list or object, and the `false` of a flag whose absence already says `false` (`sender_is_me`, `starred`,
-  `bulk`, `new_sender`, `archived`, `muted`…) are left out, nested records too. A flag that can be unknown keeps its
-  `false` (`read`, `flagged`, `outgoing`, `is_bot`); `0` and `""` stay. On the messenger server, a record with a `ref`
+  `bulk`, `new_sender`, `deleted`…) are left out, nested records too. A flag that can be unknown keeps its
+  `false` (`read`, `flagged`, `outgoing`, `is_bot`, `muted`, `archived`); `0` and `""` stay. On the messenger server, a record with a `ref`
   from the server's own account also drops its `provider` and `account`, which the `ref` names. 20 short messages of
   one chat went from 6,837 to 4,547 characters. `page`, `next` and `meta` stay whole, and the answer still matches the
   envelope `_read` declares. A write keeps its whole receipt (a `null` there says what was cleared), and `--json`,
