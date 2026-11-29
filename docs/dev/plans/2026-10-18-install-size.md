@@ -11,10 +11,15 @@ Measured by `.github/workflows/install-size.yml` (`scripts/install-size.ts` on t
 | After | Install |
 |---|---|
 | Before the plan | 280.4 MB |
-| Charts bundled, Anthropic over `fetch`, no source maps, own Word reader (measured in #3426) | 178.3 MB |
-| Voice, meaning search and readers on first use (measured in #3434) | 152.6 MB |
-| Types and maps only in the `-dev` release, one bundled cli-core (measured in #3439) | 58.0 MB |
+| Charts bundled, Anthropic over `fetch`, own Word reader (measured in #3426) | 178.3 MB |
+| MCP SDK, zod, LiquidJS and a few more bundled, the Russian dictionary gzipped (#3430) | 152.6 MB |
+| Types and maps only in the `-dev` release, voice, meaning search and readers on first use, one bundled cli-core (measured in #3439) | 58.0 MB |
 | `@wirecat/cli-core-sqlite` 1.2.0, one system's library per install (#3450) | **48.8 MB** |
+
+**Поправка (2026-11-29):** the first version of this table credited 152.6 MB to the first-use engines and 178.3 MB to
+dropping the source maps. The PR bodies show 152.6 MB came from #3430 and the maps left with the types (#3435); the
+engines landed after #3430, inside the step to 58.0 MB. The 280.4 MB and 152.6 MB were measured locally, the later
+numbers on a GitHub runner.
 
 The largest packages left: `@wirecat/cli-core` 17.2 MB, `@wirecat/cli-base` 4.1 MB, the keyring's native package
 3.3 MB, `valibot` 1.8 MB, the SQLite library 1.8 MB. Engines installed on first use land once in
