@@ -433,65 +433,54 @@ const rewritten = (result: CallToolResult, body: Body): CallToolResult => ({
  */
 const cutPage = (body: Body, command: string, one: McpCommand, args: Record<string, unknown>): Body | undefined => {
   const { items, page } = body as { items?: unknown[]; page?: { mode?: string; limit?: number } }
-  if (!Array.isArray(items) || page?.mode !== "page" || typeof page.limit !== "number") return undefined
+  if (one.writes || !Array.isArray(items) || page?.mode !== "page" || typeof page.limit !== "number") return undefined
   if (!("page" in one.input.entries && "limit" in one.input.entries)) return undefined
   const before = (Number(args.page ?? 1) - 1) * page.limit
   if (!Number.isSafeInteger(before) || before < 0) return undefined
   const paged = body.next?.find((step) => step.kind === "command" && step.step === "page.next")
+  // `all` read every row from the start; the step reads on from one page, and `--all` with `--page` is refused.
+  const { all: _all, ...rest } = paged?.kind === "command" ? paged.args : args
+  // Sizes once: a 3,000-row page cut a row at a time stringified the whole page 3,000 times.
+  const ends: number[] = []
+  items.forEach((item, index) => {
+    ends.push((ends[index - 1] ?? 0) + JSON.stringify(item).length + (index > 0 ? 1 : 0))
+  })
   for (let shown = items.length - 1; shown >= 1; shown--) {
     if (before % shown !== 0) continue
     const values = { page: before / shown + 2, limit: shown }
-    const stepArgs = { ...(paged?.kind === "command" ? paged.args : args), ...values }
+    const stepArgs = { ...rest, ...values }
     const fresh = nextStep("page.next", { command, args: stepArgs, values: { shown } })
     const step = paged?.kind === "command" ? { ...paged, args: stepArgs, why: fresh.why } : fresh
-    const kept = {
+    const shell = {
       ...body,
-      items: items.slice(0, shown),
+      items: [],
       page: { ...page, limit: shown, has_more: true, next_page: values.page },
       next: [step, ...(body.next ?? []).filter((other) => other !== paged)].slice(0, MAX_NEXT_STEPS),
     }
-    if (JSON.stringify(kept).length <= AGENT_ANSWER_CHARS) return kept
+    if (JSON.stringify(shell).length + (ends[shown - 1] ?? 0) <= AGENT_ANSWER_CHARS)
+      return { ...shell, items: items.slice(0, shown) }
   }
   return undefined
 }
 
-/** Too large and no page to carry the rest: whole, with the issue named and, for a list, a limit that fits. */
+/** Too large and no page to carry the rest: whole, since the data is complete, with a limit that fits for a list. */
 const flagged = (body: Body, size: number, command: string, one: McpCommand, args: Record<string, unknown>): Body => {
   const items = Array.isArray(body.items) ? body.items.length : 0
   const fits = Math.floor(((items * AGENT_ANSWER_CHARS) / size) * 0.9)
-  const step: NextStep[] =
-    !one.writes && "limit" in one.input.entries && fits >= 1 && fits < items
-      ? [
-          {
-            kind: "command",
-            step: "output.limit",
-            command,
-            args: { ...args, limit: fits },
-            why: `about ${fits} items fit in an answer an agent reads whole`,
-            safe_to_auto_execute: false,
-          },
-        ]
-      : []
-  const next = [...(body.next ?? []), ...step].slice(0, MAX_NEXT_STEPS)
-  const meta = body.meta
-  return {
-    ...body,
-    ...(next.length ? { next } : {}),
-    ...(meta
-      ? {
-          meta: {
-            ...meta,
-            issues: [
-              ...(meta.issues ?? []),
-              { code: "invalid_response" as const, reason: "answer.too-large", source: command },
-            ],
-          },
-        }
-      : {}),
+  if (!("limit" in one.input.entries) || fits < 1 || fits >= items) return body
+  const { all: _all, page: _page, ...rest } = args
+  const step: NextStep = {
+    kind: "command",
+    step: "output.limit",
+    command,
+    args: { ...rest, limit: fits },
+    why: `this answer is ${size} characters, more than an agent reads whole; limit ${fits} gives a smaller one`,
+    safe_to_auto_execute: false,
   }
+  return { ...body, next: [...(body.next ?? []), step].slice(0, MAX_NEXT_STEPS) }
 }
 
-/** An answer past what an agent reads whole: cut where a page carries the rest, else flagged; `meta` stays as it is. */
+/** An answer past what an agent reads whole: cut where a page carries the rest, else whole with a smaller limit. */
 const fitted = (
   result: CallToolResult,
   command: string,
@@ -499,10 +488,19 @@ const fitted = (
   args: Record<string, unknown>,
 ): CallToolResult => {
   const body = result.structuredContent as Body | undefined
-  if (result.isError || !body) return result
+  // A write's answer says what was changed: never cut, and the step to rerun it with a smaller limit would write again.
+  if (one.writes || result.isError || !body) return result
   const size = JSON.stringify(body).length
   if (size <= AGENT_ANSWER_CHARS) return result
-  return rewritten(result, cutPage(body, command, one, args) ?? flagged(body, size, command, one, args))
+  const cut = (() => {
+    try {
+      return cutPage(body, command, one, args)
+    } catch {
+      // A step template refuses args it cannot print (an object, a newline): the answer goes out whole instead.
+      return undefined
+    }
+  })()
+  return rewritten(result, cut ?? flagged(body, size, command, one, args))
 }
 
 const takesNothing = (one: McpCommand): boolean =>

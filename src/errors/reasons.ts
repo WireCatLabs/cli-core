@@ -276,7 +276,6 @@ const OTHERS: Entry[] = [
   ["folder.not-chosen", "not_found", "the folder is not among the chosen folders"],
   ["meeting.not-found", "not_found", "no meeting row has that event or meeting reference"],
   ["listing.too-large", "provider_error", "the listing is over its bound; the checkpoint was kept"],
-  ["answer.too-large", "invalid_response", "the answer is longer than an agent reads whole; a smaller limit fits"],
   ["listing.source-not-found", "not_found", "a source: term names no account holding what is listed"],
   validation("query.empty-window", "the time window ends before it starts, so no row can fall in it"),
   ["extraction.invalid-proposals", "invalid_response", "the model's memory proposals could not be used"],

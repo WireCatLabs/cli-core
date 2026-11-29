@@ -195,6 +195,8 @@ export interface Registration {
   targets?: NonNullable<StepInput["targets"]>
   /** How a call's caller is worked out on this connection (`callerOf`); without it the environment's agent is kept. */
   callers?: CallerSource
+  /** A read's answer goes out lean (`agentView`), as the server's commands do. */
+  view?: AgentViewOptions
 }
 
 export type ToolTier = "read" | "draft" | "write-private" | "write-public" | "destructive" | "admin"
@@ -378,6 +380,7 @@ const callRunner = ({
   defaults,
   around,
   targets,
+  view,
 }: Registration): RunEntry => {
   const where = {
     profile: defaults.settings.profile,
@@ -388,6 +391,7 @@ const callRunner = ({
   return async (key, definition, args, ctx) => {
     const path = commandOf(key, definition).split(" ")
     const run = `mcp ${path.join(" ")}`
+    const lean = definition.annotations.readOnlyHint === true ? view : undefined
     try {
       const execute = async () => {
         const syncAllowed = syncAllowedFor(key, defaults)
@@ -408,10 +412,15 @@ const callRunner = ({
           throw new CliError("permission_error", "messages.sync-first is not allowed by this profile")
         if (definition.custom) {
           const result = await definition.custom(args, { ...defaults, signal: ctx.mcpReq.signal }, ctx)
-          return answered(result, definition.outputLimit?.(args, defaults), targets)
+          return answered(result, definition.outputLimit?.(args, defaults), targets, lean)
         }
         if (definition.local)
-          return answered(await definition.local(args, defaults), definition.outputLimit?.(args, defaults), targets)
+          return answered(
+            await definition.local(args, defaults),
+            definition.outputLimit?.(args, defaults),
+            targets,
+            lean,
+          )
         const { online, stored: local, served } = definition
         const stored = local && (!definition.storedWhen || definition.storedWhen(args)) ? local : undefined
         const result = stored
@@ -463,7 +472,7 @@ const callRunner = ({
                 : await session.use(run, (adapter, release) =>
                     (online as NonNullable<typeof online>)(adapter, args, { ...defaults, release }),
                   )
-        return answered(result, definition.outputLimit?.(args, defaults), targets)
+        return answered(result, definition.outputLimit?.(args, defaults), targets, lean)
       }
       return around ? await around(key, definition, execute) : await execute()
     } catch (error) {
