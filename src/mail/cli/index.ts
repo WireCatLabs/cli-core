@@ -1,6 +1,7 @@
 import { CliError, type ErrorCode } from "@wirecat/cli-base"
 import { annotate, sharedCommand } from "@wirecat/cli-base/commands"
 import { queryFieldsOf, timezoneOf } from "@wirecat/cli-base/query"
+import { MAX_NEXT_STEPS } from "@wirecat/cli-base/standards"
 import { Command, InvalidArgumentError } from "commander"
 import * as v from "valibot"
 import { answerEntity } from "../../cli/answer-entity.js"
@@ -12,6 +13,7 @@ import { answerLocally, type ShownTime } from "../../cli/local-times.js"
 import { messagesAnswer, offsetOf, shownOf } from "../../cli/messenger/search-answers.js"
 import { backendRequest, noteServer, serverSearchOptions } from "../../cli/messenger/search-backend-options.js"
 import { positiveCount } from "../../cli/paging.js"
+import { lineOf } from "../../cli/steps.js"
 import { marksUntrusted } from "../../cli/untrusted-marks.js"
 import { formatReference, parseReference } from "../../domain/references.js"
 import { count, reference, text, time, untrusted } from "../../entities/fields.js"
@@ -22,7 +24,8 @@ import { attachmentsText, hitText, searchMail, showMail, withAttachmentText } fr
 import { type MailServerAccess, searchMailServer } from "../../mail/server-search.js"
 import { atDetail } from "../../output-detail.js"
 import type { AppIdentity } from "../../ports/app.js"
-import { type ServerSearched, type ServerSkip, sourceKey } from "../../services/server-search.js"
+import type { FoundMessage } from "../../services/messages.js"
+import { SERVER_BOUNDS, type ServerSearched, type ServerSkip, sourceKey } from "../../services/server-search.js"
 import { type AccountKey, type MessageStore, queryFilter, THREAD_COLUMNS } from "../../store/store.js"
 import { acknowledgeCommand, resetMarkCommand } from "./marks.js"
 import { mailReviewCommand } from "./review.js"
@@ -145,6 +148,33 @@ const serverIssues = (server: ServerSearched | undefined) => {
     : [{ code: "outcome_unknown" as const, reason: "search.server-capped", source: "server" }]
 }
 
+/** As many finds as the server search reads: every call's newest. */
+const SERVER_FINDS = SERVER_BOUNDS.maxCalls * SERVER_BOUNDS.perCall
+const NOT_STORED = "  (on the mail server, not stored)\n"
+
+const unlinked = <T extends { ref: string | null }>(person: T): T => ({ ...person, ref: null })
+
+/** A find from the scratch store: its person refs and score are that store's, so neither is shown. */
+const notStored = ({ score: _, ...hit }: FoundMessage): FoundMessage => ({
+  ...hit,
+  source: "server",
+  ingested: false,
+  ...(hit.email
+    ? {
+        email: {
+          ...hit.email,
+          from: hit.email.from && unlinked(hit.email.from),
+          to: hit.email.to.map(unlinked),
+          cc: hit.email.cc.map(unlinked),
+          bcc: hit.email.bcc.map(unlinked),
+          replyTo: hit.email.replyTo.map(unlinked),
+        },
+      }
+    : {}),
+})
+
+const shellQuoted = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`
+
 const searchCommand = (mail: MailReads): Command => {
   const leaf = annotate(new Command("messages"), {
     effects: mail.server ? REMOTE_READ : LOCAL_READ,
@@ -160,7 +190,8 @@ const searchCommand = (mail: MailReads): Command => {
     .description(
       mail.server
         ? "search this profile's mail in the local store and, by default, on the mail server for mail sync has not read " +
-            "yet (--backend); the server's finds are stored, then one strict query decides; best match first"
+            "yet (--backend); the server's finds are shown, never stored (sync --query stores them), and the same " +
+            "strict query decides both; best match first"
         : "search this profile's mail in the local store — what sync read — by words, people, folders, lists and dates; best match first",
     )
     .argument("<query...>", 'strict Lucene query: words, "phrases", AND/OR/NOT, field:value and date ranges')
@@ -182,7 +213,9 @@ Mail from senders with signs of fraud comes after the rest of the page; --plain-
           ? `
 --backend: the server is asked for words, from: to: cc: subject: body: is: and date:, in INBOX, Sent and Archive or
 all of Gmail; the rest stays with the strict query on the store. Permission key: messages.server-search.
-found_in says archive, server (new from the server) or both; meta.complete is false when the server answered in part.`
+A search writes nothing: what the store lacks comes first, found_in server and ingested false, and
+\`${mail.app.command} personal sync --query <query>\` stores it. found_in both: stored and on the server.
+meta.complete is false when the server answered in part.`
           : ""
       }
 Search guide: https://github.com/WireCatLabs/cli-core/blob/main/docs/search/query-language.md`,
@@ -203,49 +236,82 @@ Search guide: https://github.com/WireCatLabs/cli-core/blob/main/docs/search/quer
     const { backend, server: bounds } = mail.server ? backendRequest(this) : {}
     const { signal, deadline: deadlineOf } = environmentOf(this)
     const deadline = deadlineOf?.()
+    const offset = offsetOf(page, limit) ?? 0
+    let waiting = 0
+    const strict = {
+      text: query,
+      ...(options.newest ? { newest: true } : {}),
+      ...(options.exact ? { exact: true } : {}),
+      ...(options.plainOrder ? { plainOrder: true } : {}),
+      ...(options.timezone === undefined ? {} : { timezone: options.timezone }),
+    }
     const found = await mail.read(this, async (store, mailbox) => {
       const step = mail.server
-        ? await searchMailServer(store, mailbox, mail.server(this), {
-            text: query,
-            ...(backend === undefined ? {} : { backend }),
-            ...(bounds?.timeMs === undefined ? {} : { timeMs: bounds.timeMs }),
-            ...(signal ? { signal } : {}),
-            ...(deadline ? { deadline } : {}),
-            ...(options.exact ? { exact: true } : {}),
-            ...(options.timezone === undefined ? {} : { timezone: options.timezone }),
-          })
+        ? await searchMailServer(
+            store,
+            mailbox,
+            mail.server(this),
+            {
+              text: query,
+              ...(backend === undefined ? {} : { backend }),
+              ...(bounds?.timeMs === undefined ? {} : { timeMs: bounds.timeMs }),
+              ...(signal ? { signal } : {}),
+              ...(deadline ? { deadline } : {}),
+              ...(options.exact ? { exact: true } : {}),
+              ...(options.timezone === undefined ? {} : { timezone: options.timezone }),
+            },
+            async (scratch) =>
+              (
+                await searchMail(
+                  scratch,
+                  mailbox,
+                  { ...strict, limit: SERVER_FINDS, mailAccount: mailbox.account },
+                  { app: mail.app },
+                )
+              ).items,
+          )
         : undefined
+      // The server's finds the store lacks come first: they are what a search of the store alone would miss.
+      const unstored = (step?.unstored ?? []).slice(offset, offset + limit)
+      const room = limit - unstored.length
       const only =
         backend === "server" && step
-          ? [...step.sources.keys()].map((key) => {
+          ? [...step.sources].flatMap(([key, held]) => {
+              if (held !== "both") return []
               const [chatId, id] = JSON.parse(key) as [string, string]
-              return { ...mailbox, chatId, id }
+              return [{ ...mailbox, chatId, id }]
             })
           : undefined
+      const archiveOffset = Math.max(0, offset - (step?.unstored.length ?? 0))
       const found = await searchMail(
         store,
         mailbox,
         {
-          text: query,
-          limit,
+          ...strict,
+          limit: Math.max(room, 1),
           mailAccount: mailbox.account,
-          ...(offsetOf(page, limit) === undefined ? {} : { offset: offsetOf(page, limit) }),
-          ...(options.newest ? { newest: true } : {}),
-          ...(options.exact ? { exact: true } : {}),
-          ...(options.plainOrder ? { plainOrder: true } : {}),
-          ...(options.timezone === undefined ? {} : { timezone: options.timezone }),
+          ...(archiveOffset ? { offset: archiveOffset } : {}),
           ...(only ? { only } : {}),
         },
         { app: mail.app },
       )
       if (!step) return found
+      waiting = step.unstored.length
+      const archive = found.items.slice(0, room)
       return {
         ...found,
         server: step.report,
-        items: found.items.map((hit) => ({
-          ...hit,
-          source: step.sources.get(sourceKey(hit.chatId, hit.id)) ?? ("archive" as const),
-        })),
+        hasMore: found.hasMore || found.items.length > room || offset + limit < step.unstored.length,
+        ...(found.total && step.unstored.length
+          ? { total: { ...found.total, value: found.total.value + step.unstored.length } }
+          : {}),
+        items: [
+          ...unstored.map(notStored),
+          ...archive.map((hit) => ({
+            ...hit,
+            source: step.sources.get(sourceKey(hit.chatId, hit.id)) ?? ("archive" as const),
+          })),
+        ],
       }
     })
     const output = outputFor(this)
@@ -261,6 +327,19 @@ Search guide: https://github.com/WireCatLabs/cli-core/blob/main/docs/search/quer
     const issues = serverIssues(found.server)
     if (issues.length)
       answer.meta = { ...answer.meta, complete: false, issues: [...(answer.meta?.issues ?? []), ...issues] }
+    const store = `sync --query ${shellQuoted(query)}`
+    if (waiting)
+      answer.next = [
+        {
+          kind: "command" as const,
+          step: "mail.sync",
+          command: "sync",
+          args: { query },
+          why: `${waiting} emails the server found are not stored; this stores them, and a search then finds them in the store`,
+          safe_to_auto_execute: true,
+        },
+        ...(answer.next ?? []),
+      ].slice(0, MAX_NEXT_STEPS)
     answerLocally(
       this,
       output,
@@ -279,7 +358,13 @@ Search guide: https://github.com/WireCatLabs/cli-core/blob/main/docs/search/quer
           )
         const shown = shownOf(found.items.length, (page - 1) * limit, found.total)
         if (shown) output.renderer.note(shown)
-        return found.items.map((item) => `${hitText(item, level, local)}\n`).join("")
+        if (waiting)
+          output.renderer.note(
+            `${waiting} found only on the mail server and not stored — \`${lineOf(this, store)}\` stores them`,
+          )
+        return found.items
+          .map((item) => `${hitText(item, level, local)}\n${item.ingested === false ? NOT_STORED : ""}`)
+          .join("")
       },
       options.timezone,
     )

@@ -78,6 +78,7 @@ export const messageHitItem = (hit: FoundMessage, query = ""): MessageHitItem =>
     match: hit.match,
     corrections: hit.corrections,
     found_in: hit.source,
+    ingested: hit.ingested,
     discovery: hit.discovery
       ? defined({
           coverage: hit.discovery.coverage,

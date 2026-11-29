@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { CliError } from "@wirecat/cli-base"
 import { importEngine } from "../attachments/extract.js"
 import { type Deadline, deadlineMargin } from "../background/budget.js"
@@ -12,7 +15,8 @@ import {
   type ServerStep,
   sourceKey,
 } from "../services/server-search.js"
-import type { AccountKey, MessageStore, ThreadSave } from "../store/index.js"
+import type { AccountKey, MessageStore, StoredHit, ThreadSave } from "../store/index.js"
+import { openStore } from "../store/store.js"
 import { MAX_ATTACHMENT_CHARS, readAttachments } from "./attachments.js"
 import { bulkBox } from "./bulk.js"
 import { parsedEmail } from "./email-input.js"
@@ -32,8 +36,6 @@ export interface MailServerAccess {
   offline: boolean
   permissions: Readonly<Record<PermissionKey, Level>>
   defaults?: Readonly<Record<PermissionKey, Level>>
-  /** `<PREFIX>_READ_ONLY`: the search writes what the server finds into the store, so it stays the archive's. */
-  readOnly?: boolean
   /** The mailbox and the folders a search reads, closed after the search. */
   open: () => Promise<{ source: MailSource; folders: string[]; close?: () => Promise<void> }>
   /** This mailbox's own default for the time bound, for a server whose search is slow; `--server-time` wins. */
@@ -74,18 +76,27 @@ const failureOf = (error: unknown): Failure =>
 const newest = (uids: readonly string[], count: number) =>
   [...uids].sort((one, other) => Number(other) - Number(one)).slice(0, count)
 
+/** What the server found, read and ruled on, before anything is written anywhere. */
+interface Asked {
+  report: ServerSearched
+  sources: Map<string, "server" | "both">
+  /** Each new find as its thread, with `accountId` still to be set by the store it goes to. */
+  threads: { item: Listed; thread: Omit<ThreadSave, "accountId">; cut: boolean }[]
+  rules: MailRule[]
+  tags: Map<Listed, string[]>
+}
+
 /**
- * Asks the mailbox's server for candidates and saves the new ones, so the strict query that runs next on the store
- * sees them: the messenger rule (cli-core docs/search/query-language.md, "Поиск на сервере мессенджера"). Each source
- * key is `sourceKey(thread, email)`. Mail a skip or envelope rule keeps out of the store is not saved. Nothing moves the
- * sync's saved position or coverage, and a reply after the time bound is dropped unsaved.
+ * Asks the mailbox's server for candidates and reads the new ones, within the time bound, writing nothing. Each
+ * source key is `sourceKey(thread, email)`. Mail a skip or envelope rule keeps out of the store is left out, as a
+ * sync leaves it out. A reply after the time bound is dropped unread.
  */
-export const searchMailServer = async (
+const askMailServer = async (
   store: MessageStore,
   mailbox: AccountKey,
   access: MailServerAccess,
   request: MailServerRequest,
-): Promise<ServerStep | undefined> => {
+): Promise<Asked | ServerStep | undefined> => {
   const backend = request.backend ?? DEFAULT_BACKEND
   if (backend === "archive") return undefined
   const quiet = request.backend === undefined
@@ -108,8 +119,7 @@ export const searchMailServer = async (
   }
   if (access.offline) return skip("offline")
   // As tg's: `ask` gives the archive's answer, since nobody is asked before a search; `readonly` still reads the server.
-  if (access.readOnly || !fetchesAt(levelFor(access.permissions, SERVER_SEARCH_KEY, access.defaults).level))
-    return skip("not_allowed")
+  if (!fetchesAt(levelFor(access.permissions, SERVER_SEARCH_KEY, access.defaults).level)) return skip("not_allowed")
   const { branches, partial } = mailCriteriaOf(request.text, {
     ...(request.exact ? { exact: true } : {}),
     ...(request.timezone === undefined ? {} : { timezone: request.timezone }),
@@ -124,14 +134,18 @@ export const searchMailServer = async (
     report.complete = false
     report.failed.push({ chat: call?.folder ?? null, reason })
   }
-  const accountId = await store.accounts.saveAccount(mailbox, { name: mailbox.account })
+  const accountId = await store.accounts.storedAccount(mailbox).then(
+    ({ id }) => id,
+    (error: unknown) => {
+      if (error instanceof CliError && error.code === "not_found") return null
+      throw error
+    },
+  )
   const own = await ownAddresses(store, mailbox)
   const fresh: Listed[] = []
   let rules: MailRule[] = []
   const ruled = new Map<Listed, { ruleId: number | null; tags: string[] }>()
-  const inputs: ThreadSave[] = []
-  const saved: Listed[] = []
-  let cutShort = 0
+  const threads: Asked["threads"] = []
   let opening: ReturnType<MailServerAccess["open"]> | undefined
   let openFailure: unknown
   let unsupported = false
@@ -180,7 +194,7 @@ export const searchMailServer = async (
     rules = await storedMailRules(store, { address: mailbox.account })
     const facts = await factsOf(unique, rules, (addresses) => store.mail.writtenTo(addresses))
     for (const item of unique) {
-      const held = (await store.mail.email(accountId, item.messageId)) !== null
+      const held = accountId !== null && (await store.mail.email(accountId, item.messageId)) !== null
       const rule = decide(rules, facts(item))
       if (!held && (rule?.action === "skip" || rule?.action === "envelope")) continue
       report.returned += 1
@@ -213,31 +227,32 @@ export const searchMailServer = async (
         if (!open) return
         const folder = item.folder as string
         const validity = validities.get(item)
-        inputs.push({
-          accountId,
-          externalId: item.threadId,
-          now,
-          emails: [
-            {
-              ...parsedEmail(mail, item, mailHeadersOf(raw), own, item.labels?.includes(SENT_LABEL)),
-              mailboxes: [
-                { externalId: folder, name: folder, kind: null },
-                ...(item.labels ?? []).map((name) => ({ externalId: `label:${name}`, name, kind: "label" })),
-                ...(item.headers?.bulk ? [bulkBox] : []),
-              ],
-              ...(validity === undefined
-                ? {}
-                : { locations: [{ folder, uidvalidity: validity, uid: Number(item.uid) }] }),
-              ...(item.seen === undefined ? {} : { read: item.seen }),
-              ...(item.flagged === undefined ? {} : { flagged: item.flagged }),
-              ...(cut ? { metadata: { [PARTIAL]: { bytes: raw.byteLength } } } : {}),
-              mailRuleId: ruled.get(item)?.ruleId ?? null,
-              attachments: files,
-            },
-          ],
+        threads.push({
+          item,
+          cut,
+          thread: {
+            externalId: item.threadId,
+            now,
+            emails: [
+              {
+                ...parsedEmail(mail, item, mailHeadersOf(raw), own, item.labels?.includes(SENT_LABEL)),
+                mailboxes: [
+                  { externalId: folder, name: folder, kind: null },
+                  ...(item.labels ?? []).map((name) => ({ externalId: `label:${name}`, name, kind: "label" })),
+                  ...(item.headers?.bulk ? [bulkBox] : []),
+                ],
+                ...(validity === undefined
+                  ? {}
+                  : { locations: [{ folder, uidvalidity: validity, uid: Number(item.uid) }] }),
+                ...(item.seen === undefined ? {} : { read: item.seen }),
+                ...(item.flagged === undefined ? {} : { flagged: item.flagged }),
+                ...(cut ? { metadata: { [PARTIAL]: { bytes: raw.byteLength } } } : {}),
+                mailRuleId: ruled.get(item)?.ruleId ?? null,
+                attachments: files,
+              },
+            ],
+          },
         })
-        saved.push(item)
-        if (cut) cutShort++
       } catch {
         sources.delete(sourceKey(item.threadId, item.messageId))
         report.complete = false
@@ -269,24 +284,79 @@ export const searchMailServer = async (
   if (outcome !== "done") {
     // What was found but not read in time is the archive's to answer: none of it is claimed as the server's.
     if (pending.size === 0) fail(null, ended)
-    const kept = new Set(saved)
+    const kept = new Set(threads.map(({ item }) => item))
     for (const item of fresh) if (!kept.has(item)) sources.delete(sourceKey(item.threadId, item.messageId))
   }
   // The command's own deadline or a cancel ended it: its runner has answered, so nothing more is written.
   if (request.signal?.aborted) throw request.signal.reason
-  if (inputs.length) await store.mail.saveThreads(inputs)
-  // Sync never reads mail whose place it knows again, so a rule's tags go on here or never.
-  const tagger = ruleTagger(store, mailbox)
-  for (const item of saved) {
-    const tags = ruled.get(item)?.tags ?? []
-    if (tags.length) await tagger.tag({ type: "message", chatId: item.threadId, messageId: item.messageId }, tags)
-  }
-  await settleRuleTags(store, accountId, rules, tagger.outcome())
-  report.new = inputs.length
+  report.new = threads.length
+  const cutShort = threads.filter(({ cut }) => cut).length
   if (cutShort) {
     report.partial = cutShort
     report.complete = false
   }
   report.returned = sources.size
-  return { report, sources }
+  const tags = new Map([...ruled].map(([item, { tags }]) => [item, tags]))
+  return { report, sources, threads, rules, tags }
+}
+
+export interface MailServerFinds extends ServerStep {
+  /** The server's finds the store does not hold that the strict query accepts. None of them is stored. */
+  unstored: StoredHit[]
+}
+
+/**
+ * Asks the mailbox's server and writes nothing: a search is a read (owner's ruling, 2026-11-29; wirecat#928). The
+ * finds the store lacks are put in a scratch store, deleted before this returns, so `strict` runs the same strict
+ * query over them that runs over the store; `sync --query` is what stores them.
+ */
+export const searchMailServer = async (
+  store: MessageStore,
+  mailbox: AccountKey,
+  access: MailServerAccess,
+  request: MailServerRequest,
+  strict: (scratch: MessageStore) => Promise<StoredHit[]>,
+): Promise<MailServerFinds | undefined> => {
+  const asked = await askMailServer(store, mailbox, access, request)
+  if (!asked) return undefined
+  if (!("threads" in asked) || !asked.threads.length) return { ...asked, unstored: [] }
+  const folder = mkdtempSync(join(tmpdir(), "mail-server-finds-"))
+  try {
+    const scratch = await openStore({ path: join(folder, "finds.db"), warn: () => {} })
+    try {
+      const accountId = await scratch.accounts.saveAccount(mailbox, { name: mailbox.account })
+      await scratch.mail.saveThreads(asked.threads.map(({ thread }) => ({ ...thread, accountId })))
+      return { report: asked.report, sources: asked.sources, unstored: await strict(scratch) }
+    } finally {
+      await scratch.close()
+    }
+  } finally {
+    rmSync(folder, { recursive: true, force: true })
+  }
+}
+
+/**
+ * The targeted sync: asks the server as `searchMailServer` does and stores the new finds, so a strict query on the
+ * store sees them. Nothing moves the sync's saved position or coverage; a find read from its first bytes is stored
+ * partial and the next full sync reads it whole. Refuses what the search would only skip.
+ */
+export const syncMailServer = async (
+  store: MessageStore,
+  mailbox: AccountKey,
+  access: MailServerAccess,
+  request: Omit<MailServerRequest, "backend">,
+): Promise<ServerStep> => {
+  const asked = await askMailServer(store, mailbox, access, { ...request, backend: "server" })
+  if (!asked) throw new Error("a server-only request always asks the server")
+  if (!("threads" in asked)) return asked
+  const accountId = await store.accounts.saveAccount(mailbox, { name: mailbox.account })
+  if (asked.threads.length) await store.mail.saveThreads(asked.threads.map(({ thread }) => ({ ...thread, accountId })))
+  // Sync never reads mail whose place it knows again, so a rule's tags go on here or never.
+  const tagger = ruleTagger(store, mailbox)
+  for (const { item } of asked.threads) {
+    const tags = asked.tags.get(item) ?? []
+    if (tags.length) await tagger.tag({ type: "message", chatId: item.threadId, messageId: item.messageId }, tags)
+  }
+  await settleRuleTags(store, accountId, asked.rules, tagger.outcome())
+  return { report: asked.report, sources: asked.sources }
 }

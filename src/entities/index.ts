@@ -420,7 +420,8 @@ export const ENTITIES = {
   message,
   message_context: messageContext,
   message_download: messageDownload,
-  message_sync: messageSync,
+  // Typed loosely, as message.summary is (TS7056).
+  message_sync: messageSync as v.GenericSchema,
   "message.hit": v.strictObject({
     ...v.pick(message, [
       "ref",
@@ -434,6 +435,7 @@ export const ENTITIES = {
       "match",
       "corrections",
       "found_in",
+      "ingested",
       "discovery",
       "context",
       "follow_ups",

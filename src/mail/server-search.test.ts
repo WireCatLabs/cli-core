@@ -2,7 +2,10 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { CliError, captureStreams } from "@wirecat/cli-base"
+import { annotate } from "@wirecat/cli-base/commands"
+import { Command } from "commander"
 import { describe, expect, it } from "vitest"
+import { FETCH } from "../cli/effects.js"
 import { type ProgramDefinition, run } from "../cli/program.js"
 import { settingsFor } from "../cli/settings.js"
 import { SERVER_BOUNDS } from "../services/server-search.js"
@@ -11,7 +14,7 @@ import { mailReadCommands } from "./cli/index.js"
 import { GMAIL_ALL_MAIL } from "./folders.js"
 import { ruleInput } from "./rule-input.js"
 import { mailCriteriaOf } from "./server-query.js"
-import type { MailServerAccess } from "./server-search.js"
+import { type MailServerAccess, syncMailServer } from "./server-search.js"
 import type { MailSource, Quick } from "./source.js"
 import { syncMail } from "./sync.js"
 import { type FakeMail, type FakeMailbox, fakeMailSource } from "./testing/index.js"
@@ -112,11 +115,21 @@ const setup = async (
     )
   await store.close()
   const mailbox: FakeMailbox = { messages, queried: [] }
+  const serverAccess = (): MailServerAccess => ({
+    offline: false,
+    permissions: {},
+    open: async () => ({ source: (source ?? fakeMailSource)(mailbox), folders: [GMAIL_ALL_MAIL] }),
+    ...access,
+  })
   const definition: ProgramDefinition = {
     app,
     configuration: settingsFor(app),
-    commands: () =>
-      mailReadCommands({
+    commands: () => [
+      // The host's own sync, which the search's next step names.
+      annotate(new Command("sync"), { effects: FETCH })
+        .option("--query <query>")
+        .action(() => undefined),
+      ...mailReadCommands({
         app,
         read: async (_command, work) => {
           const opened = await openStore({ path })
@@ -126,19 +139,17 @@ const setup = async (
             await opened.close()
           }
         },
-        server: () => ({
-          offline: false,
-          permissions: {},
-          open: async () => ({ source: (source ?? fakeMailSource)(mailbox), folders: [GMAIL_ALL_MAIL] }),
-          ...access,
-        }),
+        server: serverAccess,
       }),
+    ],
   }
-  const mail = async (...argv: string[]) => {
+  const runAs = async (tty: boolean, argv: string[]) => {
     const streams = captureStreams()
-    const code = await run(["ya", ...argv], definition, { streams, tty: false, env })
+    const code = await run(["ya", ...argv], definition, { streams, tty, env })
     return { code, out: streams.stdout.join(""), err: streams.stderr.join("") }
   }
+  const mail = (...argv: string[]) => runAs(false, argv)
+  const text = (...argv: string[]) => runAs(true, argv)
   const json = async (...argv: string[]) => {
     const answer = await mail(...argv, "--json")
     expect(answer.code, answer.err).toBe(0)
@@ -161,31 +172,72 @@ const setup = async (
       await opened.close()
     }
   }
-  return { mail, json, mailbox, stored, tagged, path }
+  const syncByQuery = async (text: string) => {
+    const opened = await openStore({ path })
+    try {
+      return await syncMailServer(opened, MINE, serverAccess(), { text })
+    } finally {
+      await opened.close()
+    }
+  }
+  return { mail, text, json, mailbox, stored, tagged, path, syncByQuery }
 }
 
+const idOf = (ref: string) => decodeURIComponent(ref.split("/").at(-1) as string)
 const byRef = (items: { ref: string; found_in?: string }[]) =>
-  Object.fromEntries(items.map(({ ref, found_in }) => [decodeURIComponent(ref.split("/").at(-1) as string), found_in]))
+  Object.fromEntries(items.map(({ ref, found_in }) => [idOf(ref), found_in]))
 
 describe("mail server search", () => {
-  it("stores what the server finds and answers it through the same strict query", async () => {
-    const { json, mailbox, stored } = await setup([
+  it("shows what the server finds through the same strict query and stores none of it", async () => {
+    const { json, text, mailbox, stored, syncByQuery } = await setup([
       fake("1", 3, { messageId: "m1", threadId: "t1", subject: "Invoice for September" }),
       fake("2", 10, {}),
       // The server's substring match finds "invoices"; the store's word match keeps it, a stem of the same word.
       fake("3", 11, { subject: "Your invoices", text: "Two invoices." }),
-      // A substring the strict query does not accept: it is stored, never shown.
+      // A substring the strict query does not accept: never shown.
       fake("4", 12, { subject: "Reinvoiced", text: "nothing here" }),
     ])
     const found = await json("search", "messages", "invoice", "from:ann")
     expect(byRef(found.items)).toEqual({ m1: "both", m2: "server", m3: "server" })
+    expect(found.items.map(({ ref }: { ref: string }) => idOf(ref)).at(-1)).toBe("m1")
+    expect(found.items.filter(({ ingested }: { ingested?: boolean }) => ingested === false)).toHaveLength(2)
+    expect(found.next[0]).toMatchObject({
+      step: "mail.sync",
+      command: "sync",
+      args: { query: "invoice from:ann" },
+      safe_to_auto_execute: true,
+    })
     expect(found.meta.complete).toBe(true)
     expect(mailbox.queried).toEqual([
       { criteria: expect.objectContaining({ words: ["invoice"], from: ["ann"] }), folder: GMAIL_ALL_MAIL },
     ])
+    expect(await stored()).toEqual(["m1"])
+    const shown = await text("search", "messages", "invoice", "from:ann")
+    expect(shown.out).toContain("(on the mail server, not stored)")
+    expect(shown.err).toContain("mail ya sync --query 'invoice from:ann'")
+    expect(found.items[0].email.from.ref).toBeNull()
+    expect(found.items[0].score).toBeUndefined()
+    expect(byRef((await json("search", "messages", "invoice", "--backend", "archive")).items)).toEqual({
+      m1: undefined,
+    })
+
+    const synced = await syncByQuery("invoice from:ann")
+    expect(synced.report).toMatchObject({ new: 3, complete: true })
     expect((await stored()).sort()).toEqual(["m1", "m2", "m3", "m4"])
-    const again = await json("search", "messages", "invoice", "--backend", "archive")
-    expect(byRef(again.items)).toEqual({ m1: undefined, m2: undefined, m3: undefined })
+    const after = await json("search", "messages", "invoice", "from:ann")
+    expect(byRef(after.items)).toEqual({ m1: "both", m2: "both", m3: "both" })
+    expect(after.items.some(({ ingested }: { ingested?: boolean }) => ingested === false)).toBe(false)
+    expect(after.next ?? []).not.toContainEqual(expect.objectContaining({ step: "mail.sync" }))
+  })
+
+  it("pages through the server's finds first, then the store's", async () => {
+    const { json } = await setup([fake("2", 10, {}), fake("3", 11, {})])
+    const first = await json("search", "messages", "invoice", "--limit", "2")
+    expect(first.items.map(({ ref }: { ref: string }) => idOf(ref)).sort()).toEqual(["m2", "m3"])
+    expect(first.page.has_more).toBe(true)
+    const second = await json("search", "messages", "invoice", "--limit", "2", "--page", "2")
+    expect(byRef(second.items)).toEqual({ m1: "archive" })
+    expect(second.page.has_more).toBe(false)
   })
 
   it("--backend server answers only what the server returned", async () => {
@@ -250,13 +302,15 @@ describe("mail server search", () => {
     expect(JSON.parse(answer.out).meta.issues).toEqual([expect.objectContaining({ reason: "search.server-timeout" })])
   })
 
-  it("stores a big find from its first bytes, and the next sync reads it whole", async () => {
+  it("stores a big find from its first bytes on sync --query, and the next full sync reads it whole", async () => {
     const attachment = { name: "figures.txt", mime: "text/plain", content: `Quarterly figures ${"x".repeat(400_000)}` }
-    const { json, mailbox, path } = await setup([fake("2", 10, { attachment }), fake("3", 11, {})])
+    const { json, mailbox, path, stored, syncByQuery } = await setup([fake("2", 10, { attachment }), fake("3", 11, {})])
     const asked: (number | undefined)[] = []
     const found = await json("search", "messages", "invoice")
     expect(byRef(found.items)).toEqual({ m1: "archive", m2: "server", m3: "server" })
     expect(found.meta.issues).toEqual([expect.objectContaining({ reason: "search.server-partial" })])
+    expect(await stored()).toEqual(["m1"])
+    expect((await syncByQuery("invoice")).report).toMatchObject({ new: 2, partial: 1 })
     const opened = await openStore({ path })
     try {
       const account = (await opened.accounts.storedAccount(MINE))?.id as number
@@ -289,8 +343,8 @@ describe("mail server search", () => {
 
   it("gives up at once on a partial email whose stored place holds another message, read under its UIDVALIDITY", async () => {
     const attachment = { name: "figures.txt", mime: "text/plain", content: `Quarterly figures ${"x".repeat(400_000)}` }
-    const { json, mailbox, path } = await setup([fake("2", 10, { attachment })])
-    await json("search", "messages", "invoice")
+    const { mailbox, path, syncByQuery } = await setup([fake("2", 10, { attachment })])
+    await syncByQuery("invoice")
     const asked: Quick[] = []
     const { find: _find, ...plain } = fakeMailSource(mailbox)
     const elsewhere: MailSource = {
@@ -318,8 +372,8 @@ describe("mail server search", () => {
 
   it("gives up on a partial email the server keeps not giving after three syncs", async () => {
     const attachment = { name: "figures.txt", mime: "text/plain", content: `Quarterly figures ${"x".repeat(400_000)}` }
-    const { json, mailbox, path } = await setup([fake("2", 10, { attachment })])
-    await json("search", "messages", "invoice")
+    const { mailbox, path, syncByQuery } = await setup([fake("2", 10, { attachment })])
+    await syncByQuery("invoice")
     mailbox.unreadable = ["2"]
     const opened = await openStore({ path })
     try {
@@ -386,19 +440,26 @@ describe("mail server search", () => {
     expect(await stored()).toEqual(["m1"])
   })
 
-  it("tags mail it stores with the owner's rules, since sync never reads it again", async () => {
-    const { json, tagged } = await setup([fake("3", 11, {})], {
+  it("tags mail sync --query stores with the owner's rules, since a full sync never reads it again", async () => {
+    const { json, tagged, syncByQuery } = await setup([fake("3", 11, {})], {
       tagFrom: { from: "ann@example.com", tags: ["billing"] },
     })
     expect(byRef((await json("search", "messages", "invoice")).items)).toEqual({ m1: "archive", m3: "server" })
+    expect(await tagged()).toEqual([])
+    await syncByQuery("invoice")
     expect(await tagged()).toEqual([["m3", "billing"]])
   })
 
   it("keeps mail an owner's skip rule leaves out of the store out of it", async () => {
-    const { json, stored } = await setup([fake("2", 10, { from: ["Shop", "news@shop.example"] }), fake("3", 11, {})], {
-      skipFrom: "news@shop.example",
-    })
+    const { json, stored, syncByQuery } = await setup(
+      [fake("2", 10, { from: ["Shop", "news@shop.example"] }), fake("3", 11, {})],
+      {
+        skipFrom: "news@shop.example",
+      },
+    )
     expect(byRef((await json("search", "messages", "invoice")).items)).toEqual({ m1: "archive", m3: "server" })
+    expect(await stored()).toEqual(["m1"])
+    await syncByQuery("invoice")
     expect((await stored()).sort()).toEqual(["m1", "m3"])
   })
 

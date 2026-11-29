@@ -50,6 +50,10 @@ export const message = v.strictObject({
     v.optional(v.picklist(["archive", "server", "both"])),
     "Where a search found it: the local archive, the messenger's server, or both.",
   ),
+  ingested: about(
+    v.optional(v.literal(false)),
+    "`false`: the search showed it from the server's answer and stored nothing; `sync --query` stores it.",
+  ),
   discovery: about(
     v.optional(
       v.strictObject({

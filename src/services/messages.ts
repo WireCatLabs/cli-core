@@ -127,6 +127,7 @@ export type FoundMessage = StoredHit & {
   score?: number | null
   exact?: boolean
   source?: HitSource
+  ingested?: false
   context?: WindowedMessage[]
   /** A discovery hit's later messages that share a rare word with it, latest first; one may change or cancel it. */
   followUps?: FoundMessage[]

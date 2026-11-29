@@ -144,7 +144,13 @@ export {
   scoreSenders,
 } from "./sender-scores.js"
 export { type MailCriteria, mailCriteriaOf, narrows } from "./server-query.js"
-export { type MailServerAccess, type MailServerRequest, searchMailServer } from "./server-search.js"
+export {
+  type MailServerAccess,
+  type MailServerFinds,
+  type MailServerRequest,
+  searchMailServer,
+  syncMailServer,
+} from "./server-search.js"
 export type { Listed, MailSource, Quick, Searched } from "./source.js"
 export { SEARCH_REFUSED, searchRefused } from "./source.js"
 export {
