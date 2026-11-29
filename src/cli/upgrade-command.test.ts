@@ -107,7 +107,16 @@ describe.each(["max", "tg"])("the shared upgrade command for %s", (command) => {
     expect(ports.install).toHaveBeenCalledOnce()
   })
 
-  it.each(["checkout", "npx", "unknown"] as const)("names the manual path for %s", async (installer) => {
+  it("upgrades with pnpm when it cannot tell which package manager installed the tool", async () => {
+    const ports = fake()
+    ports.installer = () => "unknown"
+    const result = await call(command, ["upgrade", "--json"], ports)
+    expect(result.code).toBe(0)
+    expect(itemOf(result.stdout[0])).toMatchObject({ installer: "pnpm", updated: true })
+    expect(ports.install).toHaveBeenCalledWith(expect.arrayContaining(["pnpm", "add", "-g"]))
+  })
+
+  it.each(["checkout", "npx"] as const)("names the manual path for %s", async (installer) => {
     const ports = fake()
     ports.installer = () => installer
     const result = await call(command, ["upgrade", "--json"], ports)

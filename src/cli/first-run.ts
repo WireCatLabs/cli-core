@@ -201,7 +201,7 @@ const askTools = async (run: FirstRun) => {
     const tool = missing[number - 1] as (typeof missing)[number]
     const argv = updateCommand(installer, tool.package)
     if (!argv) {
-      io.say(`Install ${tool.command} with \`npm install -g ${tool.package}\`.`)
+      io.say(`Install ${tool.command} with \`pnpm add -g ${tool.package}\` (or \`npm install -g ${tool.package}\`).`)
       continue
     }
     io.say(`Installing ${tool.command}: ${argv.join(" ")}`)

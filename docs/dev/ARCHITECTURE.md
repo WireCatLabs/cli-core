@@ -855,7 +855,7 @@ it by editing that line in a PR of its own, merged before the migration.
    `version`. Two folders with one version — the generated one and its custom one, as version 7 —
    apply as one migration and write one `schema_migrations` row. Versions run on without a gap
    (`manifest.test.ts:38-44`).
-6. **`minCompatible` stays where it is** — 30 after the tag compatibility boundary — for an additive change. Every manifest row declares it explicitly; it cannot decrease. Raising it locks every
+6. **`minCompatible` stays where it is** (79 since version 79) for an additive change. Every manifest row declares it explicitly; it cannot decrease. Raising it locks every
    older build out of the file: ask the owner first; it is a major version of this package, and
    tg-cli and max-cli ship their upgrade the same day. Such a row also names `tables`: every base table the
    migration changes, by its name before it, including those its statements' triggers write (an `UPDATE chats` of a
@@ -864,6 +864,20 @@ it by editing that line in a PR of its own, merged before the migration.
    `search_index_state` and the whole schema, into `backups/` beside the store; `store restore <copy>` returns the
    store to the old version. The rollback undoes the schema of every migration in that upgrade and the rows of the
    named tables; rows an additive migration of the same upgrade rewrote in a table not named stay as they are.
+
+   **A rename goes in two steps** (IDEA-4, owner's ruling NEED-157 A, 2026-11-29). So does any other change that
+   builds already installed cannot read. Versions 78 and 79 were renames two days apart, and each locked out every
+   older CLI at once.
+   - The **expand** step adds the new form and keeps the old one readable and written. Older builds keep working, and
+     `minCompatible` stays where it is.
+   - The **contract** step removes the old form and raises `minCompatible`. Its manifest rows name the expand version
+     in `contracts`. A release must have shipped that version at least 30 days before the contract's folder date.
+   - The test "contracts an expand version released 30 days before it" (`src/store/sqlite/manifest.test.ts`) checks
+     each raise after version 79. It reads the release date from the `CHANGELOG.md` section that first names
+     `store version <n>`, so that entry must name it.
+   - An emergency that cannot wait, such as a store that loses data, sets `emergency: "<reason>"` instead of
+     `contracts`. The test prints the reason. Ask the owner first, as for any raise.
+   - `store check` names the CLIs a pending raise will lock out before the migration runs.
 7. **`pnpm db:bundle`** after every `db:generate` and every edit of a `migration.sql`. It rewrites
    `src/store/sqlite/migrations.generated.ts`; `pnpm build` does not, and the test "are bundled
    exactly as drizzle-kit wrote them" (`manifest.test.ts:22`) fails until you run it.

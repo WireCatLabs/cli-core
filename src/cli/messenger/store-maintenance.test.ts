@@ -20,6 +20,7 @@ import { DEFAULT_TASK_CATEGORIES } from "../../domain/task-categories.js"
 import { ENTITIES } from "../../entities/index.js"
 import { MIGRATIONS, migrate } from "../../store/migrations.js"
 import { openCache, openFile } from "../../store/open.js"
+import { recordClient } from "../../store/sqlite/clients.js"
 import { openStore } from "../../store/store.js"
 import { configCommand } from "../config-command.js"
 import { run } from "../program.js"
@@ -282,6 +283,20 @@ describe("store check", () => {
     expect(first.checks.search_indexes).toBe(false)
     expect(first.search_indexes.messages_fts).not.toBe("ok")
     expect((await call(["store", "check", "--json"], env)).answer.search_indexes).toEqual(first.search_indexes)
+  })
+})
+
+describe("store check on a file behind this build", () => {
+  it("**names the CLIs its migration will lock out, before it runs**", async () => {
+    const env = envFor()
+    const database = await seeded(env, 78)
+    recordClient(database, { command: "tg", version: "0.9.0", speaks: 78 }, 1)
+    database.close()
+
+    const { stderr } = await call(["store", "check", "--json"], env)
+    expect(stderr.join("\n")).toContain(
+      `migrating the store to schema ${latest} raises its minimum; tg 0.9.0 will not open it until upgraded — run \`tg upgrade\``,
+    )
   })
 })
 

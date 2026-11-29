@@ -119,6 +119,133 @@ describe("the generated migrations", () => {
   })
 })
 
+const LAST_UNCHECKED_RAISE = 79
+const DAY = 86_400_000
+const CHANGELOG = readFileSync(join(import.meta.dirname, "../../../CHANGELOG.md"), "utf8")
+
+/** The date of the oldest release whose changelog section names `store version <n>`. */
+const shippedOn = (version: number, changelog: string): number | undefined => {
+  const named = new RegExp(`store version ${version}\\b`)
+  return changelog
+    .split(/^(?=## )/m)
+    .flatMap((section) => {
+      const date = /^## \S+ — (\d{2})\.(\d{2})\.(\d{4})/.exec(section)
+      return date && named.test(section) ? [Date.UTC(Number(date[3]), Number(date[2]) - 1, Number(date[1]))] : []
+    })
+    .reduce<number | undefined>((oldest, at) => (oldest === undefined || at < oldest ? at : oldest), undefined)
+}
+
+const folderDate = (name: string): number =>
+  Date.UTC(Number(name.slice(0, 4)), Number(name.slice(4, 6)) - 1, Number(name.slice(6, 8)))
+
+/**
+ * A version after 79 that raises `minCompatible` contracts an expand version shipped 30 days before its own folder,
+ * or names an emergency. What is wrong with each, and the emergencies to print.
+ */
+const twoStepCheck = (manifest: (typeof MANIFEST)[number][], changelog: string) => {
+  const problems: string[] = []
+  const emergencies: string[] = []
+  let floor = 0
+  for (const [index, entry] of manifest.entries()) {
+    if (manifest[index - 1]?.version === entry.version) continue
+    const rows = manifest.filter(({ version }) => version === entry.version)
+    const raises = entry.minCompatible > floor
+    floor = entry.minCompatible
+    if (!raises || entry.version <= LAST_UNCHECKED_RAISE) continue
+    const emergency = rows.find((row) => row.emergency)?.emergency
+    const contracts = rows.find((row) => row.contracts !== undefined)?.contracts
+    if (emergency) {
+      emergencies.push(`version ${entry.version} raises minCompatible with no expand step: ${emergency}`)
+      continue
+    }
+    if (contracts === undefined) {
+      problems.push(`version ${entry.version} raises minCompatible, so it names the expand version it contracts`)
+      continue
+    }
+    const expand = manifest.filter(({ version }) => version === contracts)
+    const before = manifest.filter(({ version }) => version < contracts).at(-1)
+    if (contracts >= entry.version || expand.length === 0) {
+      problems.push(`version ${entry.version} contracts ${contracts}, which is not an earlier version`)
+      continue
+    }
+    if (before && (expand[0]?.minCompatible ?? 0) > before.minCompatible) {
+      problems.push(`version ${entry.version} contracts ${contracts}, which raised minCompatible itself`)
+      continue
+    }
+    const shipped = shippedOn(contracts, changelog)
+    if (shipped === undefined) {
+      problems.push(`version ${entry.version} contracts ${contracts}, and no release in CHANGELOG.md names it`)
+      continue
+    }
+    const days = Math.floor((folderDate(entry.name) - shipped) / DAY)
+    if (days < 30)
+      problems.push(`version ${entry.version} contracts ${contracts}, released ${days} days before it, not 30`)
+  }
+  return { problems, emergencies }
+}
+
+describe("a migration that raises minCompatible", () => {
+  it("**contracts an expand version released 30 days before it**, or prints its emergency", () => {
+    const { problems, emergencies } = twoStepCheck(MANIFEST, CHANGELOG)
+    for (const line of emergencies) process.stderr.write(`${line}\n`)
+    expect(problems).toEqual([])
+  })
+
+  const changelog = `## 2.0.0 — 03.12.2026
+
+- **Old ids go (store version 82, \`minCompatible\` 82).**
+
+## 1.0.0 — 01.11.2026
+
+- **New ids beside the old ones (store version 80).**
+`
+  const base = { version: 79, minCompatible: 79 }
+  const at = (date: string, version: number, minCompatible: number, more = {}) => ({
+    name: `${date}000000_version-${version}`,
+    version,
+    minCompatible,
+    ...more,
+  })
+  const check = (...entries: (typeof MANIFEST)[number][]) =>
+    twoStepCheck([{ name: "20261128000000_version-79", ...base }, ...entries], changelog)
+
+  it("passes a contract of a version released 30 days before it, and leaves old raises alone", () => {
+    expect(check(at("20261101", 80, 79), at("20261201", 81, 81, { contracts: 80 }))).toEqual({
+      problems: [],
+      emergencies: [],
+    })
+    expect(twoStepCheck([{ name: "20261128000000_version-79", ...base }], "").problems).toEqual([])
+  })
+
+  it("refuses a raise that names no expand version, one released too late and one never released", () => {
+    expect(check(at("20261101", 80, 80)).problems).toEqual([
+      "version 80 raises minCompatible, so it names the expand version it contracts",
+    ])
+    expect(check(at("20261101", 80, 79), at("20261130", 81, 81, { contracts: 80 })).problems).toEqual([
+      "version 81 contracts 80, released 29 days before it, not 30",
+    ])
+    expect(
+      check(at("20261101", 80, 79), at("20261101", 81, 79), at("20261215", 82, 82, { contracts: 81 })).problems,
+    ).toEqual(["version 82 contracts 81, and no release in CHANGELOG.md names it"])
+  })
+
+  it("refuses a contract of a version that is later or raised minCompatible itself", () => {
+    expect(check(at("20261101", 80, 79), at("20261201", 81, 81, { contracts: 81 })).problems).toEqual([
+      "version 81 contracts 81, which is not an earlier version",
+    ])
+    expect(
+      check(at("20261101", 80, 80, { emergency: "x" }), at("20261215", 81, 81, { contracts: 80 })).problems,
+    ).toEqual(["version 81 contracts 80, which raised minCompatible itself"])
+  })
+
+  it("lets an emergency through and gives its reason", () => {
+    expect(check(at("20261101", 80, 80, { emergency: "a store that corrupts mail" }))).toEqual({
+      problems: [],
+      emergencies: ["version 80 raises minCompatible with no expand step: a store that corrupts mail"],
+    })
+  })
+})
+
 const OPENER = `
 import { registerHooks } from "node:module"
 registerHooks({

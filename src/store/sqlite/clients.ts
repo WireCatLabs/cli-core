@@ -81,18 +81,29 @@ const upgradeOf = (clients: readonly StoreClient[]) => clients.map(({ command })
 export const lockedOutNotice = (
   clients: readonly StoreClient[],
   { command, schema, minCompatible }: { command?: string; schema: number; minCompatible: number },
+): string | undefined =>
+  lockout(clients, { command, minCompatible }, `the store moved to schema ${schema}`, "can no longer")
+
+/** The same sentence before the migration, from a check that does not migrate. */
+export const lockoutAhead = (
+  clients: readonly StoreClient[],
+  { command, schema, minCompatible }: { command?: string; schema: number; minCompatible: number },
+): string | undefined =>
+  lockout(clients, { command, minCompatible }, `migrating the store to schema ${schema} raises its minimum`, "will not")
+
+const lockout = (
+  clients: readonly StoreClient[],
+  { command, minCompatible }: { command?: string | undefined; minCompatible: number },
+  lead: string,
+  cannot: string,
 ): string | undefined => {
   const others = clients.filter((one) => one.command !== command)
   const behind = others.filter(({ speaks }) => speaks < minCompatible)
   const named = behind.map(({ command, version }) => `${command} ${version}`).join(", ")
-  if (behind.length)
-    return `the store moved to schema ${schema}; ${named} can no longer open it until upgraded — run ${upgradeOf(behind)}`
+  if (behind.length) return `${lead}; ${named} ${cannot} open it until upgraded — run ${upgradeOf(behind)}`
   // A CLI that has not opened the store since clients were recorded is unknown here, but may still be behind.
   if (!others.length)
-    return (
-      `the store moved to schema ${schema}; every other WireCat CLI that uses it needs a version that speaks it — ` +
-      "run `<cli> upgrade` for each"
-    )
+    return `${lead}; every other WireCat CLI that uses it needs a version that speaks it — run \`<cli> upgrade\` for each`
   return undefined
 }
 

@@ -1,5 +1,6 @@
 import type { CacheDatabase } from "./driver.js"
 import { MIGRATIONS, type Migration } from "./migrations.js"
+import { lockoutAhead, storeClients } from "./sqlite/clients.js"
 
 export const SPEAKS = MIGRATIONS.at(-1)?.version ?? 0
 
@@ -52,4 +53,15 @@ export const compatibilityOf = (file: FileSchema | undefined, migrations: readon
     reason,
     upgrade: version < speaks ? { version: speaks, minCompatible: raisedTo } : null,
   }
+}
+
+/** Before this build migrates the file: the other CLIs the raised minimum will lock out, and what to run. */
+export const pendingLockout = (database: CacheDatabase, command: string): string | undefined => {
+  const { upgrade, minCompatible } = compatibilityOf(fileSchemaOf(database))
+  if (!upgrade || upgrade.minCompatible <= minCompatible) return undefined
+  return lockoutAhead(storeClients(database), {
+    command,
+    schema: upgrade.version,
+    minCompatible: upgrade.minCompatible,
+  })
 }
