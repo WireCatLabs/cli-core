@@ -1,1 +1,8 @@
-[]
+[
+  {
+    "repo": "wirecat",
+    "pr": 3485,
+    "until": "2026-12-06",
+    "reason": "#3485 rewords meetings list (its finds are never stored) and adds meetings sync --query; wcat's reviewed overrides in src/contract-overrides/meetings.ts still name the old core definitions"
+  }
+]

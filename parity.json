@@ -877,6 +877,10 @@
       "value": "<purposes>",
       "meaning": "the linked chats' purposes to read, comma-separated, or all; a chat left out is counted"
     },
+    "--query": {
+      "value": "<query>",
+      "meaning": "store what a search with this query finds on the messenger's server and shows unstored"
+    },
     "--question": {
       "meaning": "match only questions"
     },
@@ -3656,6 +3660,10 @@
         "--no-catch-up": "all",
         "--page-size": "all",
         "--pause": "all",
+        "--query": {
+          "in": ["max", "tg"],
+          "reason": "WhatsApp has no server search, so no find of a search is left unstored"
+        },
         "--since-time": "all",
         "--with-muted": "all"
       }

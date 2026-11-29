@@ -1,5 +1,4 @@
 [
-  "messages sync --query",
   "replies audience --reply",
   "replies edit --as-reply",
   "replies edit --contacts-only",
