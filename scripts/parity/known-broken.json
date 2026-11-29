@@ -1,29 +1,5 @@
 [
   {
-    "repo": "slack-cli",
-    "pr": 3365,
-    "until": "2026-12-03",
-    "reason": "#3365 marks the session and mirrors commands as cli-core own; src/mcp.test.ts still pins them among this CLI own commands"
-  },
-  {
-    "repo": "attio-cli",
-    "pr": 3365,
-    "until": "2026-12-03",
-    "reason": "#3365 marks the session and mirrors commands as cli-core own; src/mcp.test.ts still pins them among this CLI own commands"
-  },
-  {
-    "repo": "linear-cli",
-    "pr": 3365,
-    "until": "2026-12-03",
-    "reason": "#3365 marks the session and mirrors commands as cli-core own; src/mcp.test.ts still pins them among this CLI own commands"
-  },
-  {
-    "repo": "wordpress-cli",
-    "pr": 3365,
-    "until": "2026-12-03",
-    "reason": "#3365 marks the session and mirrors commands as cli-core own; src/mcp.test.ts still pins session status and session list among this CLI own commands"
-  },
-  {
     "repo": "drive-cli",
     "pr": 3424,
     "until": "2026-12-12",
@@ -42,73 +18,7 @@
     "reason": "#3437 (3.0) merges cli-core's 51 entry points into 7: the CLI still imports the old subpaths (@wirecat/cli-core/cli, /store, /cli/start, …) until it adopts 3.0 and cli-base 2.0.0"
   },
   {
-    "repo": "gcal-cli",
-    "pr": 3437,
-    "until": "2026-12-12",
-    "reason": "#3437 (3.0) merges cli-core's 51 entry points into 7: the CLI still imports the old subpaths (@wirecat/cli-core/cli, /store, /cli/start, …) until it adopts 3.0 and cli-base 2.0.0"
-  },
-  {
     "repo": "zoom-cli",
-    "pr": 3437,
-    "until": "2026-12-12",
-    "reason": "#3437 (3.0) merges cli-core's 51 entry points into 7: the CLI still imports the old subpaths (@wirecat/cli-core/cli, /store, /cli/start, …) until it adopts 3.0 and cli-base 2.0.0"
-  },
-  {
-    "repo": "bitrix24-cli",
-    "pr": 3437,
-    "until": "2026-12-12",
-    "reason": "#3437 (3.0) merges cli-core's 51 entry points into 7: the CLI still imports the old subpaths (@wirecat/cli-core/cli, /store, /cli/start, …) until it adopts 3.0 and cli-base 2.0.0"
-  },
-  {
-    "repo": "amo-cli",
-    "pr": 3437,
-    "until": "2026-12-12",
-    "reason": "#3437 (3.0) merges cli-core's 51 entry points into 7: the CLI still imports the old subpaths (@wirecat/cli-core/cli, /store, /cli/start, …) until it adopts 3.0 and cli-base 2.0.0"
-  },
-  {
-    "repo": "asterisk-cli",
-    "pr": 3437,
-    "until": "2026-12-12",
-    "reason": "#3437 (3.0) merges cli-core's 51 entry points into 7: the CLI still imports the old subpaths (@wirecat/cli-core/cli, /store, /cli/start, …) until it adopts 3.0 and cli-base 2.0.0"
-  },
-  {
-    "repo": "beeline-cli",
-    "pr": 3437,
-    "until": "2026-12-12",
-    "reason": "#3437 (3.0) merges cli-core's 51 entry points into 7: the CLI still imports the old subpaths (@wirecat/cli-core/cli, /store, /cli/start, …) until it adopts 3.0 and cli-base 2.0.0"
-  },
-  {
-    "repo": "hubspot-cli",
-    "pr": 3437,
-    "until": "2026-12-12",
-    "reason": "#3437 (3.0) merges cli-core's 51 entry points into 7: the CLI still imports the old subpaths (@wirecat/cli-core/cli, /store, /cli/start, …) until it adopts 3.0 and cli-base 2.0.0"
-  },
-  {
-    "repo": "linear-cli",
-    "pr": 3437,
-    "until": "2026-12-12",
-    "reason": "#3437 (3.0) merges cli-core's 51 entry points into 7: the CLI still imports the old subpaths (@wirecat/cli-core/cli, /store, /cli/start, …) until it adopts 3.0 and cli-base 2.0.0"
-  },
-  {
-    "repo": "notion-cli",
-    "pr": 3437,
-    "until": "2026-12-12",
-    "reason": "#3437 (3.0) merges cli-core's 51 entry points into 7: the CLI still imports the old subpaths (@wirecat/cli-core/cli, /store, /cli/start, …) until it adopts 3.0 and cli-base 2.0.0"
-  },
-  {
-    "repo": "slack-cli",
-    "pr": 3437,
-    "until": "2026-12-12",
-    "reason": "#3437 (3.0) merges cli-core's 51 entry points into 7: the CLI still imports the old subpaths (@wirecat/cli-core/cli, /store, /cli/start, …) until it adopts 3.0 and cli-base 2.0.0"
-  },
-  {
-    "repo": "wordpress-cli",
-    "pr": 3437,
-    "until": "2026-12-12",
-    "reason": "#3437 (3.0) merges cli-core's 51 entry points into 7: the CLI still imports the old subpaths (@wirecat/cli-core/cli, /store, /cli/start, …) until it adopts 3.0 and cli-base 2.0.0"
-  },
-  {
-    "repo": "ydisk-cli",
     "pr": 3437,
     "until": "2026-12-12",
     "reason": "#3437 (3.0) merges cli-core's 51 entry points into 7: the CLI still imports the old subpaths (@wirecat/cli-core/cli, /store, /cli/start, …) until it adopts 3.0 and cli-base 2.0.0"
