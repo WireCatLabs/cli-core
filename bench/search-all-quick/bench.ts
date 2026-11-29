@@ -397,8 +397,12 @@ const MODES: Mode[] = [
   { name: "default", request: {}, flags: [] },
   { name: "--exact", request: { exact: true }, flags: ["--exact"] },
   ...(args.mode as string[]).map((spec) => {
-    const [name, request, ...flags] = spec.split(":")
-    return { name: name as string, request: JSON.parse(request || "{}"), flags: flags.join(":").split(" ").filter(Boolean) }
+    // name:{request JSON}:flags — the JSON holds colons of its own, so the name ends at the first and the flags start
+    // after the last.
+    const name = spec.slice(0, spec.indexOf(":"))
+    const flags = spec.slice(spec.lastIndexOf(":") + 1)
+    const request = spec.slice(name.length + 1, spec.length - flags.length - 1)
+    return { name, request: JSON.parse(request || "{}"), flags: flags.split(" ").filter(Boolean) }
   }),
 ]
 
