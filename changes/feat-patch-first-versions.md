@@ -1,4 +1,4 @@
-### Changed — may break callers
+### Changed — experimental
 
 - **Releases now raise the patch for fixes and additions, and the minor for a break.** Before, every addition raised
   the minor and every break of the stable API the major, so cli-core went from 1.0.0 to 3.2.0 in four days. A major
