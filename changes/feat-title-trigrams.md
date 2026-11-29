@@ -1,6 +1,6 @@
 ### Added
 
-- **A 3+ letter piece inside any title or name matches** (owner's ruling NEED-167 A, 2026-11-29; store version 81).
+- **A 3+ letter piece inside any title or name matches** (owner's ruling, 2026-11-29; store version 81).
   `miner` finds "AsicMinerValue" in `search notes`, `search events`, the meetings, deals and business lanes of
   `search all`, and `documents list`, which backs Desktop's Documents page and found it by whole words only. The
   piece ranks below every hit the words find (whole word, word start, other forms), in any letter case, Cyrillic

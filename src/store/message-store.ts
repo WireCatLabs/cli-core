@@ -127,7 +127,7 @@ export interface MessageStoreAreas {
    * Every document of every account, and every meeting, call and event as one row each: what a page lists.
    * @experimental */
   readonly listings: DocumentListing & MeetingListing
-  /** A 3+ letter piece inside any title or name, through each kind's trigram index (NEED-167 A). @experimental */
+  /** A 3+ letter piece inside any title or name, through each kind's trigram index. @experimental */
   readonly titles: TitleTrigrams
   /**
    * Calendars and their entries, the source records of events: the `EventStore` a calendar CLI writes through.

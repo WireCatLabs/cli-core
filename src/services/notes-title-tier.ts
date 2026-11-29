@@ -48,7 +48,7 @@ export const equalTitleFirst = <T extends { note: Note }>(hits: [string, T][], w
 }
 
 /**
- * The notes and documents whose title or file name holds every 3+ letter piece of the words (NEED-167 A), kept to
+ * The notes and documents whose title or file name holds every 3+ letter piece of the words, kept to
  * those `match` returns (the caller's filter and scope): an equal title first, then whole words, word starts and
  * pieces inside a word, newest first in each. `capped` when a kind gave its most.
  */
@@ -79,7 +79,7 @@ const KINDS = ["document", "note"] as const
 
 /**
  * A title holding every word whole (equal, as a phrase, apart) comes first, as before: in one column with a long body,
- * bm25 would bury it. NEED-167 A: a word's start or a piece inside a title ranks below every hit the words found; such
+ * bm25 would bury it. A word's start or a piece inside a title ranks below every hit the words found; such
  * a hit the words found too keeps its place, and the rest go after the last word hit, before meaning-only hits.
  */
 export const withTitleHits = <T extends { foundBy: string[] }>(
