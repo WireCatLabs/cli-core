@@ -83,7 +83,7 @@ Follow the same cost gate and loop through MCP: each step is the same command, r
 `{{command}}_read` (`conversations batches status`, `conversations batches show`,
 `conversations show`) or `{{command}}_write` (`conversations links rebuild`, `conversations links add`,
 `conversations links clear`), as `{ "command": "conversations links rebuild", "arguments": { … } }`.
-`{{command}}_tools_search` shows each one's arguments.
+`{{command}}_tools_search` with a command's exact name shows its arguments.
 
 Use `chat` for the chat reference, and `size` for the batch size (10–200, default 50).
 Send `batch`, `model`, `skill` and `answers` as the arguments of `conversations links add`.

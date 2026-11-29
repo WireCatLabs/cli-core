@@ -3,8 +3,10 @@ import type { CallToolResult, McpServer, ServerContext } from "@modelcontextprot
 import { toJsonSchema, toStandardJsonSchema } from "@valibot/to-json-schema"
 import { CliError } from "@wirecat/cli-base"
 import type { CommandOutput } from "@wirecat/cli-base/commands"
+import { MAX_NEXT_STEPS, type Meta, type NextStep } from "@wirecat/cli-base/standards"
 import * as v from "valibot"
 import { answerSchema, listOf } from "../cli/envelope.js"
+import { nextStep } from "../cli/steps.js"
 import { ENTITIES, type EntityName } from "../entities/index.js"
 import type { AppErrors } from "../errors/reasons.js"
 import type { CommandAvailability } from "./agent.js"
@@ -26,13 +28,42 @@ import {
   WRITE,
 } from "./tool.js"
 
-const MATCHES = 8
+// Claude Code saves an answer over 25,000 tokens to a file the agent never reads: one match with 14 arguments is
+// 1,700 characters, a match's answer schema was up to 60,000.
+const MATCHES = 5
+const FULL_MATCHES = 2
+/** A match scoring under half the best one answers another task: `polls create` for "messages send". */
+const NEAR = 0.5
+/** About 10,000 tokens, where Claude Code starts to warn; an answer past it is cut where a page can carry the rest. */
+export const AGENT_ANSWER_CHARS = 40_000
 const ANSWER = answerSchema()
+/** Groups that run the CLI rather than the service: one line of names in the listing, not a line each. */
+const SERVICE_GROUPS = new Set([
+  "commands",
+  "config",
+  "doctor",
+  "flood",
+  "guide",
+  "mcp",
+  "metadata",
+  "models",
+  "runs",
+  "schedule",
+  "server",
+  "session",
+  "skill",
+  "store",
+  "sync",
+  "upgrade",
+])
 
 // The listing shows an agent only what it acts on; the server still checks every answer against the full envelope,
-// and tools_search gives each command's full answer. meta.ranking alone took 2,800 characters of every connect.
+// and tools_search with `schema` gives one command's. meta.ranking alone took 2,800 characters of every connect.
 const agentAnswer = (prefix: string, writes: boolean) => {
-  const meta = v.pipe(v.looseObject({}), v.description(`run facts; ${prefix}_tools_search shows the full answer`))
+  const meta = v.pipe(
+    v.looseObject({}),
+    v.description(`run facts; ${prefix}_tools_search with schema: true shows the full answer`),
+  )
   const next = v.optional(v.pipe(v.array(v.looseObject({})), v.description("steps to run next: command and args")))
   return v.looseObject(
     writes
@@ -67,8 +98,10 @@ export interface McpCommand {
   keywords?: readonly string[]
   writes: boolean
   input: Input
-  /** The envelope it answers with, when it declares its entity; any envelope otherwise. */
+  /** The envelope it answers with; else the one of `answers`; any envelope otherwise. */
   output?: v.GenericSchema
+  /** The name of the entity it answers with, `message_write`, when it declares one. */
+  answers?: string
   /** `run` checks the arguments itself, and records a refusal. */
   checked?: boolean
   run: (args: Record<string, unknown>, ctx: ServerContext) => Promise<CallToolResult>
@@ -125,9 +158,19 @@ const fieldsOf = (command: string, one: McpCommand): [number, string[]][] =>
  * named exactly ranks first. No word lists everything.
  */
 export const search = (commands: Record<string, McpCommand>, query: string): [string, McpCommand][] => {
+  if (!normal(query)) return Object.entries(commands).sort((a, b) => a[0].localeCompare(b[0]))
+  return scored(commands, query).map(({ entry }) => entry)
+}
+
+interface Scored {
+  entry: [string, McpCommand]
+  exact: boolean
+  score: number
+}
+
+const scored = (commands: Record<string, McpCommand>, query: string): Scored[] => {
   const named = normal(query)
   const all = Object.entries(commands)
-  if (!named) return all.map((entry) => entry).sort((a, b) => a[0].localeCompare(b[0]))
   const words = [
     ...new Set(
       wordsOf(query)
@@ -147,18 +190,168 @@ export const search = (commands: Record<string, McpCommand>, query: string): [st
         )
         const matched = weights.filter((weight) => weight > 0).length
         const exact = normal(entry[0]) === named || (entry[1].aliases ?? []).some((alias) => normal(alias) === named)
-        return { entry, matched, rank: (exact ? 1000 : 0) + matched * 10 + weights.reduce((a, b) => a + b, 0) }
+        return { entry, matched, exact, score: matched * 10 + weights.reduce((a, b) => a + b, 0) }
       })
-      .filter(({ matched, rank }) => matched > 0 || rank >= 1000)
+      .filter(({ matched, exact }) => matched > 0 || exact)
       // A tie goes to the shorter name, which holds less the task did not ask for: `messages send` first.
       .sort(
         (a, b) =>
-          b.rank - a.rank ||
+          Number(b.exact) - Number(a.exact) ||
+          b.score - a.score ||
           wordsOf(a.entry[0]).length - wordsOf(b.entry[0]).length ||
           a.entry[0].localeCompare(b.entry[0]),
       )
-      .map(({ entry }) => entry)
+      .map(({ entry, exact, score }) => ({ entry, exact, score }))
   )
+}
+
+const isApi = (command: string): boolean => command.split(" ")[0] === "api"
+
+/**
+ * The commands a task most likely means, best first. Generated `api *` commands rank below the hand-written ones and come in
+ * only when the task names `api` or no hand-written command scores near them: in hubspot "find contact" gave eight
+ * `api contacts-*` and no `people` command.
+ */
+export const matchesOf = (commands: Record<string, McpCommand>, query: string): [string, McpCommand][] => {
+  const ranked = scored(commands, query)
+  if (normal(query).split(" ")[0] === "api") return near(ranked)
+  const own = ranked.filter(({ entry, exact }) => exact || !isApi(entry[0]))
+  const api = ranked.filter(({ entry, exact }) => !exact && isApi(entry[0]))
+  return near(bestOf(own) >= NEAR * (api[0]?.score ?? 0) ? own : [...own, ...api])
+}
+
+const bestOf = (ranked: Scored[]): number => ranked.reduce((best, { score }) => Math.max(best, score), 0)
+
+const near = (ranked: Scored[]): [string, McpCommand][] => {
+  const best = bestOf(ranked)
+  return ranked.filter(({ exact, score }) => exact || score >= NEAR * best).map(({ entry }) => entry)
+}
+
+// Keywords that check a value, not what it means; the CLI checks them again. Data keys keep everything under them.
+const CHECKS = new Set(["$schema", "pattern", "minLength", "minItems"])
+const DATA = new Set(["default", "enum", "const", "examples"])
+
+/** A command's arguments as an agent needs them to call it: type, description, enum, default, required. */
+export const argumentsOf = (one: McpCommand): unknown => {
+  const bare = (node: unknown): unknown => {
+    if (Array.isArray(node)) return node.map(bare)
+    if (node === null || typeof node !== "object") return node
+    return Object.fromEntries(
+      Object.entries(node)
+        .filter(
+          ([key, value]) =>
+            !CHECKS.has(key) &&
+            !(key === "additionalProperties" && value === false) &&
+            !(key === "required" && Array.isArray(value) && value.length === 0),
+        )
+        .map(([key, value]) => [
+          key,
+          DATA.has(key)
+            ? value
+            : key === "properties" && value !== null && typeof value === "object"
+              ? Object.fromEntries(Object.entries(value).map(([name, inner]) => [name, bare(inner)]))
+              : bare(value),
+        ]),
+    )
+  }
+  return bare(toJsonSchema(one.input))
+}
+
+/** Shown only when it changes what the agent does: a command that is refused, or that asks the owner first. */
+const availabilityOf = (one: McpCommand) => {
+  const availability = one.availability?.()
+  return availability && (!availability.available || (availability.level ?? "allow") !== "allow")
+    ? { availability }
+    : {}
+}
+
+const shortMatch = (command: string, one: McpCommand) => ({
+  command,
+  does: one.description,
+  writes: one.writes,
+  ...availabilityOf(one),
+})
+
+const fullMatch = (command: string, one: McpCommand) => ({
+  command,
+  ...(one.title !== one.description ? { title: one.title } : {}),
+  does: one.description,
+  writes: one.writes,
+  ...(one.answers ? { answers: one.answers } : {}),
+  ...availabilityOf(one),
+  arguments: argumentsOf(one),
+})
+
+/** Every command a line, grouped by the first word; the CLI's own upkeep in one line, `api *` as a count. */
+const listingOf = (commands: Record<string, McpCommand>, prefix: string) => {
+  const all = search(commands, "")
+  const api = all.filter(([command]) => isApi(command))
+  // An upkeep command that is refused or asks first keeps its own line, so the listing still says so.
+  const service = all.filter(
+    ([command, one]) =>
+      !isApi(command) && SERVICE_GROUPS.has(command.split(" ")[0] ?? "") && !("availability" in availabilityOf(one)),
+  )
+  const own = all.filter(([command]) => !isApi(command) && !service.some(([named]) => named === command))
+  return [
+    ...own.map(([command, one]) => ({
+      command,
+      does: one.description,
+      ...(one.writes ? { writes: true } : {}),
+      ...availabilityOf(one),
+    })),
+    ...(service.length ? [{ group: "service", commands: service.map(([command]) => command) }] : []),
+    ...(api.length
+      ? [
+          {
+            group: "api",
+            count: api.length,
+            find: `${prefix}_tools_search with words that start with "api", for example "${api[0]?.[0]}"`,
+          },
+        ]
+      : []),
+  ]
+}
+
+/**
+ * The answer of `<prefix>_tools_search`: the first matches with their arguments, the rest a line each; with no
+ * words, the listing; with `schema` and a command's exact name, that command's answer schema too.
+ * @experimental
+ */
+export const searchAnswer = (
+  commands: Record<string, McpCommand>,
+  prefix: string,
+  { query = "", schema = false }: { query?: string; schema?: boolean } = {},
+) => {
+  if (schema) {
+    const command = Object.keys(commands).find((one) => normal(one) === normal(query))
+    const one = command === undefined ? undefined : commands[command]
+    if (command === undefined || !one)
+      throw new CliError("validation_error", `schema needs a command's exact name; "${query}" is none`)
+    const { next: _none, ...list } = listOf(`${prefix}_tools_search`, {
+      items: [
+        {
+          ...fullMatch(command, one),
+          output: toJsonSchema(one.output ?? (one.answers ? entityAnswer(one.answers) : ANSWER)),
+        },
+      ],
+      limit: 1,
+      has_more: false,
+    })
+    return list
+  }
+  const found = query.trim() ? matchesOf(commands, query) : []
+  const items = query.trim()
+    ? found
+        .slice(0, MATCHES)
+        .map(([command, one], index) => (index < FULL_MATCHES ? fullMatch(command, one) : shortMatch(command, one)))
+    : listingOf(commands, prefix)
+  // The tool takes no page: more matches mean narrower words, so the list carries no page.next to rerun.
+  const { next: _paging, ...list } = listOf(`${prefix}_tools_search`, {
+    items,
+    limit: Math.max(items.length, query.trim() ? MATCHES : 1),
+    has_more: found.length > items.length,
+  })
+  return list
 }
 
 const nearest = (commands: Record<string, McpCommand>, asked: string): string[] => {
@@ -183,6 +376,93 @@ const runnableOnly = (result: CallToolResult, offered: (command: string) => bool
     structuredContent: kept,
     content: result.content.map((part) => (part.type === "text" ? { ...part, text: JSON.stringify(kept) } : part)),
   }
+}
+
+type Body = Record<string, unknown> & { items?: unknown[]; next?: NextStep[]; meta?: Meta }
+
+const rewritten = (result: CallToolResult, body: Body): CallToolResult => ({
+  ...result,
+  structuredContent: body,
+  content: result.content.map((part) => (part.type === "text" ? { ...part, text: JSON.stringify(body) } : part)),
+})
+
+/**
+ * A page cut short at the size an agent reads whole, with a `page.next` that starts at the first row left out. Pages
+ * are offsets of `(page - 1) * limit`, so the shorter limit must divide the rows before this page. A cursor marks the
+ * end of the provider's page, never a row inside it, so a cursor list is not cut.
+ */
+const cutPage = (body: Body, command: string, one: McpCommand, args: Record<string, unknown>): Body | undefined => {
+  const { items, page } = body as { items?: unknown[]; page?: { mode?: string; limit?: number } }
+  if (!Array.isArray(items) || page?.mode !== "page" || typeof page.limit !== "number") return undefined
+  if (!("page" in one.input.entries && "limit" in one.input.entries)) return undefined
+  const before = (Number(args.page ?? 1) - 1) * page.limit
+  if (!Number.isSafeInteger(before) || before < 0) return undefined
+  const paged = body.next?.find((step) => step.kind === "command" && step.step === "page.next")
+  for (let shown = items.length - 1; shown >= 1; shown--) {
+    if (before % shown !== 0) continue
+    const values = { page: before / shown + 2, limit: shown }
+    const stepArgs = { ...(paged?.kind === "command" ? paged.args : args), ...values }
+    const fresh = nextStep("page.next", { command, args: stepArgs, values: { shown } })
+    const step = paged?.kind === "command" ? { ...paged, args: stepArgs, why: fresh.why } : fresh
+    const kept = {
+      ...body,
+      items: items.slice(0, shown),
+      page: { ...page, limit: shown, has_more: true, next_page: values.page },
+      next: [step, ...(body.next ?? []).filter((other) => other !== paged)].slice(0, MAX_NEXT_STEPS),
+    }
+    if (JSON.stringify(kept).length <= AGENT_ANSWER_CHARS) return kept
+  }
+  return undefined
+}
+
+/** Too large and no page to carry the rest: whole, with the issue named and, for a list, a limit that fits. */
+const flagged = (body: Body, size: number, command: string, one: McpCommand, args: Record<string, unknown>): Body => {
+  const items = Array.isArray(body.items) ? body.items.length : 0
+  const fits = Math.floor(((items * AGENT_ANSWER_CHARS) / size) * 0.9)
+  const step: NextStep[] =
+    !one.writes && "limit" in one.input.entries && fits >= 1 && fits < items
+      ? [
+          {
+            kind: "command",
+            step: "output.limit",
+            command,
+            args: { ...args, limit: fits },
+            why: `about ${fits} items fit in an answer an agent reads whole`,
+            safe_to_auto_execute: false,
+          },
+        ]
+      : []
+  const next = [...(body.next ?? []), ...step].slice(0, MAX_NEXT_STEPS)
+  const meta = body.meta
+  return {
+    ...body,
+    ...(next.length ? { next } : {}),
+    ...(meta
+      ? {
+          meta: {
+            ...meta,
+            issues: [
+              ...(meta.issues ?? []),
+              { code: "invalid_response" as const, reason: "answer.too-large", source: command },
+            ],
+          },
+        }
+      : {}),
+  }
+}
+
+/** An answer past what an agent reads whole: cut where a page carries the rest, else flagged; `meta` stays as it is. */
+const fitted = (
+  result: CallToolResult,
+  command: string,
+  one: McpCommand,
+  args: Record<string, unknown>,
+): CallToolResult => {
+  const body = result.structuredContent as Body | undefined
+  if (result.isError || !body) return result
+  const size = JSON.stringify(body).length
+  if (size <= AGENT_ANSWER_CHARS) return result
+  return rewritten(result, cutPage(body, command, one, args) ?? flagged(body, size, command, one, args))
 }
 
 const takesNothing = (one: McpCommand): boolean =>
@@ -230,38 +510,25 @@ export const registerCommands = (
       title: "Find a command",
       description:
         `Find the command for a task — ${tasks} — before calling ` +
-        `${prefix}_read or ${prefix}_write with it. Each match gives its command, whether it writes, its arguments and the shape of its answer. ` +
-        "With no words, lists every command and title, without arguments.",
+        `${prefix}_read or ${prefix}_write with it. Up to ${MATCHES} matches, best first: each gives its command, ` +
+        `what it does and whether it writes; the first ${FULL_MATCHES} also give their arguments. A command's exact ` +
+        "name ranks it first, with its arguments. With no words, lists every command a line, by group.",
       inputSchema: toStandardJsonSchema(
-        v.strictObject({ query: v.optional(v.pipe(v.string(), v.description("words that describe the task"))) }),
+        v.strictObject({
+          query: v.optional(v.pipe(v.string(), v.description("words that describe the task"))),
+          schema: v.optional(
+            v.pipe(v.boolean(), v.description("with a command's exact name as query: also the schema of its answer")),
+          ),
+        }),
       ),
       annotations: { ...READ, openWorldHint: false, idempotentHint: true },
     },
-    async ({ query }: { query?: string }) => {
-      const found = search(commands, query ?? "")
-      const items = query?.trim()
-        ? found.slice(0, MATCHES).map(([command, one]) => ({
-            command,
-            title: one.title,
-            description: one.description,
-            writes: one.writes,
-            availability: one.availability?.() ?? { available: true },
-            arguments: toJsonSchema(one.input),
-            output: toJsonSchema(one.output ?? ANSWER),
-          }))
-        : found.map(([command, one]) => ({
-            command,
-            title: one.title,
-            writes: one.writes,
-            availability: one.availability?.() ?? { available: true },
-          }))
-      // The tool takes no page: more matches mean narrower words, so the list carries no page.next to rerun.
-      const { next: _paging, ...list } = listOf(`${prefix}_tools_search`, {
-        items,
-        limit: Math.max(items.length, query?.trim() ? MATCHES : 1),
-        has_more: found.length > items.length,
-      })
-      return answered(list)
+    async ({ query, schema }: { query?: string; schema?: boolean }) => {
+      try {
+        return answered(searchAnswer(commands, prefix, { query: query ?? "", schema: schema === true }))
+      } catch (error) {
+        return failed(error, errors)
+      }
     },
   )
 
@@ -295,19 +562,16 @@ export const registerCommands = (
           )
         const args = writing ? agentArguments(given ?? {}) : (given ?? {})
         const caller = currentCaller() ?? callerOf(ctx, command.replace(/[ -]/g, "_"), callers)
+        const offered = (named: string) => byNormal.has(normal(named))
         if (one.checked)
-          return runnableOnly(await withCaller(caller, () => one.run(args, ctx)), (named) =>
-            byNormal.has(normal(named)),
-          )
+          return fitted(runnableOnly(await withCaller(caller, () => one.run(args, ctx)), offered), command, one, args)
         const parsed = v.safeParse(v.strictObject(one.input.entries), args)
         if (!parsed.success)
           throw new CliError("validation_error", `${command}: ${v.summarize(parsed.issues)}`, {
             arguments: toJsonSchema(one.input),
           })
-        return runnableOnly(
-          await withCaller(caller, () => one.run(parsed.output as Record<string, unknown>, ctx)),
-          (named) => byNormal.has(normal(named)),
-        )
+        const input = parsed.output as Record<string, unknown>
+        return fitted(runnableOnly(await withCaller(caller, () => one.run(input, ctx)), offered), command, one, input)
       } catch (error) {
         return failed(error, errors)
       }
@@ -368,8 +632,11 @@ export const surfaceCommands = (
   )
 }
 
+/** The name of the entity a command declares: `message`, `message.hit`. */
+export const answersOf = ({ entity, view }: CommandOutput): string => (view ? `${entity}.${view}` : entity)
+
 /** The envelope a command answers with, from the entity it declares (`annotate(…, { output })`). */
-export const outputOf = ({ entity, view }: CommandOutput): v.GenericSchema =>
-  answerSchema(
-    (ENTITIES[(view ? `${entity}.${view}` : entity) as EntityName] as v.GenericSchema | undefined) ?? v.unknown(),
-  )
+export const outputOf = (output: CommandOutput): v.GenericSchema => entityAnswer(answersOf(output))
+
+const entityAnswer = (name: string): v.GenericSchema =>
+  answerSchema((ENTITIES[name as EntityName] as v.GenericSchema | undefined) ?? v.unknown())

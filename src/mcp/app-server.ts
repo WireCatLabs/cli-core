@@ -20,7 +20,7 @@ import { mcpHttpMarker } from "./http/state.js"
 import { appInstructions } from "./instructions.js"
 import { envelope, PER_RUN } from "./server.js"
 import { answeredWire } from "./stdio-wire.js"
-import { type McpCommand, registerCommands } from "./surface.js"
+import { answersOf, type McpCommand, registerCommands } from "./surface.js"
 import { agentJson } from "./text.js"
 import { answered, failed } from "./tool.js"
 
@@ -105,6 +105,7 @@ export const createAppServer = (command: Command, context: BaseContext, options:
         writes: one.writes,
         availability: availability(one),
         input: one.input,
+        ...(one.output ? { answers: answersOf(one.output) } : {}),
         run: async (input, ctx): Promise<CallToolResult> => {
           const own = options.availability?.(one.path, settings.profile)
           if (own && !own.available)

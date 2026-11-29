@@ -56,6 +56,7 @@ headings.
 | `ai.ok` | `invalid_response` | models ai check: the model answered (a result, never raised) |  |
 | `ai.owner-only` | `permission_error` | only the owner chooses, unsets, checks or removes the AI model and its key, or revokes its consent |  |
 | `ai.setting-invalid` | `configuration_error` | the ai section or the model given is not one WireCat can use |  |
+| `answer.too-large` | `invalid_response` | the answer is longer than an agent reads whole; a smaller limit fits |  |
 | `api.disabled` | `configuration_error` | the provider's API is turned off for this OAuth project |  |
 | `api.unknown-method` | `validation_error` | the provider has no method by this name |  |
 | `busy.feed` | `validation_error` | a feed calendar has no busy times to ask; read its events with events list |  |

@@ -26,7 +26,10 @@ const searched = async (output?: v.GenericSchema) => {
   const client = new Client({ name: "fixture", version: "0" })
   await client.connect(clientSide)
   try {
-    const found = await client.callTool({ name: "chat_tools_search", arguments: { query: "chats show" } })
+    const found = await client.callTool({
+      name: "chat_tools_search",
+      arguments: { query: "chats show", schema: true },
+    })
     return (found.structuredContent as { items: { output: unknown }[] }).items[0]?.output
   } finally {
     await client.close()
@@ -34,7 +37,7 @@ const searched = async (output?: v.GenericSchema) => {
 }
 
 describe("the answer a command declares", () => {
-  it("is its entity's envelope, a list or one item, which tools_search shows", async () => {
+  it("is its entity's envelope, a list or one item, which tools_search shows when asked", async () => {
     const declared = outputOf({ entity: "chat" })
 
     expect(toJsonSchema(declared)).toEqual(toJsonSchema(answerSchema(ENTITIES.chat)))

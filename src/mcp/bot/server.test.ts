@@ -228,8 +228,8 @@ describe("bot mcp tools by permission level", () => {
     expect((await call(client, "recipients add", { chat: "-100" })).error?.code).toBe("permission_error")
     configure({ bot: { profiles: { sales: { permissions: { "mcp.authority": "allow" } } } } })
     expect(await client.commands()).toEqual(names)
-    expect((await client.describe("recipients add"))?.availability).toMatchObject({ available: true })
-    expect((await client.describe("config set"))?.availability).toMatchObject({ available: true })
+    expect((await client.describe("recipients add"))?.availability).toBeUndefined()
+    expect((await client.describe("config set"))?.availability).toBeUndefined()
     expect((await call(client, "config set", { setting: "sends_per_hour", value: "17" })).isError).toBe(false)
     const loaded = config.resolveSettings({ profile: "sales" }, { env, kind: "bot" })
     const personal = config.resolveSettings({ profile: "sales" }, { env, kind: "personal" })
@@ -238,7 +238,7 @@ describe("bot mcp tools by permission level", () => {
     expect(
       (await call(client, "config set", { setting: "permissions.mcp.authority", value: "deny" })).error?.code,
     ).toBe("permission_error")
-    expect((await client.describe("config set"))?.arguments.properties).not.toHaveProperty("personal")
+    expect((await client.describe("config set"))?.arguments?.properties).not.toHaveProperty("personal")
     configure({ bot: { profiles: { sales: { permissions: { "mcp.authority": "deny", bot: "readonly" } } } } })
     expect(await client.commands()).toEqual(names)
     expect((await client.describe("config set"))?.availability).toMatchObject({
@@ -274,12 +274,12 @@ describe("bot mcp tools by permission level", () => {
 
   it("**offers another bot's copy only where read_other_bots allows**", async () => {
     const { client } = await connect()
-    expect(Object.keys((await client.describe("search messages"))?.arguments.properties ?? {})).not.toContain(
+    expect(Object.keys((await client.describe("search messages"))?.arguments?.properties ?? {})).not.toContain(
       "all_bots",
     )
     configure({ bot: { profiles: { sales: { read_other_bots: true } } } })
     const opened = await connect({ settings: config.resolveSettings({ profile: "sales" }, { env, kind: "bot" }) })
-    expect(Object.keys((await opened.client.describe("search messages"))?.arguments.properties ?? {})).toContain(
+    expect(Object.keys((await opened.client.describe("search messages"))?.arguments?.properties ?? {})).toContain(
       "all_bots",
     )
   })

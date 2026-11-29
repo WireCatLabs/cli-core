@@ -589,9 +589,9 @@ describe("the MCP server", () => {
       ["1", "archive"],
       ["30", "server"],
     ])
-    expect((await client.describe("search messages"))?.arguments.properties).toHaveProperty("backend")
+    expect((await client.describe("search messages"))?.arguments?.properties).toHaveProperty("backend")
     const plain = await connect(scripted(), { root })
-    expect((await plain.client.describe("search messages"))?.arguments.properties).not.toHaveProperty("backend")
+    expect((await plain.client.describe("search messages"))?.arguments?.properties).not.toHaveProperty("backend")
   })
 
   it("search_all takes backend for its messages: archive never connects, server keeps the server's hits", async () => {
@@ -622,9 +622,9 @@ describe("the MCP server", () => {
     expect(searchMessages).toHaveBeenCalledTimes(1)
     expect(ids(unasked.body).sort()).toEqual(["1", "30"])
 
-    expect((await client.describe("search all"))?.arguments.properties).toHaveProperty("backend")
+    expect((await client.describe("search all"))?.arguments?.properties).toHaveProperty("backend")
     const plain = await connect(scripted(), { root })
-    expect((await plain.client.describe("search all"))?.arguments.properties).not.toHaveProperty("backend")
+    expect((await plain.client.describe("search all"))?.arguments?.properties).not.toHaveProperty("backend")
   })
 
   it("asks the server under messages.server-search readonly, which only reads", async () => {
@@ -680,7 +680,7 @@ describe("the MCP server", () => {
   it("offers sync_first under messages.sync-first readonly, which only fetches", async () => {
     const root = await filledRoot()
     const { client } = await connect(scripted(), { root, config: levels({ "messages.sync-first": "readonly" }) })
-    expect((await client.describe("search messages"))?.arguments.properties).toHaveProperty("sync_first")
+    expect((await client.describe("search messages"))?.arguments?.properties).toHaveProperty("sync_first")
   })
 
   it.each(["deny", "ask"])(
@@ -690,7 +690,7 @@ describe("the MCP server", () => {
       const backend = scripted()
       const { client, call } = await connect(backend, { root, config: levels({ "messages.sync-first": level }) })
       for (const name of ["search messages", "stats messages show", "search conversations"]) {
-        const schema = (await client.describe(name))?.arguments.properties
+        const schema = (await client.describe(name))?.arguments?.properties
         expect(schema).not.toHaveProperty("sync_first")
         expect(schema).not.toHaveProperty("sync_time")
         expect(schema).not.toHaveProperty("max_messages")
@@ -712,7 +712,7 @@ describe("the MCP server", () => {
       config: levels({ "messages.sync-first": "allow" }),
     })
     for (const name of ["search messages", "stats messages show", "search conversations"]) {
-      const schema = (await client.describe(name))?.arguments.properties
+      const schema = (await client.describe(name))?.arguments?.properties
       expect(schema).not.toHaveProperty("sync_first")
       expect(schema).not.toHaveProperty("sync_time")
     }
@@ -748,7 +748,7 @@ describe("the MCP server", () => {
       expect(await client.commands()).toEqual(baseline)
       const found = await client.describe("messages send")
       expect(found?.availability).toMatchObject({ available: false, reason: expect.any(String) })
-      expect(found?.arguments.properties).toHaveProperty("text")
+      expect(found?.arguments?.properties).toHaveProperty("text")
       expect((await call("messages send", { chat: "7", text: "blocked" })).body.error.code).toBe("permission_error")
       expect(backend.opened()).toBe(0)
     }
@@ -761,14 +761,9 @@ describe("the MCP server", () => {
       available: false,
       permission: "messages.send",
     })
-    expect((await client.describe("messages send"))?.arguments.properties).toHaveProperty("text")
+    expect((await client.describe("messages send"))?.arguments?.properties).toHaveProperty("text")
 
-    expect(
-      tools
-        .filter((one) => one.availability?.available !== false)
-        .map((one) => one.command)
-        .sort(),
-    ).toEqual([
+    expect(await client.availableCommands()).toEqual([
       "account devices list",
       "account show",
       "attachments check",
@@ -1305,7 +1300,8 @@ describe("the MCP server", () => {
     const shown = await call("mentions show", { id: String(mention.id) })
     expect(shown.isError, JSON.stringify(shown.body)).toBe(false)
     v.parse(ENTITIES["mention.details"], shown.body.item)
-    const described = await client.describe("mentions show")
+    expect((await client.describe("mentions show"))?.output).toBeUndefined()
+    const described = await client.describe("mentions show", true)
     expect(JSON.stringify(described?.output)).toContain("same_value")
     expect(backend.opened()).toBe(opened)
   })
@@ -3037,21 +3033,17 @@ describe("three tools in place of one per command", () => {
     )
     expect(every.items[0]).not.toHaveProperty("arguments")
     const fetched = every.items.find(({ command }: { command: string }) => command === "contacts sync")
-    expect(fetched).toMatchObject({ writes: false })
+    expect(fetched).not.toHaveProperty("writes")
   })
 
   // One search per command, each over every command: 7 s alone, over 15 s on a loaded CI runner (2026-11-21).
-  it("finds every command by its own name, with its arguments and its full answer", async () => {
-    const { raw } = await connect(scripted())
-    const text = async (args: Record<string, unknown>) => {
-      const result = await raw.callTool({ name: "chat_tools_search", arguments: args })
-      return JSON.parse((result.content as { text: string }[])[0]?.text ?? "null")
-    }
+  it("finds every command by its own name, with its arguments and, asked, its full answer", async () => {
+    const { client } = await connect(scripted())
 
-    const every: string[] = (await text({})).items.map(({ command }: { command: string }) => command)
+    const every = await client.commands()
     const unreachable = []
     for (const command of every) {
-      const match = (await text({ query: command })).items.find((one: { command: string }) => one.command === command)
+      const match = await client.describe(command, true)
       if (!match?.arguments || !match.output) unreachable.push(command)
     }
 
@@ -3473,7 +3465,7 @@ describe("sending over MCP", () => {
       ["star", "7", "1", true],
       ["star", "7", "1", false],
     ])
-    const pinArguments = (await client.describe("messages pin"))?.arguments.properties
+    const pinArguments = (await client.describe("messages pin"))?.arguments?.properties
     expect(pinArguments).not.toHaveProperty("notify")
     expect(JSON.stringify(pinArguments?.expire_time)).toContain("24h or 7d; 7d by default")
     expect(await client.availableCommands()).toContain("messages star")
@@ -3859,7 +3851,7 @@ describe("sending over MCP", () => {
     expect(forwards).toEqual([["7", "1", "7", { sendId: expect.any(String), threadId: "5" }]])
     const entries = new SendJournal(sendsPathFor(app, "default", env)).entries()
     expect(entries.at(-1)).toMatchObject({ kind: "forward", outcome: "sent", threadId: "5" })
-    expect(Object.keys(plainTool?.arguments.properties ?? {})).not.toContain("topic")
+    expect(Object.keys(plainTool?.arguments?.properties ?? {})).not.toContain("topic")
   })
 
   it("shows one forum topic, only where the messenger can", async () => {
