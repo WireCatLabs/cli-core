@@ -5,6 +5,36 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.3.0 — 29.11.2026
+
+### Added
+
+- **cli-core accepts `@wirecat/cli-base` 3.0.0 as well as 2.x.** The peer range is now `^2.0.0 || ^3.0.0`, so a CLI
+  moves to cli-base 3 when it is ready. cli-core's code is the same and typechecks against both. cli-base 3 lets a
+  manifest's `desktop.search`, `desktop.settings` and `desktop.storeInfo` hold a value, so a CLI's own code typed on
+  `Manifest` that expects `null` there changes only when that CLI bumps cli-base. cli-core is built and tested against
+  3.0.0; `devices` is now a resource word, so the command lint's baseline no longer lists `account devices`.
+- **`upgrade` and `doctor --online` say when npm deprecated a WireCat package.** They name this tool's package when
+  its latest version is deprecated, and every WireCat CLI installed beside it that is (today `@wirecat/cli-memo`),
+  with npm's message and the command that removes it. `upgrade` adds that upgrading does not change a deprecation of
+  its own package. The lines go to stderr and the answer gets a `deprecated` list only when there is something to
+  say. Plain `doctor`, the daily notice and every other command ask npm nothing new, and a failed request says
+  nothing ([how it finds the other CLIs](docs/dev/ARCHITECTURE.md#package-upgrades)).
+
+### Fixed
+
+- **A messenger's MCP server now names only its own channel and tools.** The instructions tg, max and wa send to an
+  agent start a text search with `search messages` in that messenger, and no longer send the agent to `search all`
+  (which adds notes), to wcat's mail search or to wcat's `facts_add` and `memories_add`. The owner's ruling: each
+  channel answers only about itself, and wcat is the one place that searches every source.
+- **A people, bots or contacts search of one or two characters finds names instead of failing.** `people.list`,
+  `people.counts`, `people.listBots`, `people.contacts` and `people.countContacts` refused such a query with
+  `validation_error` (`query.short-text`), so Desktop's Contacts page broke after the first typed letter
+  (WireCatLabs/wirecat-desktop#503). Now one or two characters match the start of any word of a name, a username, a
+  contact's alias or a bot's address, in any case and with `ё` as `е`: `ан` finds `Анна`, `Иван Андреев` and
+  `Мария-Анжела`, not `Светлана`. Three characters or more still match anywhere, as before. An empty search is still
+  refused, and so is a chat-title search under three characters.
+
 ## 3.2.0 — 29.11.2026
 
 ### Added
