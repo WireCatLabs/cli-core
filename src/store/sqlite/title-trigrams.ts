@@ -62,6 +62,8 @@ export const TITLE_INDEXES = {
 
 export type TitleKind = keyof typeof TITLE_INDEXES
 
+export const TITLE_INDEX_TABLES: string[] = Object.values(TITLE_INDEXES).map(({ table }) => table)
+
 /** A trigram index answers a shorter piece with nothing. */
 export const TITLE_PIECE_LETTERS = 3
 

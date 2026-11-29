@@ -54,7 +54,7 @@ import {
   searchIndexState,
   stemmerCache,
   stemsState,
-  TITLE_INDEXES,
+  TITLE_INDEX_TABLES,
   vectorIndexCounts,
 } from "../../store/store.js"
 import { environmentOf, outputFor } from "../context.js"
@@ -416,9 +416,7 @@ const inspect = (path: string, command: string) =>
       ...(schema.version >= 68 ? [["crm_file_words", indexIntegrity(database, "crm_file_words", 0)]] : []),
       ...(schema.version >= 70 ? [["tracker_item_words", indexIntegrity(database, "tracker_item_words", 0)]] : []),
       ...(schema.version >= 71 ? [["content_post_words", indexIntegrity(database, "content_post_words", 0)]] : []),
-      ...(schema.version >= 81
-        ? Object.values(TITLE_INDEXES).map(({ table }) => [table, indexIntegrity(database, table)])
-        : []),
+      ...(schema.version >= 81 ? TITLE_INDEX_TABLES.map((index) => [index, indexIntegrity(database, index)]) : []),
     ])
     const size = bytesOf(path) + bytesOf(`${path}-wal`)
     const { bavail, bsize } = statfsSync(dirname(path))
