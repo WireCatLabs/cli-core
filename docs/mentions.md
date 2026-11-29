@@ -178,8 +178,8 @@ log, an error message or a run record. Nothing is fetched from an outside servic
 
 ## Not yet
 
-- Mentions in notes, Drive documents and mail are found, and `phone:` and the other fields find an email in memo's
-  mail search, but they are not listed by `mentions list`: that is memo's to list, and it has no command yet. In
+- Mentions in notes, Drive documents and mail are found, and `phone:` and the other fields find an email in wcat's
+  mail search, but they are not listed by `mentions list`: that is wcat's to list, and it has no command yet. In
   mail, a tracking link (a query string or a long code in its path) is kept once per letter as its site; `url:` and
   `link:` still find the letter by that link, from its text.
 - Links to anything but a Telegram chat or account resolved to what they name.
