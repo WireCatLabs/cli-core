@@ -20,7 +20,7 @@ const QUERY: Entry[] = [
   ["query.invalid-tag", "a tag in the query is not valid"],
   ["query.invalid-topic", "a topic in the query is not valid"],
   ["query.topic-scope", "a topic needs its chat in the query"],
-  ["query.short-text", "a search by part of a name or a title needs three characters or more"],
+  ["query.short-text", "a search by part of a title needs three characters or more, and one by name a letter or digit"],
   ["query.legacy-date-field", "after: and before: are written date>= and date<"],
 ]
   .map(([reason, message]) => validation(reason as string, message as string))

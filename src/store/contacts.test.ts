@@ -71,15 +71,32 @@ describe("contacts", () => {
     await store.close()
   })
 
-  it("find three letters of a name or username, and refuse fewer", async () => {
+  it("find three letters of a name or username anywhere, and refuse an empty search", async () => {
     const store = await seeded()
 
     expect(ids(await store.people.contacts(OWNER, { order: "name", query: "ver", limit: 10 }))).toEqual(["7"])
     expect(ids(await store.people.contacts(OWNER, { order: "name", query: "a_k", limit: 10 }))).toEqual(["8"])
     expect(await store.people.countContacts(OWNER, { query: "bor" })).toBe(0)
-    await expect(store.people.contacts(OWNER, { order: "name", query: "ve", limit: 10 })).rejects.toMatchObject({
+    await expect(store.people.contacts(OWNER, { order: "name", query: " ", limit: 10 })).rejects.toMatchObject({
       code: "validation_error",
     })
+    await store.close()
+  })
+
+  it("**find one or two letters at the start of a word** of the name, username or alias, in any case", async () => {
+    const store = await seeded()
+    await store.people.savePeople(OWNER, [
+      { id: "7", name: "Иван Андреев" },
+      { id: "8", name: "Светлана", username: "sveta_k" },
+    ])
+
+    expect(ids(await store.people.contacts(OWNER, { order: "name", query: "ан", limit: 10 }))).toEqual(["7"])
+    expect(ids(await store.people.contacts(OWNER, { order: "name", query: "АН", limit: 10 }))).toEqual(["7"])
+    expect(ids(await store.people.contacts(OWNER, { order: "name", query: "k", limit: 10 }))).toEqual(["8"])
+    expect(await store.people.countContacts(OWNER, { query: "с" })).toBe(1)
+    expect(await store.people.countContacts(OWNER, { query: "bo" })).toBe(0)
+    await store.people.setContactAlias(OWNER, "7", "Mama")
+    expect(ids(await store.people.contacts(OWNER, { order: "name", query: "ma", limit: 10 }))).toEqual(["7"])
     await store.close()
   })
 

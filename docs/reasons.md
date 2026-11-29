@@ -463,7 +463,7 @@ headings.
 | `query.legacy-date-field` | `validation_error` | after: and before: are written date>= and date< |  |
 | `query.missing-value` | `validation_error` | a field in the query has no value | `span`, `alternative`, `guide` |
 | `query.no-match` | `not_found` | no person or chat in the store fits a name in the query |  |
-| `query.short-text` | `validation_error` | a search by part of a name or a title needs three characters or more |  |
+| `query.short-text` | `validation_error` | a search by part of a title needs three characters or more, and one by name a letter or digit |  |
 | `query.time-limit` | `timeout` | the search took longer than its time limit; the query itself is valid |  |
 | `query.too-large` | `validation_error` | the query is over one of its limits | `span`, `alternative`, `guide` |
 | `query.topic-scope` | `validation_error` | a topic needs its chat in the query |  |

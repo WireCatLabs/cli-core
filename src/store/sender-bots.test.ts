@@ -274,7 +274,12 @@ it("finds bots by name and address and by the organization of their domain", asy
   expect(bank?.bot).toMatch(/^bot:\d+$/)
   // The ref a reader kept from before store version 78 still names it.
   expect((await store.people.showBot(String(bank?.bot).replace("bot:", "sender-bot:"))).bot).toBe(bank?.bot)
-  await expect(store.people.listBots({ limit: 10, query: "ba" })).rejects.toMatchObject({
+  expect((await store.people.listBots({ limit: 10, query: "ba" })).items.map(({ displayName }) => displayName)).toEqual(
+    ["Bank"],
+  )
+  expect((await store.people.listBots({ limit: 10, query: "SH" })).total).toBe(1)
+  expect((await store.people.listBots({ limit: 10, query: "an" })).total).toBe(0)
+  await expect(store.people.listBots({ limit: 10, query: " " })).rejects.toMatchObject({
     details: { reason: "query.short-text" },
   })
 })

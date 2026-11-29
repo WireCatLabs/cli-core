@@ -12,6 +12,7 @@ import { isOwner, mergePerson, move, recordOf, renameAfterLeaving } from "./pers
 import { SMALL_GROUP_MEMBERS } from "./person-ties.js"
 import { LIST_ID, type Reach, type SenderSignal, senderSignalsOf, sentMailOf } from "./sender-signals.js"
 import { read, write } from "./transaction.js"
+import { idsIn, isShortQuery, startsAWord } from "./word-start.js"
 
 export type BotAuthor = "rules" | "owner"
 
@@ -63,7 +64,7 @@ export interface SenderBotDetails extends SenderBot {
 
 /** @experimental */
 export interface BotListOptions {
-  /** Part of a name, address or username, at least 3 characters. */
+  /** Part of a name, address or username; one or two characters match the start of a word. */
   query?: string
   /** `organization:<id>`: the bots that send for it. */
   organization?: string
@@ -91,7 +92,6 @@ interface Side {
   bot?: number
 }
 
-const MIN_QUERY = 3
 const HOLDS = "EXISTS (SELECT 1 FROM sender_bot_identities h WHERE h.bot_id = b.id)"
 const SHOWN =
   "coalesce(b.name, (SELECT coalesce(i.name, i.username, i.external_id) FROM sender_bot_identities s " +
@@ -521,6 +521,16 @@ const detailsOf = (database: CacheDatabase, bot: number): SenderBotDetails => {
   return { ...found, moves: movesOf(database, bot) }
 }
 
+const startingBots = (database: CacheDatabase, typed: string): number[] =>
+  database
+    .prepare(
+      "SELECT b.id, b.name, i.name AS identity, i.username, i.external_id FROM sender_bots b " +
+        "LEFT JOIN sender_bot_identities s ON s.bot_id = b.id LEFT JOIN identities i ON i.id = s.identity_id",
+    )
+    .all()
+    .filter((row) => startsAWord(typed, [row.name, row.identity, row.username, row.external_id]))
+    .map((row) => Number(row.id))
+
 /** The sender bots, by name; a bot a build before version 75 sorted shows once a list has settled it. */
 /** `sent` is `sendsWhere` of `options.sends`, worked out before the read: it may keep mail types. */
 export const listBots = (
@@ -533,19 +543,23 @@ export const listBots = (
   const params: SqlValue[] = []
   if (options.query !== undefined) {
     const text = options.query.trim()
-    if (text.length < MIN_QUERY)
-      throw new CliError(
-        "validation_error",
-        `a bots search takes at least ${MIN_QUERY} characters, got "${options.query}"`,
-        { reason: "query.short-text" },
+    if (text === "")
+      throw new CliError("validation_error", "a bots search is empty — write the start of a name, or leave it out", {
+        reason: "query.short-text",
+      })
+    if (isShortQuery(text)) {
+      const found = idsIn("b.id", startingBots(database, text))
+      where.push(found.sql)
+      params.push(found.param)
+    } else {
+      const like = (form: string) => `%${form.replace(/[\\%_]/g, (c) => `\\${c}`)}%`
+      where.push(
+        "(b.name LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM sender_bot_identities s JOIN identities i ON " +
+          "i.id = s.identity_id WHERE s.bot_id = b.id AND (i.name_folded LIKE ? ESCAPE '\\' " +
+          "OR i.external_id LIKE ? ESCAPE '\\' OR i.username LIKE ? ESCAPE '\\')))",
       )
-    const like = (form: string) => `%${form.replace(/[\\%_]/g, (c) => `\\${c}`)}%`
-    where.push(
-      "(b.name LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM sender_bot_identities s JOIN identities i ON " +
-        "i.id = s.identity_id WHERE s.bot_id = b.id AND (i.name_folded LIKE ? ESCAPE '\\' " +
-        "OR i.external_id LIKE ? ESCAPE '\\' OR i.username LIKE ? ESCAPE '\\')))",
-    )
-    params.push(like(text), like(fold(text)), like(text), like(text))
+      params.push(like(text), like(fold(text)), like(text), like(text))
+    }
   }
   if (options.organization !== undefined) {
     const id = options.organization.startsWith("organization:")

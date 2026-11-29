@@ -246,8 +246,7 @@ describe("the people list", () => {
     expect((await store.people.list({ limit: 10, query: "quoted" })).items.map(({ name }) => name)).toEqual([
       '"Zed Quoted "',
     ])
-    await expect(store.people.list({ limit: 10, query: "ab" })).rejects.toThrow("at least 3 characters")
-    await expect(store.people.list({ limit: 10, query: "ab" })).rejects.toMatchObject({
+    await expect(store.people.list({ limit: 10, query: "  " })).rejects.toMatchObject({
       details: { reason: "query.short-text" },
       message: expect.stringContaining("leave the search out"),
     })
@@ -651,5 +650,35 @@ describe("a private conversation", () => {
     expect(await kindOfLu()).toBe("automated")
     await answered(store, TG, "8")
     expect(await kindOfLu()).toBe("person")
+  })
+})
+
+describe("a people search of one or two characters", () => {
+  it("**finds the start of a word** of a name or username, in any case and script, and not the middle", async () => {
+    const { store } = await opened()
+    await store.people.savePeople(TG, [
+      { id: "30", name: "Анна" },
+      { id: "31", name: "Иван Андреев" },
+      { id: "32", name: "Светлана" },
+      { id: "33", name: "Мария-Анжела" },
+      { id: "34", name: "Bob", username: "anton_b" },
+      { id: "35", name: "Ёжик" },
+    ])
+    await store.chats.saveChats(
+      TG,
+      ["30", "31", "32", "33", "34", "35"].map((id) => chat(`d${id}`, "dialog", 2)),
+    )
+    for (const id of ["30", "31", "32", "33", "34", "35"]) await store.roster.saveMembers(TG, `d${id}`, ["1", id])
+    const found = async (query: string) =>
+      (await store.people.list({ limit: 10, query, sort: "name" })).items.map(({ name }) => name)
+
+    expect(await found("ан")).toEqual(["Bob", "Анна", "Иван Андреев", "Мария-Анжела"])
+    expect(await found("АН")).toEqual(await found("ан"))
+    expect(await found("а")).toEqual(["Bob", "Анна", "Иван Андреев", "Мария-Анжела"])
+    expect(await found("ив")).toEqual(["Иван Андреев"])
+    expect(await found("еж")).toEqual(["Ёжик"])
+    expect(await found("ла")).toEqual([])
+    expect(await found("лан")).toEqual(["Светлана"])
+    expect(await store.people.counts("ан")).toMatchObject({ person: 4 })
   })
 })

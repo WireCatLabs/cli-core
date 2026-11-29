@@ -3,6 +3,7 @@ import type { Contact, Id, Page, PersonAlias, Provider } from "../../domain/mode
 import { e164Of } from "../../domain/phones.js"
 import type { IdentityInput } from "../../meetings/index.js"
 import type { PeopleLookup } from "../../resolve.js"
+import type { CacheDatabase } from "../driver.js"
 import { fold } from "../normalize.js"
 import type { AccountKey, PersonFacts } from "../types.js"
 import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, sql } from "./drizzle/core.js"
@@ -27,6 +28,7 @@ import {
 } from "./schema.js"
 import { trigramPart } from "./trigram-match.js"
 import { toIso } from "./values.js"
+import { isShortQuery, startsAWord } from "./word-start.js"
 
 type Facts = Omit<PersonFacts, "id" | "name"> & {
   metadata?: IdentityInput["metadata"]
@@ -336,7 +338,7 @@ export const people = (
 
 /** A contact: someone other than the account itself, in one of its one-to-one chats. */
 export interface ContactFilter {
-  /** Three letters or more of the name, the @username or the local alias. */
+  /** Part of the name, the @username or the local alias; one or two characters match the start of a word. */
   query?: string
   /** Three characters or more of one of the owner's private notes about them, anywhere, in any letter case. */
   notes?: string
@@ -349,20 +351,35 @@ export interface ContactFilter {
 const DIGITS = (column: string) =>
   `replace(replace(replace(replace(replace(coalesce(${column}, ''), '+', ''), ' ', ''), '-', ''), '(', ''), ')', '')`
 
-const contactsWhere = (accountKey: number, key: AccountKey, { query, notes, email, phone }: ContactFilter) => {
+const startingContacts = (database: CacheDatabase, accountKey: number, typed: string): number[] =>
+  database
+    .prepare(
+      "SELECT i.id, i.name, i.username, a.name AS alias FROM account_identities ai JOIN identities i ON i.id = ai.identity_id " +
+        "LEFT JOIN aliases a ON a.aliasable_type = 'identity' AND a.display = 1 AND a.account_id = ai.account_id " +
+        "AND a.aliasable_id = i.id WHERE ai.account_id = ?",
+    )
+    .all(accountKey)
+    .filter((row) => startsAWord(typed, [row.name, row.username, row.alias]))
+    .map((row) => Number(row.id))
+
+const contactsWhere = (
+  database: CacheDatabase,
+  accountKey: number,
+  key: AccountKey,
+  { query, notes, email, phone }: ContactFilter,
+) => {
   const digits = phone?.replace(/\D/gu, "")
   if (phone !== undefined && !digits)
     throw new CliError("validation_error", `phone: takes digits, got "${phone}" — e.g. phone:+34 or phone:600`, {
       reason: "query.unknown-value",
     })
-  if (query !== undefined && query.trim().length < 3) {
+  const text = query?.trim()
+  if (text === "")
     throw new CliError(
       "validation_error",
-      `a contact search takes at least 3 characters, got "${query}" — write more of the name, or leave it out ` +
-        "and read the list by name (--order name)",
+      "a contact search is empty — write the start of a name, or leave it out and read the list by name (--order name)",
       { reason: "query.short-text" },
     )
-  }
   const noted = notes === undefined ? undefined : holdingText("note", "n.id", notes)
   return and(
     eq(accountIdentities.accountId, accountKey),
@@ -370,9 +387,11 @@ const contactsWhere = (accountKey: number, key: AccountKey, { query, notes, emai
     sql`EXISTS (SELECT 1 FROM ${chatMembers} JOIN ${chats} ON ${chats.id} = ${chatMembers.chatId}
                 WHERE ${chatMembers.identityId} = ${identities.id} AND ${chats.accountId} = ${accountIdentities.accountId}
                   AND ${chats.kind} = 'dialog')`,
-    query === undefined
+    text === undefined
       ? undefined
-      : sql`(${identities.id} IN (SELECT rowid FROM identities_fts WHERE identities_fts MATCH ${trigramPart(query.trim())}) OR EXISTS (SELECT 1 FROM aliases ca WHERE ca.aliasable_type='identity' AND ca.display=1 AND ca.account_id=${accountKey} AND ca.aliasable_id=${identities.id} AND instr(ca.name_folded, ${fold(query.trim())}) > 0))`,
+      : isShortQuery(text)
+        ? sql`${identities.id} IN (SELECT value FROM json_each(${JSON.stringify(startingContacts(database, accountKey, text))}))`
+        : sql`(${identities.id} IN (SELECT rowid FROM identities_fts WHERE identities_fts MATCH ${trigramPart(text)}) OR EXISTS (SELECT 1 FROM aliases ca WHERE ca.aliasable_type='identity' AND ca.display=1 AND ca.account_id=${accountKey} AND ca.aliasable_id=${identities.id} AND instr(ca.name_folded, ${fold(text)}) > 0))`,
     notes === undefined
       ? undefined
       : sql`EXISTS (SELECT 1 FROM notes n WHERE n.notable_type='identity' AND n.notable_id=${identities.id} AND n.deleted_at IS NULL${noted ? sql` AND ${bound(noted)}` : sql``})`,
@@ -384,7 +403,7 @@ const contactsWhere = (accountKey: number, key: AccountKey, { query, notes, emai
 }
 
 export const contacts = (
-  { orm }: StoreContext,
+  { orm, database }: StoreContext,
   accountKey: number,
   key: AccountKey,
   { order, limit, offset = 0, ...filter }: { order: "recent" | "name"; limit: number; offset?: number } & ContactFilter,
@@ -414,7 +433,7 @@ export const contacts = (
         eq(aliases.accountId, accountKey),
       ),
     )
-    .where(contactsWhere(accountKey, key, filter))
+    .where(contactsWhere(database, accountKey, key, filter))
     .orderBy(...(order === "recent" ? [sql`${accountIdentities.lastMessagedAt} DESC NULLS LAST`] : []), ...byName)
     .limit(limit + 1)
     .offset(offset)
@@ -432,7 +451,7 @@ export const contacts = (
 }
 
 export const countContacts = (
-  { orm }: StoreContext,
+  { orm, database }: StoreContext,
   accountKey: number,
   key: AccountKey,
   filter: ContactFilter,
@@ -442,7 +461,7 @@ export const countContacts = (
       .select({ n: sql<number>`count(*)` })
       .from(accountIdentities)
       .innerJoin(identities, eq(identities.id, accountIdentities.identityId))
-      .where(contactsWhere(accountKey, key, filter))
+      .where(contactsWhere(database, accountKey, key, filter))
       .get()?.n,
   )
 

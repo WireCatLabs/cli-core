@@ -34,12 +34,13 @@ import { mergedAssignees } from "./task-board.js"
 import { hiddenTestPeople } from "./test-people.js"
 import { read, writeBatch } from "./transaction.js"
 import { trigramPart } from "./trigram-match.js"
+import { idsIn, isShortQuery, startsAWord } from "./word-start.js"
 
 export const PEOPLE_SORTS = ["interactions", "recent", "name", "tasks"] as const
 export type PeopleSort = (typeof PEOPLE_SORTS)[number]
 
 export interface PeopleListOptions {
-  /** Part of a name or username, at least 3 characters. */
+  /** Part of a name or username; one or two characters match the start of a word. */
   query?: string
   /** One kind, `person` by default, or `all`. */
   kind?: PersonKind | "all"
@@ -95,19 +96,30 @@ export interface SimilarPerson extends ListedPerson {
   sameName: boolean
 }
 
-const MIN_QUERY = 3
+const startingPeople = (database: CacheDatabase, forms: string[]): number[] =>
+  database
+    .prepare(
+      "SELECT p.id AS person, p.name, NULL AS username FROM persons p WHERE p.name IS NOT NULL UNION ALL " +
+        "SELECT l.person_id AS person, i.name, i.username FROM identity_links l JOIN identities i ON i.id = l.identity_id",
+    )
+    .all()
+    .filter((row) => forms.some((form) => startsAWord(form, [row.name, row.username])))
+    .map((row) => Number(row.person))
 
-const matching = (query: string | undefined): { sql: string; params: SqlValue[] } => {
+const matching = (database: CacheDatabase, query: string | undefined): { sql: string; params: SqlValue[] } => {
   if (query === undefined) return { sql: "", params: [] }
   const text = query.trim()
-  if (text.length < MIN_QUERY)
+  if (text === "")
     throw new CliError(
       "validation_error",
-      `a people search takes at least ${MIN_QUERY} characters, got "${query}" — write more of the name, ` +
-        "or leave the search out and read the list by name",
+      "a people search is empty — write the start of a name, or leave the search out and read the list by name",
       { reason: "query.short-text" },
     )
   const forms = [...new Set([text, ...spellings(text)])]
+  if (isShortQuery(text)) {
+    const found = idsIn("p.id", startingPeople(database, forms))
+    return { sql: ` AND ${found.sql}`, params: [found.param] }
+  }
   const like = (form: string) => `%${form.replace(/[\\%_]/g, (c) => `\\${c}`)}%`
   return {
     sql:
@@ -711,24 +723,24 @@ const storedCounts = (database: CacheDatabase, filter: { sql: string; params: Sq
 const allOf = (counts: Record<PersonKind, number>): number =>
   Object.entries(counts).reduce((sum, [kind, n]) => (kind === "test" ? sum : sum + n), 0)
 
-const checked = (options: PeopleListOptions) => {
+const checked = (database: CacheDatabase, options: PeopleListOptions) => {
   const { kind = "person", sort = "interactions" } = options
   if (kind !== "all" && !PERSON_KINDS.includes(kind))
     throw new CliError("validation_error", `a person's kind is one of ${PERSON_KINDS.join(", ")} or all, got "${kind}"`)
   if (!PEOPLE_SORTS.includes(sort))
     throw new CliError("validation_error", `people sort by ${PEOPLE_SORTS.join(", ")}, got "${sort}"`)
-  return { kind, sort, filter: matching(options.query) }
+  return { kind, sort, filter: matching(database, options.query) }
 }
 
 /** How many people of each kind match the query, every kind at once. */
 export const countPeople = (database: CacheDatabase, query?: string): Record<PersonKind, number> => {
-  const filter = matching(query)
+  const filter = matching(database, query)
   return storeKinds(database) ? storedCounts(database, filter) : listInMemory(database, { limit: 0, query }).counts
 }
 
 /** People of one kind, the owner first, in the order asked; `counts` says how many each kind holds. */
 export const listPeople = (database: CacheDatabase, options: PeopleListOptions): PeopleList => {
-  const { kind, sort, filter } = checked(options)
+  const { kind, sort, filter } = checked(database, options)
   if (!storeKinds(database)) return listInMemory(database, options)
   const { limit, offset = 0 } = options
   return read(database, () => {
@@ -763,7 +775,7 @@ export const listPeople = (database: CacheDatabase, options: PeopleListOptions):
 
 /** The list worked out for every person on the call, for a read-only store whose stored kinds are not current. */
 const listInMemory = (database: CacheDatabase, options: PeopleListOptions): PeopleList => {
-  const { kind, sort, filter } = checked(options)
+  const { kind, sort, filter } = checked(database, options)
   const { limit, offset = 0 } = options
   const candidates = database
     .prepare(`SELECT p.id, p.name, p.owner FROM persons p WHERE NOT ${mergedAwaySql("p")}${filter.sql}`)
@@ -829,20 +841,19 @@ export const similarPeople = (database: CacheDatabase, typed: string, limit: num
     )
     .all())
     note(Number(row.id), row.name)
-  const identityRows =
-    longest.length >= MIN_QUERY
-      ? database
-          .prepare(
-            "SELECT l.person_id AS person, i.name, i.username FROM identities_fts f JOIN identities i ON i.id = f.rowid " +
-              "JOIN identity_links l ON l.identity_id = i.id WHERE identities_fts MATCH ?",
-          )
-          .all(spellings(longest).map(trigramPart).join(" OR "))
-      : database
-          .prepare(
-            "SELECT l.person_id AS person, i.name, i.username FROM identities i " +
-              "JOIN identity_links l ON l.identity_id = i.id WHERE i.name_folded LIKE ? ESCAPE '\\'",
-          )
-          .all(`%${fold(longest).replace(/[\\%_]/g, (c) => `\\${c}`)}%`)
+  const identityRows = !isShortQuery(longest)
+    ? database
+        .prepare(
+          "SELECT l.person_id AS person, i.name, i.username FROM identities_fts f JOIN identities i ON i.id = f.rowid " +
+            "JOIN identity_links l ON l.identity_id = i.id WHERE identities_fts MATCH ?",
+        )
+        .all(spellings(longest).map(trigramPart).join(" OR "))
+    : database
+        .prepare(
+          "SELECT l.person_id AS person, i.name, i.username FROM identities i " +
+            "JOIN identity_links l ON l.identity_id = i.id WHERE i.name_folded LIKE ? ESCAPE '\\'",
+        )
+        .all(`%${fold(longest).replace(/[\\%_]/g, (c) => `\\${c}`)}%`)
   for (const row of identityRows) {
     note(Number(row.person), row.name)
     note(Number(row.person), row.username)
