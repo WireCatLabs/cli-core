@@ -112,7 +112,7 @@ describe("a tools_search answer", () => {
     expect(answer(many, "messages forward").items[0]).toMatchObject({ title: "forward" })
   })
 
-  it("leaves out a match that scores under half of the best one", () => {
+  it("leaves out a match that scores far below the best one", () => {
     expect(search(many, "send message").map(([name]) => name)).toContain("polls create")
     expect(answer(many, "send message").items.map(({ command }) => command)).not.toContain("polls create")
   })
@@ -185,7 +185,7 @@ describe("generated api commands", () => {
 
     expect(items).toEqual([
       { command: "deals list", does: "deals" },
-      { command: "people list", does: "people and their contact details" },
+      { command: "people list", does: "list people" },
       { group: "service", commands: ["doctor", "store info"] },
       { group: "api", count: 4, find: expect.stringContaining('start with "api"') },
     ])
@@ -199,7 +199,7 @@ describe("generated api commands", () => {
     const { items } = answer({ "config set": asked, "config show": command("show", "settings") })
 
     expect(items).toEqual([
-      { command: "config set", does: "change a setting", writes: true, availability: expect.anything() },
+      { command: "config set", does: "set", writes: true, availability: expect.anything() },
       { group: "service", commands: ["config show"] },
     ])
   })
@@ -283,5 +283,40 @@ describe("an answer too large for an agent", () => {
     expect(body.next.map(({ step }: { step: string }) => step)).toEqual(["page.next", "output.limit"])
     expect(body.next[0].args).toMatchObject({ cursor: "c2" })
     expect(body.next[1].args.limit).toBeLessThan(100)
+  })
+})
+
+describe("ranking a task against a catalogue", () => {
+  const calendar: Record<string, McpCommand> = {
+    "calendars busy": command("when people are taken", "when people are taken; the free stretches they share"),
+    "schedule command": command("run a command on a timer", "run a command on a timer"),
+    "schedule pause": command("pause a timer", "pause a timer"),
+    "schedule resume": command("resume a timer", "resume a timer"),
+    "schedule remove": command("remove a timer", "remove a timer"),
+    "api calendar-freebusy-query": command("free/busy information", "free/busy information"),
+    "notes add": command("write a note", "write a note of your own"),
+    "tasks add": command("add a task from a message or note", "add a task from a message, note or document"),
+    "documents create": command("create a page under another page", "create a page under another page"),
+    "comments create": command("comment on a page", "start a discussion on a page"),
+  }
+  const found = (query: string) => answer(calendar, query).items.map(({ command }) => String(command))
+
+  it("**counts a word that only starts another at half**: `time` is not `timer`", () => {
+    expect(found("free time")[0]).toBe("calendars busy")
+  })
+
+  it("shows at most 2 of one group the task does not name, and all of one it names", () => {
+    expect(found("free time").filter((one) => one.startsWith("schedule "))).toHaveLength(2)
+    expect(found("schedule timer").filter((one) => one.startsWith("schedule "))).toHaveLength(4)
+  })
+
+  it("**keeps the best api command last** when no hand-written one matched every word", () => {
+    expect(found("free time").at(-1)).toBe("api calendar-freebusy-query")
+    expect(found("pause timer")).not.toContain("api calendar-freebusy-query")
+  })
+
+  it("takes `notes` for the task's `note`, and breaks a tie by the words found in more places", () => {
+    expect(found("add a note")[0]).toBe("notes add")
+    expect(found("create page")[0]).toBe("documents create")
   })
 })

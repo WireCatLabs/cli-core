@@ -32,8 +32,8 @@ import {
 // 1,700 characters, a match's answer schema was up to 60,000.
 const MATCHES = 5
 const FULL_MATCHES = 2
-/** A match scoring under half the best one answers another task: `polls create` for "messages send". */
-const NEAR = 0.5
+/** A match scoring under 45% of the best one answers another task: `polls create` for "messages send". */
+const NEAR = 0.45
 /** About 10,000 tokens, where Claude Code starts to warn; an answer past it is cut where a page can carry the rest. */
 export const AGENT_ANSWER_CHARS = 40_000
 const ANSWER = answerSchema()
@@ -133,15 +133,18 @@ const wordsOf = (text: string): string[] =>
 const stem = (word: string): string => {
   const bare = word.replace(/'s$/u, "")
   if (bare.length > 4 && bare.endsWith("ies")) return `${bare.slice(0, -3)}y`
-  for (const ending of ["ing", "ed", "es", "s"])
+  // `es` only after a hiss, so `notes` is `note` as the task's "note" is: `matches` is `match`.
+  if (bare.length > 5 && /(?:[sxz]|ch|sh)es$/u.test(bare)) return bare.slice(0, -2)
+  for (const ending of ["ing", "ed", "s"])
     if (bare.length - ending.length >= 3 && bare.endsWith(ending)) return bare.slice(0, -ending.length)
   return bare
 }
 
-const sameWord = (asked: string, known: string): boolean => {
-  if (asked === known) return true
+/** 1 for the same word, ½ for one that starts the other (`time` in `timer`), 0 for another word. */
+const likeness = (asked: string, known: string): number => {
+  if (asked === known) return 1
   const [short, long] = asked.length <= known.length ? [asked, known] : [known, asked]
-  return short.length >= 3 && long.startsWith(short)
+  return short.length >= 3 && long.startsWith(short) ? 0.5 : 0
 }
 
 /** Where a word of the task is found, by how much it says about the command: its own name says the most. */
@@ -165,66 +168,102 @@ export const search = (commands: Record<string, McpCommand>, query: string): [st
 interface Scored {
   entry: [string, McpCommand]
   exact: boolean
+  /** Every telling word of the task matched. */
+  whole: boolean
   score: number
 }
 
 const scored = (commands: Record<string, McpCommand>, query: string): Scored[] => {
   const named = normal(query)
   const all = Object.entries(commands)
-  const words = [
+  const asked = [
     ...new Set(
       wordsOf(query)
         .filter((word) => word.length > 1 && !STOP_WORDS.has(word))
         .map(stem),
     ),
   ]
+  // Per word: the best field's weight, and how many fields hold the word itself, which breaks a tie.
+  const weighed = all.map((entry) => {
+    const fields = fieldsOf(entry[0], entry[1])
+    return asked.map((word) => {
+      const likes = fields.map(([weight, known]) => ({
+        weight: weight * known.reduce((most, one) => Math.max(most, likeness(word, one)), 0),
+        same: known.includes(word),
+      }))
+      return {
+        weight: likes.reduce((best, one) => Math.max(best, one.weight), 0),
+        fields: likes.filter(({ same }) => same).length,
+      }
+    })
+  })
   return (
     all
-      .map((entry) => {
-        const fields = fieldsOf(entry[0], entry[1])
-        const weights = words.map((word) =>
-          fields.reduce(
-            (best, [weight, known]) => (known.some((one) => sameWord(word, one)) ? Math.max(best, weight) : best),
-            0,
-          ),
-        )
-        const matched = weights.filter((weight) => weight > 0).length
+      .map((entry, index) => {
+        const found = weighed[index] ?? []
+        const matched = found.filter(({ weight }) => weight > 0).length
         const exact = normal(entry[0]) === named || (entry[1].aliases ?? []).some((alias) => normal(alias) === named)
-        return { entry, matched, exact, score: matched * 10 + weights.reduce((a, b) => a + b, 0) }
+        return {
+          entry,
+          exact,
+          whole: matched === found.length,
+          score: matched * 10 + found.reduce((sum, { weight }) => sum + weight, 0),
+          evidence: found.reduce((sum, { fields }) => sum + fields, 0),
+        }
       })
-      .filter(({ matched, exact }) => matched > 0 || exact)
-      // A tie goes to the shorter name, which holds less the task did not ask for: `messages send` first.
+      .filter(({ score, exact }) => score > 0 || exact)
+      // A tie goes to the command that holds the words in more places, then to the shorter name, which holds less the
+      // task did not ask for: `messages send` first.
       .sort(
         (a, b) =>
           Number(b.exact) - Number(a.exact) ||
           b.score - a.score ||
+          b.evidence - a.evidence ||
           wordsOf(a.entry[0]).length - wordsOf(b.entry[0]).length ||
           a.entry[0].localeCompare(b.entry[0]),
       )
-      .map(({ entry, exact, score }) => ({ entry, exact, score }))
   )
 }
 
 const isApi = (command: string): boolean => command.split(" ")[0] === "api"
 
 /**
- * The commands a task most likely means, best first. Generated `api *` commands rank below the hand-written ones and come in
- * only when the task names `api` or no hand-written command scores near them: in hubspot "find contact" gave eight
- * `api contacts-*` and no `people` command.
+ * The commands a task most likely means, best first. Generated `api *` commands rank below the hand-written ones and
+ * come in only when the task names `api` or no hand-written command scores near them: in hubspot "find contact" gave
+ * eight `api contacts-*` and no `people` command. When no hand-written command matched every word, the best `api *`
+ * one still takes the last place: gcal's "free time" is `calendars busy` or `api calendar-freebusy-query`.
  */
 export const matchesOf = (commands: Record<string, McpCommand>, query: string): [string, McpCommand][] => {
   const ranked = scored(commands, query)
-  if (normal(query).split(" ")[0] === "api") return near(ranked)
+  const groups = new Set(wordsOf(query).map(stem))
+  if (normal(query).split(" ")[0] === "api") return near(ranked, groups)
   const own = ranked.filter(({ entry, exact }) => exact || !isApi(entry[0]))
   const api = ranked.filter(({ entry, exact }) => !exact && isApi(entry[0]))
-  return near(bestOf(own) >= NEAR * (api[0]?.score ?? 0) ? own : [...own, ...api])
+  const best = bestOf(own)
+  if (best < NEAR * (api[0]?.score ?? 0)) return near([...own, ...api], groups)
+  const shown = near(own, groups)
+  const fallback = api[0]
+  if (!fallback || own.some(({ whole }) => whole) || fallback.score < NEAR * best) return shown
+  return [...shown.slice(0, MATCHES - 1), fallback.entry, ...shown.slice(MATCHES - 1)]
 }
 
 const bestOf = (ranked: Scored[]): number => ranked.reduce((best, { score }) => Math.max(best, score), 0)
 
-const near = (ranked: Scored[]): [string, McpCommand][] => {
+/** At most 2 of one group the task does not name: five `schedule *` siblings hid `calendars busy`. */
+const SIBLINGS = 2
+
+const near = (ranked: Scored[], groups: Set<string>): [string, McpCommand][] => {
   const best = bestOf(ranked)
-  return ranked.filter(({ exact, score }) => exact || score >= NEAR * best).map(({ entry }) => entry)
+  const taken = new Map<string, number>()
+  return ranked
+    .filter(({ exact, score }) => exact || score >= NEAR * best)
+    .filter(({ entry, exact }) => {
+      const group = stem(entry[0].split(" ")[0] ?? "")
+      const count = (taken.get(group) ?? 0) + 1
+      taken.set(group, count)
+      return exact || groups.has(group) || count <= SIBLINGS
+    })
+    .map(({ entry }) => entry)
 }
 
 // Keywords that check a value, not what it means; the CLI checks them again. Data keys keep everything under them.
@@ -295,7 +334,8 @@ const listingOf = (commands: Record<string, McpCommand>, prefix: string) => {
   return [
     ...own.map(([command, one]) => ({
       command,
-      does: one.description,
+      // A listing is a line a command: the shorter text, since memo's descriptions alone took 55,000 characters.
+      does: one.title.length < one.description.length ? one.title : one.description,
       ...(one.writes ? { writes: true } : {}),
       ...availabilityOf(one),
     })),
