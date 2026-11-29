@@ -140,9 +140,7 @@ export const upgradeCommand = (
         const advice =
           result.installer === "checkout"
             ? "this is a checkout: `git pull && pnpm install && pnpm build`"
-            : result.installer === "npx"
-              ? `npx runs whatever version it is asked for: \`npx ${packageName}@latest\``
-              : `cannot tell how ${app.command} was installed, so nothing was run`
+            : `npx runs whatever version it is asked for: \`npx ${packageName}@latest\``
         renderer.warn(advice)
       }
       for (const profile of left) {

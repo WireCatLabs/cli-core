@@ -50,7 +50,9 @@ export const upgradePackage = async (
   { current, command, packageName, check }: { current: string; command: string; packageName: string; check: boolean },
   ports: PackageUpgradePorts,
 ): Promise<PackageUpgradeOutcome> => {
-  const installer = ports.installer()
+  const detected = ports.installer()
+  // WireCat installs with pnpm by default: an install no package manager's layout explains gets pnpm.
+  const installer = detected === "unknown" ? "pnpm" : detected
   const argv = updateCommand(installer, packageName)
   const latest = await ports.latest()
   const newer = latest !== undefined && isNewer(latest, current)
