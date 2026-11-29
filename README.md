@@ -52,8 +52,8 @@ npm install --save-exact @wirecat/cli-core
 
 npm 7+ and pnpm also install its peers: `@wirecat/cli-base` in the range `package.json` names, and `commander` 15.
 `@napi-rs/canvas` is optional, and charts need it only for PNG output. It runs on Node 22.16+ and 24+, and on Bun.
-The stable API follows semver. Names marked `@experimental`, and the entry points outside `wirecat.stable`, may
-change in a minor ([Build on it](#build-on-it)).
+A fix or an addition raises the patch, a break of the stable API the minor. Names marked `@experimental`, and the
+entry points outside `wirecat.stable`, may change in a patch. Pin an exact version ([Build on it](#build-on-it)).
 
 [Architecture](docs/dev/ARCHITECTURE.md) · [Write an adapter](docs/dev/ADAPTERS.md) ·
 [Query language](docs/search/query-language.md) · [Messenger rules](docs/dev/STANDARD.md) ·
@@ -158,11 +158,11 @@ describe("the adapter keeps the port's promises", () => {
 })
 ```
 
-**The stable API follows semver from 1.0.0.** The entry points in `wirecat.stable` (`package.json`) are stable,
-except the names whose doc comment says `@experimental`; a break of them needs a major. Everything else is
-experimental and may change in a minor, and releases are frequent, sometimes several a day. The
-[changelog](CHANGELOG.md) lists every change that needs one, with what to change. Using only stable names, `^1.0.0` is
-safe; using experimental ones, pin an exact version, as tg-cli and max-cli do.
+**Pin an exact version.** The entry points in `wirecat.stable` (`package.json`) are stable, except the names whose
+doc comment says `@experimental`; a break of them raises the minor, and a major ships only when the owner chooses one.
+Everything else is experimental and may change in a patch, and releases are frequent, sometimes several a day. The
+[changelog](CHANGELOG.md) lists every change that needs one, with what to change. A range such as `^3.2.0` takes a
+minor that may break, so pin an exact version, as every WireCat CLI does.
 The full list of entry points and what each holds is in the [API reference](docs/REFERENCE.md).
 
 ⚠ **Errors are recognised by shape, not by class** (`isCliFailure`). A package linked during development brings its

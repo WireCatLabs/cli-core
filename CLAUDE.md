@@ -52,6 +52,10 @@ date — and do the removals in one batch after the owner confirms. Never kill a
 
 ## Committing
 
+**Versions (owner's decision 29.11.2026, WC-REL-7).** A fix or an addition is a patch, a break ("Changed — may break
+callers", "Removed") is a minor, and a major only when the owner says so: never pass `bin/release --major` on your
+own, and never raise the version in `package.json` to get a bigger number.
+
 Conventional commits. The pre-commit hook checks staged lint and secrets; no other local checks are required by default.
 
 A branch off `main`, in a worktree, and a pull request. A user-visible change gets a changelog fragment: a new file

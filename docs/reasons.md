@@ -13,12 +13,12 @@ cli-core raises, as `CORE_REASONS` exports them. A CLI adds its own on top of th
 
 ## What may change
 
-The reasons are part of cli-core's contract, under the same semver as its stable exports:
+The reasons are part of cli-core's contract, under the same version rules as its stable exports:
 
 - **A new reason** can come in any release. Handle a reason you do not know by its `code`.
 - **A message** may be reworded in any release. Match on the `reason`, never on the message.
 - **Removing or renaming a reason, or moving it to another code,** breaks callers. It is listed in the changelog
-  under "Changed — may break callers" or "Removed", and from 1.0.0 on it needs a major release.
+  under "Changed — may break callers" or "Removed", and raises the minor.
 - **The detail keys** a reason lists are the ones its error may carry under `details`. A key may be added in any
   release.
 

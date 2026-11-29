@@ -805,19 +805,22 @@ fragments in `changes/` until then; there is no gap to keep between releases and
 jobs build tg-cli, max-cli and whatsapp-cli from their `main` against every pull request; a change that fails
 there, or passes only against a CLI branch made for it, needs those CLI branches ready before it is released.
 
-**From 1.0.0, only the stable API follows semver.** `wirecat.stable` in `package.json` lists the stable entry
+**Version numbers grow slowly on purpose, and only the stable API is promised.** `wirecat.stable` in `package.json` lists the stable entry
 points: `.`, `./mcp`, `./start` and `./testing`. Inside them, a name whose doc comment carries `@experimental` is
 outside the promise, and so is every name of an area `src/entries/` marks `@experimental` (the meetings, CRM, calendar,
 tracker and other areas that were entry points of their own before 3.0). `./documents` and `./mail` are experimental
 as a whole. `api/<entry>.api.txt` lists the stable names.
 
-- A break of a stable name raises the major, and comes first as a deprecation in a minor. It is listed under
-  "Changed — may break callers" or "Removed".
-- A change to an experimental name raises the minor. Pin an exact version if you use one.
+- A fix, an addition and a change to an experimental name raise the patch (`3.2.0` to `3.2.1`).
+- A break of a stable name raises the minor (`3.2.4` to `3.3.0`), and comes first as a deprecation where it can. It
+  is listed under "Changed — may break callers" or "Removed".
+- A major ships only when the owner chooses one
+  ([WC-REL-7](https://github.com/WireCatLabs/cli-base/blob/main/docs/standards/releases.md#wc-rel-7--versions-are-xyz-a-break-raises-the-minor-anything-else-the-patch-and-only-the-owner-picks-a-major)).
+  Pin an exact version: every WireCat CLI does, and a range such as `^3.2.0` takes a minor that may break.
 - `MessageStore` is `MessageStoreCore & MessageStoreAreas`. `MessageStoreCore` is stable: `accounts`, `chats`,
   `messages`, `people`, `tags` and `close`. `MessageStoreAreas`, every other area, is experimental, as are the family
   entry points it serves.
-- The store file format is stable too: `minCompatible` rises only in a major.
+- The store file format is stable too: a raise of `minCompatible` is a break.
 - The error reasons are stable too. [Error reasons](reasons.md) lists every one with its code; removing, renaming
   or recoding one is a break.
 

@@ -17,29 +17,29 @@ const released = (version: string) => `# Changelog\n\n## ${version} — 20.11.20
 const fragment = (heading: string) => ({ "x.md": `### ${heading}\n\n- **Something.**\n` })
 
 describe("nextVersion", () => {
-  it("keeps the 0.x minor steps without a root, as ci.yml's version job calls it", async () => {
-    expect(await nextVersion("0.736.0", "0.736.0", '["0.736.0"]')).toBe("0.737.0")
-    expect(await nextVersion("0.737.0", "0.736.0", '["0.736.0"]')).toBe("0.737.0")
+  it("steps a taken version by a patch without a root, as ci.yml's version job calls it", async () => {
+    expect(await nextVersion("3.2.0", "3.2.0", '["3.2.0"]')).toBe("3.2.1")
+    expect(await nextVersion("3.3.0", "3.2.0", '["3.2.0"]')).toBe("3.3.0")
     expect(await nextVersion("1.0.0-rc.1", "0.736.0", '["0.736.0"]')).toBe("1.0.0-rc.1")
   })
 
-  it("makes a break of the stable API after 1.0.0 a major, from the fragments", async () => {
-    const root = repo(released("1.0.0"), fragment("Changed — may break callers"))
-    expect(await nextVersion("1.0.0", "1.0.0", '["1.0.0"]', root)).toBe("2.0.0")
+  it("makes a fix or an addition a patch", async () => {
+    expect(await nextVersion("3.2.0", "3.2.0", '["3.2.0"]', repo(released("3.2.0"), fragment("Fixed")))).toBe("3.2.1")
+    expect(await nextVersion("3.2.0", "3.2.0", '["3.2.0"]', repo(released("3.2.0"), fragment("Added")))).toBe("3.2.1")
   })
 
-  it("keeps a minor when the fragments add or fix only", async () => {
-    expect(await nextVersion("1.0.0", "1.0.0", '["1.0.0"]', repo(released("1.0.0"), fragment("Fixed")))).toBe("1.1.0")
-    expect(await nextVersion("1.0.0", "1.0.0", '["1.0.0"]', repo(released("1.0.0"), fragment("Added")))).toBe("1.1.0")
+  it("makes a break a minor, never a major", async () => {
+    const root = repo(released("3.2.0"), fragment("Changed — may break callers"))
+    expect(await nextVersion("3.2.0", "3.2.0", '["3.2.0"]', root)).toBe("3.3.0")
+    expect(await nextVersion("3.2.0", "3.2.0", '["3.2.0", "3.3.0"]', root)).toBe("3.3.1")
+  })
+
+  it("keeps a major the owner set in package.json", async () => {
+    expect(await nextVersion("4.0.0", "3.2.0", '["3.2.0"]', repo(released("3.2.0"), fragment("Fixed")))).toBe("4.0.0")
   })
 
   it("levels a section dated by hand with the fragments collected into it", async () => {
-    const root = repo(`# Changelog\n\n## 1.1.0 — 23.11.2026\n\n${released("1.0.0").slice(13)}`, fragment("Removed"))
-    expect(await nextVersion("1.1.0", "1.0.0", '["1.0.0"]', root)).toBe("2.0.0")
-  })
-
-  it("keeps a 0.x break a minor", async () => {
-    const root = repo(released("0.736.0"), fragment("Changed — may break callers"))
-    expect(await nextVersion("0.736.0", "0.736.0", '["0.736.0"]', root)).toBe("0.737.0")
+    const root = repo(`# Changelog\n\n## 3.2.1 — 23.11.2026\n\n${released("3.2.0").slice(13)}`, fragment("Removed"))
+    expect(await nextVersion("3.2.1", "3.2.0", '["3.2.0"]', root)).toBe("3.3.0")
   })
 })
