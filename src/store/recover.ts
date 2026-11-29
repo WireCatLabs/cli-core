@@ -34,6 +34,7 @@ import { stemmerCache } from "./sqlite/stems.js"
 import { fillStems, resetStems } from "./sqlite/stems-fill.js"
 import { resetTrackerItemWords } from "./sqlite/tracker.js"
 import { fillVectorIndexes } from "./sqlite/vector-index.js"
+import { fillSourceTerms } from "./sqlite/words.js"
 
 /** `contentless_delete`, which every word index uses, came in SQLite 3.43. */
 export const SQLITE3_MINIMUM = [3, 43, 0] as const
@@ -501,6 +502,7 @@ export const rebuildDerived = (
   note("rebuilding the words of notes, documents, memories, mail, tasks, transcripts and events")
   resetNoteIndex(database)
   for (const corpus of Object.values(CORPORA)) drainCorpus(database, corpus, stemmerFor)
+  fillSourceTerms(database)
   for (const name of TRIGRAMS) {
     const type = name.replace("_trigrams", "")
     database

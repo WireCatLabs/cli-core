@@ -35,6 +35,7 @@ import {
   drainNoteIndex,
   dropAllUnusedVectors,
   fillSearchIndex,
+  fillSourceTerms,
   fillStems,
   involvementStoreOver,
   noteIndexState,
@@ -574,7 +575,7 @@ const migrateCommand = (owner: StoreOwner): Command =>
           to: schemaOf(database).version,
           normalized,
           indexed,
-          terms,
+          terms: terms + fillSourceTerms(database, { onBatch: (step, done) => renderer.note(`${done} ${step}`) }),
           ...stemmed,
           ...notes,
         }
@@ -653,13 +654,16 @@ const reindexCommand = (owner: StoreOwner): Command =>
           resetTrackerItemWords(database) +
           resetContentPostWords(database)
         const words = buildWordIndex(database, (note) => renderer.note(note))
+        const stems = buildStems(database, (note) => renderer.note(note), { force: true })
+        const notes = buildNoteIndex(database, (note) => renderer.note(note), { reset: true })
         return {
           path,
           exists: true,
           ...words,
+          terms: words.terms + fillSourceTerms(database, { onBatch: (step, done) => renderer.note(`${done} ${step}`) }),
           fileTexts,
-          ...buildStems(database, (note) => renderer.note(note), { force: true }),
-          ...buildNoteIndex(database, (note) => renderer.note(note), { reset: true }),
+          ...stems,
+          ...notes,
           involvements: involvementStoreOver({ database, now: Date.now }).rebuild(),
           unusedVectorsDropped: dropAllUnusedVectors(database),
         }

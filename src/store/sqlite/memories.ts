@@ -1,6 +1,7 @@
 import { CliError } from "@wirecat/cli-base"
 import type { ListResult } from "@wirecat/cli-base/standards"
 import { MEMORY_KINDS, MEMORY_SCOPES, type MEMORY_STATUSES } from "../../domain/knowledge.js"
+import { correctWords } from "../../search/correct.js"
 import type { Stemmer, Stemmers } from "../../search/stem.js"
 import { assertMayDecide, assertMayWithdraw, type Decider, deciderAuthor } from "../decisions.js"
 import { normalize } from "../normalize.js"
@@ -22,9 +23,10 @@ import { requiredThing } from "./notes.js"
 import type { StoreContext } from "./open.js"
 import { pageOfRows } from "./rows-page.js"
 import { closeSourceReviews, eraseSourceReviews, sourceReviewOf } from "./source-review-marks.js"
-import { stemmerCache } from "./stems.js"
+import { stemmerCache, storeStemmers } from "./stems.js"
 import { referenceOfThing, storedThing } from "./things.js"
 import { write } from "./transaction.js"
+import { SOURCE_WORDS, vocabularyOver } from "./words.js"
 
 /** Who wrote it: the owner, or an agent (or a rule scorer) by its bot handle and the model it ran on. */
 export type Author = "owner" | { bot: string; model?: string; kind?: "agent" | "rule" }
@@ -282,6 +284,49 @@ export const erase = <T>(database: StoreContext["database"], work: () => T): T =
   }
 }
 
+const quoted = (word: string) => `"${word.replaceAll('"', '""')}"`
+
+/**
+ * The memories holding every word, each by its best tier: 0 the whole word, 1 a word it begins, 2 another form of it
+ * (when the stems are built by the store's stemmer), 3 the nearest spelling of a word no memory holds.
+ */
+const memoryMatch = async (
+  context: StoreContext,
+  words: string[],
+  stemmerFor: (stemmers: Stemmers) => Stemmer,
+): Promise<{ sql: string; params: string[] }> => {
+  const { database } = context
+  const state = corpusIndexState(database, CORPORA.memory)
+  const stemmers = state.wanted !== null && state.built === state.wanted ? storeStemmers(database) : null
+  const stemmer = stemmers ? stemmerFor(stemmers) : undefined
+  const plain = words.filter((word) => /^[\p{L}\p{N}]+$/u.test(word))
+  const corrections = await correctWords(vocabularyOver(context, SOURCE_WORDS.memories), plain)
+  const params: string[] = []
+  const parts = words.map((word) => {
+    const selects = [
+      "SELECT rowid AS rid, 0 AS tier FROM memory_words WHERE memory_words MATCH ?",
+      "SELECT rowid, 1 FROM memory_words WHERE memory_words MATCH ?",
+    ]
+    params.push(`normalized_text : (${quoted(word)})`, `normalized_text : (${quoted(word)}*)`)
+    const stems = stemmer?.phrases(word)
+    if (stems) {
+      selects.push("SELECT rowid, 2 FROM memory_stems WHERE memory_stems MATCH ?")
+      params.push(`stems : (${stems})`)
+    }
+    const fixes = corrections.get(word)
+    if (fixes?.length) {
+      selects.push("SELECT rowid, 3 FROM memory_words WHERE memory_words MATCH ?")
+      params.push(`normalized_text : (${fixes.map(quoted).join(" OR ")})`)
+    }
+    return `SELECT rid, min(tier) AS tier FROM (${selects.join(" UNION ALL ")}) GROUP BY rid`
+  })
+  const sql =
+    parts.length === 1
+      ? (parts[0] as string)
+      : `SELECT rid, max(tier) AS tier FROM (${parts.join(" UNION ALL ")}) GROUP BY rid HAVING count(*) = ${parts.length}`
+  return { sql, params }
+}
+
 export const memoriesStoreOver = (
   context: StoreContext,
 ): MemoriesStore & { addNow(input: MemoryInput): Memory; confirmNow(reference: string, by: Decider): Memory } => {
@@ -525,18 +570,18 @@ export const memoriesStoreOver = (
         .split(/\s+/)
         .filter((word) => /[\p{L}\p{N}]/u.test(word))
       if (words.length === 0) throw new CliError("validation_error", "say what to find in the memories")
-      const match = `normalized_text : (${words.map((word) => `"${word.replaceAll('"', '""')}"*`).join(" AND ")})`
       const limit = Math.min(Math.max(asked, 1), 200)
       const offset = Math.max(from, 0)
+      const { sql: matched, params: matchParams } = await memoryMatch(context, words, stemmerFor)
       const rows = database
         .prepare(
-          "SELECT m.*, b.name AS author_name, b.kind AS author_kind FROM memory_words w JOIN memories m ON m.id = w.rowid " +
-            "LEFT JOIN bots b ON m.author_type = 'agent' AND b.id = m.author_id WHERE memory_words MATCH ? " +
-            "AND m.deleted_at IS NULL AND (? IS NULL OR (m.subject_type = ? AND m.subject_id IN (SELECT value FROM json_each(?)))) " +
-            "AND (? IS NULL OR m.scope = ?) ORDER BY bm25(memory_words), m.id LIMIT ? OFFSET ?",
+          `SELECT m.*, b.name AS author_name, b.kind AS author_kind FROM (${matched}) w JOIN memories m ON m.id = w.rid ` +
+            "LEFT JOIN bots b ON m.author_type = 'agent' AND b.id = m.author_id WHERE " +
+            "m.deleted_at IS NULL AND (? IS NULL OR (m.subject_type = ? AND m.subject_id IN (SELECT value FROM json_each(?)))) " +
+            "AND (? IS NULL OR m.scope = ?) ORDER BY w.tier, m.id DESC LIMIT ? OFFSET ?",
         )
         .all(
-          match,
+          ...matchParams,
           subject?.type ?? null,
           subject?.type ?? null,
           subject ? idsOf(database, subject.type, subject.id) : null,

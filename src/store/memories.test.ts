@@ -105,8 +105,8 @@ describe("memories", () => {
         evidence: [subject],
         author: agent,
       })
-    for (let index = 0; index < 3; index += 1) await remember(busy.ref)
     const mine = await remember(quiet.ref)
+    for (let index = 0; index < 3; index += 1) await remember(busy.ref)
 
     expect((await store.memories.search("review", { limit: 3 })).items.map(({ subject }) => subject)).toEqual([
       busy.ref,

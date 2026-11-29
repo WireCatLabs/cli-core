@@ -1,11 +1,14 @@
 import { CliError, singleLine } from "@wirecat/cli-base"
 import type { QueryAst, QueryNode } from "@wirecat/cli-base/query"
+import { correctionLengths, nearestWords, withinEdits } from "../../search/correct.js"
 import { isNumberWord, widenWords } from "../../search/garbled.js"
 import { knownRussianWord } from "../../search/russian-dictionary.js"
 import type { Stemmer } from "../../search/stem.js"
+import { trigrams } from "../../search/trigrams.js"
 import { type CacheDatabase, changeVersion, type SqlValue } from "../driver.js"
 import { fold, normalize } from "../normalize.js"
 import { meetingStemmableText } from "./meeting-stem-state.js"
+import { knownTerms, SOURCE_WORDS, termCandidates } from "./words.js"
 
 const WORD = /[\p{L}\p{N}\p{M}]+/gu
 const MOST_WORDS = 128
@@ -202,15 +205,26 @@ export const resolveMeetingQuery = (
       knownRussianWord,
     )
     widening.forEach((word, at) => {
-      word.widened = widened[at] ?? []
+      word.widened = [...new Set([...(widened[at] ?? []), ...typoFixes(database, word.literal)])]
     })
   }
   return tree
 }
 
+/** The nearest spellings the meetings hold of a word none holds, not even as a beginning, from the typo trigrams. */
+const typoFixes = (database: CacheDatabase, word: string): string[] => {
+  const tables = SOURCE_WORDS.meetings
+  if (knownTerms({ database }, [word], tables).size) return []
+  return nearestWords(
+    word,
+    termCandidates({ database }, trigrams(word), correctionLengths(word), tables, withinEdits(word)),
+  )
+}
+
 /**
- * A `(rid, tier)` select: tier 0 the typed form, 1 another form the stems found, 2 a garbled spelling. A passage
- * all of a query's required parts reach takes the worst tier among them; one any optional part reaches, the best.
+ * A `(rid, tier)` select: tier 0 the typed form, 1 another form the stems found, 2 a garbled spelling or the nearest
+ * spelling of a word no passage holds. A passage all of a query's required parts reach takes the worst tier among
+ * them; one any optional part reaches, the best.
  */
 export const meetingQuerySql = (tree: Resolved, state: State): { sql: string; params: SqlValue[] } => {
   const params: SqlValue[] = []

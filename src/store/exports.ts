@@ -176,7 +176,7 @@ export {
   type TrackerStore,
 } from "./sqlite/tracker.js"
 export { dropAllUnusedVectors, vectorIndexCounts } from "./sqlite/vector-index.js"
-export type { MatchPlace, ScoredHit } from "./sqlite/words.js"
+export { fillSourceTerms, type MatchPlace, type ScoredHit } from "./sqlite/words.js"
 export type { TaskDetails } from "./sqlite/work-tasks.js"
 export type { SyncStore } from "./sync.js"
 export type { TagsStore } from "./tags.js"

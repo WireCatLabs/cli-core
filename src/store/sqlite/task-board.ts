@@ -10,11 +10,12 @@ import {
   walkQuery,
 } from "@wirecat/cli-base/query"
 import { TASK_TYPES } from "../../domain/knowledge.js"
-import { taskWordsOf } from "../../search/task-similarity.js"
+import { taskStemsOf, taskWordsOf } from "../../search/task-similarity.js"
 import { PRIORITY_LABELS, type PriorityLabel, priorityBand, TASK_STATES } from "../../tasks/index.js"
 import type { CacheDatabase } from "../driver.js"
 import { currentPerson, idsOf, mergedAwaySql } from "./merged-persons.js"
 import type { ColumnMap, Where } from "./query-filter.js"
+import { stemmerCache, storeStemmers } from "./stems.js"
 import { INBOX_KEY_LENGTH } from "./task-keys.js"
 
 export const TASK_SORTS = ["priority", "due", "created", "updated", "key", "state"] as const
@@ -87,6 +88,22 @@ const wordsMatch = (node: Predicate): string | undefined => {
   return `normalized_text : (${
     node.operator === "phrase" ? quoted(words.join(" ")) : words.map((word) => `${quoted(word)}*`).join(" AND ")
   })`
+}
+
+// Made on first use: this module loads inside the import cycle through stems.ts.
+let stemmerFor: ReturnType<typeof stemmerCache> | undefined
+
+/**
+ * Every word in any form, as `task_stems` holds them: cleaned by `taskStemsOf`, as the index was. Words only for a
+ * phrase, whose order the stems do not keep, and while the store asks for stemmers this build does not know.
+ */
+const stemsMatch = (database: CacheDatabase, node: Predicate): string | undefined => {
+  if (node.operator !== "term") return undefined
+  const stemmers = storeStemmers(database)
+  if (!stemmers) return undefined
+  stemmerFor ??= stemmerCache()
+  const stems = [...taskStemsOf(node.value.replaceAll("*", " "), stemmerFor(stemmers))]
+  return stems.length ? `stems : (${stems.map((stem) => `"${stem.replaceAll('"', '""')}"`).join(" AND ")})` : undefined
 }
 
 const projectWhere = (node: Predicate): Where => {
@@ -274,9 +291,12 @@ export const projectTaskColumns = (now: number, zone: string, database: CacheDat
       const match = wordsMatch(node)
       const byKey = { sql: "t.key = ?", params: [node.value.trim().toUpperCase()] as (string | number)[] }
       if (match === undefined) return byKey
+      const stems = stemsMatch(database, node)
       return {
-        sql: `(t.id IN (SELECT rowid FROM task_words WHERE task_words MATCH ?) OR ${byKey.sql})`,
-        params: [match, ...byKey.params],
+        sql: `(t.id IN (SELECT rowid FROM task_words WHERE task_words MATCH ?)${
+          stems ? " OR t.id IN (SELECT rowid FROM task_stems WHERE task_stems MATCH ?)" : ""
+        } OR ${byKey.sql})`,
+        params: [match, ...(stems ? [stems] : []), ...byKey.params],
       }
     },
   },
