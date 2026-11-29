@@ -380,7 +380,7 @@ export const createServer = (
       session,
       withStore: context.withStore,
       targets,
-      view: { own: () => recalledAccount(app, provider, settings.profile, context.env) },
+      view: {},
       log: audit,
       around: (key, definition, work) => {
         refreshPermissions()

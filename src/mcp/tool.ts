@@ -11,6 +11,7 @@ import {
 } from "@wirecat/cli-base/standards"
 import * as v from "valibot"
 import type { AISettings } from "../analysis/settings.js"
+import { RECORD_ENTITIES } from "../cli/context.js"
 import { judgedEffects, LOCAL_WRITE, REMOTE_WRITE, refuseStoreChange } from "../cli/effects.js"
 import { judgedAnswer, sealed } from "../cli/envelope.js"
 import { DEFAULT_OUTPUT_BYTES } from "../cli/execution.js"
@@ -195,7 +196,7 @@ export interface Registration {
   targets?: NonNullable<StepInput["targets"]>
   /** How a call's caller is worked out on this connection (`callerOf`); without it the environment's agent is kept. */
   callers?: CallerSource
-  /** A read's answer goes out lean (`agentView`), as the server's commands do. */
+  /** A read of records goes out lean (`agentView`), as the server's commands do (`RECORD_ENTITIES`). */
   view?: AgentViewOptions
 }
 
@@ -391,7 +392,10 @@ const callRunner = ({
   return async (key, definition, args, ctx) => {
     const path = commandOf(key, definition).split(" ")
     const run = `mcp ${path.join(" ")}`
-    const lean = definition.annotations.readOnlyHint === true ? view : undefined
+    const lean =
+      definition.annotations.readOnlyHint === true && RECORD_ENTITIES.has(definition.output?.entity ?? "")
+        ? view
+        : undefined
     try {
       const execute = async () => {
         const syncAllowed = syncAllowedFor(key, defaults)

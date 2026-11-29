@@ -215,7 +215,7 @@ export const compactOf = (command: Command): boolean => command.optsWithGlobals(
  * The entities whose records an agent's read gets lean: a message, a chat, a person, a deal — not a report, a check
  * or a count, whose empty fields and lists are the answer, even when it carries a `ref`.
  */
-const RECORD_ENTITIES = new Set([
+export const RECORD_ENTITIES: ReadonlySet<string> = new Set([
   "message",
   "chat",
   "contact",
