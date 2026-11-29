@@ -3,6 +3,11 @@ import { VERSION_72_TABLES as VERSION_72 } from "./version-72-tables.js"
 
 // What a migration created that replaying it would create again; a migration that only updates rows needs nothing.
 const UNDO: Record<number, string> = {
+  80:
+    "DROP TRIGGER person_kind_dialog_reply_ai; DROP TRIGGER person_kind_dialog_reply_ad; " +
+    "DROP TRIGGER person_kind_dialog_reply_to_au; DROP TRIGGER person_kind_dialog_reply_from_au; " +
+    "DROP TRIGGER person_kind_alias_ai; DROP TRIGGER person_kind_alias_ad; DROP TRIGGER person_kind_alias_au; " +
+    "DROP TRIGGER person_kind_note_ai; DROP TRIGGER person_kind_note_ad; DROP TRIGGER person_kind_note_au;",
   77:
     "DROP TRIGGER mail_sort_checked_au; DROP TRIGGER mail_sort_effects_identity_ad; " +
     "DROP INDEX emails_sort_to_check; ALTER TABLE emails DROP COLUMN sort_checked; " +

@@ -18,7 +18,7 @@ import { type CacheDatabase, isQueryOnly, type SqlValue } from "../driver.js"
 import { fold } from "../normalize.js"
 import { groupByDomain, type Sorted } from "./domain-organizations.js"
 import { mergedAwaySql } from "./merged-persons.js"
-import { ALWAYS_SHOWN, type ShownBecause, shownReasons } from "./person-ties.js"
+import { ALWAYS_SHOWN, OWNER_WROTE_IN, type ShownBecause, shownReasons } from "./person-ties.js"
 import {
   hasLegacyBots,
   NEWSLETTER_ONLY,
@@ -162,7 +162,7 @@ const IDENTITY_MAIL_COUNTS = (scope: Scope) =>
 const TWO_WAY =
   "SELECT DISTINCT s.sender_identity_id AS identity_id FROM messages s WHERE s.outgoing IS NOT 1 " +
   "AND s.sender_identity_id IS NOT NULL AND s.chat_id IN (SELECT c.id FROM chats c WHERE c.kind = 'dialog' " +
-  "AND EXISTS (SELECT 1 FROM messages o WHERE o.chat_id = c.id AND o.outgoing = 1))"
+  `AND ${OWNER_WROTE_IN("c.id")})`
 
 const MAIL_COUNTS = (scope: Scope) =>
   "SELECT person, count(*) AS n, sum(bulk) AS bulk, sum(auto) AS auto, sum(null_return) AS null_return, " +
@@ -558,7 +558,7 @@ const byName = (a: Classified, b: Classified) =>
  * Bump when what decides a kind, a name's order or a count changes in code (the word lists, `BULK_MIN`, the ties):
  * every stored one is worked out again on the next list.
  */
-const KIND_RULES = "10"
+const KIND_RULES = "11"
 const RULES_KEY = "people.kind_rules"
 /** Past this many people to work out, one pass over everyone beats a lookup per person. */
 const WHOLE_PASS = 20_000

@@ -10,7 +10,7 @@ import { mergedAssignees } from "./task-board.js"
 export const SMALL_GROUP_MEMBERS = 10
 
 /** What ties a person to the owner, from what the store holds about them. */
-export const PERSON_TIES = ["chat", "small-group", "mail", "meeting", "crm", "phone-book"] as const
+export const PERSON_TIES = ["chat", "small-group", "mail", "meeting", "crm", "phone-book", "marked"] as const
 export type PersonTie = (typeof PERSON_TIES)[number]
 
 /** Why a person with no tie is still shown: the owner, someone added by hand, someone assigned a task. */
@@ -48,6 +48,28 @@ const chatPeople = (where: string, few: boolean): string => {
 
 const among = (identities: string): string => `l.identity_id IN (${identities})`
 
+/** The owner wrote in chat `chat` (an SQL expression for its id), a deleted message too. */
+export const OWNER_WROTE_IN = (chat: string): string =>
+  `EXISTS (SELECT 1 FROM messages o WHERE o.chat_id = ${chat} AND o.outgoing = 1)`
+
+/**
+ * NEED-173 A: a private chat where they wrote and the owner never did ties no one, as mail they sent does not. A chat
+ * with no message from them yet (a messenger's chat list, a contact) still ties: nobody wrote unanswered there.
+ */
+const DIALOG_TIES =
+  `c.kind = 'dialog' AND (${OWNER_WROTE_IN("c.id")} OR NOT EXISTS (SELECT 1 FROM messages i ` +
+  "WHERE i.chat_id = c.id AND i.outgoing IS NOT 1))"
+
+/**
+ * What the owner set on an identity by hand: an alias, a private note, or "this is a person" (`moveToPerson`, its
+ * newest move). A mark keeps someone out of strangers; it does not overrule a bot.
+ */
+const MARKED =
+  "SELECT aliasable_id FROM aliases WHERE aliasable_type = 'identity' AND display = 1 UNION " +
+  "SELECT notable_id FROM notes WHERE notable_type = 'identity' AND deleted_at IS NULL UNION " +
+  "SELECT m.identity_id FROM sender_bot_moves m WHERE m.author = 'owner' AND m.to_bot_id IS NULL " +
+  "AND m.id = (SELECT max(id) FROM sender_bot_moves WHERE identity_id = m.identity_id)"
+
 /**
  * NEED-2500 A: a CRM contact ties a person only when the CRM ties them to the owner, by a deal or lead whose owner is
  * the owner's person, so the owner's CRM user must be linked to the owner. The user a CRM sync signs in as is not the
@@ -77,7 +99,7 @@ const crmTie = (crm: string[]): string => {
 const tieIdentities = (few: boolean): Record<PersonTie, string> => {
   const crm = crmProviders()
   return {
-    chat: chatPeople("c.kind = 'dialog'", few),
+    chat: chatPeople(DIALOG_TIES, few),
     "small-group": chatPeople(`c.kind = 'group' AND ${GROUP_SIZE} <= ${SMALL_GROUP_MEMBERS}`, few),
     // NEED-2342 A: the owner wrote to them; mail they sent, a newsletter included, is no tie.
     mail: among(
@@ -90,6 +112,7 @@ const tieIdentities = (few: boolean): Record<PersonTie, string> => {
     ),
     crm: among(crmTie(crm)),
     "phone-book": among("SELECT identity_id FROM account_identities WHERE address_book = 1"),
+    marked: among(MARKED),
   }
 }
 

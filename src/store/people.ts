@@ -235,10 +235,12 @@ export interface PeopleStore extends AccountPeople {
   add(input: { name: string }): Promise<PersonRecord>
   /**
    * People of one kind with their shown name, contact, interactions and ties, a page at a time. `person` (the default)
-   * is the owner, people added by hand, task assignees, and named people with a tie (a one-to-one chat, a small group,
-   * mail the owner wrote, a meeting, a CRM, the address book); `automated`, `organization`, `stranger` (a
-   * name, no tie) and `unsorted` (nothing to show as a name) hold the rest. `test` holds what a test run left: a seed
-   * id, an address at a reserved domain, or what the owner called test data; `all` and every other kind leave it out.
+   * is the owner, people added by hand, task assignees, and named people with a tie (a one-to-one chat the owner wrote
+   * in, a small group, mail the owner wrote, a meeting, a CRM, the address book, the owner's alias, note or "this is a
+   * person"); `automated`, `organization`, `stranger` (a name, no tie: someone who only wrote, privately or by mail,
+   * and was never answered) and `unsorted` (nothing to show as a name) hold the rest. `test` holds what a test run
+   * left: a seed id, an address at a reserved domain, or what the owner called test data; `all` and every other kind
+   * leave it out.
    */
   list(options: PeopleListOptions): Promise<PeopleList>
   /** How many people of each kind match a name or username, or the whole store: `list`'s `counts` without a page. */

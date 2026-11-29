@@ -347,8 +347,41 @@ it("keeps kinds in step when ties come from who wrote in a chat and from the own
   await inStep(store, db)
   const kinds = async () =>
     new Map((await store.people.list({ limit: 100, kind: "all" })).items.map((one) => [one.name, one.kind]))
-  expect((await kinds()).get("Dina Ross")).toBe("person")
+  expect((await kinds()).get("Dina Ross")).toBe("stranger")
   expect((await kinds()).get("Egor Lunin")).toBe("stranger")
+
+  const reply = db.prepare(
+    "INSERT INTO messages (chat_id, account_id, external_id, sender_identity_id, outgoing, sent_at, text, created_at, " +
+      "updated_at, source) VALUES (?, ?, ?, ?, 1, ?, 'hi', ?, ?, 'sync')",
+  )
+  reply.run(chatPk("d"), tg, "r1", identityPk(db, "telegram", "1"), NOW, NOW, NOW)
+  await inStep(store, db)
+  expect((await kinds()).get("Dina Ross")).toBe("person")
+  reply.run(chatPk("d"), tg, "r2", identityPk(db, "telegram", "1"), NOW, NOW, NOW)
+  db.prepare("DELETE FROM messages WHERE external_id = 'r1'").run()
+  await inStep(store, db)
+  expect((await kinds()).get("Dina Ross")).toBe("person")
+  db.prepare("UPDATE messages SET outgoing = 0 WHERE external_id = 'r2'").run()
+  await inStep(store, db)
+  expect((await kinds()).get("Dina Ross")).toBe("stranger")
+  db.prepare("UPDATE messages SET outgoing = 1 WHERE external_id = 'r2'").run()
+  await inStep(store, db)
+  expect((await kinds()).get("Dina Ross")).toBe("person")
+  db.prepare("DELETE FROM messages WHERE external_id = 'r2'").run()
+  await inStep(store, db)
+  expect((await kinds()).get("Dina Ross")).toBe("stranger")
+
+  await store.people.setContactAlias(TG, "11", "Dee")
+  await inStep(store, db)
+  expect((await kinds()).get("Dina Ross")).toBe("person")
+  await store.people.setContactAlias(TG, "11", null)
+  await inStep(store, db)
+  const note = await store.people.addContactNote(TG, "11", "synthetic note")
+  await inStep(store, db)
+  expect((await kinds()).get("Dina Ross")).toBe("person")
+  await store.people.removeContactNote(TG, "11", note.id)
+  await inStep(store, db)
+  expect((await kinds()).get("Dina Ross")).toBe("stranger")
 
   await store.chats.saveChats(TG, [chat("g", "group", 6)])
   await inStep(store, db)

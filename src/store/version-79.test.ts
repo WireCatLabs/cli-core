@@ -155,7 +155,7 @@ it("is refused by a build that speaks 78, so no older build writes a second memo
   handles.push(before)
   const upTo78 = MIGRATIONS.filter(({ version }) => version <= 78)
   expect(() => migrate(before, { migrations: upTo78 })).toThrow(
-    /written by a newer version \(schema 79, needs at least 79; this one speaks 78\)/,
+    /written by a newer version \(schema \d+, needs at least 79; this one speaks 78\)/,
   )
 })
 
@@ -197,7 +197,7 @@ it("still opens a store where the new names are taken, and leaves the old rows b
       .all()
       .map((row) => row.name),
   ).toEqual(["memo-scan", "wcat-scan"])
-  expect(after.prepare("SELECT max(version) AS n FROM schema_migrations").get()?.n).toBe(79)
+  expect(after.prepare("SELECT max(version) AS n FROM schema_migrations").get()?.n).toBe(MIGRATIONS.at(-1)?.version)
 })
 
 it("takes a rollback copy of the tables it rewrites first, and goes back to memo's names from it", async () => {

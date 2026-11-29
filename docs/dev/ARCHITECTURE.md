@@ -700,12 +700,16 @@ proposes them instead. A no-reply address (`isNoReplyAddress`) is no one's: it n
   (`test-people.ts`): a person whose every identity has a seed id or an address at a reserved domain, or is one the
   owner called test data, and none the owner called a real contact. `all` leaves `test` out. The owner's word is a
   `test_data` row in `proposed_actions`, approved for test data and rejected for a real contact, and clears the
-  person's stored kind. A tie is a one-to-one chat, a group of at most
+  person's stored kind. A tie is a one-to-one chat the owner wrote in, or one with no message from them yet (a
+  messenger's chat list, a contact): one where they wrote and the owner never did ties no one, as mail they sent does
+  not (NEED-173 A; version 80 adds the triggers for a dialog's first and last outgoing message), a group of at most
   `SMALL_GROUP_MEMBERS` (10; a group of unknown size counts as large), as a member or as someone who wrote in it, since
   Telegram and WhatsApp keep no member list (BUG-676), mail the owner wrote to them (NEED-2342 A), a meeting or calendar
   entry, a CRM user, a CRM contact on a deal or lead whose owner is the owner's person, through the owner's CRM user linked to
   them, never the user a sync signs in as (NEED-2500 A), a `person` record, or the address book (`account_identities.address_book`,
-  written by `contacts sync` through `saveAddressBook`, version 61). Each person's kind, name order, messages and mail
+  written by `contacts sync` through `saveAddressBook`, version 61), or a mark the owner set (`marked`: an alias or a
+  private note on an identity, or the newest `moveToPerson`; it keeps someone out of strangers and does not overrule a
+  bot). Each person's kind, name order, messages and mail
   sent, tasks and newest contact are kept on `persons` (version 62; version 63 adds the triggers for message senders
   and deal links, version 64 makes the deal-link ones look a deal's people up by the deal, version 66 adds account names to the identity one), so a list filters, counts, sorts and pages in SQL
   and works out ties, signals and contacts only for the page it returns. Triggers on every table they are made from

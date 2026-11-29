@@ -653,6 +653,130 @@ describe("a private conversation", () => {
   })
 })
 
+describe("a private chat the owner never answered (NEED-173 A)", () => {
+  const MAX: AccountKey = { provider: "max", account: "4" }
+  const kinds = async (store: MessageStore) =>
+    Object.fromEntries(
+      (await store.people.list({ limit: 100, kind: "all" })).items
+        .filter(({ owner }) => !owner)
+        .map(({ displayName, kind, ties }) => [displayName, { kind, ties }]),
+    )
+
+  it("makes a stranger of whoever only wrote, in every messenger, until the owner replies", async () => {
+    const { store } = await opened()
+    for (const [account, id, name] of [
+      [TG, "20", "Tom Tg"],
+      [WA, "21@lid", "Wes Wa"],
+      [MAX, "22", "Max Mx"],
+    ] as const) {
+      await store.people.savePeople(account, [{ id, name }])
+      await store.chats.saveChats(account, [chat(id, "dialog", 2)])
+      await wrote(store, account, id, id, 3)
+    }
+    await store.people.savePeople(TG, [{ id: "23", name: "Quiet Contact" }])
+    await store.chats.saveChats(TG, [chat("23", "dialog", 2)])
+    await store.roster.saveMembers(TG, "23", ["1", "23"])
+
+    expect(await kinds(store)).toEqual({
+      "Tom Tg": { kind: "stranger", ties: [] },
+      "Wes Wa": { kind: "stranger", ties: [] },
+      "Max Mx": { kind: "stranger", ties: [] },
+      "Quiet Contact": { kind: "person", ties: ["chat"] },
+    })
+    expect((await store.people.list({ limit: 100 })).counts).toMatchObject({ person: 2, stranger: 3 })
+
+    await answered(store, WA, "21@lid")
+
+    expect(await kinds(store)).toMatchObject({
+      "Wes Wa": { kind: "person", ties: ["chat"] },
+      "Tom Tg": { kind: "stranger" },
+    })
+  })
+
+  it("keeps a person the owner answered in another messenger or wrote mail to", async () => {
+    const { store, db } = await opened()
+    await store.people.savePeople(TG, [
+      { id: "30", name: "Ada Two" },
+      { id: "31", name: "Bo Mail" },
+    ])
+    await store.people.savePeople(WA, [{ id: "30@lid", name: "Ada Two" }])
+    await store.people.linkIdentities(
+      { provider: "telegram", id: "30" },
+      { provider: "whatsapp", id: "30@lid" },
+      { method: "manual", by: "owner" },
+    )
+    for (const id of ["30", "31"]) {
+      await store.chats.saveChats(TG, [chat(id, "dialog", 2)])
+      await wrote(store, TG, id, id, 2)
+    }
+    await store.chats.saveChats(WA, [chat("30@lid", "dialog", 2)])
+    await wrote(store, WA, "30@lid", "30@lid", 1)
+    await answered(store, WA, "30@lid")
+    await store.accounts.saveAccount(MAIL, { name: null })
+    await store.people.savePeople(MAIL, [{ id: "bo@example.test", name: "Bo Mail" }])
+    await store.people.linkIdentities(
+      { provider: "telegram", id: "31" },
+      { provider: "email", id: "bo@example.test" },
+      { method: "manual", by: "owner" },
+    )
+    const account = Number(db.prepare("SELECT id FROM accounts WHERE provider = 'email'").get()?.id)
+    const thread = db
+      .prepare(
+        "INSERT INTO email_threads (account_id, external_id, created_at, updated_at) VALUES (?, 't', ?, ?) RETURNING id",
+      )
+      .get(account, NOW, NOW)?.id
+    const sent = db
+      .prepare(
+        "INSERT INTO emails (account_id, email_thread_id, external_id, outgoing, created_at, updated_at) " +
+          "VALUES (?, ?, 'sent', 1, ?, ?) RETURNING id",
+      )
+      .get(account, Number(thread), NOW, NOW)?.id
+    db.prepare(
+      "INSERT INTO email_recipients (email_id, identity_id, address, role, position, created_at, updated_at) " +
+        "VALUES (?, ?, 'bo@example.test', 'to', 0, ?, ?)",
+    ).run(Number(sent), identityPk(db, "email", "bo@example.test"), NOW, NOW)
+
+    expect(await kinds(store)).toEqual({
+      "Ada Two": { kind: "person", ties: ["chat"] },
+      "Bo Mail": { kind: "person", ties: ["mail"] },
+    })
+  })
+
+  it("keeps a person the owner marked by hand, and leaves a bot automated", async () => {
+    const { store, db } = await opened()
+    await store.people.savePeople(TG, [
+      { id: "40", name: "Al Alias" },
+      { id: "41", name: "Nell Note" },
+      { id: "42", name: "Kept Kim" },
+      { id: "43", name: "Weather Robot" },
+    ])
+    for (const id of ["40", "41", "42", "43"]) {
+      await store.chats.saveChats(TG, [chat(id, "dialog", 2)])
+      await wrote(store, TG, id, id, 2)
+    }
+    db.prepare("UPDATE identities SET bot = 1 WHERE provider = 'telegram' AND external_id = '43'").run()
+    await store.people.setContactAlias(TG, "40", "Uncle Al")
+    const note = await store.people.addContactNote(TG, "41", "met at the conference")
+    await store.people.moveToPerson({ provider: "telegram", id: "42" }, "owner")
+
+    expect(await kinds(store)).toMatchObject({
+      "Al Alias": { kind: "person", ties: ["marked"] },
+      "Nell Note": { kind: "person", ties: ["marked"] },
+      "Kept Kim": { kind: "person", ties: ["marked"] },
+    })
+    expect(
+      (await store.people.list({ limit: 100, kind: "all" })).items.map(({ displayName }) => displayName),
+    ).not.toContain("Weather Robot")
+    expect((await store.people.listBots({ limit: 100 })).items.map(({ displayName }) => displayName)).toContain(
+      "Weather Robot",
+    )
+
+    await store.people.removeContactNote(TG, "41", note.id)
+
+    expect(await kinds(store)).toMatchObject({ "Nell Note": { kind: "stranger", ties: [] } })
+  })
+})
+
 describe("a people search of one or two characters", () => {
   it("**finds the start of a word** of a name or username, in any case and script, and not the middle", async () => {
     const { store } = await opened()
