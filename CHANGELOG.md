@@ -21,6 +21,11 @@ shape of this file.
   say. Plain `doctor`, the daily notice and every other command ask npm nothing new, and a failed request says
   nothing ([how it finds the other CLIs](docs/dev/ARCHITECTURE.md#package-upgrades)).
 
+### Deprecated
+
+- **`SAVE_HELP` and `SAVE_INSTRUCTION` in `@wirecat/cli-core/meetings` are now empty strings** and go in the next
+  major. No WireCat tool imports them; wcat has its own copy.
+
 ### Fixed
 
 - **A messenger's MCP server now names only its own channel and tools.** The instructions tg, max and wa send to an
@@ -34,6 +39,24 @@ shape of this file.
   contact's alias or a bot's address, in any case and with `ё` as `е`: `ан` finds `Анна`, `Иван Андреев` and
   `Мария-Анжела`, not `Светлана`. Three characters or more still match anywhere, as before. An empty search is still
   refused, and so is a chat-title search under three characters.
+- **A bot's question no longer waits for the owner's answer.** `review --unanswered`, the task rules (review and
+  `serve`'s pass on arrival) and chat stats skipped nothing from bots, so a bot's menu or prompt ("Choose a plan?")
+  opened a question task and showed as unanswered. Now a message with `senderIsBot` is never a question. Messages read
+  from the store carry `senderIsBot: true` when the sender identity has `bot = 1`, so the offline review and the rules
+  over stored messages skip them too. Tasks the rules opened before stay open; close them by hand. No store version
+  ([tg-cli #932](https://github.com/WireCatLabs/tg-cli/issues/932)).
+- **A channel tool's help no longer sends the agent to wcat.** The help of `messages list`, `messages context`,
+  `search messages`, the messenger, calendar and CRM `search all` and the meetings `show` and `transcript` commands
+  ended with "record it with `wcat facts add` or `wcat memories add`". The owner's ruling: each channel answers only
+  about itself, and wcat is the one place that unifies every source. wcat keeps its own line.
+- **`search all` reads less of a large store and does not read the meeting vocabulary once per meeting account.** Each
+  search drains the mail index once per mail query, and that drain checked the text of every email attachment for
+  ones not cut into pieces yet: about 50 MB of a 5 GB store, nine times per search. It now picks the attachments
+  without pieces from the indexes first and reads only their rows. Garbled-spelling search over meetings read the
+  whole meeting word list (80,000 words, about 100 ms) for every meeting account; one open store now reads it once and
+  again only after the store changes. On the owner's store a warm `search all` went from 2.20 to 1.98 s (median of
+  16), and one search reads 338 MB of the store instead of 377 MB, which is what a first search after a restart pays
+  for. Results are the same.
 
 ## 3.2.0 — 29.11.2026
 
