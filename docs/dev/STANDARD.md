@@ -356,7 +356,8 @@ table. "Not" lists the words a term replaces. How `cli-dev lint` runs over a CLI
 | `mentions` | collection | phones, e-mail addresses, links and documents found in stored text, each where it was written |  |
 | `images` | collection | pictures in stored messages, searched by what they show |  |
 | `duplicates` | collection | pairs of things that may be one, each waiting for a decision |  |
-| `sessions` | collection | devices and applications signed in to an account |  |
+| `devices` | collection | devices and applications signed in to an account |  |
+| `sessions` | collection | devices and applications signed in to an account, the word before devices |  |
 | `folders` | collection | named groupings of chats or source files |  |
 | `links` | collection | stored or source-provided connections between selected things |  |
 | `requests` | collection | requests waiting for an explicit decision |  |
@@ -656,7 +657,7 @@ table. "Not" lists the words a term replaces. How `cli-dev lint` runs over a CLI
 | `--counters` | `<names>` | list | the counters to read: views, reactions, comments |  |
 | `--failed` |  | switch | every chat whose newest job failed or died |  |
 | `--left` |  | switch | only the chats this account has left |  |
-| `--others` |  | switch | every session but this one |  |
+| `--others` |  | switch | every device but this one |  |
 | `--saved` | `<name\|id>` | string | run a saved search, or an earlier run by its id |  |
 | `--selection` | `<json>` | string | the resolved ranking selection a drilldown returned |  |
 | `--attachment` | `<n>` | count | which file of the message, from 1; needed when it has more than one |  |
