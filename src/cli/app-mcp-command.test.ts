@@ -143,6 +143,18 @@ describe("appMcpCommand", () => {
     expect(text(4).item.profiles).toEqual(expect.any(Array))
   })
 
+  it("answers an agent's read of records whole with --full or --json=a,b", async () => {
+    const shown = async (...flags: string[]) => {
+      let answer: unknown
+      const agent = { result: (value: unknown) => (answer = value), failure: () => {}, view: {} }
+      await run(["work", "events", "show", "--json", ...flags], definition(), { tty: false, env: home(), agent })
+      return (answer as { item: unknown }).item
+    }
+    expect(await shown()).toEqual({ ref: "event:1", title: "Plan" })
+    expect(await shown("--full")).toEqual({ ref: "event:1", title: "Plan", location: null, attendees: [] })
+    expect(await shown("--json=title,location")).toEqual({ title: "Plan", location: null })
+  })
+
   it("answers a read of records lean", async () => {
     const { text } = await serve(["work", "mcp", "serve"], [call(2, "cal_read", "events show")])
     expect(text(2).item).toEqual({ ref: "event:1", title: "Plan" })

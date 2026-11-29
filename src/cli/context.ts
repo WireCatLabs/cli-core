@@ -5,7 +5,7 @@ import { type Command, Option } from "commander"
 import { type Deadline, type RunBudget, runBudget } from "../background/budget.js"
 import type { MessageEvent } from "../domain/models.js"
 import { resolveOutput } from "../output.js"
-import type { AgentViewOptions } from "../output-detail.js"
+import { type AgentViewOptions, agentView } from "../output-detail.js"
 import type { AppIdentity } from "../ports/app.js"
 import type { MessengerAdapter } from "../ports/messenger.js"
 import type { EventSink } from "../runs/events.js"
@@ -239,9 +239,16 @@ export const RECORD_ENTITIES: ReadonlySet<string> = new Set([
   "event",
 ])
 
-/** `view` for a read whose declared entity is a record entity (`RECORD_ENTITIES`); nothing for any other answer. */
-const leanFor = (command: Command, agent: AgentRun): { view?: AgentViewOptions } =>
-  agent.view && RECORD_ENTITIES.has(metaOf(command).output?.entity ?? "") ? { view: agent.view } : {}
+/**
+ * Where an agent's run takes its answer: lean (`agentView`) for a read whose declared entity is a record entity
+ * (`RECORD_ENTITIES`), unless `--full` or `--json=a,b` asks for every field; as it is for any other answer.
+ */
+const captureFor = (command: Command, agent: AgentRun): ((value: unknown) => void) => {
+  const whole =
+    command.optsWithGlobals<{ full?: boolean }>().full === true || outputFieldsOf(command).fields !== undefined
+  const records = RECORD_ENTITIES.has(metaOf(command).output?.entity ?? "")
+  return agent.view && records && !whole ? (value) => agent.result(agentView(value)) : agent.result
+}
 
 /** For the commands that print but never need settings or a connection. */
 export const outputFor = (command: Command) => {
@@ -252,7 +259,7 @@ export const outputFor = (command: Command) => {
     ...outputFieldsOf(command),
     ...detailOf(command.optsWithGlobals<{ brief?: boolean; full?: boolean }>()),
     compact: compactOf(command),
-    ...(agent ? { capture: agent.result, ...leanFor(command, agent) } : {}),
+    ...(agent ? { capture: captureFor(command, agent) } : {}),
     ...(streams ? { streams } : {}),
     ...(env ? { env } : {}),
     ...(tty === undefined ? {} : { tty }),
@@ -297,7 +304,7 @@ export const baseContext = (command: Command, resolveSettings: Resolve): BaseCon
     compact: compactOf(command),
     ...detailOf(command.optsWithGlobals<{ brief?: boolean; full?: boolean }>()),
     ...outputFieldsOf(command),
-    ...(environment.agent ? { capture: environment.agent.result, ...leanFor(command, environment.agent) } : {}),
+    ...(environment.agent ? { capture: captureFor(command, environment.agent) } : {}),
     ...(environment.streams ? { streams: environment.streams } : {}),
     ...(environment.tty === undefined ? {} : { tty: environment.tty }),
   })

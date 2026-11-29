@@ -9,7 +9,7 @@ import {
 } from "@wirecat/cli-base"
 import { COMPACT_FLAG } from "@wirecat/cli-base/standards"
 import { fieldsOf, projectFields } from "./cli/result-fields.js"
-import { type AgentViewOptions, agentView, atDetail, type Detail } from "./output-detail.js"
+import { atDetail, type Detail } from "./output-detail.js"
 
 export interface OutputOptions {
   json?: boolean
@@ -25,8 +25,6 @@ export interface OutputOptions {
   hitDetail?: Detail
   /** Takes the answer as an object in place of printing it — an agent's run (`BaseEnvironment.agent`). */
   capture?: (value: unknown) => void
-  /** An agent's read, answered lean (`agentView`) unless `--full` or `--json=a,b` asks for every field. */
-  view?: AgentViewOptions
   /** One line per item (WC-OUT-24); anything printed past `renderAnswer` stays JSON. */
   compact?: boolean
 }
@@ -67,7 +65,6 @@ export const resolveOutput = ({
   hitDetail,
   env = process.env,
   capture,
-  view,
   compact,
 }: OutputOptions = {}) => {
   if (compact) refuseCompact({ json, jsonl, fields, hitDetail })
@@ -80,17 +77,13 @@ export const resolveOutput = ({
     : printing
   // `--json=<fields>` names exactly what to keep, so it chooses from everything unless a level was asked for too.
   const level = hitDetail ?? (fields === undefined ? "default" : "full")
-  // Only an agent's read is leaned: a script or WireCat Desktop reading `--json` keeps every field it was promised,
-  // and a write's receipt keeps its `null`, which says what was cleared.
-  const shaped = (value: unknown) =>
-    view && level !== "full" ? agentView(atDetail(value, level)) : atDetail(value, level)
   const standard =
     format === "pretty"
       ? rendered
       : {
           ...rendered,
-          result: (value: unknown) => rendered.result(shaped(value)),
-          stream: (items: Iterable<unknown>) => rendered.stream(shaped([...items]) as unknown[]),
+          result: (value: unknown) => rendered.result(atDetail(value, level)),
+          stream: (items: Iterable<unknown>) => rendered.stream(atDetail([...items], level)),
         }
   const created = standard
   const paths = fields === undefined ? undefined : fieldsOf(fields)
