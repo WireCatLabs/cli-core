@@ -389,6 +389,33 @@ describe("ranking a task against a catalogue", () => {
     expect(found("pause timer")).not.toContain("api calendar-freebusy-query")
   })
 
+  it("**counts a phrase of the help** the task repeats: `reports to` is a relationship, not a doctor's report", () => {
+    const crm: Record<string, McpCommand> = {
+      "doctor reports create": command("the report file written", "write a problem report to a file"),
+      "doctor reports show": command("what a report holds", "what a problem report holds; writes nothing"),
+      "digest history": command("the last reports a digest delivered", "the last reports a digest delivered"),
+      "vocabulary show": command("the project an alias names; ambiguity is reported", "ambiguity is reported"),
+      context: command("notes about a person", "about a person: their reporting lines, deals and projects"),
+      "records match": command("match a source's waiting people", "link every waiting person of a source"),
+      "deals add": command("record a deal in a stage", "record a deal", { input: v.object({ person: v.string() }) }),
+      "invoices add": command("record an invoice", "record an invoice", { input: v.object({ person: v.string() }) }),
+      "relationships list": command("relationships with titles", "who works where, who reports to whom"),
+      "relationships add": command(
+        "state that a person belongs or relates to another",
+        "state that a person belongs to, reports to, or relates to another",
+      ),
+      "events list": command("list stored events", "list stored events, earliest first"),
+      "people list": command("everyone attending", "everyone attending this week's events", {
+        keywords: ["people", "list", "event"],
+      }),
+    }
+    const top = (query: string) => answer(crm, query).items.map(({ command }) => String(command))
+
+    expect(top("who reports to whom")).toContain("relationships list")
+    expect(top("record that a person reports to another")[0]).toBe("relationships add")
+    expect(top("list events")[0]).toBe("events list")
+  })
+
   it("takes `notes` for the task's `note`, and breaks a tie by the words found in more places", () => {
     expect(found("add a note")[0]).toBe("notes add")
     expect(found("create page")[0]).toBe("documents create")

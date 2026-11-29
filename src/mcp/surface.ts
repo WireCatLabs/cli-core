@@ -139,6 +139,18 @@ const fieldsOf = (command: string, one: McpCommand): [number, string[]][] =>
     [1, [...wordsOf(one.description), ...(one.keywords ?? []).flatMap(wordsOf), ...Object.keys(one.input.entries)]],
   ].map(([weight, words]) => [weight as number, [...new Set((words as string[]).map(stem))]])
 
+/** Each two words in a row, stemmed, that hold a telling word: `reports to`, `a person`, not `to a`. */
+const pairsOf = (text: string): string[] => {
+  const words = wordsOf(text)
+  return words.slice(1).flatMap((word, at) => {
+    const before = words[at] ?? ""
+    return STOP_WORDS.has(before) && STOP_WORDS.has(word) ? [] : [`${stem(before)} ${stem(word)}`]
+  })
+}
+
+/** A task often says what the help says: "who reports to whom" is a phrase of `relationships list`'s help. */
+const PAIR = 3
+
 /**
  * Ranks by how many words of the task a command matches, then by where they matched: its name, then its title, then
  * its help, examples and arguments. A task is typed in its own words, so no single word is required. The command
@@ -167,6 +179,13 @@ const scored = (commands: Record<string, McpCommand>, query: string): Scored[] =
         .map(stem),
     ),
   ]
+  const pairs = [...new Set(pairsOf(query))]
+  const phrased = all.map(([command, one]) => {
+    // A name's words come in either order, "list events" for `events list`; examples' words are no phrase.
+    const names = [command, ...(one.aliases ?? [])].flatMap((name) => [name, wordsOf(name).reverse().join(" ")])
+    const known = new Set([...names, one.title, one.description].flatMap(pairsOf))
+    return pairs.filter((pair) => known.has(pair)).length
+  })
   // Per word: the best field's weight, and how many fields hold the word itself, which breaks a tie.
   const weighed = all.map((entry) => {
     const fields = fieldsOf(entry[0], entry[1])
@@ -191,7 +210,10 @@ const scored = (commands: Record<string, McpCommand>, query: string): Scored[] =
           entry,
           exact,
           whole: matched === found.length,
-          score: matched * 10 + found.reduce((sum, { weight }) => sum + weight, 0),
+          score:
+            matched * 10 +
+            found.reduce((sum, { weight }) => sum + weight, 0) +
+            (matched ? PAIR * (phrased[index] ?? 0) : 0),
           evidence: found.reduce((sum, { fields }) => sum + fields, 0),
         }
       })
