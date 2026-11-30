@@ -33,7 +33,7 @@ export const note = v.strictObject({
   updated_at: time,
   deleted_at: v.optional(v.nullable(time)),
   tags: v.optional(v.array(text)),
-  /** The first line holding a word of a search. */
+  /** The first line holding a word of a search; a short one goes on with the lines after it. */
   excerpt: v.optional(text),
   /** Which halves of a search found it. */
   found_by: v.optional(v.array(v.picklist(["title", "words", "meaning"]))),

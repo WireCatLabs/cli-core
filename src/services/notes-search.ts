@@ -411,7 +411,7 @@ export interface FoundNote {
   title: string | null
   /** The time `date:` reads: a Drive document's edit time when the store has one, else when the store's copy changed. */
   updated_at: string
-  /** The first line holding a word of the query. */
+  /** The first line holding a word of the query; a short one goes on with the lines after it. */
   excerpt: string
   links: { to: Link["to"]; target_text: Link["targetText"]; kind: Link["kind"]; anchor: Link["anchor"] }[]
   /** Which halves of the search found it. */
@@ -483,6 +483,9 @@ export interface NotesQuery {
 type Held = { note: Note; at: string; score: number; foundBy: ("title" | "words" | "meaning")[] }
 
 const MAX_LINE = 200
+const SHORT_LINE = 80
+/** As much as a message's or a mail's excerpt holds. */
+const MAX_EXCERPT = 240
 const MAX_NOTES_OFFSET = 1000
 /** How deep each half is read before the two are merged. */
 const CANDIDATES = 50
@@ -491,7 +494,7 @@ const CANDIDATES = 50
 const bodyLines = (lines: readonly string[]): string[] =>
   lines.filter((line) => line.trim() !== "" && !/^#{1,6}\s/.test(line.trim()))
 
-const firstLine = (text: string, query: string): string => {
+const excerptOf = (text: string, query: string): string => {
   const words = query
     .toLowerCase()
     .split(/\s+/)
@@ -500,8 +503,17 @@ const firstLine = (text: string, query: string): string => {
   const all = withoutFrontMatter(text).split("\n")
   const body = bodyLines(all)
   const lines = body.length ? body : all
-  const found = lines.find((line) => words.some((word) => line.toLowerCase().includes(word)))
-  return (found ?? lines.find((line) => line.trim() !== "") ?? "").trim().slice(0, MAX_LINE)
+  const at = lines.findIndex((line) => words.some((word) => line.toLowerCase().includes(word)))
+  const from = at >= 0 ? at : lines.findIndex((line) => line.trim() !== "")
+  const line = (lines[from] ?? "").trim()
+  if (line.length >= SHORT_LINE) return line.slice(0, MAX_LINE)
+  // A short line is a heading ("Note: New parking space"): what the note says follows it.
+  let excerpt = line
+  for (const next of lines.slice(from + 1)) {
+    if (excerpt.length >= MAX_EXCERPT) break
+    if (next.trim()) excerpt += ` ${next.trim()}`
+  }
+  return excerpt.slice(0, MAX_EXCERPT)
 }
 
 /** The documents nearest to what the words describe by their picture. A missing model is a note, not a failure. */
@@ -864,7 +876,7 @@ export const searchNotes = async (
         note.source === "file" ? (await store.files.ofDocument(note.ref))[0] : undefined,
       ),
       updated_at: at,
-      excerpt: firstLine(note.text, words),
+      excerpt: excerptOf(note.text, words),
       links,
       found_by: foundBy,
       ...(cosines.has(ref) ? { meaning_score: cosines.get(ref) as number } : {}),

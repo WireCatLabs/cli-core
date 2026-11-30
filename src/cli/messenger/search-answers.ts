@@ -449,7 +449,10 @@ export const allHitItem = (item: SearchAllItem): HitItem =>
               },
         attachments: item.attachments === undefined ? undefined : nonEmpty(item.attachments),
         meeting: item.meeting,
-        untrusted: ALL_HIT_UNTRUSTED[item.kind],
+        later: item.later,
+        untrusted: item.later
+          ? [...(ALL_HIT_UNTRUSTED[item.kind] ?? []), "later.excerpt"]
+          : ALL_HIT_UNTRUSTED[item.kind],
       })
 
 /** Meaning was not searched because the model is not downloaded; `--exact` leaving it out is no gap. */

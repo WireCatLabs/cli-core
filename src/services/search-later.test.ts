@@ -1,0 +1,128 @@
+import { describe, expect, it } from "vitest"
+import type { LaterIndex, LaterRow } from "../store/store.js"
+import { laterTerms, withLater } from "./search-later.js"
+
+const DAY = 86_400_000
+const START = Date.UTC(2025, 4, 28, 12)
+
+const message = (id: string, days: number, text: string, chat = 1): LaterRow => ({
+  ref: `msg:telegram/1/${chat}/${id}`,
+  kind: "message",
+  at: START + days * DAY,
+  text,
+  chat,
+})
+const document = (id: number, days: number, text: string): LaterRow => ({
+  ref: `document:${id}`,
+  kind: "document",
+  at: START + days * DAY,
+  text,
+})
+
+/** The rule's view of a store: every record in memory, words counted as the words index would. */
+const fakeIndex = (rows: LaterRow[]): LaterIndex => {
+  const after = (asked: { after: number; until: number }) =>
+    rows.filter((row) => row.at > asked.after && row.at <= asked.until).sort((a, b) => a.at - b.at)
+  return {
+    anchors: async (refs) => new Map(rows.filter((row) => refs.includes(row.ref)).map((row) => [row.ref, row])),
+    docs: async (words) =>
+      new Map(words.map((word) => [word, rows.filter((row) => laterTerms(row.text).has(word)).length])),
+    newer: async (asked) =>
+      after(asked)
+        .filter((row) => [...laterTerms(row.text)].some((term) => asked.terms.includes(term)))
+        .slice(0, asked.limit),
+    nextInChat: async (asked) =>
+      after(asked)
+        .filter((row) => row.chat === asked.chat)
+        .slice(0, asked.limit),
+  }
+}
+
+const hit = (row: LaterRow) => ({ ref: row.ref, kind: row.kind })
+const NOW = START + 365 * DAY
+const busy = Array.from({ length: 5 }, (_, n) => document(100 + n, -50 - n, "Dinner record created at the canteen"))
+
+describe("search all --later", () => {
+  it("puts the cancellation under the booking it replaces", async () => {
+    const booked = message("1", 0, "Booked a window table at Wenheyou for our anniversary on June 8, 7 pm.")
+    const other = message("2", 1, "Running late, start without me", 2)
+    const cancelled = message("3", 6, "Cancelled Wenheyou, they can't give us the window. Booked the rooftop instead.")
+    const [first] = await withLater(fakeIndex([booked, other, cancelled, ...busy]), [hit(booked)], NOW)
+    expect(first?.later).toEqual([
+      {
+        ref: cancelled.ref,
+        kind: "message",
+        timestamp: new Date(cancelled.at).toISOString(),
+        excerpt: cancelled.text,
+      },
+    ])
+  })
+
+  it("takes the next message in the chat even when it shares no word", async () => {
+    const asked = message("1", 0, "Next Saturday at 10, the main gate of the university?")
+    const answer = message("2", 1, "Sure, see you there")
+    const [first] = await withLater(fakeIndex([asked, answer]), [hit(asked)], NOW)
+    expect(first?.later?.map(({ ref }) => ref)).toEqual([answer.ref])
+  })
+
+  it("takes at most one message of the chat that shares no rare term", async () => {
+    const asked = message("1", 0, "Lunch at Xiangyu on Friday?")
+    const rows = [asked, message("2", 1, "ok"), message("3", 2, "sounds good")]
+    const [first] = await withLater(fakeIndex(rows), [hit(asked)], NOW)
+    expect(first?.later).toHaveLength(1)
+  })
+
+  it("leaves out common words, records past 30 days or past now, and records already on the page", async () => {
+    const booked = document(1, 0, "Dentist appointment at Meiya clinic, room 402")
+    const common = document(2, 1, "Dinner record created")
+    const late = document(3, 31, "Meiya clinic moved the appointment")
+    const onPage = document(4, 2, "Meiya clinic confirmed")
+    const future = document(5, 3, "Meiya reminder")
+    const rows = [booked, common, late, onPage, future, ...busy]
+    const [first] = await withLater(fakeIndex(rows), [hit(booked), hit(onPage)], START + 2.5 * DAY)
+    expect(first?.later).toBeUndefined()
+  })
+
+  it("gives at most two, only to the first five hits, and none to a meeting", async () => {
+    const rows = Array.from({ length: 6 }, (_, n) => document(n + 1, n * 40, `Parking space B${n}17 assigned`))
+    const later = rows.map((_, n) => document(50 + n * 3, n * 40 + 1, `B${n}17 swapped`))
+    const meeting = { ref: "meeting:1/2", kind: "meeting" }
+    const items = [meeting, ...rows.map(hit)]
+    const found = await withLater(fakeIndex([...rows, ...later]), items, NOW)
+    expect(found[0]).toEqual(meeting)
+    expect(found.slice(1, 5).every((item) => "later" in item && item.later?.length === 1)).toBe(true)
+    expect(found[5]).not.toHaveProperty("later")
+  })
+
+  it("stops at two later records", async () => {
+    const booked = document(1, 0, "Trail race Yuelu with Yunfei")
+    const again = ["Yunfei, Yuelu", "Trail race tomorrow", "Yunfei trail"].map((text, n) =>
+      document(2 + n, 1 + n, text),
+    )
+    const [first] = await withLater(fakeIndex([booked, ...again, ...busy]), [hit(booked)], NOW)
+    expect(first?.later?.map(({ ref }) => ref)).toEqual(["document:2", "document:3"])
+  })
+
+  it("needs two shared terms when the one shared is held by three records", async () => {
+    const booked = document(1, 0, "Lunch at Xiangyu tomorrow")
+    const rows = [booked, document(2, 1, "Xiangyu was closed"), document(3, 2, "Xiangyu again"), ...busy]
+    const [first] = await withLater(fakeIndex(rows), [hit(booked)], NOW)
+    expect(first?.later).toBeUndefined()
+  })
+
+  it("checks only the 20 rarest terms of a hit", async () => {
+    const words = Array.from({ length: 25 }, (_, n) => `w${String(n).padStart(2, "0")}x`)
+    const long = document(1, 0, words.join(", "))
+    const echo = document(2, 1, "w24x")
+    const [first] = await withLater(fakeIndex([long, echo]), [hit(long)], NOW)
+    expect(first?.later).toBeUndefined()
+  })
+})
+
+describe("laterTerms", () => {
+  it("keeps words of 4+ letters or with digits, not stop words, months, days or years", () => {
+    expect(laterTerms("Booked the rooftop at Huayuan Hotel on June 8, 2025, room 7B")).toEqual(
+      new Set(["booked", "rooftop", "huayuan", "hotel", "room", "7b"]),
+    )
+  })
+})

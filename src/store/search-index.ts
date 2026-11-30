@@ -3,6 +3,7 @@ import type { Stemmers } from "../search/stem.js"
 import { isQueryOnly } from "./driver.js"
 import { drainEmailIndex } from "./sqlite/email-index.js"
 import { storeMailTypes } from "./sqlite/email-types.js"
+import { type LaterIndex, laterIndexOver } from "./sqlite/later.js"
 import { meetingHitIndexOver } from "./sqlite/meeting-hit-index.js"
 import type { Corpus } from "./sqlite/note-index.js"
 import { CORPORA, corpusIndexState, drainCorpus, drainNoteIndex } from "./sqlite/note-index.js"
@@ -114,6 +115,8 @@ export interface SearchIndexStore {
   upkeep(options?: { until?: () => boolean; terms?: boolean; people?: boolean }): Promise<SearchUpkeep>
   /** Rows written since the last upkeep, which a search does not find by their words yet; cheap, every search asks. */
   notIndexed(): Promise<NotIndexed>
+  /** What `search all --later` reads: a hit's record, how rare its words are, and the records written after it. */
+  later(): LaterIndex
 }
 
 export const searchIndexStoreOver = (context: StoreContext): SearchIndexStore => {
@@ -187,6 +190,7 @@ export const searchIndexStoreOver = (context: StoreContext): SearchIndexStore =>
       return built
     },
     notIndexed: async () => notIndexedOf(database),
+    later: () => laterIndexOver(database),
   }
 }
 

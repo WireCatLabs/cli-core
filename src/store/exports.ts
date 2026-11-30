@@ -95,6 +95,7 @@ export {
 } from "./sqlite/enrichments.js"
 export { orphanPointers } from "./sqlite/entity-types.js"
 export { involvementStoreOver } from "./sqlite/involvements.js"
+export type { LaterIndex, LaterRow } from "./sqlite/later.js"
 export type {
   MeetingContextReadCapabilities,
   MeetingReadCapabilities,

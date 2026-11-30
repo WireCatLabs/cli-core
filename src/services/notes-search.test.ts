@@ -250,3 +250,30 @@ describe("a question typed as a sentence", () => {
     expect(await found({ exact: true })).toBe(0)
   })
 })
+
+describe("a note hit's excerpt", () => {
+  const excerpt = async (text: string, query: string) => {
+    const store = await open()
+    await store.notes.addNote({ text })
+    await store.searchIndex.upkeep()
+    return (await searchNotes(store, query, { env: {}, timezone: "UTC", exact: true })).items[0]?.excerpt
+  }
+
+  it("**goes on past a short matching line** to what the note says, as a message's excerpt does", async () => {
+    const text =
+      "Note: New parking space\n\n2025-03-24 09:05:00\nCompany assigned parking space B2-117 in the Fortune Center garage."
+    expect(await excerpt(text, "parking")).toBe(
+      "Note: New parking space 2025-03-24 09:05:00 Company assigned parking space B2-117 in the Fortune Center garage.",
+    )
+  })
+
+  it("**keeps a long matching line alone**", async () => {
+    const line = `The parking garage under the office closes at ten, so ${"a car left later stays there ".repeat(2)}overnight.`
+    expect(await excerpt(`${line}\nSpace B2-117`, "parking")).toBe(line)
+  })
+
+  it("**stops near 240 characters**", async () => {
+    const found = await excerpt(`Parking\n${"level two by the lift, ".repeat(20)}`, "parking")
+    expect(found?.length).toBe(240)
+  })
+})

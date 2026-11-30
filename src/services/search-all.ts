@@ -52,6 +52,7 @@ import { isRecordLane, RECORD_LANES, type RecordLane, searchRecordLane } from ".
 import { trackerLane } from "./search-all-tracker.js"
 import { HARDER_CANDIDATES, type HarderOptions, type HarderResult, reorderHarder } from "./search-harder.js"
 import { listContextOf } from "./search-kind.js"
+import { type LaterItem, withLater } from "./search-later.js"
 import type { Backend, ServerOptions, ServerSearched } from "./server-search.js"
 
 export { titleWords } from "./search-all-rank.js"
@@ -116,7 +117,10 @@ export interface SearchAllRecordItem {
   title: string | null
   /** Null for a tag, a topic or a project, which have no date of their own, and a person never in touch. */
   timestamp: string | null
-  /** An excerpt around the match: a note's matching line, about 240 characters of a message or mail. */
+  /**
+   * An excerpt around the match: about 240 characters of a message or mail; a note's matching line, with the lines
+   * after it when that line is short.
+   */
   text: string
   /** Who wrote it; `ref` is the `person:` reference where the store has one. A note has none. */
   from?: { name: string | null; ref: string | null }
@@ -142,6 +146,8 @@ export interface SearchAllRecordItem {
   sourceRecord?: BusinessSource
   /** A document's: the meeting it is the transcript, recording or notes of (`meeting:<account>/<meeting>`). */
   meeting?: string
+  /** Unless `later` is false, on one of the first hits: records written after it that may change what it says. */
+  later?: LaterItem[]
 }
 
 /** One account a search read, by the kind it was read for: the shape memo's `search all` answers too. */
@@ -272,6 +278,11 @@ export interface SearchAllRequest {
   harder?: HarderOptions
   /** False leaves out what each account holds: the word-by-word lookups of a search that found nothing. */
   periods?: false
+  /**
+   * Each of the first hits gets the records written after it that may correct it: a rebooking, a cancellation. On
+   * unless false.
+   */
+  later?: boolean
 }
 
 const refusal = (error: CliError, text: string): { why?: string; token?: string } => {
@@ -885,7 +896,7 @@ export const searchAll = async (
   // Meaning ranks every record, so a neighbour past the page is no sign of more: only a hit by words or title is.
   const matched = (item: SearchAllItem) => item.foundBy?.some((by) => by !== "meaning") ?? true
   const more = ordered.slice(window).some(matched) || (hasMore && ordered.slice(offset, window).every(matched))
-  const { backend: _backend, server: _server, harder: _harder, ...local } = asked
+  const { backend: _backend, server: _server, harder: _harder, later: _later, ...local } = asked
   const lone = coverage?.chat !== undefined && coverage.accounts.length === 1 ? coverage.accounts[0] : undefined
   const periods =
     request.quick || request.periods === false
@@ -903,12 +914,20 @@ export const searchAll = async (
   const unmatched = []
   if (!ordered.length && !offset && !discover && !request.quick)
     for (const word of strictWords(request.text)) {
-      const alone = await searchAll(store, account, { ...local, text: word, limit: 1, only: searched, periods: false })
+      const alone = await searchAll(store, account, {
+        ...local,
+        text: word,
+        limit: 1,
+        only: searched,
+        periods: false,
+        later: false,
+      })
       if (!alone.items.length) unmatched.push(word)
     }
+  const page = ordered.slice(offset, window)
   return {
     query: asked.text,
-    items: ordered.slice(offset, window),
+    items: request.later !== false ? await withLater(store.searchIndex.later(), page, request.now ?? Date.now()) : page,
     hasMore: more,
     ...(more && window <= MAX_SEARCH_OFFSET ? { nextOffset: window } : {}),
     searched,
