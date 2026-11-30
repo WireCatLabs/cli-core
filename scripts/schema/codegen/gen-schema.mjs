@@ -56,6 +56,8 @@ const NAMES = {
   "messages:chat_id,reply_to_external_id": "messages_by_reply",
   "messages:account_id,external_id": "messages_by_account",
   "messages:id": "messages_to_normalize",
+  "messages:id,account_id,chat_id,sender_identity_id,deleted_at,sent_at": "messages_by_id_scope",
+  "emails:id,account_id,email_thread_id,from_identity_id,deleted_at": "emails_by_id_scope",
   "identity_revisions:identity_id,created_at": "identity_revisions_by_identity",
   "member_stays:chat_id,identity_id": "member_stays_open",
   "message_links:message_id,ifnull(parent_id, 0),source,kind,ifnull(build, 0)": "message_links_unique",

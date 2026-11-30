@@ -6,7 +6,7 @@ import type { QueryExecution, ResolvedNode, ResolvedPredicate } from "../../sear
 import { isStemmed } from "../../search/lucene/resolved.js"
 import { exhausted, outOfTime, QUERY_LIMITS, searchError, sqliteLimit, tooWideTerm } from "../../search/lucene/types.js"
 import { type SqlValue, TIME_LIMIT_FUNCTION, TimeLimitReached } from "../driver.js"
-import { pageFromCut } from "./candidate-cut.js"
+import { pageFromCut, scoped } from "./candidate-cut.js"
 import { typeCondition, typesCurrent } from "./email-types.js"
 import { emailHitsByPk } from "./emails.js"
 import { placeHits } from "./hit-places.js"
@@ -58,13 +58,14 @@ export const countMatches = (context: StoreContext, execution: QueryExecution, c
  */
 export const matchingPks = (context: StoreContext, execution: QueryExecution, cap: number): number[] | undefined =>
   inTime(() => {
-    const { database, check, where, from, withRanking, ranked, leaves } = compileQuery(context, {
+    const { database, corpus, check, where, from, withRanking, ranked, leaves } = compileQuery(context, {
       ...execution,
       newest: true,
     })
     if (leaves.some(({ test }) => test)) return undefined
+    const statement = `${withRanking}SELECT m.id ${from} WHERE ${where.sql} LIMIT ?`
     const rows = database
-      .prepare(`${withRanking}SELECT m.id ${from} WHERE ${where.sql} LIMIT ?`)
+      .prepare(scoped(corpus, statement) ?? statement)
       .all(...ranked.params, ...where.params, cap + 1)
     check()
     return rows.map(({ id }) => Number(id))
@@ -637,7 +638,7 @@ const runCompiled = async (
       room > 0
         ? pageFromCut(
             compiled,
-            { keys: keys.replace(/,$/, ""), notIn: " WHERE m.id NOT IN (SELECT id FROM x)" },
+            { keys: keys.replace(/,$/, ""), notIn: "m.id NOT IN (SELECT id FROM x)" },
             (withRanking) =>
               `${withRanking}SELECT m.id AS id, ${relevance} AS relevance ${rankedFrom} WHERE ${where.sql} AND m.id NOT IN (SELECT id FROM x) ORDER BY ${keys}m.sent_at DESC, ac.provider, ac.external_id, c.external_id, m.external_id DESC LIMIT ?`,
             [...where.params, room],

@@ -6,6 +6,8 @@ import { rollBackTo } from "../testing/older-store.js"
 import type { CacheDatabase, SqlValue } from "./driver.js"
 import { migrate } from "./migrations.js"
 import { openCache } from "./open.js"
+import { scoped } from "./sqlite/candidate-cut.js"
+import { MAIL, MESSAGES } from "./sqlite/lucene-fields.js"
 import { shownReasons } from "./sqlite/person-ties.js"
 import { type AccountKey, openStore } from "./store.js"
 
@@ -114,4 +116,26 @@ it("orders a version 81 store's messages and mail by time from an index", async 
   expect(planOf("SELECT id FROM emails ORDER BY coalesce(sent_at, received_at) DESC LIMIT 5")).toEqual([
     "SCAN emails USING COVERING INDEX emails_by_sent_or_received",
   ])
+})
+
+it("reads a scope from an index for a version 81 store's message and mail candidates, never their rows", async () => {
+  const database = await openCache(await versionEightyOne())
+  handles.push(database)
+  migrate(database)
+  for (const [corpus, read] of [
+    [MESSAGES, "SEARCH m USING COVERING INDEX messages_by_id_scope (id=?)"],
+    [MAIL, "SEARCH emails USING COVERING INDEX emails_by_id_scope (id=?)"],
+  ] as const) {
+    const statement = scoped(
+      corpus,
+      `WITH d(id) AS MATERIALIZED (SELECT 1) SELECT m.id FROM d CROSS JOIN ${corpus.rows} m JOIN accounts ac ON ` +
+        "ac.id=m.account_id WHERE m.id=d.id AND m.deleted_at IS NULL AND ac.provider='telegram'",
+    )
+    const plan = database
+      .prepare(`EXPLAIN QUERY PLAN ${statement}`)
+      .all()
+      .map((row) => String(row.detail))
+    expect(plan.filter((line) => / m\b|emails/.test(line))).toEqual([read])
+  }
+  expect(scoped(MESSAGES, "SELECT m.text FROM d CROSS JOIN messages m WHERE m.id=d.id")).toBeUndefined()
 })

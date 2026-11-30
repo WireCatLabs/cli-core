@@ -335,7 +335,7 @@ export const MANIFEST: ManifestEntry[] = [
   { name: "20261128151949_version-79-wcat-ids", version: 79, minCompatible: 79, tables: V79_TABLES },
   { name: "20261129184616_version-80-one-way-dialogs", version: 80, minCompatible: 79 },
   { name: "20261129205710_version-81-title-trigrams", version: 81, minCompatible: 79 },
-  { name: "20261130042710_version-82-search-indexes", version: 82, minCompatible: 79 },
+  { name: "20261130044328_version-82-search-indexes", version: 82, minCompatible: 79 },
 ]
 
 export const generatedMigrations = (

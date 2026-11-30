@@ -1,7 +1,7 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "0cafa899-75da-4cfc-acac-0b34230098eb",
+  "id": "7f2796a5-52c5-4bf4-80b6-2fada9677fed",
   "prevIds": [
     "15eb4d04-1e60-4826-95a1-bc71f9b3298d"
   ],
@@ -18272,6 +18272,36 @@
     },
     {
       "table": "emails",
+      "name": "emails_by_id_scope",
+      "columns": [
+        {
+          "value": "id",
+          "isExpression": false
+        },
+        {
+          "value": "account_id",
+          "isExpression": false
+        },
+        {
+          "value": "email_thread_id",
+          "isExpression": false
+        },
+        {
+          "value": "from_identity_id",
+          "isExpression": false
+        },
+        {
+          "value": "deleted_at",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
+      "table": "emails",
       "name": "emails_by_mail_rule_id",
       "columns": [
         {
@@ -20064,6 +20094,40 @@
       "table": "messages",
       "name": "messages_by_sent_at",
       "columns": [
+        {
+          "value": "sent_at",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
+      "table": "messages",
+      "name": "messages_by_id_scope",
+      "columns": [
+        {
+          "value": "id",
+          "isExpression": false
+        },
+        {
+          "value": "account_id",
+          "isExpression": false
+        },
+        {
+          "value": "chat_id",
+          "isExpression": false
+        },
+        {
+          "value": "sender_identity_id",
+          "isExpression": false
+        },
+        {
+          "value": "deleted_at",
+          "isExpression": false
+        },
         {
           "value": "sent_at",
           "isExpression": false

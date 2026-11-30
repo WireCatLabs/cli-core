@@ -2362,13 +2362,15 @@ export const GENERATED: { name: string; statements: string[] }[] = [
     ]
   },
   {
-    "name": "20261130042710_version-82-search-indexes",
+    "name": "20261130044328_version-82-search-indexes",
     "statements": [
       "DROP INDEX IF EXISTS `messages_by_sender_identity_id`;",
       "CREATE INDEX `emails_by_sent_or_received` ON `emails` (coalesce(sent_at, received_at));",
+      "CREATE INDEX `emails_by_id_scope` ON `emails` (`id`,`account_id`,`email_thread_id`,`from_identity_id`,`deleted_at`);",
       "CREATE INDEX `messages_by_sender_identity_id_outgoing_chat_id` ON `messages` (`sender_identity_id`,`outgoing`,`chat_id`);",
       "CREATE INDEX `messages_by_chat_id_outgoing_sender_identity_id` ON `messages` (`chat_id`,`outgoing`,`sender_identity_id`);",
-      "CREATE INDEX `messages_by_sent_at` ON `messages` (`sent_at`);"
+      "CREATE INDEX `messages_by_sent_at` ON `messages` (`sent_at`);",
+      "CREATE INDEX `messages_by_id_scope` ON `messages` (`id`,`account_id`,`chat_id`,`sender_identity_id`,`deleted_at`,`sent_at`);"
     ]
   }
 ]

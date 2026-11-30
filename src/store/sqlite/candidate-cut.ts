@@ -5,6 +5,32 @@ import type { Corpus } from "./lucene-fields.js"
 const CUT_GROWTH = 4
 /** About how many time index entries one page holds: the walk pays one page per this many. */
 const NEWEST_WALK = 256
+/** Indexes that hold the columns a scope reads (account, chat, sender, deleted, for messages time), by row key. */
+const SCOPES: Record<string, { index: string; columns: string[] }> = {
+  messages: {
+    index: "messages_by_id_scope",
+    columns: ["id", "account_id", "chat_id", "sender_identity_id", "deleted_at", "sent_at"],
+  },
+  emails: { index: "emails_by_id_scope", columns: ["id", "account_id", "chat_id", "sender_identity_id", "deleted_at"] },
+}
+
+/**
+ * `statement` reading the candidates' rows from the scope index instead, when it reads no other column of theirs:
+ * SQLite looks a row up by its key, never by an index that starts with it, unless told to.
+ */
+export const scoped = (corpus: Corpus, statement: string): string | undefined => {
+  const { table } = corpus.newest
+  const scope = SCOPES[table]
+  const joined = `CROSS JOIN ${corpus.rows} m `
+  if (!scope || !statement.includes(joined)) return undefined
+  if ([...statement.matchAll(/\bm\.(\w+)/g)].some(([, column]) => !scope.columns.includes(column as string)))
+    return undefined
+  const rows =
+    corpus.rows === table
+      ? `${table} m INDEXED BY ${scope.index} `
+      : `${corpus.rows.replace(`FROM ${table})`, `FROM ${table} INDEXED BY ${scope.index})`)} m `
+  return statement.replace(joined, `CROSS JOIN ${rows}`)
+}
 
 interface Compiled {
   database: CacheDatabase
@@ -15,6 +41,8 @@ interface Compiled {
   driver: { params: SqlValue[] } | undefined
   /** Set when `f` holds the bm25 of the candidates. */
   ranking: string | undefined
+  rankedFrom: string
+  where: { sql: string; params: SqlValue[] }
 }
 
 /**
@@ -26,7 +54,7 @@ interface Compiled {
  * the statement runs on every candidate. `tail` are the parameters after the `WITH` clause's.
  */
 export const pageFromCut = (
-  { database, corpus, withRanking, ranked, driver, ranking }: Compiled,
+  { database, corpus, withRanking, ranked, driver, ranking, rankedFrom, where }: Compiled,
   { keys, notIn }: { keys: string | undefined; notIn: string },
   sql: (withRanking: string) => string,
   tail: SqlValue[],
@@ -34,13 +62,18 @@ export const pageFromCut = (
   const need = Number(tail.at(-1))
   const page = (clause: string, params: SqlValue[]) => database.prepare(sql(clause)).all(...params, ...tail)
   if (!driver || keys === undefined) return page(withRanking, ranked.params)
-  const placed = database
-    .prepare(
-      `${withRanking}SELECT m.id AS id, DENSE_RANK() OVER (ORDER BY ${keys || "NULL"}) AS place FROM d m` +
-        `${ranking ? " LEFT JOIN f ON f.id=m.id" : ""}${notIn} ORDER BY place`,
-    )
-    .all(...ranked.params)
-    .map(({ id, place }) => ({ id: Number(id), place: Number(place) }))
+  const ranks = `${withRanking}SELECT m.id AS id, DENSE_RANK() OVER (ORDER BY ${keys || "NULL"}) AS place`
+  // In scope only, when an index holds what the scope reads: else a narrow scope leaves every cut short.
+  const inScope = scoped(corpus, `${ranks} ${rankedFrom} WHERE ${where.sql}${notIn && ` AND ${notIn}`} ORDER BY place`)
+  const placed = (
+    inScope
+      ? database.prepare(inScope).all(...ranked.params, ...where.params)
+      : database
+          .prepare(
+            `${ranks} FROM d m${ranking ? " LEFT JOIN f ON f.id=m.id" : ""}${notIn && ` WHERE ${notIn}`} ORDER BY place`,
+          )
+          .all(...ranked.params)
+  ).map(({ id, place }) => ({ id: Number(id), place: Number(place) }))
   const cut = `WITH ${["d(id) AS MATERIALIZED (SELECT value FROM json_each(?))", ...ranked.sql.slice(1)].join(", ")} `
   const rest = ranked.params.slice(driver.params.length)
   const { table, time } = corpus.newest
@@ -66,11 +99,13 @@ export const pageFromCut = (
       .all(at as SqlValue, listed)
     return [...new Set([...before, ...newest.map(({ id }) => Number(id)), ...ties.map(({ id }) => Number(id))])]
   }
-  for (let size = need * CUT_GROWTH; size < placed.length; size *= CUT_GROWTH) {
+  for (let size = need * CUT_GROWTH; size < placed.length; ) {
     const kept = keptOf(size)
     if (kept.length === placed.length) break
     const found = page(cut, [JSON.stringify(kept), ...rest])
     if (found.length >= need) return found
+    // Grown by the share of kept rows the filters let through, so a narrow filter costs one more step, not many.
+    size = found.length ? size * Math.max(CUT_GROWTH, Math.ceil((2 * need) / found.length)) : placed.length
   }
   return page(withRanking, ranked.params)
 }

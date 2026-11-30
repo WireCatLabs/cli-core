@@ -82,4 +82,10 @@ it("pages a word start as the whole candidate set orders it, past newer rows a p
     expect(page.items.map(({ score }) => score)).toEqual(all.items.slice(0, limit).map(({ score }) => score))
     expect(page.hasMore).toBe(true)
   }
+  // Most candidates are another account's, so a cut that skipped the scope would come up short.
+  const theirs = await searchStore(store, OTHER, { text: "ana", kind: "messages", limit: 1000 })
+  expect(theirs.items).toHaveLength(60)
+  const first = await searchStore(store, OTHER, { text: "ana", kind: "messages", limit: 7 })
+  expect(first.items.map(({ locator }) => locator)).toEqual(theirs.items.slice(0, 7).map(({ locator }) => locator))
+  expect(first.total).toEqual(theirs.total)
 })

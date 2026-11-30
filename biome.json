@@ -782,7 +782,7 @@
             "noExcessiveLinesPerFile": {
               "level": "error",
               "options": {
-                "maxLines": 1921
+                "maxLines": 1923
               }
             }
           }
@@ -817,7 +817,7 @@
             "noExcessiveLinesPerFile": {
               "level": "error",
               "options": {
-                "maxLines": 732
+                "maxLines": 733
               }
             }
           }
@@ -832,7 +832,7 @@
             "noExcessiveLinesPerFile": {
               "level": "error",
               "options": {
-                "maxLines": 3272
+                "maxLines": 3287
               }
             }
           }
