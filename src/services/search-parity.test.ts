@@ -180,7 +180,7 @@ const SOURCES: Record<string, Source> = {
       while (left.remaining)
     },
     find: async (store, text) =>
-      (await searchMeetingHits(store, text, { accountId: 1 }, { refreshIndex: false })).items.map(
+      (await searchMeetingHits(store, text, { accountId: 1 })).items.map(
         (hit) => `${hit.source?.title ?? ""} ${hit.text}`,
       ),
   },

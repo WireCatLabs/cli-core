@@ -210,9 +210,7 @@ export const projectEvidenceText = (found: StoredProjectGathering, hints: Projec
   if (pending.some((one) => one?.kind === "mail" || one?.kind === "document") && found.index.state === "as-is")
     lines.push("leave out --no-catch-up to index new mail and documents first")
   if (pending.some((one) => one?.kind === "meeting"))
-    lines.push(
-      "index stored transcript cues through the meeting provider's indexing workflow; mail/document catch-up does not index them",
-    )
+    lines.push("store migrate indexes stored transcript cues; mail/document catch-up does not index them")
   if (found.unreadSources.length)
     lines.push(
       `not read: ${found.unreadSources
