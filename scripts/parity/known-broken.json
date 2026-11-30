@@ -16,5 +16,11 @@
     "pr": 3492,
     "until": "2026-12-13",
     "reason": "Word starts from 3 letters in every engine (#3492, P2): `search messages lat --backend archive` now finds \"latest\" beside \"later\", as P2 means it to. max-cli's src/program.test.ts still expects \"later\" alone, and passes on its own cli-core 3.4.1; it updates the expectation when it adopts 3.5."
+  },
+  {
+    "repo": "drive-cli",
+    "pr": 3498,
+    "until": "2026-12-13",
+    "reason": "One query syntax in every source (#3498, P4b): `memories search` now hands the store the query's words beside its text (`words: [\"async\", \"reviews\"]`), as P4b means it to. drive-cli's src/knowledge-query.test.ts still expects the call without `words`, and passes on its own cli-core; it updates the expectation when it adopts 3.5.1."
   }
 ]
