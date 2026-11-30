@@ -93,6 +93,19 @@ describe("the generated migrations", () => {
     ).toThrow(/disagree/)
   })
 
+  it("lets a read-only open skip a version only when it creates or drops indexes", () => {
+    const generated = [
+      { name: "a", statements: ["CREATE INDEX `t_by_x` ON `t` (`x`);", "DROP INDEX IF EXISTS `t_by_y`;"] },
+      { name: "b", statements: ["CREATE TABLE `u` (`id` integer);"] },
+    ]
+    const first = { name: "a", version: 2, minCompatible: 1, readsWithout: true as const }
+    expect(generatedMigrations([first], generated)[0]?.readsWithout).toBe(true)
+    expect(() =>
+      generatedMigrations([first, { name: "b", version: 3, minCompatible: 1, readsWithout: true }], generated),
+    ).toThrow(/only create or drop indexes/)
+    expect(MIGRATIONS.filter(({ readsWithout }) => readsWithout).map(({ version }) => version)).toEqual([82])
+  })
+
   it("never lowers or silently defaults an activated compatibility gate", () => {
     const generated = [
       { name: "a", statements: ["SELECT 1"] },

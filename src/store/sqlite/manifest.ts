@@ -20,6 +20,8 @@ export interface ManifestEntry {
   contracts?: number
   /** Instead of `contracts`, when a raise cannot wait: the written reason, printed by the test. */
   emergency?: string
+  /** `Migration.readsWithout`: its statements only create or drop indexes. */
+  readsWithout?: true
 }
 
 const V31_TABLES = [
@@ -335,7 +337,7 @@ export const MANIFEST: ManifestEntry[] = [
   { name: "20261128151949_version-79-wcat-ids", version: 79, minCompatible: 79, tables: V79_TABLES },
   { name: "20261129184616_version-80-one-way-dialogs", version: 80, minCompatible: 79 },
   { name: "20261129205710_version-81-title-trigrams", version: 81, minCompatible: 79 },
-  { name: "20261130044328_version-82-search-indexes", version: 82, minCompatible: 79 },
+  { name: "20261130044328_version-82-search-indexes", version: 82, minCompatible: 79, readsWithout: true },
 ]
 
 export const generatedMigrations = (
@@ -366,14 +368,22 @@ export const generatedMigrations = (
         minCompatible: entry.minCompatible,
         statements: [...found.statements],
         ...(entry.tables ? { tables: [...entry.tables] } : {}),
+        ...(entry.readsWithout ? { readsWithout: true as const } : {}),
       })
     } else if (last.minCompatible !== entry.minCompatible) {
       throw new Error(`the rows of version ${entry.version} disagree on minCompatible`)
+    } else if (entry.readsWithout !== last.readsWithout) {
+      throw new Error(`the rows of version ${entry.version} disagree on readsWithout`)
     } else if (entry.tables && JSON.stringify(entry.tables) !== JSON.stringify(last.tables)) {
       throw new Error(`the rows of version ${entry.version} disagree on tables`)
     } else {
       last.statements.push(...found.statements)
     }
   }
+  for (const { version, statements, readsWithout } of migrations)
+    if (readsWithout && !statements.every((statement) => INDEX_ONLY.test(statement.trim())))
+      throw new Error(`migration ${version} is readsWithout, so its statements only create or drop indexes`)
   return migrations
 }
+
+const INDEX_ONLY = /^(CREATE INDEX|DROP INDEX IF EXISTS) `?\w+`?( ON `?\w+`? \([^;]*\))?;?$/

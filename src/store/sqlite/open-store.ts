@@ -5,7 +5,7 @@ import { sqliteCode } from "../../errors/failures.js"
 import { DEFAULT_DECISION_POLICY, type DecisionPolicy } from "../decisions.js"
 import { noteShmWithoutWal, watchJournal } from "../journal.js"
 import { refuseDamagedStore } from "../marks.js"
-import { migrate } from "../migrations.js"
+import { MIGRATIONS, type Migration, migrate } from "../migrations.js"
 import { storeCapable } from "../open.js"
 import { refuseOwnerStoreInTests, storePath } from "../path.js"
 import { sharedConfigPath } from "../shared-config.js"
@@ -18,7 +18,7 @@ import { logPruner } from "./log-pruning.js"
 import { type OpenedSqlite, openSqlite, type StoreContext } from "./open.js"
 import { movePaymentFacts } from "./payment-facts.js"
 import { loadProviders } from "./providers.js"
-import { assertReadCompatible, readCompatibility } from "./read-compatibility.js"
+import { assertReadCompatible, readableThrough, readCompatibility } from "./read-compatibility.js"
 import { pruneRollbackCopies } from "./rollback-copy.js"
 import { stemsState } from "./stems.js"
 import { fillStems, followDefaultStemmers } from "./stems-fill.js"
@@ -28,7 +28,11 @@ import { purgeTestAccounts } from "./test-accounts.js"
 import { fillVectorIndexes } from "./vector-index.js"
 
 export interface StoreOptions {
-  /** Open an existing compatible store without maintenance, migrating an older one first; SQLite refuses writes. */
+  /**
+   * Open an existing compatible store without maintenance; SQLite refuses writes. An older one is read as it is when
+   * it lacks only versions it is read without (`Migration.readsWithout`), else migrated first, through the last
+   * version it cannot be read without.
+   */
   readOnly?: boolean
   path?: string
   env?: NodeJS.ProcessEnv
@@ -66,7 +70,8 @@ const createWritable = (file: string): void => {
   }
 }
 
-// A new tool's first command may only read; it migrates the file as its first write would.
+// A new tool's first command may only read; it migrates the file as its first write would, but only as far as the
+// reads need: an index build on a large store would stall the first search, and a search never writes (#3506).
 const openReadable = async (file: string, options: StoreOptions): Promise<OpenedSqlite> => {
   const first = await openSqlite(file, { readOnly: true })
   try {
@@ -76,7 +81,7 @@ const openReadable = async (file: string, options: StoreOptions): Promise<Opened
     throw error
   }
   first.database.close()
-  const writable = await openStoreContext({ ...options, path: file, readOnly: false })
+  const writable = await openStoreContext({ ...options, path: file, readOnly: false }, readableThrough())
   writable.database.close()
   const migrated = await openSqlite(file, { readOnly: true })
   try {
@@ -100,7 +105,10 @@ const unopenable = (error: unknown, file: string): unknown => {
   return new CliError("configuration_error", message, { reason: "store.unopenable", path: file })
 }
 
-export const openStoreContext = async (options: StoreOptions = {}): Promise<StoreContext> => {
+export const openStoreContext = async (
+  options: StoreOptions = {},
+  migrations: Migration[] = MIGRATIONS,
+): Promise<StoreContext> => {
   const {
     path,
     env,
@@ -130,10 +138,14 @@ export const openStoreContext = async (options: StoreOptions = {}): Promise<Stor
   try {
     if (!readOnly) {
       watchJournal(database, file, command ?? "unknown")
+      // Stopped short of the last version, it records no client: this tool speaks more, and its next writable open
+      // records that.
+      const whole = migrations === MIGRATIONS
       const notice = migrate(database, {
+        migrations,
         now,
         command,
-        ...(version ? { version } : {}),
+        ...(version && whole ? { version } : {}),
         rollback: { store: file, warn },
       })
       if (notice) warn(notice)

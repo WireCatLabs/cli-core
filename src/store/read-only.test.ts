@@ -7,6 +7,7 @@ import { rollBackTo } from "../testing/older-store.js"
 import { MIGRATIONS, migrate } from "./migrations.js"
 import { openCache, openFile } from "./open.js"
 import * as sqlite from "./sqlite/open.js"
+import { readableThrough } from "./sqlite/read-compatibility.js"
 import { openStore } from "./store.js"
 
 const handles: { close(): unknown }[] = []
@@ -114,18 +115,20 @@ it("accepts a newer additive schema without recording a migration or creating a 
   expect(db.prepare("SELECT * FROM schema_migrations ORDER BY version").all()).toEqual(before)
 })
 
-it("migrates a store one schema behind, then opens it read-only", async () => {
+it("migrates a store behind by a version it cannot be read without only through that version, then opens it read-only", async () => {
   const file = path(),
     writable = await openStore({ path: file })
   await writable.close()
   const db = await openCache(file)
   handles.push(db)
-  rollBackTo(db, latest)
+  // Version 81's title tables are read by every search; version 82 only adds indexes.
+  rollBackTo(db, 81)
   const versions = () => db.prepare("SELECT max(version) AS version FROM schema_migrations").get()
-  expect(versions()).toEqual({ version: latest - 1 })
+  expect(versions()).toEqual({ version: 80 })
   const store = await openStore({ path: file, readOnly: true, command: "tool", version: "1.0.0" })
   handles.push(store)
-  expect(versions()).toEqual({ version: latest })
+  expect(versions()).toEqual({ version: 81 })
+  expect(db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'messages_by_id_scope'").get()).toBeUndefined()
   expect(await store.meetings.account(9999)).toBeNull()
   await expect(store.accounts.saveAccount({ provider: "invented", account: "new" }, { name: "New" })).rejects.toThrow()
 })
@@ -139,5 +142,7 @@ it("leaves a rollback copy when the migration before a read-only open raises min
   const store = await openStore({ path: file, readOnly: true, warn: () => {} })
   handles.push(store)
   expect(readdirSync(join(dir, "backups"))).toEqual([expect.stringMatching(/^wirecat-rollback-schema-33-/)])
-  expect(db.prepare("SELECT max(version) AS version FROM schema_migrations").get()).toEqual({ version: latest })
+  expect(db.prepare("SELECT max(version) AS version FROM schema_migrations").get()).toEqual({
+    version: readableThrough().at(-1)?.version,
+  })
 })

@@ -276,9 +276,13 @@ const refusal = (error: CliError, text: string): { why?: string; token?: string 
   return { ...(why ? { why } : {}), ...(token ? { token } : {}) }
 }
 
-/** A query a resource cannot answer is skipped with its reason, never a failure of the whole search. */
+/**
+ * A query a resource cannot answer is skipped with its reason, never a failure of the whole search; so is a lane that
+ * ran out of time, as a slow disk can make people or messages do.
+ */
 const skippable = (error: unknown): error is CliError =>
-  skipsMeaning(error) || (error instanceof CliError && error.code === "validation_error")
+  skipsMeaning(error) ||
+  (error instanceof CliError && (error.code === "validation_error" || error.details?.reason === "query.time-limit"))
 
 export type SearchAllMessenger = Partial<Pick<MessengerTraits, "savedChatId" | "app">> & {
   /**

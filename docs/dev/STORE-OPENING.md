@@ -32,7 +32,8 @@ the explicitly bounded, no-maintenance context readers.
 | --- | --- |
 | Missing file or parent | `not_found`; neither is created |
 | Missing/empty/invalid schema history | `configuration_error`; no initialization or repair |
-| Schema older than this package | Migrated by an ordinary writable open, then opened read-only; fails as an ordinary open would where the file cannot be written |
+| Schema older than this package by index-only versions alone (`readsWithout`, such as version 82) | Open as it is, without migrating: a query that names one of their indexes reads without it, and the next writable open (`store migrate`, a sync, `serve`'s idle slice) builds them |
+| Schema older than this package by any other version | Migrated by an ordinary writable open through the last such version, then opened read-only; fails as an ordinary open would where the file cannot be written |
 | Current schema | Open without maintenance |
 | Newer additive schema whose `min_compatible` permits this package | Open without recording a migration |
 | Newer incompatible schema | `configuration_error`; upgrade the tool |

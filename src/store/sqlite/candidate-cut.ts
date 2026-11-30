@@ -33,15 +33,28 @@ export const noMessagesOf = (
     )
     .get(JSON.stringify(accounts.map(({ account }) => account))) === undefined
 
+const held = new WeakMap<CacheDatabase, Map<string, boolean>>()
+/** A read-only open reads a store from before version 82 as it is, without the scope indexes. */
+const hasIndex = (database: CacheDatabase, index: string): boolean => {
+  const known = held.get(database) ?? new Map<string, boolean>()
+  held.set(database, known)
+  if (!known.has(index))
+    known.set(
+      index,
+      database.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name=?").get(index) !== undefined,
+    )
+  return known.get(index) as boolean
+}
+
 /**
  * `statement` reading the candidates' rows from the scope index instead, when it reads no other column of theirs:
  * SQLite looks a row up by its key, never by an index that starts with it, unless told to.
  */
-export const scoped = (corpus: Corpus, statement: string): string | undefined => {
+export const scoped = (database: CacheDatabase, corpus: Corpus, statement: string): string | undefined => {
   const { table } = corpus.newest
   const scope = SCOPES[table]
   const joined = `CROSS JOIN ${corpus.rows} m `
-  if (!scope || !statement.includes(joined)) return undefined
+  if (!scope || !statement.includes(joined) || !hasIndex(database, scope.index)) return undefined
   if ([...statement.matchAll(/\bm\.(\w+)/g)].some(([, column]) => !scope.columns.includes(column as string)))
     return undefined
   const rows =
@@ -49,6 +62,35 @@ export const scoped = (corpus: Corpus, statement: string): string | undefined =>
       ? `${table} m INDEXED BY ${scope.index} `
       : `${corpus.rows.replace(`FROM ${table})`, `FROM ${table} INDEXED BY ${scope.index})`)} m `
   return statement.replace(joined, `CROSS JOIN ${rows}`)
+}
+
+/** An `ORDER BY` list's expressions, without their directions. */
+const keyExpressions = (keys: string): string[] => {
+  const parts: string[] = []
+  let depth = 0,
+    start = 0
+  for (let at = 0; at <= keys.length; at++) {
+    const char = keys[at]
+    if (char === "(") depth++
+    else if (char === ")") depth--
+    else if ((char === "," && depth === 0) || at === keys.length) {
+      const part = keys.slice(start, at).trim()
+      if (part) parts.push(part.replace(/\s+(ASC|DESC)$/i, ""))
+      start = at + 1
+    }
+  }
+  return parts
+}
+
+/** Rows in key order, each with its `DENSE_RANK`: equal keys share a place. */
+const densePlaces = (rows: Record<string, unknown>[], keys: number): { id: number; place: number }[] => {
+  const names = Array.from({ length: keys }, (_, key) => `k${key}`)
+  let place = 0
+  return rows.map((row, index) => {
+    const before = rows[index - 1]
+    if (!before || names.some((name) => row[name] !== before[name])) place++
+    return { id: Number(row.id), place }
+  })
 }
 
 interface Compiled {
@@ -81,18 +123,26 @@ export const pageFromCut = (
   const need = Number(tail.at(-1))
   const page = (clause: string, params: SqlValue[]) => database.prepare(sql(clause)).all(...params, ...tail)
   if (!driver || keys === undefined) return page(withRanking, ranked.params)
-  const ranks = `${withRanking}SELECT m.id AS id, DENSE_RANK() OVER (ORDER BY ${keys || "NULL"}) AS place`
+  // The keys as columns, their peers told apart here: a window over thousands of candidates cost more than the sort.
+  const columns = keyExpressions(keys)
+  const ranks = `${withRanking}SELECT m.id AS id${columns.map((key, index) => `, ${key} AS k${index}`).join("")}`
+  const ordered = keys ? ` ORDER BY ${keys}` : ""
   // In scope only, when an index holds what the scope reads: else a narrow scope leaves every cut short.
-  const inScope = scoped(corpus, `${ranks} ${rankedFrom} WHERE ${where.sql}${notIn && ` AND ${notIn}`} ORDER BY place`)
-  const placed = (
+  const inScope = scoped(
+    database,
+    corpus,
+    `${ranks} ${rankedFrom} WHERE ${where.sql}${notIn && ` AND ${notIn}`}${ordered}`,
+  )
+  const placed = densePlaces(
     inScope
       ? database.prepare(inScope).all(...ranked.params, ...where.params)
       : database
           .prepare(
-            `${ranks} FROM d m${ranking ? " LEFT JOIN f ON f.id=m.id" : ""}${notIn && ` WHERE ${notIn}`} ORDER BY place`,
+            `${ranks} FROM d m${ranking ? " LEFT JOIN f ON f.id=m.id" : ""}${notIn && ` WHERE ${notIn}`}${ordered}`,
           )
-          .all(...ranked.params)
-  ).map(({ id, place }) => ({ id: Number(id), place: Number(place) }))
+          .all(...ranked.params),
+    columns.length,
+  )
   const cut = `WITH ${["d(id) AS MATERIALIZED (SELECT value FROM json_each(?))", ...ranked.sql.slice(1)].join(", ")} `
   const rest = ranked.params.slice(driver.params.length)
   const { table, time } = corpus.newest

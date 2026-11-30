@@ -1,7 +1,9 @@
-import { mkdtempSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { copyFileSync, mkdtempSync, readdirSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { afterEach, expect, it } from "vitest"
+import { searchAll } from "../services/search-all.js"
 import { rollBackTo } from "../testing/older-store.js"
 import type { CacheDatabase, SqlValue } from "./driver.js"
 import { migrate } from "./migrations.js"
@@ -19,9 +21,9 @@ afterEach(async () => {
   for (const handle of handles.splice(0)) await handle.close()
 })
 
-const message = (id: string, senderId: string | null, outgoing: boolean) => ({
+const message = (id: string, senderId: string | null, outgoing: boolean, text = "synthetic", second = 0) => ({
   ...{ id, chatId: "30", senderId, senderName: null, editedAt: null, outgoing },
-  ...{ timestamp: new Date(NOW).toISOString(), text: "synthetic", attachments: [], replyTo: null },
+  ...{ timestamp: new Date(NOW + second * 1000).toISOString(), text, attachments: [], replyTo: null },
   ...{ forwardedFrom: null, reactions: null },
 })
 
@@ -127,6 +129,7 @@ it("reads a scope from an index for a version 81 store's message and mail candid
     [MAIL, "SEARCH emails USING COVERING INDEX emails_by_id_scope (id=?)"],
   ] as const) {
     const statement = scoped(
+      database,
       corpus,
       `WITH d(id) AS MATERIALIZED (SELECT 1) SELECT m.id FROM d CROSS JOIN ${corpus.rows} m JOIN accounts ac ON ` +
         "ac.id=m.account_id WHERE m.id=d.id AND m.deleted_at IS NULL AND ac.provider='telegram'",
@@ -137,5 +140,70 @@ it("reads a scope from an index for a version 81 store's message and mail candid
       .map((row) => String(row.detail))
     expect(plan.filter((line) => / m\b|emails/.test(line))).toEqual([read])
   }
-  expect(scoped(MESSAGES, "SELECT m.text FROM d CROSS JOIN messages m WHERE m.id=d.id")).toBeUndefined()
+  expect(scoped(database, MESSAGES, "SELECT m.text FROM d CROSS JOIN messages m WHERE m.id=d.id")).toBeUndefined()
+})
+
+it("searches a version 81 store read-only as it is: no migration, no write, the same hits", async () => {
+  const path = join(mkdtempSync(join(tmpdir(), "version-82-")), "store.db")
+  const store = await openStore({ path })
+  await store.people.savePeople(TG, [
+    { id: "1", name: "Me" },
+    { id: "20", name: "Ana Group" },
+  ])
+  await store.chats.saveChats(TG, [
+    { id: "30", title: "Big group", kind: "group", unreadCount: 0, lastMessageAt: null, participantsCount: 40 },
+  ])
+  // A word start with more candidates than a page, three to a second, so the page comes from a cut of them.
+  const words = ["anagram", "anatomy", "analysis"]
+  await store.messages.saveMessages(
+    TG,
+    "30",
+    Array.from({ length: 90 }, (_, n) =>
+      message(String(100 + n), "20", false, `${words[n % 3]}${" y".repeat(n % 4)}`, Math.floor(n / 3)),
+    ),
+    { via: "history" },
+  )
+  await store.searchIndex.upkeep()
+  await store.close()
+  const older = join(dirname(path), "older.db")
+  copyFileSync(path, older)
+  const rolled = await openCache(older)
+  rollBackTo(rolled, 82)
+  rolled.close()
+
+  const search = async (file: string) => {
+    const opened = await openStore({ path: file, readOnly: true })
+    try {
+      const found = await searchAll(opened, TG, { text: "ana", limit: 20, only: ["messages", "people"] })
+      return { items: found.items, hasMore: found.hasMore, skipped: found.skipped }
+    } finally {
+      await opened.close()
+    }
+  }
+  // SQLite's shared-memory file is no data; the store and its write-ahead log are.
+  const files = () =>
+    Object.fromEntries(
+      readdirSync(dirname(older))
+        .filter((name) => name.startsWith("older.db") && !name.endsWith("-shm"))
+        .map((name) => ({ name, bytes: readFileSync(join(dirname(older), name)) }))
+        .filter(({ name, bytes }) => !(name.endsWith("-wal") && bytes.length === 0))
+        .map(({ name, bytes }) => [name, createHash("sha256").update(bytes).digest("hex")]),
+    )
+  const before = files()
+  const asIs = await search(older)
+  expect(files()).toEqual(before)
+  const current = await search(path)
+  expect(current.items).toHaveLength(20)
+  expect(current.hasMore).toBe(true)
+  expect(current.items.some(({ kind }) => kind === "person")).toBe(true)
+  expect(asIs).toEqual(current)
+
+  const check = await openCache(older)
+  handles.push(check)
+  expect(check.prepare("SELECT max(version) AS version FROM schema_migrations").get()).toEqual({ version: 81 })
+  expect(check.prepare("SELECT 1 FROM sqlite_master WHERE name = 'messages_by_id_scope'").get()).toBeUndefined()
+  // The next writable open builds what the read-only one went without.
+  const writable = await openStore({ path: older })
+  await writable.close()
+  expect(check.prepare("SELECT max(version) AS version FROM schema_migrations").get()).toEqual({ version: 82 })
 })

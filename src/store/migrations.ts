@@ -32,6 +32,11 @@ export interface Migration {
    * aside before it runs, so `store restore` can take the store back to the version older tools still open.
    */
   tables?: string[]
+  /**
+   * Indexes only, which every query works without: a read-only open reads a file that lacks only such versions as it
+   * is, and the next writable open builds them. A search never writes (cli-core#3506).
+   */
+  readsWithout?: true
   /** Runs before the statements, inside the same transaction. */
   before?: (database: CacheDatabase, now: () => number) => void
   /** Runs after the statements, inside the same transaction, with the tables they copied (`sqlite/rebuild.ts`). */

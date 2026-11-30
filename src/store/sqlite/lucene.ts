@@ -66,7 +66,7 @@ export const matchingPks = (context: StoreContext, execution: QueryExecution, ca
     if (noMessagesOf(database, corpus, execution.accounts)) return []
     const statement = `${withRanking}SELECT m.id ${from} WHERE ${where.sql} LIMIT ?`
     const rows = database
-      .prepare(scoped(corpus, statement) ?? statement)
+      .prepare(scoped(database, corpus, statement) ?? statement)
       .all(...ranked.params, ...where.params, cap + 1)
     check()
     return rows.map(({ id }) => Number(id))

@@ -1,7 +1,8 @@
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { outOfTime } from "../search/lucene/types.js"
 import { type MessageStore, openStore } from "../store/store.js"
 import { searchAll } from "./search-all.js"
 import { RECORD_LANES } from "./search-all-records.js"
@@ -93,5 +94,30 @@ describe("search all's lanes of the owner's own records", () => {
       )
     expect((await kinds(false)).toSorted()).toEqual(["memory", "note"])
     expect(await kinds(true)).toEqual([])
+  })
+
+  it("skips the people and messages lanes when they run out of time, and names them, instead of failing", async () => {
+    const store = await seeded()
+    // The people lane's own time limit throws the error the mock below stands in for.
+    await expect(store.people.list({ query: "harbour", kind: "all", limit: 5, timeLimitMs: -1 })).rejects.toMatchObject(
+      {
+        code: "timeout",
+        details: { reason: "query.time-limit" },
+      },
+    )
+    vi.spyOn(store.people, "list").mockImplementation(async () => outOfTime())
+    const found = await searchAll(
+      store,
+      ME,
+      { text: "harbour", limit: 20, only: ["messages", "people", "tags"] },
+      {},
+      async () => outOfTime(),
+    )
+    expect(found.searched).toEqual(["tags"])
+    expect(found.skipped).toEqual([
+      expect.objectContaining({ resource: "messages", code: "timeout", why: "query.time-limit" }),
+      expect.objectContaining({ resource: "people", code: "timeout", why: "query.time-limit" }),
+    ])
+    expect(kindsOf(found)).toEqual(["tag:harbour"])
   })
 })

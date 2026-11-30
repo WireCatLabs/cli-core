@@ -95,7 +95,7 @@ describe("the search query plan", () => {
       expect(perRow(plan), plan.join("\n")).toBe(false)
       // The messages are read by key from the index sets, never walked by account or chat; the order reads an index.
       const reads = plan.filter((line) => / m\b/.test(line))
-      if (/DENSE_RANK/.test(sql))
+      if (/INDEXED BY messages_by_id_scope/.test(sql))
         expect(reads).toEqual([expect.stringMatching(/^SEARCH m USING COVERING INDEX messages_by_id_scope \(id=\?/)])
       else expect(reads).toEqual(["SEARCH m USING INTEGER PRIMARY KEY (rowid=?)"])
     }
