@@ -5,6 +5,60 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.6.0 — 30.11.2026
+
+### Added
+
+- **`search all` finds meeting passages by meaning**, as it finds notes, events and messages: with the same local
+  model, for each meeting account whose passages have its vectors (`meetings embed` builds them). A line found by its
+  words inside a passage meaning found is one hit, found both ways. Each entry of `meetings` now says `by` and, for
+  an account searched by words only, `meaningSkipped`. `--quick` and `--exact` still read no vectors.
+- **`search meetings` finds a meeting by its title and by a participant's name:** `miner` finds the meeting
+  "AsicMinerValue", and `quarterm` finds a meeting with Zebulon Quartermaine, when that participant is linked to a
+  person. A title or name holding the word whole comes first, then a word that starts with it, then a 3+ letter piece
+  inside a word, newest first in each, and all of them after every transcript, chat and summary passage. Such a hit has
+  `scope: "title"`, and its excerpt is the title or the name. `exact:` keeps whole words only. A query with `OR`,
+  `-word`, a wildcard or `from:` reads the meeting text alone, as before. `search all` keeps its own meeting title lane.
+- **`search all --quick` searches while you type** (library: `searchAll(…, { quick: true })`). It finds words, word
+  starts and 3+ letter pieces of titles, and nothing else: no meaning, no reranker, no typo or garbled-speech
+  respelling, no question discovery, no exact total. A query of one or two letters reads only the newest 2,000
+  messages and the newest 2,000 mails. `--quick` with `--harder` is refused. `--exact` keeps its meaning. WireCat
+  Desktop's quick search sends it through `commands --serve`.
+- **`search all` finds the owner's own records too**: people by any name or username, tags and topics by name or
+  alias, wcat's projects (kind `own_project`) by name, key or alias, organizations by name, memories, and content
+  posts. People, tags, projects and organizations are found by a whole word, a word's start, or a 3+ letter piece
+  inside a word, in that order. Memories and posts are found by their words. Each record type is a resource of its
+  own for `--only` (`people`, `tags`, `projects`, `organizations`, `memories`, `posts`). `--source` names no account
+  of them, so a search with `--source` leaves them out and says why.
+- **Mail subjects match a 3+ letter piece inside a word**, below the hits by whole words, as note titles do. **A
+  misspelt word in a mail search is corrected** to words some mail holds.
+- `store migrate` answers `upkeep`: the rows each search index took in after the migration.
+- `storeMigrateCommand`, `notIndexedGap`, `indexAfterSync` and `SearchIndexStore.upkeep` are exported.
+
+### Fixed
+
+- **A broad title or name piece no longer hides the chosen account's older meetings**. `search meetings` and
+  `search all` read a title or participant-name piece within the account searched, before the newest 1,000 (or 50)
+  matches are cut, not across every account.
+- **A search never writes to the store**, so a store this user may not write is searched too. `search all`, `search
+  messages`, notes, events, memories and meetings searches no longer build the index of rows written since the last
+  build, and open the store read-only. The indexes are built by one upkeep step, run at these points:
+  - by `store migrate`;
+  - by `serve` in small slices;
+  - by `commands --serve` when no request has come for a second;
+  - at the end of a sync;
+  - when a writable store closes, for up to 1 s. This is how a note just added is found at once.
+- **A search over rows not indexed yet still answers.** `search all` then says how many rows it could not find by
+  their words, and names `<cli> store migrate` as its next step.
+- `meetings batch` no longer builds the meetings index before its searches.
+- `search meetings` and the meetings search MCP tool no longer say they index new meetings first: they read the index
+  as it is.
+- **An unknown word after a command group names the group's commands.** `tg search MBA` failed with only
+  `unknown command 'MBA'`, so an agent that took the group for a search had nothing to go on. The message now lists
+  the group's commands, and when the group has `all <query...>` it adds the search the agent most likely meant, quoted
+  for a shell (`tg search all 'MBA'`), with the same command in `next`. The command is never run for the agent. The
+  error code, reason and exit code are unchanged, and an unknown top-level command reads as before.
+
 ## 3.5.1 — 30.11.2026
 
 ### Added
