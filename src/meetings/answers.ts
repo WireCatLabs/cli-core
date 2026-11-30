@@ -20,12 +20,13 @@ const text = v.string()
 const count = v.pipe(v.number(), v.integer(), v.minValue(0))
 const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString())
 
-/** A passage `search meetings` found: a transcript cue, a chat line or a summary. */
+/** What `search meetings` found: a transcript cue, a chat line, a summary, or the meeting by its title or a participant. */
 export const meetingHit = v.strictObject({
   /** The cue for a transcript passage, else the meeting. */
   ref: reference,
   meeting: reference,
-  scope: v.picklist(["transcript", "chat", "summary"]),
+  /** `title`: the meeting's title or a participant's name holds the words; `excerpt` is that title or name. */
+  scope: v.picklist(["transcript", "chat", "summary", "title"]),
   /** The stored line, so two passages of one meeting stay apart. */
   id: v.pipe(v.string(), v.minLength(1)),
   excerpt: text,

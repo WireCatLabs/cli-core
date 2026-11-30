@@ -90,7 +90,12 @@ export const searchMeetingsCombined = async (
   let refused: string | undefined
   if (wordQuery.trim()) {
     try {
-      const page = await store.meetings.searchHits(wordQuery, { ...filters, limit: DEPTH, maxReadBytes })
+      const page = await store.meetings.searchHits(wordQuery, {
+        ...filters,
+        limit: DEPTH,
+        maxReadBytes,
+        titles: true,
+      })
       byWords = page.items
       indexing = page.coverage.indexing
     } catch (error) {

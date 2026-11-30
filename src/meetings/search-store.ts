@@ -21,6 +21,11 @@ export interface MeetingSearchOptions {
   /** Opaque continuation, bound by the adapter to the account, query and filters. */
   after?: string
   maxReadBytes?: number
+  /**
+   * Also the meetings whose title or a participant's linked person name holds a plain query's 3+ letter pieces, as
+   * `title` hits after every passage. `search all` finds titles in its own lane, so it leaves this off.
+   */
+  titles?: boolean
   signal?: AbortSignal
 }
 

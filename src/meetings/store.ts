@@ -155,7 +155,8 @@ export interface SearchHit {
   /** A retained cue reference for transcript hits, or the parent meeting for other sources. */
   ref?: string
   meetingId: number
-  scope: "transcript" | "chat" | "summary"
+  /** `title`: the meeting's title or a participant's name held the query; `id` is then the meeting's. */
+  scope: "transcript" | "chat" | "summary" | "title"
   id: number
   text: string
   startMs: number | null

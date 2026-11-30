@@ -183,10 +183,9 @@ const SOURCES: Record<string, Source> = {
       while (left.remaining)
     },
     find: async (store, text) =>
-      (await store.meetings.searchHits(text, { accountId: 1 })).items.map(
+      (await store.meetings.searchHits(text, { accountId: 1, titles: true })).items.map(
         (hit) => `${hit.source?.title ?? ""} ${hit.text}`,
       ),
-    gaps: { "title piece": "search meetings reads transcripts, chat and summaries, not the meeting's title" },
   },
   memories: {
     seed: async (store) => {
