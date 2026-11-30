@@ -1,32 +1,8 @@
 [
   {
-    "repo": "ydisk-cli",
-    "pr": 3481,
-    "until": "2026-12-13",
-    "reason": "Parity raises cli-base to cli-core's 3.1.0, whose patch-first levels (#3481, cli-base#761) read an Added as a patch; scripts/release.test.ts still expects an Added to be a minor. The CLI passes on its own cli-base 2.1.0 and adopts the new levels when it moves to cli-base 3.1."
-  },
-  {
-    "repo": "files-cli",
-    "pr": 3481,
-    "until": "2026-12-13",
-    "reason": "Parity raises cli-base to cli-core's 3.1.0, whose patch-first levels (#3481, cli-base#761) read an Added as a patch; scripts/release.test.ts still expects an Added to be a minor. The CLI passes on its own cli-base 2.1.0 and adopts the new levels when it moves to cli-base 3.1."
-  },
-  {
-    "repo": "max-cli",
-    "pr": 3492,
-    "until": "2026-12-13",
-    "reason": "Word starts from 3 letters in every engine (#3492, P2): `search messages lat --backend archive` now finds \"latest\" beside \"later\", as P2 means it to. max-cli's src/program.test.ts still expects \"later\" alone, and passes on its own cli-core 3.4.1; it updates the expectation when it adopts 3.5."
-  },
-  {
     "repo": "drive-cli",
     "pr": 3498,
     "until": "2026-12-13",
     "reason": "One query syntax in every source (#3498, P4b): `memories search` now hands the store the query's words beside its text (`words: [\"async\", \"reviews\"]`), as P4b means it to. drive-cli's src/knowledge-query.test.ts still expects the call without `words`, and passes on its own cli-core; it updates the expectation when it adopts 3.5.1."
-  },
-  {
-    "repo": "tg-cli",
-    "pr": 3506,
-    "until": "2026-12-13",
-    "reason": "A search never writes (#3506), so a note seeded with only `fillSearchIndex()` stays queued (`notIndexed()` answers notes: 1). tg-cli's src/search-namespace-adoption.test.ts then finds it only when a writable close's 1 s upkeep reaches it first: it failed the 3.6.1 release twice and 3 of 4 local runs, with a no-op cli-core change too. It passes on its own cli-core 3.4.1 and calls `searchIndex.upkeep()` when it adopts 3.6 (tg-cli#949)."
   }
 ]
