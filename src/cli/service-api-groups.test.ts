@@ -227,6 +227,8 @@ describe("api subgroups", () => {
     expect(served.text(4)).toMatchObject({ item: { ok: true } })
     expect(sent).toEqual(["GET /status"])
     expect(served.sent).toEqual(["GET /status"])
+    const flagged = await fixture().cli("work", "mcp", "serve", "--permission", "api.reports.1-day=deny")
+    expect(flagged.code).toBe(0)
   })
 
   it("puts the new key on a delete's default and in --dry-run, and the old key nowhere", () => {
