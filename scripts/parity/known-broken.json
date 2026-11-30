@@ -24,12 +24,6 @@
     "reason": "One query syntax in every source (#3498, P4b): `memories search` now hands the store the query's words beside its text (`words: [\"async\", \"reviews\"]`), as P4b means it to. drive-cli's src/knowledge-query.test.ts still expects the call without `words`, and passes on its own cli-core; it updates the expectation when it adopts 3.5.1."
   },
   {
-    "repo": "wirecat",
-    "pr": 3506,
-    "until": "2026-12-13",
-    "reason": "search all gains --quick and six record lanes for --only (#3506, P3). wcat main's reviewed contract overrides for search all still describe cli-core's search all without --quick, so it refuses to start with contract.unacknowledged-override; it passes on its own cli-core 3.4.1. wirecat PR feat/search-quick-read-only updates the overrides and merges after the release."
-  },
-  {
     "repo": "beeline-cli",
     "pr": 3506,
     "until": "2026-12-13",
