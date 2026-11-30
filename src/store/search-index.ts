@@ -164,6 +164,8 @@ export const searchIndexStoreOver = (context: StoreContext): SearchIndexStore =>
       if (!until()) built.notes = drainNoteIndex(database, stemmerFor, { until })
       for (const [kind, corpus] of Object.entries(UPKEEP_CORPORA) as [keyof typeof UPKEEP_CORPORA, Corpus][])
         if (!until()) built[kind] = drainCorpus(database, corpus, stemmerFor, { until })
+      // A person's kind types their mail, and storing it clears their mail's type: kinds first.
+      const kinds = !people || (!until() && storeKinds(database))
       if (!until()) {
         built.mail = drainEmailIndex(database, stemmerFor, until)
         storeMailTypes(database, until)
@@ -181,7 +183,6 @@ export const searchIndexStoreOver = (context: StoreContext): SearchIndexStore =>
         built.terms = words.fillSourceTerms(database, { until })
         if (!until()) termsCurrent.add(database)
       }
-      const kinds = !people || (!until() && storeKinds(database))
       built.done = kinds && !until() && Object.keys(notIndexedOf(database)).length === 0
       return built
     },

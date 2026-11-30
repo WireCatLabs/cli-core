@@ -99,6 +99,7 @@ export const pageFromCut = (
       .all(at as SqlValue, listed)
     return [...new Set([...before, ...newest.map(({ id }) => Number(id)), ...ties.map(({ id }) => Number(id))])]
   }
+  const all = placed.map(({ id }) => id)
   for (let size = need * CUT_GROWTH; size < placed.length; ) {
     const kept = keptOf(size)
     if (kept.length === placed.length) break
@@ -107,5 +108,6 @@ export const pageFromCut = (
     // Grown by the share of kept rows the filters let through, so a narrow filter costs one more step, not many.
     size = found.length ? size * Math.max(CUT_GROWTH, Math.ceil((2 * need) / found.length)) : placed.length
   }
-  return page(withRanking, ranked.params)
+  // Placed in scope, they are every candidate the statement keeps.
+  return inScope ? page(cut, [JSON.stringify(all), ...rest]) : page(withRanking, ranked.params)
 }
