@@ -1,47 +1,5 @@
 [
   {
-    "repo": "cli-template",
-    "pr": 3525,
-    "until": "2026-12-13",
-    "reason": "Every CLI gets store migrate (#3525): createProgram adds `store info`, `store recover` and `store migrate` to a CLI with no store group, as #3525 means it to. cli-template's src/mcp.test.ts pins its MCP catalogue (contracts/mcp-catalogue.json), which now lists the four store commands; its next cli-core bump updates the file."
-  },
-  {
-    "repo": "files-cli",
-    "pr": 3525,
-    "until": "2026-12-13",
-    "reason": "Every CLI gets store migrate (#3525): createProgram adds `store info`, `store recover` and `store migrate` to a CLI that mounted no store migrate, as #3525 means it to. This CLI pins its MCP catalogue or help snapshots, which now list the store commands; its bump to cli-core 3.6.3 (today) updates them."
-  },
-  {
-    "repo": "linear-cli",
-    "pr": 3525,
-    "until": "2026-12-13",
-    "reason": "Every CLI gets store migrate (#3525): createProgram adds `store info`, `store recover` and `store migrate` to a CLI that mounted no store migrate, as #3525 means it to. This CLI pins its MCP catalogue or help snapshots, which now list the store commands; its bump to cli-core 3.6.3 (today) updates them."
-  },
-  {
-    "repo": "mail-cli",
-    "pr": 3525,
-    "until": "2026-12-13",
-    "reason": "Every CLI gets store migrate (#3525): createProgram adds `store info`, `store recover` and `store migrate` to a CLI that mounted no store migrate, as #3525 means it to. This CLI pins its MCP catalogue or help snapshots, which now list the store commands; its bump to cli-core 3.6.3 (today) updates them."
-  },
-  {
-    "repo": "notion-cli",
-    "pr": 3525,
-    "until": "2026-12-13",
-    "reason": "Every CLI gets store migrate (#3525): createProgram adds `store info`, `store recover` and `store migrate` to a CLI that mounted no store migrate, as #3525 means it to. This CLI pins its MCP catalogue or help snapshots, which now list the store commands; its bump to cli-core 3.6.3 (today) updates them."
-  },
-  {
-    "repo": "wordpress-cli",
-    "pr": 3525,
-    "until": "2026-12-13",
-    "reason": "Every CLI gets store migrate (#3525): createProgram adds `store info`, `store recover` and `store migrate` to a CLI that mounted no store migrate, as #3525 means it to. This CLI pins its MCP catalogue or help snapshots, which now list the store commands; its bump to cli-core 3.6.3 (today) updates them."
-  },
-  {
-    "repo": "ydisk-cli",
-    "pr": 3525,
-    "until": "2026-12-13",
-    "reason": "Every CLI gets store migrate (#3525): createProgram adds `store info`, `store recover` and `store migrate` to a CLI that mounted no store migrate, as #3525 means it to. This CLI pins its MCP catalogue or help snapshots, which now list the store commands; its bump to cli-core 3.6.3 (today) updates them."
-  },
-  {
     "repo": "gcal-cli",
     "pr": null,
     "until": "2026-12-07",
