@@ -36,6 +36,11 @@ export interface RowShape {
    * as rows. Opt-in: a `show` whose help promises one line under `--compact`.
    */
   oneLine?: boolean
+  /**
+   * A list in each item drawn under its row, one indented line per entry led by the list's name: a search hit's
+   * `later` records. Each line's text is cut to `chars` (default 120), and kept whole with `--full`.
+   */
+  under?: { field: string; row: RowShape; chars?: number }
 }
 
 /** @experimental */
@@ -47,6 +52,7 @@ export interface CompactOptions {
 }
 
 export const TEXT_CHARS = 400
+const UNDER_CHARS = 120
 
 const sender: RowColumn = { field: ["sender_is_me", "sender_name"], tag: "me" }
 const messageRow: RowShape = {
@@ -437,10 +443,40 @@ const rowsOfItems = (items: readonly unknown[], shape: RowShape, clock: Clock, c
     const shown = [...once.kept, once.text === undefined ? undefined : cut(once.text, chars)].filter(
       (part): part is string => part !== undefined && part !== "",
     )
-    return [...dayLine, guarded(shown.length ? shown.join(" · ") : item ? blockLine(item, chars) : "")]
+    return [
+      ...dayLine,
+      guarded(shown.length ? shown.join(" · ") : item ? blockLine(item, chars) : ""),
+      ...(item ? underLines(item, shape, clock, chars, shortened, dates) : []),
+    ]
   })
   const header = [...(prefix ? [`ref: ${clean(prefix)}<id>`] : []), ...named]
   return { header, lines, dates }
+}
+
+/** The entries of an item's `under` list, each an indented line: its columns, then the start of its text. */
+const underLines = (
+  item: Fields,
+  shape: RowShape,
+  clock: Clock,
+  chars: number,
+  prefix: string | undefined,
+  dates: string[],
+): string[] => {
+  const under = shape.under
+  const list = under && at(item, under.field)
+  if (!under || !Array.isArray(list)) return []
+  const limit = chars === 0 ? 0 : Math.min(chars, under.chars ?? UNDER_CHARS)
+  return list.filter(isFields).map((entry) => {
+    const parts = under.row.columns.map((column) => cellOf(entry, column, clock))
+    for (const cell of parts) if (cell?.date) dates.push(cell.date)
+    const texts = parts.map((cell) => cell?.text)
+    if (prefix && texts[0]?.startsWith(prefix)) texts[0] = `#${texts[0].slice(prefix.length)}`
+    const text = textOf(entry, under.row)
+    const shown = [...texts, text === undefined ? undefined : cut(text, limit)].filter(
+      (part): part is string => part !== undefined && part !== "",
+    )
+    return `  ${clean(under.field)}: ${shown.join(" · ")}`
+  })
 }
 
 const spanOf = (dates: readonly string[], clock: Clock) => {

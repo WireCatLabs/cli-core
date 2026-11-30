@@ -90,4 +90,10 @@ describe("search all's later records", () => {
     expect(first).toBeDefined()
     expect(first).not.toHaveProperty("later")
   })
+
+  it("leaves them out of a quick search", async () => {
+    const [first] = await search(await booked(), { quick: true })
+    expect(first?.text).toContain("Wenheyou")
+    expect(first).not.toHaveProperty("later")
+  })
 })

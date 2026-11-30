@@ -1,0 +1,103 @@
+import { plainQuery } from "../search/lucene/plain.js"
+import { STOP_WORDS } from "../search/task-similarity.js"
+import { normalize } from "../store/normalize.js"
+import type { AccountKey, MessageStore } from "../store/store.js"
+
+/** How many hits of each named person's chat go on top of the page. */
+export const PERSON_HITS = 3
+const PEOPLE = 2
+/** A longer name is a shop, a group or a channel's title, not a person. */
+const NAME_PARTS = 3
+const LEAST_LETTERS = 4
+const CONTACTS = 10
+
+/**
+ * What someone is to the owner, not who they are: "my sister" must not bring up a contact saved as "Sister Li", nor
+ * "my wife's flight" the one saved as "Wife" over the chat that is about the flight.
+ */
+const RELATIONS = new Set(
+  (
+    "sister brother wife husband mother father mama papa aunt auntie uncle cousin niece nephew daughter grandma " +
+    "grandpa granny grandmother grandfather baby honey darling dear family friend buddy boss chief teacher coach " +
+    "doctor professor mentor director manager colleague neighbor neighbour client landlord partner mister madam " +
+    "сестра брат жена муж мама папа тетя дядя бабушка дедушка дочь сестренка братик друг подруга начальник шеф " +
+    "учитель тренер доктор врач коллега сосед соседка клиент"
+  ).split(" "),
+)
+
+const PLAIN = /^[\p{L}\p{N}\s,.?!'’-]+$/u
+const parts = (text: string): string[] => normalize(text).match(/[\p{L}\p{N}]+/gu) ?? []
+
+/** The words of a plain question that could be a part of someone's name. */
+const nameWords = (text: string): string[] =>
+  PLAIN.test(text)
+    ? [
+        ...new Set(
+          parts(text).filter(
+            (word) =>
+              [...word].length >= LEAST_LETTERS &&
+              !/^\p{N}+$/u.test(word) &&
+              !STOP_WORDS.has(word) &&
+              !RELATIONS.has(word),
+          ),
+        ),
+      ]
+    : []
+
+interface Named {
+  account: AccountKey
+  chatId: string
+  name: string
+}
+
+/**
+ * The people a question names by a part of their own name, not their alias, who have a private chat with the owner:
+ * at most two, in the order the question names them.
+ */
+export const peopleNamed = async (store: MessageStore, accounts: AccountKey[], text: string): Promise<Named[]> => {
+  const found: Named[] = []
+  for (const word of nameWords(text))
+    for (const account of accounts) {
+      const { items } = await store.people.contacts(account, { query: word, order: "recent", limit: CONTACTS })
+      for (const { id, name } of items) {
+        if (found.length === PEOPLE) return found
+        const own = parts(name ?? "")
+        if (!own.includes(word) || own.length > NAME_PARTS) continue
+        const dialog = (await store.chats.chatsWith(account, id)).find(({ kind }) => kind === "dialog")
+        if (!dialog || found.some((one) => one.chatId === dialog.id && one.account.account === account.account))
+          continue
+        found.push({ account, chatId: dialog.id, name: name as string })
+      }
+    }
+  return found
+}
+
+/** The question with every part of the name taken out, a possessive too: what to look for inside their chat. */
+const withoutName = (text: string, name: string) =>
+  parts(name)
+    .reduce(
+      (rest, part) => rest.replace(new RegExp(`(?<![\\p{L}\\p{N}])${part}(?:['’]s)?(?![\\p{L}\\p{N}])`, "giu"), " "),
+      text,
+    )
+    .replace(/\s+/gu, " ")
+    .trim()
+
+export interface PersonChat {
+  account: AccountKey
+  chatId: string
+  /** The question inside that chat: its name left out. */
+  text: string
+}
+
+/**
+ * Messages never hold their own chat's or sender's name, so a question naming a person ("when is the cupping at
+ * Shen's shop?") misses their chat: each named person's private chat, with the question to ask inside it. Only for a
+ * question in plain words, as typed: a field such as `chat:` says where to look already.
+ */
+export const personChats = async (store: MessageStore, accounts: AccountKey[], text: string): Promise<PersonChat[]> =>
+  (await peopleNamed(store, accounts, text)).flatMap(({ account, chatId, name }) => {
+    const rest = withoutName(text, name)
+    if (!parts(rest).some((word) => !STOP_WORDS.has(word))) return []
+    // A `chat:` in the text, not the request's `chat`, is a filter meaning follows too.
+    return [{ account, chatId, text: `chat:"${chatId.replaceAll('"', '\\"')}" ${plainQuery(rest)}` }]
+  })

@@ -1,0 +1,118 @@
+import { mkdtempSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterEach, describe, expect, it } from "vitest"
+import type { Chat, Message } from "../domain/models.js"
+import { type AccountKey, type MessageStore, openStore } from "../store/store.js"
+import { type SearchAllRequest, searchAll } from "./search-all.js"
+import { peopleNamed } from "./search-all-person.js"
+
+const account: AccountKey = { provider: "synthetic", account: "500" }
+const live: MessageStore[] = []
+afterEach(async () => {
+  for (const store of live.splice(0)) await store.close()
+})
+
+const chat = (id: string, kind: Chat["kind"], title: string): Chat => ({
+  id,
+  title,
+  kind,
+  unreadCount: 0,
+  lastMessageAt: null,
+  participantsCount: null,
+})
+
+const message = (chatId: string, id: string, day: number, text: string): Message => ({
+  id,
+  chatId,
+  senderId: "900",
+  senderName: "Someone",
+  timestamp: `2025-05-${String(day).padStart(2, "0")}T10:00:00.000Z`,
+  editedAt: null,
+  text,
+  outgoing: false,
+  attachments: [],
+  replyTo: null,
+  forwardedFrom: null,
+  reactions: null,
+})
+
+/** Shen Xinyi's chat holds the cupping but never her name; a busy group says "coffee cupping at the shop" often. */
+const seeded = async () => {
+  const store = await openStore({ path: join(mkdtempSync(join(tmpdir(), "search-all-person-")), "store.db") })
+  live.push(store)
+  await store.accounts.saveAccount(account, { name: "synthetic" })
+  await store.people.savePeople(account, [
+    { id: "500", name: "Feng Haoran" },
+    { id: "800", name: "Shen Xinyi" },
+    { id: "801", name: "Sister Li" },
+    { id: "802", name: "Shenzhen Yueju Boutique Hotel" },
+  ])
+  await store.chats.saveChats(account, [
+    chat("d800", "dialog", "Shen Xinyi"),
+    chat("d801", "dialog", "Sister Li"),
+    chat("d802", "dialog", "Shenzhen Yueju Boutique Hotel"),
+    chat("g1", "group", "Coffee lovers"),
+  ])
+  await store.roster.saveMembers(account, "d800", ["500", "800"])
+  await store.roster.saveMembers(account, "d801", ["500", "801"])
+  await store.roster.saveMembers(account, "d802", ["500", "802"])
+  await store.roster.saveMembers(account, "g1", ["500", "800", "801"])
+  await store.messages.saveMessages(
+    account,
+    "d800",
+    [
+      message("d800", "1", 8, "Haoran, the Baoshan cupping is on Saturday the 10th"),
+      message("d800", "2", 9, "Sorry, the cupping moves to Sunday"),
+    ],
+    { via: "history" },
+  )
+  await store.messages.saveMessages(account, "d801", [message("d801", "1", 7, "The cupping was lovely")], {
+    via: "history",
+  })
+  await store.messages.saveMessages(
+    account,
+    "g1",
+    [1, 2, 3, 4, 5].map((n) => message("g1", String(n), n, `When is the coffee cupping at the shop, round ${n}?`)),
+    { via: "history" },
+  )
+  await store.searchIndex.fillSearchIndex({})
+  return store
+}
+
+const refs = async (store: MessageStore, text: string, extra: Partial<SearchAllRequest> = {}) =>
+  (
+    await searchAll(store, account, {
+      text,
+      limit: 5,
+      only: ["messages"],
+      later: false,
+      now: Date.parse("2025-06-01T00:00:00.000Z"),
+      ...extra,
+    })
+  ).items.map(({ ref }) => ref)
+
+describe("search all's person chat on top", () => {
+  it("puts the named person's private chat first, and keeps the other hits below", async () => {
+    const store = await seeded()
+    const plain = await refs(store, "when is the coffee cupping at Boss Shen's shop?", { quick: true })
+    expect(plain.filter((ref) => ref.includes("/d800/"))).toEqual([])
+
+    const found = await refs(store, "when is the coffee cupping at Boss Shen's shop?")
+    expect(found.slice(0, 2).sort()).toEqual(["msg:synthetic/500/d800/1", "msg:synthetic/500/d800/2"])
+    expect(found.slice(2).every((ref) => ref.includes("/g1/"))).toBe(true)
+  })
+
+  it("reads a name part as written in the person's own name, never a relation or a longer name", async () => {
+    const store = await seeded()
+    const names = async (text: string) => (await peopleNamed(store, [account], text)).map(({ name }) => name)
+    expect(await names("what day is the cuping at Shen Xinyi's cafe")).toEqual(["Shen Xinyi"])
+    expect(await names("when does my sister arrive?")).toEqual([])
+    expect(await names("when do we check in at Shenzhen?")).toEqual([])
+  })
+
+  it("adds nothing for a query with a field, which says where to look", async () => {
+    const store = await seeded()
+    expect(await peopleNamed(store, [account], "chat:g1 Shen cupping")).toEqual([])
+  })
+})

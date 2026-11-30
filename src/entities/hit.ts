@@ -101,7 +101,8 @@ export const hit = v.strictObject({
         v.strictObject({ ref: reference, kind: v.picklist(["message", "document"]), timestamp: time, excerpt: text }),
       ),
     ),
-    "On one of the first hits unless turned off: records written after it that may change what it says, oldest first.",
+    "On one of the first hits unless turned off or under a quick search: records written after it that may change " +
+      "what it says, oldest first.",
   ),
   /** Absent on a note hit: the owner wrote it. */
   untrusted,

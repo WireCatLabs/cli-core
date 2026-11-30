@@ -38,6 +38,7 @@ import { importAccounts, notesScopeOf, searchNotes } from "./notes-search.js"
 import { BUSINESS_WORDS_ONLY, searchBusiness } from "./search-all-business.js"
 import { type MeetingAccountCoverage, type MeetingSearchItem, meetingLane } from "./search-all-meetings.js"
 import { type HeldPeriods, heldPeriodsOf } from "./search-all-periods.js"
+import { PERSON_HITS, type PersonChat, personChats } from "./search-all-person.js"
 import {
   contentWords,
   fusedLane,
@@ -146,7 +147,10 @@ export interface SearchAllRecordItem {
   sourceRecord?: BusinessSource
   /** A document's: the meeting it is the transcript, recording or notes of (`meeting:<account>/<meeting>`). */
   meeting?: string
-  /** Unless `later` is false, on one of the first hits: records written after it that may change what it says. */
+  /**
+   * Unless `later` is false or the search is `quick`, on one of the first hits: records written after it that may
+   * change what it says.
+   */
   later?: LaterItem[]
 }
 
@@ -280,7 +284,7 @@ export interface SearchAllRequest {
   periods?: false
   /**
    * Each of the first hits gets the records written after it that may correct it: a rebooking, a cancellation. On
-   * unless false.
+   * unless false; never under `quick`.
    */
   later?: boolean
 }
@@ -476,6 +480,8 @@ export const searchAll = async (
   const { only, scope } = chosen
   const command = messenger.hintCommand === undefined ? messenger.app?.command : (messenger.hintCommand ?? undefined)
   const lists: SearchAllItem[][] = []
+  /** The first hits inside the private chat of each person the question names: on top of every source's. */
+  let personHits: SearchAllItem[] = []
   const searched: SearchedResource[] = []
   const accounts: SearchedAccount[] = []
   const skipped: SearchAllFound["skipped"] = [...chosen.skipped]
@@ -492,18 +498,21 @@ export const searchAll = async (
   /** Each hit found by meaning, by its cosine: one model for every source, so these compare across them. */
   const cosines = new Map<string, number>()
   let coverage: SearchCoverage | undefined
+  let messageAccounts: AccountKey[] | undefined
   const meetingAccountsRead = new Set<number>()
   let meetings: MeetingAccountCoverage[] | undefined
 
-  const messagesOf = async (kind: "messages" | "mail") => {
-    const given = scope?.[kind]
+  /** A lane's hits; `inside` reads one person's private chat alone, from the archive, and tells the answer nothing. */
+  const messagesOf = async (kind: "messages" | "mail", inside?: PersonChat) => {
+    const given = inside ? [inside.account] : scope?.[kind]
     // The server still gets the question as typed: a query that is not a sentence still finds what it holds.
     const discovers = discover && (kind === "mail" || request.backend !== "server")
+    const text = inside?.text ?? request.text
     const query: SearchQuery = {
-      text: request.text,
+      text,
       kind,
       ...(given ? { accounts: given } : {}),
-      ...(kind === "messages"
+      ...(kind === "messages" && !inside
         ? {
             // Server hits are matched by chat and message id, which another account can share.
             ...(request.backend === "server" || given ? {} : { source: "all" }),
@@ -511,7 +520,7 @@ export const searchAll = async (
             ...(request.server === undefined ? {} : { server: request.server }),
           }
         : {}),
-      limit: depth,
+      limit: inside ? PERSON_HITS : depth,
       ...(request.exact ? { exact: true } : {}),
       ...(request.quick ? { quick: true } : {}),
       ...(newestOnly ? { newest: true, newestRows: QUICK_NEWEST_ROWS } : {}),
@@ -521,16 +530,19 @@ export const searchAll = async (
     }
     // Messages go the way `search messages` goes, server included, so `search all` finds whatever it finds.
     const found =
-      kind === "messages" ? await searchMessages(query) : await searchStore(store, account, query, messenger)
-    if (found.server) server = found.server
-    if (kind === "messages" && found.coverage) coverage = found.coverage
-    hasMore ||= found.hasMore
+      kind === "messages" && !inside ? await searchMessages(query) : await searchStore(store, account, query, messenger)
     const read =
       found.coverage?.accounts ??
       given ??
       (await store.accounts.accounts()).filter(({ provider }) => holdsKind(provider, kind))
-    for (const one of found.skipped ?? []) if (!skipped.some(({ source }) => source === one.source)) skipped.push(one)
-    accounts.push(...read.map(({ provider, account }) => ({ resource: kind, provider, account })))
+    if (!inside) {
+      if (found.server) server = found.server
+      if (kind === "messages" && found.coverage) coverage = found.coverage
+      if (kind === "messages") messageAccounts = read
+      hasMore ||= found.hasMore
+      for (const one of found.skipped ?? []) if (!skipped.some(({ source }) => source === one.source)) skipped.push(one)
+      accounts.push(...read.map(({ provider, account }) => ({ resource: kind, provider, account })))
+    }
     const itemOf = (hit: FoundMessage, foundBy: SearchAllRecordItem["foundBy"]): SearchAllRecordItem => {
       const at = parseLocator(hit.locator)
       return {
@@ -555,7 +567,7 @@ export const searchAll = async (
     // Server hits are only those the server returned; the local vectors would add others.
     if (!meaning || request.exact || request.quick || (kind === "messages" && request.backend === "server"))
       return byWords
-    const filters = filtersBeside(request.text)
+    const filters = filtersBeside(text)
     const lane =
       filters === undefined
         ? {
@@ -564,12 +576,12 @@ export const searchAll = async (
               model: chosenTextModel(request.env).id,
             },
           }
-        : await meaning(request.text, read, embedders)
+        : await meaning(text, read, embedders)
     if ("skipped" in lane) {
-      by[kind] = { by: "words", meaningSkipped: lane.skipped }
+      if (!inside) by[kind] = { by: "words", meaningSkipped: lane.skipped }
       return byWords
     }
-    by[kind] = { by: "words and meaning", ...(lane.partly ? { meaningSkipped: lane.partly } : {}) }
+    if (!inside) by[kind] = { by: "words and meaning", ...(lane.partly ? { meaningSkipped: lane.partly } : {}) }
     const near = await nearEligible(store, account, query, messenger, lane.ranked, filters ? { text: filters } : {})
     // One list per resource, as notes give theirs, so messages get no second vote against mail.
     const fused = new Map<string, { item: SearchAllRecordItem; score: number }>()
@@ -577,7 +589,7 @@ export const searchAll = async (
       fused.set(item.ref, { item, score: 1 / (RRF_K + rank + 1) })
     })
     near.forEach((hit, rank) => {
-      cosines.set(hit.locator, hit.cosine)
+      if (!inside) cosines.set(hit.locator, hit.cosine)
       const held = fused.get(hit.locator)
       if (held) held.item.foundBy = ["words", "meaning"]
       const vote = 1 / (RRF_K + rank + 1)
@@ -586,6 +598,20 @@ export const searchAll = async (
       else fused.set(hit.locator, { item: held?.item ?? itemOf(hit, ["meaning"]), score: (held?.score ?? 0) + vote })
     })
     return [...fused.values()].sort((a, b) => b.score - a.score).map(({ item }) => item)
+  }
+
+  // A failed lookup in a person's chat adds nothing: the lane's own hits stand.
+  const inPersonChats = async (): Promise<SearchAllItem[]> => {
+    if (request.exact || request.quick || request.backend === "server" || !messageAccounts) return []
+    try {
+      let hits: SearchAllItem[] = []
+      for (const inside of await personChats(store, messageAccounts, asked.text))
+        hits = hits.concat((await messagesOf("messages", inside)).slice(0, PERSON_HITS))
+      return hits
+    } catch (error) {
+      if (error instanceof CliError) return []
+      throw error
+    }
   }
 
   // Under --quick every lane is by words, whatever its own model would have said.
@@ -854,7 +880,10 @@ export const searchAll = async (
           for (const { id } of found.read) meetingAccountsRead.add(id)
           lists.push(found.items)
           for (const { provider, account } of found.read) accounts.push({ resource, provider, account })
-        } else lists.push(await messagesOf(resource))
+        } else {
+          lists.push(await messagesOf(resource))
+          if (resource === "messages") personHits = await inPersonChats()
+        }
         searched.push(resource)
       } catch (error) {
         if (!skippable(error)) throw error
@@ -880,6 +909,12 @@ export const searchAll = async (
     oneList(await withMeetingDocuments(store, lists, meetingAccountsRead), cosines),
     period,
   )
+  if (personHits.length) {
+    const found = new Map(ordered.map((item) => [item.ref, item]))
+    const top = personHits.map((item) => found.get(item.ref) ?? item)
+    const refs = new Set(top.map(({ ref }) => ref))
+    ordered = [...top, ...ordered.filter(({ ref }) => !refs.has(ref))]
+  }
   let harder: HarderResult | undefined
   if (request.harder) {
     const asking = {
@@ -927,7 +962,11 @@ export const searchAll = async (
   const page = ordered.slice(offset, window)
   return {
     query: asked.text,
-    items: request.later !== false ? await withLater(store.searchIndex.later(), page, request.now ?? Date.now()) : page,
+    // Quick search reads words alone and writes nothing; the later lookups' cost on a cold cache was never measured.
+    items:
+      request.later !== false && !request.quick
+        ? await withLater(store.searchIndex.later(), page, request.now ?? Date.now())
+        : page,
     hasMore: more,
     ...(more && window <= MAX_SEARCH_OFFSET ? { nextOffset: window } : {}),
     searched,
