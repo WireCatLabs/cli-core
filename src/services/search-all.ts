@@ -525,6 +525,8 @@ export const searchAll = async (
       ...(request.quick ? { quick: true } : {}),
       ...(newestOnly ? { newest: true, newestRows: QUICK_NEWEST_ROWS } : {}),
       ...(discovers ? { discover: true } : {}),
+      // A follow-up never reaches a person's chat hits: only their order is kept.
+      ...(inside ? { followUps: false as const } : {}),
       ...(request.timezone === undefined ? {} : { timezone: request.timezone }),
       ...(request.signal === undefined ? {} : { signal: request.signal }),
     }

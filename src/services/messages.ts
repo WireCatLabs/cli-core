@@ -78,6 +78,8 @@ export interface SearchQuery {
   only?: (AccountKey & { chatId: Id; id: Id })[]
   text?: string
   discover?: boolean
+  /** `false` leaves out discovery's follow-ups: for a caller that keeps only the hits' order. */
+  followUps?: false
   timezone?: string
   ast?: unknown
   signal?: AbortSignal

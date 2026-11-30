@@ -356,6 +356,14 @@ describe("discovery follow-ups", () => {
     expect(long.follow_ups?.[0]?.excerpt.length).toBeLessThanOrEqual(242)
     expect(v.safeParse(ENTITIES["message.hit"], item).success).toBe(true)
   })
+  it("leaves the follow-ups out when asked, the hits in the same order", async () => {
+    const store = await project()
+    const found = await searchStore(store, account, question)
+    const without = await searchStore(store, account, { ...question, followUps: false })
+    expect(without.items.map((m) => m.locator)).toEqual(found.items.map((m) => m.locator))
+    expect(without.items.some((m) => m.followUps)).toBe(false)
+    expect(without.query?.discovery?.followUps).toBe(0)
+  })
   it("links no word held by more than three messages, and nothing earlier than the hit", async () => {
     const store = await project()
     const later = await store.messages.laterSharingRare(

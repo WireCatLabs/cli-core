@@ -336,7 +336,10 @@ export const searchDiscovery = async (
     started += performance.now() - opening
   }
   check()
-  const followUps = await followUpsOf(store, account, request, messenger, candidates, scope)
+  const followUps =
+    request.followUps === false
+      ? new Map<string, FoundMessage[]>()
+      : await followUpsOf(store, account, request, messenger, candidates, scope)
   const items = await Promise.all(
     candidates.slice(0, request.limit).map(async ({ fused: _fused, ...hit }) => {
       const later = followUps.get(hit.locator)

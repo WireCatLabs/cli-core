@@ -38,7 +38,7 @@ export interface RowShape {
   oneLine?: boolean
   /**
    * A list in each item drawn under its row, one indented line per entry led by the list's name: a search hit's
-   * `later` records. Each line's text is cut to `chars` (default 120), and kept whole with `--full`.
+   * `later` records. Each line's text is cut to `chars` (default 200), and kept whole with `--full`.
    */
   under?: { field: string; row: RowShape; chars?: number }
 }
@@ -52,7 +52,7 @@ export interface CompactOptions {
 }
 
 export const TEXT_CHARS = 400
-const UNDER_CHARS = 120
+const UNDER_CHARS = 200
 
 const sender: RowColumn = { field: ["sender_is_me", "sender_name"], tag: "me" }
 const messageRow: RowShape = {

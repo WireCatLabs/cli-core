@@ -82,7 +82,7 @@ describe("compactText", () => {
     const later = {
       ref: "msg:max/500/7/2",
       timestamp: "2026-10-02T08:00:00.000Z",
-      excerpt: `Отменили, ${"я".repeat(130)}`,
+      excerpt: `Отменили, ${"я".repeat(210)}`,
     }
     const body = list([
       { ref: "msg:max/500/7/1", timestamp: "2026-10-01T08:00:00.000Z", excerpt: "Бронь на 8-е", later: [later] },
@@ -91,10 +91,10 @@ describe("compactText", () => {
     expect(compactText(body, hit, zone).split("\n")).toEqual([
       "# 2026-10-01…2026-10-03 · Europe/Madrid",
       "msg:max/500/7/1 · 10-01 10:00 · Бронь на 8-е",
-      `  later: msg:max/500/7/2 · 10-02 10:00 · Отменили, ${"я".repeat(110)}…(+20)`,
+      `  later: msg:max/500/7/2 · 10-02 10:00 · Отменили, ${"я".repeat(190)}…(+20)`,
       "msg:max/500/8/1 · 10-03 10:00 · Другое",
     ])
-    expect(compactText(body, hit, { ...zone, textChars: 0 })).toContain(`Отменили, ${"я".repeat(130)}\n`)
+    expect(compactText(body, hit, { ...zone, textChars: 0 })).toContain(`Отменили, ${"я".repeat(210)}\n`)
   })
 
   it("prints whole refs when the rows come from different chats", () => {
