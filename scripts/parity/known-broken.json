@@ -1,11 +1,5 @@
 [
   {
-    "repo": "drive-cli",
-    "pr": 3498,
-    "until": "2026-12-13",
-    "reason": "One query syntax in every source (#3498, P4b): `memories search` now hands the store the query's words beside its text (`words: [\"async\", \"reviews\"]`), as P4b means it to. drive-cli's src/knowledge-query.test.ts still expects the call without `words`, and passes on its own cli-core; it updates the expectation when it adopts 3.5.1."
-  },
-  {
     "repo": "cli-template",
     "pr": 3525,
     "until": "2026-12-13",
