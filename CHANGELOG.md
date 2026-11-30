@@ -5,6 +5,59 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.6.1 — 30.11.2026
+
+### Added
+
+- **`search all` says which period each messenger and mail account holds, and how to fill a gap**
+  ([query language](docs/search/query-language.md#машинный-контракт-и-охват)). It says so only when it changes the
+  answer: the query's `date:` is outside what an account holds, or the page is empty. Then `missing` has one
+  `{ field: "coverage", why }` entry for every messenger and mail account read. Each entry gives the oldest and newest
+  message held, and for a messenger the date from which every chat synced only in part is held. On a gap, `why` names
+  the sync that fills it, in the account's own tool: `mail <profile> sync --query '<query>'` or `--since-time <day>`,
+  `tg <profile> messages sync <chat> --since-time <day>` or `--all --since-time <day>`. A profile is named only when
+  exactly one is on the account; otherwise `<profile>` stays. A period named in words ("in March 2024") counts only
+  when words find nothing, and only as "before what is held". The period comes off the time indexes, a few index
+  reads per chat; `--quick` never pays for it. The terminal prints the same sentences as notes. The library gives the
+  data as `SearchAllFound.periods` (`HeldPeriods`, `HeldSource`), with `heldPeriodLines`, `periodGaps` (the `missing`
+  entries for wcat's own `search all`) and `SyncStore.heldPeriod`.
+
+### Changed — experimental
+
+- **`search all` reads only the rows of the page it shows.** A 3-letter word start (`ana`) names thousands of
+  candidates, and the messages and mail lanes read the row of every one before they kept 20: 12 and 28 MB per search
+  on the cold benchmark store. Their order is the word index's tiers and bm25, then the newest first. Both now come
+  from indexes, so the candidates are cut to the page and every tie at its edge before any row is read. The scope
+  (account, chat, sender, deleted) and the total are checked from an index too. The hits, their order, scores, tiers
+  and totals stay the same.
+- **The people lane reads indexes, not every message of a person.** Its chat and small-group ties read every message
+  a found person wrote, and every message of their private chats, to learn who wrote and where: 38 MB per search.
+- **Store version 82** adds the indexes this needs: `messages (sender_identity_id, outgoing, chat_id)`, which replaces
+  `messages_by_sender_identity_id`, `messages (chat_id, outgoing, sender_identity_id)`, `messages (sent_at)`,
+  `emails (coalesce(sent_at, received_at))`, and a scope index on each that starts with the row's key. It is
+  additive, `minCompatible` stays 79.
+- **The store's upkeep works out people's kinds.** A sync clears the stored kind of the people it touches, and a
+  read-only search could not store them again, so it worked out every found person's kind in memory, reading all
+  their mail and messages. The upkeep that runs after a sync, in `serve`'s idle slice and in `store migrate` now
+  works them out too, so a read-only search finds them stored. Closing a writable store leaves them to that upkeep.
+- **The people lane of `search all` has the same time limit as the other lanes** (2 s), checked between its
+  statements. `people.list` takes it as `timeLimitMs`; without it a list runs to its end, as before.
+
+### Fixed
+
+- **`search all` no longer adds the archive's coverage line to every answer.** "searched N messages in M chats — K
+  never fetched" and `meta.complete: false` came with every search of a store with chats never fetched, and in the
+  stale-facts pilot they sent agents into extra calls. The line now joins the first messenger's period entry, only in
+  the two cases above.
+- **A title piece no longer hides the chosen calendar account's older events.** `search events --account` and
+  `search all` read a title piece (`arbo` inside "Harbour") within the accounts searched, before the newest 50
+  matches are cut, not across every account, as meetings do since 3.6.0.
+- **`search meetings` and `search all` name `store migrate` for meetings saved since the search index was last
+  built.** Since 3.6.0 a search never writes, so `search meetings`' old step, "the next search indexes them first", was
+  no longer true, and `search all` said a meeting account was behind with no step at all. Both now give the
+  `store.migrate` step, and each `missing` entry names it. `MEETING_STEPS` holds that step in place of
+  `meetings.search-again`.
+
 ## 3.6.0 — 30.11.2026
 
 ### Added
