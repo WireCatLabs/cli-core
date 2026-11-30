@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process"
 import { once } from "node:events"
-import { mkdtempSync, readdirSync, readFileSync, readlinkSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createInterface } from "node:readline"
@@ -10,6 +10,9 @@ import { annotate } from "@wirecat/cli-base/commands"
 import { Command } from "commander"
 import { build } from "esbuild"
 import { afterEach, beforeAll, describe, expect, it } from "vitest"
+import { openCache } from "../store/open.js"
+import { openStore } from "../store/store.js"
+import { rollBackTo } from "../testing/older-store.js"
 import { type CommandAnswer, refuseInCommandServer, serveCommands } from "./command-server.js"
 import { type CommandServerRequest, inCommandServerRequest } from "./command-server-request.js"
 import { readsStdin } from "./stdin-field.js"
@@ -233,8 +236,8 @@ describe("chat commands --serve, as a process", () => {
     for (const child of servers.splice(0)) child.stdin?.end()
   })
 
-  const server = async (bin = cli) => {
-    const child = spawn(process.execPath, [bin, "commands", "--serve"], { env, stdio: ["pipe", "pipe", "pipe"] })
+  const server = async (bin = cli, own = env) => {
+    const child = spawn(process.execPath, [bin, "commands", "--serve"], { env: own, stdio: ["pipe", "pipe", "pipe"] })
     servers.push(child)
     const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
     const next = async () => JSON.parse((await lines.next()).value as string)
@@ -421,5 +424,43 @@ describe("chat commands --serve, as a process", () => {
       ["work", "searches", "show", "together-2", "--json"],
     ])
     expect(shown.map((answer) => JSON.parse(answer.stdout).item.name)).toEqual(["together-1", "together-2"])
+  }, 30_000)
+
+  it("**answers a search at once while a store a version behind is migrated by another process**: its idle work leaves the migration alone", async () => {
+    const own = mkdtempSync(join(tmpdir(), "command-server-behind-"))
+    const store = join(own, "store.db")
+    await (await openStore({ path: store })).close()
+    const old = await openCache(store)
+    rollBackTo(old, 82)
+    old.close()
+    const ownEnv = {
+      ...env,
+      MESSAGING_STORE: store,
+      CHAT_CONFIG_DIR: join(own, "config"),
+      CHAT_STATE_DIR: join(own, "state"),
+    }
+    mkdirSync(join(own, "config"))
+    writeFileSync(join(own, "config/config.json"), JSON.stringify({ profiles: { work: {} } }))
+    mkdirSync(join(own, "state/accounts"), { recursive: true })
+    writeFileSync(join(own, "state/accounts/work.json"), JSON.stringify({ account: "1" }))
+    // What a sync or `store migrate` holds while it builds the indexes.
+    const migrating = await openCache(store)
+    migrating.exec("BEGIN IMMEDIATE")
+    try {
+      const { ask } = await server(cli, ownEnv)
+      // Past the second without a request after which the server starts its idle work.
+      await new Promise((resolve) => setTimeout(resolve, 1_500))
+      const started = performance.now()
+      const answer = await ask(["work", "search", "all", "--quick", "ana", "--json"])
+
+      expect(answer.code, answer.stderr).toBe(0)
+      expect(performance.now() - started).toBeLessThan(2_500)
+    } finally {
+      migrating.exec("ROLLBACK")
+      migrating.close()
+    }
+    const after = await openCache(store)
+    expect(after.prepare("SELECT max(version) AS version FROM schema_migrations").get()).toEqual({ version: 81 })
+    after.close()
   }, 30_000)
 })

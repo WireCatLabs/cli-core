@@ -17,8 +17,8 @@ const IDLE_SLICE_MS = 50
 
 /**
  * Desktop keeps this server running, so the rows a sync wrote since are indexed here while no request runs: searches
- * never write. Only a store file that exists and that this user may write; anything else waits for
- * `store migrate`.
+ * never write. Only a store file that exists, that this user may write and that is at this build's schema; anything
+ * else waits for `store migrate` or a sync.
  */
 const indexWhileIdle = async (entry: CliEntry, env: NodeJS.ProcessEnv, busy: () => boolean): Promise<void> => {
   const { storePath } = await import("../store/path.js")
@@ -29,7 +29,18 @@ const indexWhileIdle = async (entry: CliEntry, env: NodeJS.ProcessEnv, busy: () 
   } catch {
     return
   }
-  const { openStore } = await import("../store/store.js")
+  // A migration runs in one synchronous call on this thread, so every request would wait for all of it: version 82's
+  // index build takes seconds on a large store. Requests read a file behind by such a version as it is (#3519).
+  const { openSqlite, openStore } = await import("../store/store.js")
+  const { compatibilityOf, fileSchemaOf } = await import("../store/compatibility.js")
+  const peek = await openSqlite(file, { readOnly: true })
+  let reason: string
+  try {
+    reason = compatibilityOf(fileSchemaOf(peek.database)).reason
+  } finally {
+    peek.database.close()
+  }
+  if (reason !== "current" && reason !== "newer") return
   const store = await openStore({ env, command: entry.app.command, version: entry.app.version, warn: () => {} })
   try {
     for (;;) {

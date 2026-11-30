@@ -6,6 +6,7 @@ import { app, sharedProgram } from "./shared-program.js"
 // A CLI as tg starts one, for the command server's tests to spawn.
 await startCli({
   app,
+  sqlite: true,
   run: ({ args }) => run(args, sharedProgram),
   fail: (error) => {
     const object = errorObjectOf(error)
