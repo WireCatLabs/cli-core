@@ -31,7 +31,8 @@ const GROUP_SIZE =
 
 /**
  * Telegram and WhatsApp keep no member list, so a chat's people are also whoever wrote in it. For a few people, asked
- * per identity through `messages_by_sender_identity_id`; for everyone, one pass over the messages, which is faster.
+ * per identity through `messages_by_sender_identity_id_outgoing_chat_id`, which holds every column the tie reads, so
+ * no message row is read; for everyone, one pass over the messages, which is faster.
  */
 const chatPeople = (where: string, few: boolean): string => {
   const members = `SELECT m.identity_id FROM chats c JOIN chat_members m ON m.chat_id = c.id WHERE ${where}`

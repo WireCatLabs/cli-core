@@ -298,7 +298,7 @@ const build = async () => {
     Array.from({ length: SIZES.chats }, (_, i) => ({
       id: String(i + 1),
       title: `${pick(NAMES)} ${title(LANGS[i % 3] as Lang)}`,
-      kind: i % 4 === 0 ? "private" : "group",
+      kind: i % 4 === 0 ? "dialog" : "group",
       unreadCount: 0,
       lastMessageAt: null,
       participantsCount: 3,

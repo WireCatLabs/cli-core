@@ -1,4 +1,5 @@
 import { INTERNAL_NOTES } from "../domain/providers.js"
+import { QUERY_LIMITS } from "../search/lucene/types.js"
 import { normalize } from "../store/normalize.js"
 import type { MessageStore } from "../store/store.js"
 import type { SearchAllRecordItem } from "./search-all.js"
@@ -91,7 +92,12 @@ export const searchRecordLane = async (
   { text, words, window, quick }: { text: string; words: Words; window: number; quick?: boolean },
 ): Promise<RecordLaneFound> => {
   if (lane === "people") {
-    const found = await store.people.list({ query: text, kind: "all", limit: window })
+    const found = await store.people.list({
+      query: text,
+      kind: "all",
+      limit: window,
+      timeLimitMs: QUERY_LIMITS.milliseconds,
+    })
     return {
       items: found.items.map((person) => ({
         kind: "person",

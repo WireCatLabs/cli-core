@@ -414,3 +414,33 @@ it("keeps kinds in step when ties come from who wrote in a chat and from the own
   await inStep(store, db)
   expect((await kinds()).get("Client Five")).toBe("stranger")
 })
+
+it("works out the kinds a sync cleared in the store's upkeep, so a read-only open finds them stored", async () => {
+  const { store, db, path } = await opened()
+  await store.people.savePeople(TG, [
+    { id: "40", name: "Ana Synced" },
+    { id: "41", name: "Mar Synced" },
+  ])
+  const cleared = () => Number(db.prepare("SELECT count(*) AS n FROM persons WHERE kind IS NULL").get()?.n)
+  expect(cleared()).toBeGreaterThan(0)
+
+  expect((await store.searchIndex.upkeep()).done).toBe(true)
+
+  expect(cleared()).toBe(0)
+  const reader = await openStore({ path, readOnly: true })
+  handles.push(reader)
+  expect((await reader.people.list({ query: "Synced", kind: "all", limit: 5 })).items.map(({ name }) => name)).toEqual([
+    "Ana Synced",
+    "Mar Synced",
+  ])
+})
+
+it("stops a people search at its time limit with a timeout, and a list without one runs to its end", async () => {
+  const { store } = await opened()
+  await store.people.savePeople(TG, [{ id: "42", name: "Val Late" }])
+
+  await expect(store.people.list({ query: "Val", kind: "all", limit: 5, timeLimitMs: -1 })).rejects.toMatchObject({
+    code: "timeout",
+  })
+  expect((await store.people.list({ query: "Val", kind: "all", limit: 5 })).items).toHaveLength(1)
+})

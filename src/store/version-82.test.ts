@@ -1,0 +1,97 @@
+import { mkdtempSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterEach, expect, it } from "vitest"
+import { rollBackTo } from "../testing/older-store.js"
+import type { CacheDatabase, SqlValue } from "./driver.js"
+import { openCache } from "./open.js"
+import { shownReasons } from "./sqlite/person-ties.js"
+import { type AccountKey, openStore } from "./store.js"
+
+const TG: AccountKey = { provider: "telegram", account: "1" }
+const NOW = Date.parse("2026-11-30T12:00:00Z")
+
+const handles: { close(): unknown }[] = []
+afterEach(async () => {
+  for (const handle of handles.splice(0)) await handle.close()
+})
+
+const message = (id: string, senderId: string | null, outgoing: boolean) => ({
+  ...{ id, chatId: "30", senderId, senderName: null, editedAt: null, outgoing },
+  ...{ timestamp: new Date(NOW).toISOString(), text: "synthetic", attachments: [], replyTo: null },
+  ...{ forwardedFrom: null, reactions: null },
+})
+
+const versionEightyOne = async () => {
+  const path = join(mkdtempSync(join(tmpdir(), "version-82-")), "store.db")
+  const store = await openStore({ path })
+  await store.people.savePeople(TG, [
+    { id: "1", name: "Me" },
+    { id: "20", name: "Ana Group" },
+  ])
+  await store.people.linkToOwner({ provider: "telegram", id: "1" })
+  await store.chats.saveChats(TG, [
+    { id: "30", title: "Big group", kind: "group", unreadCount: 0, lastMessageAt: null, participantsCount: 40 },
+  ])
+  await store.messages.saveMessages(TG, "30", [message("a", "20", false), message("b", "20", false)], {
+    via: "history",
+  })
+  await store.close()
+  const old = await openCache(path)
+  rollBackTo(old, 82)
+  old.close()
+  return path
+}
+
+/** Every statement `work` prepares, with the parameters it ran with. */
+const recorded = (database: CacheDatabase, work: (database: CacheDatabase) => unknown) => {
+  const statements: { sql: string; params: SqlValue[] }[] = []
+  work({
+    ...database,
+    exec: (sql) => database.exec(sql),
+    prepare: (sql) => {
+      const statement = database.prepare(sql)
+      return {
+        ...statement,
+        run: (...params) => statement.run(...params),
+        get: (...params) => statement.get(...params),
+        all: (...params) => {
+          statements.push({ sql, params })
+          return statement.all(...params)
+        },
+      }
+    },
+  })
+  return statements
+}
+
+it("answers the chat ties of a version 81 store's senders from the index, without reading their messages", async () => {
+  const path = await versionEightyOne()
+  const store = await openStore({ path })
+  handles.push(store)
+  const ana = (await store.people.list({ query: "Ana", kind: "all", limit: 5 })).items[0]
+  expect(ana?.name).toBe("Ana Group")
+  const database = await openCache(path)
+  handles.push(database)
+
+  const indexes = database
+    .prepare("SELECT name FROM sqlite_schema WHERE type = 'index' AND tbl_name = 'messages' AND name LIKE '%sender%'")
+    .all()
+    .map(({ name }) => String(name))
+  expect(indexes).toEqual(["messages_by_sender_identity_id_outgoing_chat_id"])
+
+  const person = Number(ana?.person.replace(/^person:/, ""))
+  const ties = recorded(database, (recording) => shownReasons(recording, [person])).find(({ sql }) =>
+    sql.includes("'chat' AS tie"),
+  )
+  const plan = database
+    .prepare(`EXPLAIN QUERY PLAN ${ties?.sql}`)
+    .all(...(ties?.params ?? []))
+    .map((row) => String(row.detail))
+  const senders = plan.filter((line) => /messages_by_sender_identity_id/.test(line))
+  expect(senders.length, plan.join("\n")).toBeGreaterThan(0)
+  expect(
+    senders.every((line) => line.includes("USING COVERING INDEX")),
+    plan.join("\n"),
+  ).toBe(true)
+})

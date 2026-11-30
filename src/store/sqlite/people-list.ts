@@ -14,6 +14,7 @@ import {
   PERSON_KINDS,
   type PersonKind,
 } from "../../domain/person-kinds.js"
+import { outOfTime } from "../../search/lucene/types.js"
 import { type CacheDatabase, isQueryOnly, type SqlValue } from "../driver.js"
 import { fold } from "../normalize.js"
 import { groupByDomain, type Sorted } from "./domain-organizations.js"
@@ -51,6 +52,8 @@ export interface PeopleListOptions {
   sort?: PeopleSort
   limit: number
   offset?: number
+  /** Stops with a `timeout` once past this, checked between statements, as a search's other lanes stop. */
+  timeLimitMs?: number
 }
 
 export interface ListedPerson {
@@ -155,7 +158,7 @@ const SCOPED_IDENTITIES = (scope: Scope) =>
 const OF_SCOPE = (scope: Scope, column: string) =>
   `${column} ${scope === "all" ? "IS NOT NULL" : `IN (${SCOPED_IDENTITIES(scope)})`}`
 
-/** Per identity, over `messages_by_sender_identity_id` alone: no message row is read. */
+/** Per identity, over `messages_by_sender_identity_id_outgoing_chat_id` alone: no message row is read. */
 const IDENTITY_MESSAGE_COUNTS = (scope: Scope) =>
   `SELECT sender_identity_id AS identity, count(*) AS n FROM messages WHERE ${OF_SCOPE(scope, "sender_identity_id")} ` +
   "GROUP BY 1"
@@ -451,6 +454,23 @@ const newsletterOnlyOf = (database: CacheDatabase, candidates: readonly number[]
   return new Set(candidates.filter((id) => (sent.get(id) ?? []).every((one) => !one.discussionList)))
 }
 
+const deadlines = new WeakMap<CacheDatabase, { until: number; limitMs: number }>()
+
+const inTime = (database: CacheDatabase): void => {
+  const deadline = deadlines.get(database)
+  if (deadline !== undefined && Date.now() > deadline.until) outOfTime(deadline.limitMs)
+}
+
+const timed = <T>(database: CacheDatabase, limitMs: number | undefined, work: () => T): T => {
+  if (limitMs === undefined) return work()
+  deadlines.set(database, { until: Date.now() + limitMs, limitMs })
+  try {
+    return work()
+  } finally {
+    deadlines.delete(database)
+  }
+}
+
 /** Each person with their kind, contact and counts; the last contact is added for the page alone. */
 const classified = (
   database: CacheDatabase,
@@ -458,10 +478,13 @@ const classified = (
   scope: Scope,
   reasons = shownReasons(database, scope === "all" ? undefined : scope),
 ): Classified[] => {
+  inTime(database)
   const facts = factsOf(database, scope)
+  inTime(database)
   const test = hiddenTestPeople(database)
   const ownerPeople = ownerPeopleOf(database)
   const tasks = countsOf(database, TASK_COUNTS, mergedAssignees(database))
+  inTime(database)
   const mail = new Map(
     database
       .prepare(MAIL_COUNTS(scope))
@@ -477,6 +500,7 @@ const classified = (
         },
       ]),
   )
+  inTime(database)
   const newsletters = newsletterOnlyOf(
     database,
     people.flatMap(({ id, owner }) =>
@@ -535,6 +559,7 @@ const withLastContact = (
       database,
       people.map(({ id }) => id),
     )
+  inTime(database)
   const sent = sentMailOf(
     database,
     people.map(({ id }) => id),
@@ -747,36 +772,38 @@ export const countPeople = (database: CacheDatabase, query?: string): Record<Per
 /** People of one kind, the owner first, in the order asked; `counts` says how many each kind holds. */
 export const listPeople = (database: CacheDatabase, options: PeopleListOptions): PeopleList => {
   const { kind, sort, filter } = checked(database, options)
-  if (!storeKinds(database)) return listInMemory(database, options)
+  if (!storeKinds(database)) return timed(database, options.timeLimitMs, () => listInMemory(database, options))
   const { limit, offset = 0 } = options
-  return read(database, () => {
-    const counts = storedCounts(database, filter)
-    const total = kind === "all" ? allOf(counts) : counts[kind]
-    const rows = database
-      .prepare(
-        `SELECT p.id, p.name, p.owner, p.last_contact FROM persons p WHERE p.kind ${kind === "all" ? "NOT IN (?, ?)" : "= ?"}` +
-          `${filter.sql} ORDER BY p.owner DESC, ${STORED_ORDER[sort]}p.name_order, p.id LIMIT ? OFFSET ?`,
+  return timed(database, options.timeLimitMs, () =>
+    read(database, () => {
+      const counts = storedCounts(database, filter)
+      const total = kind === "all" ? allOf(counts) : counts[kind]
+      const rows = database
+        .prepare(
+          `SELECT p.id, p.name, p.owner, p.last_contact FROM persons p WHERE p.kind ${kind === "all" ? "NOT IN (?, ?)" : "= ?"}` +
+            `${filter.sql} ORDER BY p.owner DESC, ${STORED_ORDER[sort]}p.name_order, p.id LIMIT ? OFFSET ?`,
+        )
+        .all(...(kind === "all" ? [MERGED, "test"] : [kind]), ...filter.params, limit, offset)
+      const page = rows.map(candidateOf)
+      const contacts = new Map(
+        rows.filter((row) => row.last_contact != null).map((row) => [Number(row.id), Number(row.last_contact)]),
       )
-      .all(...(kind === "all" ? [MERGED, "test"] : [kind]), ...filter.params, limit, offset)
-    const page = rows.map(candidateOf)
-    const contacts = new Map(
-      rows.filter((row) => row.last_contact != null).map((row) => [Number(row.id), Number(row.last_contact)]),
-    )
-    return {
-      items: withLastContact(
-        database,
-        classified(
+      return {
+        items: withLastContact(
           database,
-          page,
-          page.map(({ id }) => id),
+          classified(
+            database,
+            page,
+            page.map(({ id }) => id),
+          ),
+          contacts,
         ),
-        contacts,
-      ),
-      hasMore: total > offset + limit,
-      total,
-      counts,
-    }
-  })
+        hasMore: total > offset + limit,
+        total,
+        counts,
+      }
+    }),
+  )
 }
 
 /** The list worked out for every person on the call, for a read-only store whose stored kinds are not current. */
@@ -787,6 +814,7 @@ const listInMemory = (database: CacheDatabase, options: PeopleListOptions): Peop
     .prepare(`SELECT p.id, p.name, p.owner FROM persons p WHERE NOT ${mergedAwaySql("p")}${filter.sql}`)
     .all(...filter.params)
     .map(candidateOf)
+  inTime(database)
   // A search reads only the people it found; a whole list reads everyone once rather than per person.
   const everyone = classified(
     database,
@@ -798,6 +826,7 @@ const listInMemory = (database: CacheDatabase, options: PeopleListOptions): Peop
   const chosen = everyone.filter((person) => (kind === "all" ? person.kind !== "test" : person.kind === kind))
   // The newest contact of every person reads every message; only this order needs it.
   const recent = sort === "recent" ? lastContacts(database, "all") : undefined
+  inTime(database)
   const order: (a: Classified, b: Classified) => number =
     sort === "name"
       ? byName

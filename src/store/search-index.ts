@@ -7,6 +7,7 @@ import { meetingHitIndexOver } from "./sqlite/meeting-hit-index.js"
 import type { Corpus } from "./sqlite/note-index.js"
 import { CORPORA, corpusIndexState, drainCorpus, drainNoteIndex } from "./sqlite/note-index.js"
 import type { StoreContext } from "./sqlite/open.js"
+import { storeKinds } from "./sqlite/people-list.js"
 import type { SearchIndexFill, SearchIndexState } from "./sqlite/search-index.js"
 import * as searchIndex from "./sqlite/search-index.js"
 import type { StemsFill, StemsState } from "./sqlite/stems.js"
@@ -57,7 +58,7 @@ export const CLOSE_MS = 1_000
 export const indexBeforeClose = async (searchIndex: Pick<SearchIndexStore, "upkeep">): Promise<void> => {
   const stop = Date.now() + CLOSE_MS
   // A store that cannot index now still closes: the rows stay queued, and a search counts them as not indexed.
-  await searchIndex.upkeep({ until: () => Date.now() >= stop, terms: false }).catch(() => undefined)
+  await searchIndex.upkeep({ until: () => Date.now() >= stop, terms: false, people: false }).catch(() => undefined)
 }
 
 const UPKEEP_CORPORA = { events: CORPORA.event, memories: CORPORA.memory, tasks: CORPORA.task } as const
@@ -108,8 +109,9 @@ export interface SearchIndexStore {
    * Builds every word index a search reads — the messages' words and stems, voice-note transcripts, notes, documents,
    * events, mail, memories, tasks and the typo vocabulary of every source — until done or `until` says stop. Searches
    * never do this: `serve`, `commands --serve` when idle, a sync and `store migrate` do. Nothing on a read-only open.
+   * `people` also works out the people's kinds the triggers cleared, so a read-only people search finds them stored.
    */
-  upkeep(options?: { until?: () => boolean; terms?: boolean }): Promise<SearchUpkeep>
+  upkeep(options?: { until?: () => boolean; terms?: boolean; people?: boolean }): Promise<SearchUpkeep>
   /** Rows written since the last upkeep, which a search does not find by their words yet; cheap, every search asks. */
   notIndexed(): Promise<NotIndexed>
 }
@@ -140,7 +142,7 @@ export const searchIndexStoreOver = (context: StoreContext): SearchIndexStore =>
     },
     stemmers: async () => stems.savedStemmers(database),
     saveStemmers: async (stemmers) => write(database, () => stems.saveStoreStemmers(database, stemmers, context.now())),
-    upkeep: async ({ until = () => false, terms = true } = {}) => {
+    upkeep: async ({ until = () => false, terms = true, people = true } = {}) => {
       const built: SearchUpkeep = {
         messages: 0,
         stems: 0,
@@ -179,7 +181,8 @@ export const searchIndexStoreOver = (context: StoreContext): SearchIndexStore =>
         built.terms = words.fillSourceTerms(database, { until })
         if (!until()) termsCurrent.add(database)
       }
-      built.done = !until() && Object.keys(notIndexedOf(database)).length === 0
+      const kinds = !people || (!until() && storeKinds(database))
+      built.done = kinds && !until() && Object.keys(notIndexedOf(database)).length === 0
       return built
     },
     notIndexed: async () => notIndexedOf(database),
