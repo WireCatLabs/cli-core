@@ -54,6 +54,8 @@ export interface AgentContext {
   connection?: () => Promise<MessengerAdapter>
   /** What a command reads on stdin, as the field an agent gives it in. */
   stdin?: (path: readonly string[]) => StdinField | undefined
+  /** A CLI's own command that takes `ref` too (`takesRefAt`), as the catalogue offered it. */
+  ref?: (path: readonly string[]) => boolean
   /** More of the run's environment, read by the commands that look for it: the server's `spawnJob`, `embedders`. */
   environment?: Readonly<Record<string, unknown>>
   /** Who made the call (`callerOf`); the run records it rather than this server's environment. */
@@ -72,7 +74,7 @@ export interface AgentTool {
   path: readonly string[]
   title: string
   description: string
-  /** The words of its help's examples, flags left out: tools search reads them for the words a task is typed in. */
+  /** The words of its help's examples, flags left out, and its `searchWords`: tools search reads them. */
   keywords?: readonly string[]
   writes: boolean
   input: v.ObjectSchema<v.ObjectEntries, undefined>
@@ -107,6 +109,10 @@ export interface CatalogueOptions {
   offline?: boolean
   /** What a command reads on stdin, as the field an agent gives it in. */
   stdin?: (path: readonly string[]) => StdinField | undefined
+  /** More words tools search finds a command by (`searchWordsAt`). */
+  keywords?: (path: readonly string[]) => readonly string[]
+  /** A CLI's own command that takes `ref` too (`takesRefAt`). */
+  ref?: (path: readonly string[]) => boolean
 }
 
 const TYPES = new Map(VOCABULARY.flags.map((flag) => [flag.name, flag.type]))
@@ -159,10 +165,10 @@ const REF_OPENERS = new Set([
   "leads show",
 ])
 
-/** The first argument made optional with `ref` beside it, for a command of `REF_OPENERS`. */
-const withRef = (info: CommandInfo, fields: Field[]): Field[] => {
+/** The first argument made optional with `ref` beside it, for a command of `REF_OPENERS` or one the CLI marks. */
+const withRef = (info: CommandInfo, fields: Field[], marked = false): Field[] => {
   const [first, ...rest] = fields
-  if (!REF_OPENERS.has(info.path.join(" ")) || !first?.positional || !first.required) return fields
+  if (!(marked || REF_OPENERS.has(info.path.join(" "))) || !first?.positional || !first.required) return fields
   if (fields.some((field) => field.name === "ref")) return fields
   const ref: Field = {
     ...first,
@@ -271,7 +277,7 @@ const stdinField = ({ name, description, json }: StdinField): Field => ({
 
 const fieldsOf = (
   info: CommandInfo,
-  { omit = [], offline = false, stdin }: Pick<CatalogueOptions, "omit" | "offline" | "stdin">,
+  { omit = [], offline = false, stdin, ref }: Pick<CatalogueOptions, "omit" | "offline" | "stdin" | "ref">,
 ) => {
   const fields: Field[] = info.arguments.map((argument) => argumentField(argument, info.query))
   const read = stdin?.(info.path)
@@ -288,7 +294,7 @@ const fieldsOf = (
     if (!fields.some((existing) => existing.name === field.name)) fields.push(field)
   }
   if (offline && info.effects?.remote === "read" && info.offline !== false) fields.push(OFFLINE)
-  return withRef(info, fields).filter((field) => !omit.includes(field.name))
+  return withRef(info, fields, ref?.(info.path)).filter((field) => !omit.includes(field.name))
 }
 
 const schemaOf = (fields: readonly Field[]) =>
@@ -298,14 +304,15 @@ const schemaOf = (fields: readonly Field[]) =>
 
 const startsWith = (path: readonly string[], prefix: readonly string[]) => prefix.every((word, at) => path[at] === word)
 
-/** Build the discoverable command catalogue; profile permissions annotate availability. */
 // A flag names a CLI option, which an agent never passes as such; the words around it are what it is about.
-const keywordsOf = (examples: readonly string[]): string[] => [
-  ...new Set(
-    examples.flatMap((example) => example.split(/\s+/u).filter((word) => word !== "" && !word.startsWith("-"))),
-  ),
-]
+const keywordsOf = (examples: readonly string[], more: readonly string[]): { keywords?: string[] } => {
+  const words = examples.flatMap((example) =>
+    example.split(/\s+/u).filter((word) => word !== "" && !word.startsWith("-")),
+  )
+  return words.length || more.length ? { keywords: [...new Set([...words, ...more])] } : {}
+}
 
+/** Build the discoverable command catalogue; profile permissions annotate availability. */
 export const toolsFromCommands = (commands: readonly CommandInfo[], options: CatalogueOptions = {}): AgentTool[] => {
   const { root = [], exclude = [], levels, keyOf, authority, readOnly = false, permissions, fetches } = options
   return flatten(commands)
@@ -341,7 +348,7 @@ export const toolsFromCommands = (commands: readonly CommandInfo[], options: Cat
       path: info.path,
       title: info.summary ?? info.description,
       description: info.description,
-      ...(info.examples?.length ? { keywords: keywordsOf(info.examples) } : {}),
+      ...keywordsOf(info.examples ?? [], options.keywords?.(info.path) ?? []),
       writes: writes(info.effects) && options.fetchOnly?.(info.path) !== true,
       input: schemaOf(fieldsOf(info, options)),
       ...(info.output ? { output: info.output } : {}),
@@ -353,8 +360,9 @@ const argvOf = (
   input: Record<string, unknown>,
   profile: string,
   stdin: CatalogueOptions["stdin"],
+  ref: CatalogueOptions["ref"],
 ): { argv: string[]; stdin?: string } => {
-  const fields = fieldsOf(info, { offline: true, ...(stdin ? { stdin } : {}) })
+  const fields = fieldsOf(info, { offline: true, ...(stdin ? { stdin } : {}), ...(ref ? { ref } : {}) })
   const known = new Map(fields.map((field) => [field.name, field]))
   for (const name of Object.keys(input))
     if (!known.has(name)) throw new CliError("validation_error", `${info.path.join(" ")}: no argument "${name}"`)
@@ -423,7 +431,7 @@ export const runCommandForAgent = async (
         sent: false,
         ...(availability.permission ? { permission: availability.permission } : {}),
       })
-    const { argv, stdin } = argvOf(info, input, ctx.profile, ctx.stdin)
+    const { argv, stdin } = argvOf(info, input, ctx.profile, ctx.stdin, ctx.ref)
     const lend = ctx.connection
     let borrowed: Promise<MessengerAdapter> | undefined
 

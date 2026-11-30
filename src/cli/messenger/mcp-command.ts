@@ -16,6 +16,7 @@ import { type AppIdentity, envName } from "../../ports/app.js"
 import { type BaseContext, type BaseEnvironment, environmentOf } from "../context.js"
 import { grantsAuthority, LOCAL_READ, LOCAL_WRITE, REMOTE_WRITE, readsOverMcpAt } from "../effects.js"
 import { itemOf, renderAnswer } from "../envelope.js"
+import { takesRefAt } from "../mcp-marks.js"
 import { MCP_HTTP_DEFAULT_PORT, mcpServerCommand } from "../mcp-server-command.js"
 import { rootOf } from "../profile.js"
 import { type GlobalFlags, NoProfileHere, namedProfile, type ResolveOptions, type Settings } from "../settings.js"
@@ -624,6 +625,7 @@ const catalogueOf = async (self: Command, app: AppIdentity): Promise<Tool[]> => 
       includeUnavailable: true,
       exclude: [["bot"], ["mcp"]],
       fetchOnly: readsOverMcpAt(root),
+      ref: takesRefAt(root),
     }).map((one) => [
       one.command,
       { title: one.title, description: one.description, writes: one.writes, input: one.input, run: refuse },

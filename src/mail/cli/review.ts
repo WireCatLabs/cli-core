@@ -15,6 +15,7 @@ import { LOCAL_READ } from "../../cli/effects.js"
 import { listOf } from "../../cli/envelope.js"
 import { listQuery, nativeField, nativeTerms, queryHelp, typedQuery } from "../../cli/list-query.js"
 import { answerLocally } from "../../cli/local-times.js"
+import { searchWords } from "../../cli/mcp-marks.js"
 import { pointsOf } from "../../cli/messenger/catch-up.js"
 import { catchUpQuery, SUMMARY_UNTRUSTED, summaryOf } from "../../cli/messenger/catch-up-answers.js"
 import { messageItem } from "../../cli/messenger/message-items.js"
@@ -323,7 +324,8 @@ const holderReview = async (command: Command, mail: MailReads, holder: string, q
  * waits for an answer. It reads the store only and opens no task.
  */
 export const mailReviewCommand = (mail: MailReads): Command =>
-  annotate(new Command("review"), {
+  // "unread mail" is how a task asks for new mail; `inbox` refuses an agent without --offline and points here.
+  annotate(searchWords(new Command("review"), ["unread"]), {
     examples: [
       `${mail.app.command} personal review "date>2h"`,
       `${mail.app.command} personal review --new`,

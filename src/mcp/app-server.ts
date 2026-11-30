@@ -8,6 +8,7 @@ import { McpServer, StdioServerTransport, serveStdio } from "../bundled/mcp-serv
 import { type BaseContext, environmentOf } from "../cli/context.js"
 import { changesAuthorityAt, fetchesOnlyAt, judgedTargets, readsOverMcpAt } from "../cli/effects.js"
 import { DEFAULT_OUTPUT_BYTES } from "../cli/execution.js"
+import { searchWordsAt, takesRefAt } from "../cli/mcp-marks.js"
 import type { CommandPermissions } from "../cli/permission-keys.js"
 import type { GlobalFlags, ResolveOptions, Settings } from "../cli/settings.js"
 import { rootOf } from "../cli/steps.js"
@@ -78,6 +79,7 @@ export const createAppServer = (command: Command, context: BaseContext, options:
   const authority = changesAuthorityAt(root)
   const fetches = fetchesOnlyAt(root)
   const targets = judgedTargets(root)
+  const ref = takesRefAt(root)
   const passed = Object.fromEntries(Object.entries(environment).filter(([key]) => !PER_RUN.has(key)))
   const tools = toolsFromCommands(program.commands, {
     includeUnavailable: true,
@@ -89,6 +91,8 @@ export const createAppServer = (command: Command, context: BaseContext, options:
     fetchOnly: readsOverMcpAt(root),
     fetches,
     permissions: options.permissions,
+    keywords: searchWordsAt(root),
+    ref,
   })
   const availability = (one: (typeof tools)[number]) => (): CommandAvailability => {
     const permitted = one.availability?.() ?? { available: true }
@@ -127,6 +131,7 @@ export const createAppServer = (command: Command, context: BaseContext, options:
             authority,
             fetches,
             permissions: options.permissions,
+            ref,
             environment: passed,
             ...(one.writes ? {} : { view: {} }),
           })

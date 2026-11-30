@@ -960,7 +960,7 @@ lean (`agentView`, `src/output-detail.ts`, applied in `resolveOutput`) when the 
 a `null`, `[]`, `{}` and a flag's `false` are left out. A report, a check, a count and an empty list keep every field,
 and `page`, `next` and `meta` stay whole. A write keeps its whole receipt, and `--json` on stdout is unchanged. What only an
 agent needs comes from the command's metadata: `mcp: false` and `ownerOnlyOption` keep a command or an option off
-MCP, `grantsAuthority` offers a command only where the profile allows `mcp.authority`, `bot api` only where it allows `bot.api`, `readsStdin` turns what a command reads on stdin into an input field. Before any call runs, `refuseAgentPaths`
+MCP, `grantsAuthority` offers a command only where the profile allows `mcp.authority`, `bot api` only where it allows `bot.api`, `readsStdin` turns what a command reads on stdin into an input field, `searchWords` adds words tools search finds a command by (a shared one too: its help stays cli-core's), and `takesRef` lets a CLI's own show command take its first argument as `ref`, as cli-core's do (`REF_OPENERS`, `src/mcp/agent.ts`). Before any call runs, `refuseAgentPaths`
 (`src/cli/path-options.ts`, from `run()`'s `preAction`) checks every local path it names by its real path: no credential
 folder, no WireCat tool's folder, not the store. An option whose placeholder names a file or folder, and an argument so
 named, is a local path unless `notLocalPaths` says it names a remote file, a title or a command path; a test fails on

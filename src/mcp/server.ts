@@ -13,6 +13,7 @@ import { refuseWriteBeforeConnecting } from "../cli/early-refusal.js"
 import { changesAuthorityAt, fetchesOnlyAt, judgedTargets, readsOverMcpAt } from "../cli/effects.js"
 import { itemOf } from "../cli/envelope.js"
 import { DEFAULT_OUTPUT_BYTES } from "../cli/execution.js"
+import { searchWordsAt, takesRefAt } from "../cli/mcp-marks.js"
 import { recalledAccount } from "../cli/messenger/accounts.js"
 import { wholeList } from "../cli/messenger/chat-answers.js"
 import { connectedFor, type Messenger, type MessengerContext } from "../cli/messenger/context.js"
@@ -139,6 +140,7 @@ export const createServer = (
   }
   const authority = changesAuthorityAt(root)
   const fetches = fetchesOnlyAt(root)
+  const ref = takesRefAt(root)
   const stdin = (path: readonly string[]) => {
     try {
       return stdinFieldOf(findCommand(root, path))
@@ -166,6 +168,8 @@ export const createServer = (
     fetches,
     offline: true,
     stdin,
+    keywords: searchWordsAt(root),
+    ref,
   }).map((one) =>
     "sync_first" in one.input.entries && !syncAllowed(one.path)
       ? {
@@ -282,6 +286,7 @@ export const createServer = (
         authority,
         fetches,
         stdin,
+        ref,
         connection,
         environment: agentEnvironment,
         caller,
@@ -314,6 +319,7 @@ export const createServer = (
   const asCommand = (one: AgentTool, source: CallerSource): McpCommand => ({
     title: one.title,
     description: one.description,
+    ...(one.keywords ? { keywords: one.keywords } : {}),
     writes: one.writes,
     availability: one.availability,
     input: one.input,

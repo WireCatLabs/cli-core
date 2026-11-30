@@ -42,6 +42,8 @@ CatalogueOptions · interface · fetches?: (path: readonly string[]) => boolean;
 CatalogueOptions · interface · omit?: readonly string[];
 CatalogueOptions · interface · offline?: boolean;
 CatalogueOptions · interface · stdin?: (path: readonly string[]) => StdinField | undefined;
+CatalogueOptions · interface · keywords?: (path: readonly string[]) => readonly string[];
+CatalogueOptions · interface · ref?: (path: readonly string[]) => boolean;
 CatalogueOptions · interface · }
 CommandAvailability · interface · export interface CommandAvailability {
 CommandAvailability · interface · available: boolean;

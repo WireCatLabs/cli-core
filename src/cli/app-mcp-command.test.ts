@@ -10,8 +10,9 @@ import { describe, expect, it, vi } from "vitest"
 import { appDoctorCommand } from "./app-doctor-command.js"
 import { type AppMcpOptions, appMcpCommand } from "./app-mcp-command.js"
 import { outputFor } from "./context.js"
-import { FETCH, REMOTE_READ, REMOTE_WRITE } from "./effects.js"
+import { FETCH, LOCAL_READ, REMOTE_READ, REMOTE_WRITE } from "./effects.js"
 import { itemOf, renderAnswer } from "./envelope.js"
+import { takesRef } from "./mcp-marks.js"
 import { commandPermissions } from "./permission-keys.js"
 import { type ProgramDefinition, run } from "./program.js"
 import { settingsFor } from "./settings.js"
@@ -95,6 +96,7 @@ const serve = async (
   requests: object[],
   env = home(),
   availability?: AppMcpOptions["availability"],
+  program = definition(availability),
 ) => {
   const stdin = new PassThrough()
   const stdout = new PassThrough()
@@ -105,7 +107,7 @@ const serve = async (
   const streams = captureStreams()
   for (const request of [...HANDSHAKE, ...requests]) stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...request })}\n`)
   stdin.end()
-  const code = await run(argv, definition(availability), { streams, tty: false, env, stdin, stdout })
+  const code = await run(argv, program, { streams, tty: false, env, stdin, stdout })
   const answers = written
     .split("\n")
     .filter(Boolean)
@@ -194,6 +196,29 @@ describe("appMcpCommand", () => {
     expect(items.find((one) => one.group === "service")?.commands).toContain("doctor")
     expect(items.map((one) => one.command)).toEqual(expect.arrayContaining(["events list", "sync"]))
     expect(items.map((one) => one.command)).not.toContain("doctor")
+  })
+
+  it("**takes `ref` on a show command the CLI marks**, over MCP only", async () => {
+    const show = takesRef(annotate(new Command("show"), { effects: LOCAL_READ, output: { entity: "note" } }))
+      .argument("<note>", "note:<id>, as a list shows it")
+      .action(function (this: Command, note: string) {
+        renderAnswer(this, outputFor(this), itemOf({ ref: note, title: "Plan" }))
+      })
+    const own = { ...definition(), commands: () => [new Command("notes").addCommand(show), ...definition().commands()] }
+    const { text } = await serve(
+      ["work", "mcp", "serve"],
+      [
+        {
+          id: 2,
+          method: "tools/call",
+          params: { name: "cal_read", arguments: { command: "notes show", arguments: { ref: "note:7" } } },
+        },
+      ],
+      home(),
+      undefined,
+      own,
+    )
+    expect(text(2).item).toEqual({ ref: "note:7", title: "Plan" })
   })
 
   it("**a CLI's own availability stops a command** the permissions allow, with its reason", async () => {
