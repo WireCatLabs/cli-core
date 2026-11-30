@@ -601,6 +601,7 @@ export {
   type NoteHitItem,
   noteHitItem,
   notIndexedGap,
+  periodGaps,
   shownOf,
 } from "./messenger/search-answers.js"
 export { SEARCHES_QUERY } from "./messenger/searches-command.js"

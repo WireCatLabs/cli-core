@@ -37,6 +37,7 @@ import type { SearchCoverage } from "./messages-search.js"
 import { importAccounts, notesScopeOf, searchNotes } from "./notes-search.js"
 import { BUSINESS_WORDS_ONLY, searchBusiness } from "./search-all-business.js"
 import { type MeetingAccountCoverage, type MeetingSearchItem, meetingLane } from "./search-all-meetings.js"
+import { type HeldPeriods, heldPeriodsOf } from "./search-all-periods.js"
 import {
   contentWords,
   fusedLane,
@@ -203,6 +204,11 @@ export interface SearchAllFound {
    * search never builds an index. `command` builds them; `serve` and `commands --serve` do it when idle.
    */
   notIndexed?: { rows: number; by: NotIndexed; command: string }
+  /**
+   * What each messenger and mail account searched holds, earliest to latest, when the query names a period or nothing
+   * was found; a gap names the sync that fills it. Never under `quick`.
+   */
+  periods?: HeldPeriods
 }
 
 export interface SearchAllRequest {
@@ -256,6 +262,8 @@ export interface SearchAllRequest {
    * is read of the consent or the key and nothing is sent.
    */
   harder?: HarderOptions
+  /** False leaves out what each account holds: the word-by-word lookups of a search that found nothing. */
+  periods?: false
 }
 
 const refusal = (error: CliError, text: string): { why?: string; token?: string } => {
@@ -841,10 +849,24 @@ export const searchAll = async (
   const matched = (item: SearchAllItem) => item.foundBy?.some((by) => by !== "meaning") ?? true
   const more = ordered.slice(window).some(matched) || (hasMore && ordered.slice(offset, window).every(matched))
   const { backend: _backend, server: _server, harder: _harder, ...local } = asked
+  const lone = coverage?.chat !== undefined && coverage.accounts.length === 1 ? coverage.accounts[0] : undefined
+  const periods =
+    request.quick || request.periods === false
+      ? undefined
+      : await heldPeriodsOf(store, {
+          text: request.text,
+          zone: timezoneOf(request.timezone),
+          now: request.now ?? Date.now(),
+          period,
+          accounts,
+          found: offset ? 1 : ordered.filter(matched).length,
+          shown: offset ? 1 : ordered.length,
+          ...(lone && coverage?.chat ? { chat: { ...lone, chatId: coverage.chat } } : {}),
+        })
   const unmatched = []
   if (!ordered.length && !offset && !discover && !request.quick)
     for (const word of strictWords(request.text)) {
-      const alone = await searchAll(store, account, { ...local, text: word, limit: 1, only: searched })
+      const alone = await searchAll(store, account, { ...local, text: word, limit: 1, only: searched, periods: false })
       if (!alone.items.length) unmatched.push(word)
     }
   return {
@@ -867,6 +889,7 @@ export const searchAll = async (
     ...(meetings === undefined ? {} : { meetings }),
     ...(harder === undefined ? {} : { harder }),
     ...(notIndexed === undefined ? {} : { notIndexed }),
+    ...(periods === undefined ? {} : { periods }),
   }
 }
 

@@ -106,29 +106,40 @@ describe("allAnswer", () => {
     ])
   })
 
-  it("names the chat the messages were searched in when the store holds it only in part", () => {
-    const answer = allAnswer(
-      "search all",
-      {
-        ...found({ by: "words and meaning" }),
-        coverage: {
-          state: "partial",
-          lastSyncedAt: null,
-          inventoryComplete: true,
-          accounts: [],
-          coveredChats: 2,
-          messages: 262,
-          chats: { complete: 1, partial: 1, neverFetched: 0, behind: 0, withGaps: 0 },
-          attention: [{ chatId: "63488582", title: "Synthetic", state: "partial", gaps: false, behind: false }],
-          next: "chat messages sync 63488582",
-        },
-      },
-      { limit: 10 },
-    )
+  it("**folds the chats held in part into the period line, and says nothing of them beside hits inside it**", () => {
+    const coverage = {
+      state: "partial" as const,
+      lastSyncedAt: null,
+      inventoryComplete: true,
+      accounts: [],
+      coveredChats: 2,
+      messages: 262,
+      chats: { complete: 1, partial: 1, neverFetched: 0, behind: 0, withGaps: 0 },
+      attention: [{ chatId: "63488582", title: "Synthetic", state: "partial" as const, gaps: false, behind: false }],
+      next: "chat messages sync 63488582",
+    }
+    const quiet = allAnswer("search all", { ...found({ by: "words and meaning" }), coverage }, { limit: 10 })
+    expect(quiet.missing).toBeUndefined()
+    expect(quiet.meta?.complete).toBe(true)
 
-    expect(answer.next).toMatchObject([{ step: "messages.sync", args: { chat: "63488582" } }])
-    expect(answer.missing).toMatchObject([{ field: "coverage", step: "messages.sync" }])
-    expect(answer.meta?.complete).toBe(false)
+    const periods = {
+      because: "nothing-found" as const,
+      sources: [
+        {
+          resource: "messages" as const,
+          provider: "chat",
+          account: "500",
+          earliest: "2026-09-11T10:00:00.000Z",
+          latest: "2026-09-14T10:00:00.000Z",
+          fullFrom: "2026-09-11T10:00:00.000Z",
+        },
+      ],
+    }
+    const empty = allAnswer("search all", { ...found({ by: "words and meaning" }), coverage, periods }, { limit: 10 })
+    expect(empty.next).toMatchObject([{ step: "messages.sync", args: { chat: "63488582" } }])
+    expect(empty.missing?.filter(({ field }) => field === "coverage")).toHaveLength(1)
+    expect(empty.missing?.[0]?.why).toMatch(/^chat:500 holds messages from 2026-09-11 to 2026-09-14; .*262/u)
+    expect(empty.meta?.complete).toBe(false)
   })
 
   it("adds nothing once messages were searched by meaning", () => {

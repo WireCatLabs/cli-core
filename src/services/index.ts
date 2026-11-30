@@ -639,6 +639,7 @@ export {
   type MeetingSearchItem,
   MOST_HITS_PER_MEETING,
 } from "./search-all-meetings.js"
+export { type HeldPeriods, type HeldSource, heldPeriodLines } from "./search-all-periods.js"
 export {
   CATCH_UP_BOUNDS,
   type CatchUpOptions,

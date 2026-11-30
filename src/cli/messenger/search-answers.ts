@@ -15,6 +15,7 @@ import { MAX_SEARCH_OFFSET } from "../../services/messages-archive-search.js"
 import type { MeaningSkipped } from "../../services/messages-discovery.js"
 import type { FoundNote, NotesFoundOf } from "../../services/notes-search.js"
 import type { SearchAllFound, SearchAllItem } from "../../services/search-all.js"
+import { heldPeriodLines } from "../../services/search-all-periods.js"
 import type { StoredHistorySkip } from "../../store/store.js"
 import { type ListBody, listOf } from "../envelope.js"
 import { nextStep } from "../steps.js"
@@ -509,6 +510,32 @@ export const notIndexedGap = (waiting: SearchAllFound["notIndexed"]) =>
         ],
       }
 
+/**
+ * What `search all` says of coverage, only when it changes the answer: the query names a period, or nothing was found.
+ * Then each messenger and mail account searched gets one entry, so a read across accounts names every one, and the
+ * archive's own summary (chats never fetched) joins the first messenger's entry rather than standing beside it. A hit
+ * list inside every account's period says nothing: the same warning on every search sent agents searching again. The
+ * sync that fills a period belongs to the account's own tool, so it is in the sentence, not a step this CLI could run.
+ * @experimental
+ */
+export const periodGaps = (
+  found: Pick<SearchAllFound, "periods" | "coverage" | "items">,
+): { next: NextStep[]; missing: Missing[]; heldInPart: boolean } => {
+  if (found.periods === undefined) return { next: [], missing: [], heldInPart: false }
+  const archive = coverageGaps({ coverage: found.coverage }, found.items.length)
+  const summary = archive.missing.map(({ why }) => why).join("; ")
+  const step = archive.missing.find((one) => one.step)?.step
+  const lines = heldPeriodLines(found.periods)
+  const first = found.periods.sources.findIndex(({ resource }) => resource === "messages")
+  const missing: Missing[] = lines.map((why, at) =>
+    at === first && summary
+      ? { field: "coverage", why: `${why}; ${summary}`, ...(step ? { step } : {}) }
+      : { field: "coverage", why },
+  )
+  if (first < 0 && summary) missing.push({ field: "coverage", why: summary, ...(step ? { step } : {}) })
+  return { next: archive.next, missing, heldInPart: archive.missing.length > 0 }
+}
+
 /** `search all`, CLI and MCP alike. A meeting account whose index is still being built says so. @experimental */
 export const allAnswer = (
   command: string,
@@ -522,7 +549,7 @@ export const allAnswer = (
   const limited = historyLimitGaps(skips)
   const notes = meaningGap(found.notes?.meaningSkipped, exact)
   const messages = messageMeaningGap(found.messages?.meaningSkipped, "found_by")
-  const archive = coverageGaps({ coverage: found.coverage }, found.items.length)
+  const archive = periodGaps(found)
   const waiting = notIndexedGap(found.notIndexed)
   return listOf(command, {
     items: found.items.map(allHitItem),
@@ -564,6 +591,6 @@ export const allAnswer = (
           ]
         : []),
     ],
-    meta: metaOf(found.accounts, found.skipped, archive.missing.length > 0 || skips.length > 0),
+    meta: metaOf(found.accounts, found.skipped, archive.heldInPart || skips.length > 0),
   })
 }

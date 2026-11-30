@@ -1,6 +1,7 @@
 import type { Id } from "../domain/models.js"
 import { keysOver } from "./keys.js"
 import * as chatQueries from "./sqlite/chats.js"
+import { type HeldPeriod, heldPeriod } from "./sqlite/completeness.js"
 import type { StoreContext } from "./sqlite/open.js"
 import * as ranges from "./sqlite/ranges.js"
 import * as sync from "./sqlite/sync.js"
@@ -14,6 +15,11 @@ export interface SyncStore {
   /** What a sync remembered under `name` for this account, and when; a caller encodes a number itself. */
   syncState(key: AccountKey, name: string): Promise<{ value: string; at: string } | undefined>
   setSyncState(key: AccountKey, name: string, value: string): Promise<void>
+  /**
+   * The oldest and newest the account holds, read off the time indexes, never every row: mail by account, a
+   * messenger's chats each from its two ends, or one chat's.
+   */
+  heldPeriod(key: AccountKey, options?: { mail?: boolean; chatId?: Id }): Promise<HeldPeriod>
   clearSyncState(key: AccountKey, name: string): Promise<void>
   /**
    * A catch-up's whole answer in one transaction, so a reader never sees half of it: chats, people,
@@ -50,6 +56,13 @@ export const syncStoreOver = (context: StoreContext): SyncStore => {
     syncState: async (key, name) => {
       const accountKey = findAccountPk(key)
       return accountKey === undefined ? undefined : sync.syncStateOf(context, accountKey, name)
+    },
+
+    heldPeriod: async (key, options) => {
+      const accountKey = findAccountPk(key)
+      return accountKey === undefined
+        ? { earliest: null, latest: null, fullFrom: null }
+        : heldPeriod(context, accountKey, options)
     },
 
     setSyncState: async (key, name, value) => write(database, () => writeState(accountPk(key), name, value)),

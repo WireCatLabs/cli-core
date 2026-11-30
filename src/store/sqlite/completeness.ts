@@ -103,3 +103,50 @@ export const chatCoverage = ({ database }: StoreContext, accountKey: number): Ch
   }
   return { ...coverage, oldestMessageAt: toIso(oldest) }
 }
+
+/** What an account's syncs brought in, earliest to latest. @experimental */
+export interface HeldPeriod {
+  /** The oldest message or mail held; `null` when the account holds none. */
+  earliest: string | null
+  latest: string | null
+  /**
+   * From when every chat a sync fetched only in part is held: one chat held back years says nothing of the rest. The
+   * earliest when every fetched chat reaches its first message; for mail, which syncs by account, the earliest too.
+   */
+  fullFrom: string | null
+}
+
+// Read off `emails_by_time` from each end, as `COVERAGE_SQL` reads a chat's ends.
+const MAIL_ENDS_SQL = `SELECT
+     (SELECT e.sent_at FROM emails e WHERE e.account_id = ? AND e.sent_at IS NOT NULL AND e.deleted_at IS NULL
+       ORDER BY e.sent_at ASC LIMIT 1) AS oldest,
+     (SELECT e.sent_at FROM emails e WHERE e.account_id = ? AND e.sent_at IS NOT NULL AND e.deleted_at IS NULL
+       ORDER BY e.sent_at DESC LIMIT 1) AS newest`
+
+export const heldPeriod = (
+  { database }: StoreContext,
+  accountKey: number,
+  { mail = false, chatId }: { mail?: boolean; chatId?: Id } = {},
+): HeldPeriod => {
+  if (mail) {
+    const row = database.prepare(MAIL_ENDS_SQL).get(accountKey, accountKey) as Record<string, unknown> | undefined
+    const earliest = toIso(row?.oldest ?? null)
+    return { earliest, latest: toIso(row?.newest ?? null), fullFrom: earliest }
+  }
+  const rows =
+    chatId === undefined
+      ? database.prepare(COVERAGE_SQL).all(accountKey)
+      : database.prepare(`${COVERAGE_SQL} AND c.external_id = ?`).all(accountKey, String(chatId))
+  let earliest: number | null = null
+  let latest: number | null = null
+  let fullFrom: number | null = null
+  for (const row of rows) {
+    const oldest = row.oldest === null ? null : Number(row.oldest)
+    const newest = row.held === null ? null : Number(row.held)
+    if (oldest !== null && (earliest === null || oldest < earliest)) earliest = oldest
+    if (newest !== null && (latest === null || newest > latest)) latest = newest
+    const stopsShort = Number(row.stretches) > 0 && Number(row.start) !== 1
+    if (stopsShort && oldest !== null && (fullFrom === null || oldest > fullFrom)) fullFrom = oldest
+  }
+  return { earliest: toIso(earliest), latest: toIso(latest), fullFrom: toIso(fullFrom ?? earliest) }
+}

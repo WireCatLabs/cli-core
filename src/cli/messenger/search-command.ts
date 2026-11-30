@@ -3,6 +3,7 @@ import { annotate } from "@wirecat/cli-base/commands"
 import { Command } from "commander"
 import { searchNotesOf } from "../../services/notes-search.js"
 import type { SearchAllFound, SearchAllItem } from "../../services/search-all.js"
+import { heldPeriodLines } from "../../services/search-all-periods.js"
 import { LOCAL_READ, REMOTE_READ } from "../effects.js"
 import { renderAnswer } from "../envelope.js"
 import { AROUND_HINT, END_FLAGS, hintsFor, SENDER_FLAGS, START_FLAGS, withOptionHints } from "../option-hints.js"
@@ -134,6 +135,7 @@ const allCommand = (messenger: Messenger): Command => {
         )
       for (const { resource, source, reason } of found.skipped)
         context.renderer.note(`${resource ?? source} not searched: ${reason}`)
+      for (const line of heldPeriodLines(found.periods)) context.renderer.note(line)
       if (found.notes?.meaningSkipped) context.renderer.note(`notes by words only: ${found.notes.meaningSkipped}`)
       if (found.events?.meaningSkipped) context.renderer.note(`events by words only: ${found.events.meaningSkipped}`)
       if (found.messages?.meaningSkipped)
