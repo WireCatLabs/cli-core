@@ -5,6 +5,44 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.6.2 — 30.11.2026
+
+### Changed — experimental
+
+- **A word start in the messages and mail lanes is faster with a warm cache again.** Placing the candidates for the
+  cut ranked them with a window function over all of them, which cost more than the sort it replaced. They are now
+  sorted by their keys and placed as they are read. The hits, order, scores and totals stay the same.
+
+### Fixed
+
+- **A read-only open no longer builds indexes.** A store one version behind was migrated on a read-only open, so the
+  first search after an upgrade to version 82 built its six indexes: 2.3 s on a 175 MB store, likely tens of seconds
+  on a large one, and a write in a search. A version that only creates or drops indexes is now marked
+  `readsWithout`: a read-only open reads a store that lacks only such versions as it is, and `store migrate` or a
+  sync builds them. A store behind by another version is still migrated first, as far as that
+  version: a version 79 or 80 store is brought to 81, whose title tables every search reads, and not to 82.
+- **`search all` skips a lane that runs out of time** and names it in `skipped`, with `code: "timeout"`, instead of
+  failing the whole search. A slow disk could stop the people or messages lane at its 2 s limit and lose the other
+  lanes' hits.
+- **Every search reads a question by any of its content words.** `search notes`, the documents list, `search events`,
+  `search meetings` (with `--model` too), `tasks list` and `posts search` needed every word of "where did Anastasia go
+  in Valencia?", so a question found nothing that `search all` and `search memories` found. They now find what holds
+  some of its content words, as those do; `--quick` and `--exact` still read every word. The
+  [parity table](docs/search/query-language.md#одинаково-во-всех-поисках) has no question gap left.
+- **`search all` searches memories for `exact:` and `body:`.** The memories lane was refused with the name lanes'
+  "found by the words of their names and text only", though `search memories` answers both.
+- **`search all` says when memories were searched by words only**, as it says for notes and events (`memories by words
+  only: …`; `memories.meaningSkipped` in the answer).
+- **A query of dates alone lists no "not searched" lane it could not ask.** `search all 'date:[2024-03-01 TO
+  2024-04-01}'` printed eight lines for people, tags, projects, organizations, memories, posts, CRM and business
+  records, which read words only. They are named now only when `--only` asks for them (`SearchAllRequest.named` says
+  which, for a caller that fills `only` itself), in text and JSON alike.
+- **`commands --serve` no longer migrates the store in its idle work.** The idle work opened the store writable, and a
+  store behind this build was migrated in that open, in one synchronous call on the thread that answers requests. After
+  the upgrade to version 82 every request, Desktop's Ctrl+K among them, waited for the whole index build, or up to 5 s
+  more when a sync held the store's write lock. The idle work now leaves a store behind this build to `store migrate`
+  or a sync, and the server's searches read it as it is (#3519).
+
 ## 3.6.1 — 30.11.2026
 
 ### Added
