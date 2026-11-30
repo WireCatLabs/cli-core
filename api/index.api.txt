@@ -1725,8 +1725,7 @@ MessengerContext · interface · withStore: <T>(work: (store: MessageStore, acco
 MessengerContext · interface · name?: string;
 MessengerContext · interface · readOnly?: boolean;
 MessengerContext · interface · }) => Promise<T>;
-MessengerContext · interface · withServices: <T>(work: (services: Services, connect?: ReadConnection) => Promise<T>,
-MessengerContext · interface · options?: {
+MessengerContext · interface · withServices: <T>(work: (services: Services, connect?: ReadConnection) => Promise<T>, options?: {
 MessengerContext · interface · name?: string;
 MessengerContext · interface · readOnly?: boolean;
 MessengerContext · interface · }) => Promise<T>;

@@ -396,10 +396,12 @@ export interface MessengerContext extends BaseContext {
     work: (store: MessageStore, account: AccountKey) => Promise<T>,
     options?: { name?: string; readOnly?: boolean },
   ) => Promise<T>
-  /** The shared use cases, over a connection and a store each opened only if a service asks for it. */
+  /**
+   * The shared use cases, over a connection and a store each opened only if a service asks for it. `readOnly` opens
+   * the store query-only when its file exists, for a search, which never writes.
+   */
   withServices: <T>(
     work: (services: Services, connect?: ReadConnection) => Promise<T>,
-    /** `readOnly`: the store opens query-only when its file exists, for a search, which never writes. */
     options?: { name?: string; readOnly?: boolean },
   ) => Promise<T>
 }
