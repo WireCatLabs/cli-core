@@ -2,6 +2,7 @@ import { INTERNAL_NOTES } from "../domain/providers.js"
 import { QUERY_LIMITS } from "../search/lucene/types.js"
 import { normalize } from "../store/normalize.js"
 import type { MessageStore } from "../store/store.js"
+import { type MemoriesQuery, searchMemoriesQuery } from "./memories-search.js"
 import type { SearchAllRecordItem } from "./search-all.js"
 
 /** The lanes of records the owner keeps in the store itself, held by no account: `--source` names none of them. */
@@ -18,6 +19,8 @@ export interface RecordLaneFound {
   items: SearchAllRecordItem[]
   hasMore: boolean
   read: { provider: string; account: string }[]
+  /** The cosine of each hit meaning found, for the merged list to compare. */
+  cosines?: Map<string, number>
 }
 
 interface Words {
@@ -83,13 +86,21 @@ const plain = (text: string) => text.replace(/\s+/gu, " ").trim().slice(0, 240)
 
 /**
  * One lane of records the owner keeps: people by name, username or alias; tags, topics and wcat's projects by name or
- * alias; organizations by name; memories and content posts by their words. Words only, so none of them is found by
- * meaning and none sets `more` for a neighbour by meaning.
+ * alias; organizations by name; content posts by their words; memories as `search memories` finds them, by words and,
+ * outside quick and exact, by meaning.
  */
 export const searchRecordLane = async (
   store: MessageStore,
   lane: RecordLane,
-  { text, words, window, quick }: { text: string; words: Words; window: number; quick?: boolean },
+  {
+    text,
+    words,
+    window,
+    ...options
+  }: { text: string; words: Words; window: number } & Pick<
+    MemoriesQuery,
+    "quick" | "exact" | "env" | "command" | "embedders"
+  >,
 ): Promise<RecordLaneFound> => {
   if (lane === "people") {
     const found = await store.people.list({
@@ -151,25 +162,30 @@ export const searchRecordLane = async (
     }
   }
   if (lane === "memories") {
-    const found = await store.memories.search(text, { limit: window, ...(quick ? { respell: false } : {}) })
+    const found = await searchMemoriesQuery(store, text, { limit: window, ...options })
     return {
-      items: found.items.map((memory) => ({
+      items: found.items.map(({ memory, foundBy }) => ({
         kind: "memory",
         ref: memory.ref,
         ...OWN,
         title: memory.subjectName,
         timestamp: memory.updatedAt,
         text: plain(memory.body),
-        foundBy: ["words"],
+        foundBy,
       })),
       hasMore: found.hasMore,
       read: [OWN],
+      cosines: new Map(
+        found.items.flatMap(({ memory, meaningScore }) =>
+          meaningScore === undefined ? [] : [[memory.ref, meaningScore]],
+        ),
+      ),
     }
   }
   const found = await store.content.find({
     words: words.words,
     ...(words.anyWord ? { anyWord: true } : {}),
-    ...(quick ? { respell: false } : {}),
+    ...(options.quick ? { respell: false } : {}),
     limit: window,
   })
   const read = new Map<string, { provider: string; account: string }>()

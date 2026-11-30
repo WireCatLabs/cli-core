@@ -775,9 +775,14 @@ export const searchAll = async (
             text: request.text,
             words: contentWords(titleWords(request.text, RECORD_WORDS_ONLY), discover),
             window: depth,
+            embedders,
             ...(request.quick ? { quick: true } : {}),
+            ...(request.exact ? { exact: true } : {}),
+            ...(command === undefined ? {} : { command }),
+            ...(request.env === undefined ? {} : { env: request.env }),
           })
           hasMore ||= found.hasMore
+          for (const [ref, cosine] of found.cosines ?? []) cosines.set(ref, cosine)
           lists.push(found.items)
           for (const { provider, account } of found.read) accounts.push({ resource, provider, account })
         } else if (resource === "meetings") {

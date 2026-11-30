@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { parseLucene } from "@wirecat/cli-base/query"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { memorySearch } from "../cli/documents/queries.js"
+import type { SourceFile } from "../documents.js"
 import type { Message } from "../domain/models.js"
 import { useProviders } from "../domain/providers.js"
 import { sampleMeeting } from "../meetings/testing/index.js"
@@ -12,9 +12,12 @@ import { wordsQueryOf } from "../search/words-query.js"
 import { type AccountKey, type MessageStore, openStore } from "../store/store.js"
 import { syncTracker } from "../tracker/index.js"
 import { exampleTrackerRows, fakeTrackerSource } from "../tracker/testing/index.js"
+import { documentIngestion } from "./documents/ingestion.js"
+import { documentKnowledge } from "./documents/knowledge.js"
 import { searchEvents } from "./events-search.js"
 import { listDocuments } from "./listings.js"
 import { searchMeetingHits } from "./meeting-hit-search.js"
+import { searchMemoriesQuery } from "./memories-search.js"
 import { searchNotes } from "./notes-search.js"
 import { type SearchedResource, searchAll } from "./search-all.js"
 
@@ -35,6 +38,7 @@ type Feature =
   | '"phrase"'
   | "OR"
   | "wildcard"
+  | "question"
 
 interface Doc {
   title: string
@@ -57,6 +61,8 @@ const FEATURES: Record<Feature, { query: string; finds: ("asic" | "plan")[] }> =
   '"phrase"': { query: '"report from"', finds: ["asic"] },
   OR: { query: "anastasia OR draft", finds: ["asic", "plan"] },
   wildcard: { query: "valen*", finds: ["asic"] },
+  // No record holds "go": a question finds what holds some of its words, as the docs promise.
+  question: { query: "where did Anastasia go in Valencia?", finds: ["asic"] },
 }
 
 interface Source {
@@ -67,6 +73,9 @@ interface Source {
   gaps?: Partial<Record<Feature, string>>
 }
 
+const STRICT_QUESTION =
+  "reads a question as strict words: only search all, search memories and search messages --discover read it by any word"
+const documentsOf = new Map<MessageStore, { knowledge: ReturnType<typeof documentKnowledge>; ref: string }>()
 const ME: AccountKey = { provider: "telegram", account: "100" }
 const NOW = Date.UTC(2026, 10, 29, 12)
 const together = ({ title, body }: Doc) => `${title} ${body}`
@@ -119,6 +128,7 @@ const SOURCES: Record<string, Source> = {
       (await searchNotes(store, text, { limit: 20, timezone: "UTC", env: {} })).items.map(
         (hit) => `${hit.title ?? ""} ${hit.excerpt ?? ""}`,
       ),
+    gaps: { question: `search notes ${STRICT_QUESTION}` },
   },
   "documents list": {
     seed: async (store) => {
@@ -135,6 +145,7 @@ const SOURCES: Record<string, Source> = {
       (await listDocuments(store, { text, zone: "UTC", now: NOW, limit: 50, offset: 0 })).items.map(
         (hit) => hit.title ?? "",
       ),
+    gaps: { question: `the documents list ${STRICT_QUESTION}` },
   },
   events: {
     seed: async (store) => {
@@ -161,6 +172,7 @@ const SOURCES: Record<string, Source> = {
     },
     find: async (store, text) =>
       (await searchEvents(store, text, { limit: 20, env: {} })).items.map((hit) => `${hit.title ?? ""} ${hit.excerpt}`),
+    gaps: { question: `search events ${STRICT_QUESTION}` },
   },
   meetings: {
     seed: async (store) => {
@@ -183,6 +195,7 @@ const SOURCES: Record<string, Source> = {
       (await searchMeetingHits(store, text, { accountId: 1 })).items.map(
         (hit) => `${hit.source?.title ?? ""} ${hit.text}`,
       ),
+    gaps: { question: `search meetings ${STRICT_QUESTION}` },
   },
   memories: {
     seed: async (store) => {
@@ -196,12 +209,54 @@ const SOURCES: Record<string, Source> = {
           author: { bot: "digest-writer", model: "synthetic-model-1" },
         })
     },
-    find: async (store, text) => {
-      const { text: words, scope, ...rest } = memorySearch(text)
-      return (await store.memories.search(words, { ...(scope ? { scope } : {}), ...rest })).items.map(
-        ({ body }) => body,
+    // The path `wcat search memories` takes, so a gap in it fails here.
+    find: async (store, text) =>
+      (await searchMemoriesQuery(store, text, { limit: 20, env: {} })).items.map(({ memory }) => memory.body),
+    gaps: { "title piece": "a memory has no title" },
+  },
+  // `memories search DOC_ID` of the documents CLIs: one document's memories, through the same service.
+  "memories of a document": {
+    seed: async (store) => {
+      const ingest = documentIngestion(store, {
+        collectionName: (account) => `synthetic:${account}`,
+        externalId: (id) => id,
+        catalogInput: (item: SourceFile) => ({ externalId: item.id, kind: "file", name: item.name, parents: [] }),
+        frontMatter: () => ({}),
+      })
+      const file: SourceFile = {
+        id: "doc-a",
+        name: "doc-a",
+        parents: ["root"],
+        mime: "text/plain",
+        url: "https://example.invalid/doc-a",
+        trashed: false,
+        canDownload: true,
+      }
+      const ref = await ingest.save(
+        "synthetic",
+        { metadata: file, text: "evidence", markdown: "evidence", tabs: [] },
+        "h",
       )
+      const knowledge = documentKnowledge(store, async (account) => (await ingest.collection(account, false))?.id)
+      for (const doc of [ASIC, PLAN])
+        await knowledge.addMemory("synthetic", ref, {
+          author: "owner",
+          body: together(doc),
+          scope: "work",
+          kind: "summary",
+        })
+      documentsOf.set(store, { knowledge, ref })
     },
+    find: async (store, text) => {
+      const held = documentsOf.get(store)
+      if (!held) throw new Error("not seeded")
+      return (await held.knowledge.searchMemories("synthetic", held.ref, text)).items.map(({ body }) => body)
+    },
+    gaps: { "title piece": "a memory has no title" },
+  },
+  "memories in search all": {
+    seed: async (store) => SOURCES.memories?.seed(store),
+    find: lane("memories", "memory"),
     gaps: { "title piece": "a memory has no title" },
   },
   posts: {
@@ -220,6 +275,7 @@ const SOURCES: Record<string, Source> = {
     gaps: {
       "title piece": "content posts have no title trigram index",
       stems: "content posts have no stems table",
+      question: "posts read a question's ? as a wildcard and refuse it",
     },
   },
   deals: {
@@ -297,7 +353,10 @@ const SOURCES: Record<string, Source> = {
       (await store.tasks.board(parseLucene(text, { defaultField: "text" }), { limit: 50 })).items.map(
         ({ title }) => title,
       ),
-    gaps: { typo: "tasks list filters in one SQL query, and a correction needs the vocabulary read first" },
+    gaps: {
+      typo: "tasks list filters in one SQL query, and a correction needs the vocabulary read first",
+      question: `tasks list ${STRICT_QUESTION}`,
+    },
   },
   business: {
     seed: async (store) => {

@@ -405,6 +405,21 @@ describe("forgetting a memory", () => {
     ])
   })
 
+  it("excerpt a cited note from its text, not its front matter", async () => {
+    const store = await open()
+    const cited = await store.notes.addNote({
+      text: "---\ndate: 2026-03-10\nauthor: Kai Sample\n---\nRunners meet on Tuesdays",
+    })
+    const memory = await store.memories.add({
+      kind: "preference",
+      body: "Runners meet on Tuesdays",
+      scope: "personal",
+      evidence: [cited.ref],
+      author: agent,
+    })
+    expect((await store.memories.sources(memory.ref))[0]?.excerpt).toBe("Runners meet on Tuesdays")
+  })
+
   it("name the subject: a person by name or identity, a project by name, the owner as the owner", async () => {
     const path = join(mkdtempSync(join(tmpdir(), "memories-")), "store.db")
     const store = await open(path)

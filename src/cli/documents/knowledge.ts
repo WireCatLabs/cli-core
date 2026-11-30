@@ -7,7 +7,7 @@ import type { Author, Decider, Fact, Memory } from "../../store/index.js"
 import { honoursDryRun } from "../dry-run-guard.js"
 import { LOCAL_READ, LOCAL_WRITE, REMOTE_WRITE } from "../effects.js"
 import { type Body, itemOf, listOf } from "../envelope.js"
-import { queryHelp, queryTerms, withQuery } from "../list-query.js"
+import { queryHelp, queryTerms, typedQuery, withQuery } from "../list-query.js"
 import {
   DOCUMENT_CONTEXT_UNTRUSTED,
   IDENTITY_UNTRUSTED,
@@ -24,7 +24,6 @@ import {
   MEMORY_QUERY,
   MEMORY_SEARCH_QUERY,
   memoryItem,
-  memorySearch,
   tagRow,
   termsOf,
 } from "./queries.js"
@@ -316,8 +315,7 @@ const addDocumentKnowledgeCommandsDefinition = (program: Command, helpers: Docum
     .allowUnknownOption()
     .addHelpText("after", queryHelp(MEMORY_SEARCH_QUERY))
     .action(async (doc: string, words: string[]) => {
-      const { text, scope, ...rest } = memorySearch(words)
-      const found = await run(doc, (k, p, ref) => k.searchMemories(p, ref, text, scope, rest))
+      const found = await run(doc, (k, p, ref) => k.searchMemories(p, ref, typedQuery(words)))
       output({
         ...allOf(found.items.map(memoryItem)),
         ...(found.hasMore ? { meta: { truncated: true } } : {}),

@@ -1,6 +1,7 @@
 import { CliError, type KeyringStore } from "@wirecat/cli-base"
 import { dateRange, parseLucene, type QueryNode, timezoneOf } from "@wirecat/cli-base/query"
 import { type Deadline, deadlineMargin } from "../background/budget.js"
+import { withoutFrontMatter } from "../documents/front-matter.js"
 import { INTERNAL_NOTES, isImportedProvider } from "../domain/providers.js"
 import { normalizeTag } from "../domain/tags.js"
 import {
@@ -483,11 +484,9 @@ const MAX_NOTES_OFFSET = 1000
 /** How deep each half is read before the two are merged. */
 const CANDIDATES = 50
 
-/** Front matter and headings say what the note is, which its title already shows; the excerpt is what it says. */
-const bodyLines = (lines: readonly string[]): string[] => {
-  const end = lines[0]?.trim() === "---" ? lines.findIndex((line, at) => at > 0 && line.trim() === "---") : -1
-  return lines.slice(end + 1).filter((line) => line.trim() !== "" && !/^#{1,6}\s/.test(line.trim()))
-}
+/** Headings say what the note is, which its title already shows; the excerpt is what it says. */
+const bodyLines = (lines: readonly string[]): string[] =>
+  lines.filter((line) => line.trim() !== "" && !/^#{1,6}\s/.test(line.trim()))
 
 const firstLine = (text: string, query: string): string => {
   const words = query
@@ -495,7 +494,7 @@ const firstLine = (text: string, query: string): string => {
     .split(/\s+/)
     .map((word) => word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""))
     .filter((word) => word.length > 2 && !["and", "or", "not"].includes(word))
-  const all = text.split("\n")
+  const all = withoutFrontMatter(text).split("\n")
   const body = bodyLines(all)
   const lines = body.length ? body : all
   const found = lines.find((line) => words.some((word) => line.toLowerCase().includes(word)))

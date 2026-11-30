@@ -1,4 +1,5 @@
 import { CliError } from "@wirecat/cli-base"
+import { withoutFrontMatter } from "../documents/front-matter.js"
 import { formatLocator, parseLocator } from "../domain/locator.js"
 import type { MessageStore } from "../store/index.js"
 import type { MessagesStore } from "../store/messages.js"
@@ -43,7 +44,7 @@ const wordsOf = (text: string) => (text.match(/[\p{L}\p{N}\p{M}]+/gu) ?? []).map
  * found, and how many later paragraphs name one too.
  */
 export const documentMatches = (text: string, queries: string[], window: { before: number; after: number }) => {
-  const paragraphs = text
+  const paragraphs = withoutFrontMatter(text)
     .split(/\n\s*\n/)
     .map((part) => part.replace(/\s+/g, " ").trim())
     .filter(Boolean)

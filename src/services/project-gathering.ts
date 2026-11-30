@@ -7,6 +7,7 @@ import type {
   ContextSource,
 } from "../context/evidence.js"
 import { CONTEXT_MAX_READ_BYTES, contextEvidenceFingerprint } from "../context/evidence.js"
+import { withoutFrontMatter } from "../documents/front-matter.js"
 import type { AccountKey } from "../store/types.js"
 import type { ChatCoverage } from "./chat-coverage.js"
 import { createContextEvidenceReader } from "./context-evidence.js"
@@ -274,7 +275,8 @@ export const gatherProjectEvidence = async (ports: ProjectGatheringPorts, reques
   const take = (item: ContextEvidenceItem, lane: ProjectLane, kind: ContextSource["kind"], source: number) => {
     if (again(item.ref, lane)) return
     seen.add(seenKey(item.ref))
-    const short = excerpt(item.text, lane.query ?? "", 300, { literal: true })
+    const said = /^(?:document|note):/u.test(item.ref) ? withoutFrontMatter(item.text) : item.text
+    const short = excerpt(said, lane.query ?? "", 300, { literal: true })
     const fingerprint = contextEvidenceFingerprint(item)
     const { sender, ...stored } = item
     if (sender) senderOf.set(item.ref, sender)
@@ -283,7 +285,7 @@ export const gatherProjectEvidence = async (ports: ProjectGatheringPorts, reques
       kind,
       source,
       text: short,
-      textTruncated: short !== item.text.replace(/\s+/g, " ").trim(),
+      textTruncated: short !== said.replace(/\s+/g, " ").trim(),
       fingerprint,
       lanes: [lane.id],
       context: contextOf(lane),

@@ -410,7 +410,7 @@ export type {
 } from "./sqlite/meeting-reads.js"
 export type { MeetingVectorHit, MeetingVectors } from "./sqlite/meeting-vectors.js"
 export type { AttachmentInput } from "./sqlite/meetings.js"
-export type { Author, MemoriesStore, Memory, MemoryInput } from "./sqlite/memories.js"
+export type { Author, MemoriesStore, Memory, MemoryInput, MemoryQuery } from "./sqlite/memories.js"
 export type { MoneyLine, MoneyLineInput } from "./sqlite/money-lines.js"
 export type {
   CategoryTotal,

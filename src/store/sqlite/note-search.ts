@@ -108,9 +108,11 @@ const combine = (parts: Fragment[], operator: "AND" | "OR"): Fragment => ({
  * and index.
  */
 export interface Corpus {
-  type: "document" | "note" | "event"
+  type: "document" | "note" | "event" | "memory"
   /** What a hit is called in an error and in `in:` (`in:notes`, `in:events`). */
-  noun: "note" | "event"
+  noun: "note" | "event" | "memory"
+  /** `noun`'s plural, when it is not `noun` + s. */
+  nouns?: string
   fields: readonly string[]
   /** The rows as `n`, with the columns the query reads under one set of names; `at` is the time `date:` reads. */
   view: string
@@ -271,7 +273,7 @@ export const searchCorpus = (context: StoreContext, query: CorpusQuery, corpus: 
       searchError(
         "query.unsupported-field",
         node.span,
-        `${field}: is not ${corpus.noun === "event" ? "an" : "a"} ${corpus.noun} field — ${corpus.noun}s take ${corpus.fields.join(", ")}`,
+        `${field}: is not ${corpus.noun === "event" ? "an" : "a"} ${corpus.noun} field — ${corpus.nouns ?? `${corpus.noun}s`} take ${corpus.fields.join(", ")}`,
       )
     if ((field === "text" || field === "exact") && value === "") return bound("0")
     if (isStemmed(node)) {
@@ -374,7 +376,7 @@ export const searchCorpus = (context: StoreContext, query: CorpusQuery, corpus: 
         "AND",
       )
     }
-    return bound([corpus.noun, `${corpus.noun}s`].includes(value.toLowerCase()) ? "1" : "0")
+    return bound([corpus.noun, corpus.nouns ?? `${corpus.noun}s`].includes(value.toLowerCase()) ? "1" : "0")
   }
 
   const compile = (node: ResolvedNode): Fragment => {

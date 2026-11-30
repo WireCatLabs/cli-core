@@ -1,4 +1,5 @@
 import { CliError } from "@wirecat/cli-base"
+import { withoutFrontMatter } from "../documents/front-matter.js"
 import { excerpt } from "./excerpt.js"
 import type { CommunicationPlan } from "./meeting-communications-selection.js"
 import type { MeetingCommunicationExcerpt, MeetingCommunications } from "./meeting-communications-types.js"
@@ -52,9 +53,10 @@ export const readPreparationCommunications = async (plan: CommunicationPlan, sig
       for (const item of page.items) {
         if (refs.has(item.ref)) continue
         refs.add(item.ref)
-        const text = excerpt(item.text, plan.input.query, 300, { literal: true })
+        const said = /^(?:document|note):/u.test(item.ref) ? withoutFrontMatter(item.text) : item.text
+        const text = excerpt(said, plan.input.query, 300, { literal: true })
         // excerpt() puts every text on one line, so only a shorter result means words were cut.
-        const whole = item.text.replace(/\s+/g, " ").trim()
+        const whole = said.replace(/\s+/g, " ").trim()
         const { sender: _, ...rest } = item
         items.push({ ...rest, text, selectionId: read.id, textTruncated: text !== whole })
       }

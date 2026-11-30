@@ -13,6 +13,7 @@ import type {
   MessageStore,
   Note,
 } from "../../store/index.js"
+import { searchMemoriesQuery } from "../memories-search.js"
 
 export interface DocumentKnowledge {
   documents(
@@ -104,7 +105,7 @@ const decider = (by: Decider | undefined): Decider => {
 }
 
 export const documentKnowledge = (
-  store: Pick<MessageStore, "notes" | "facts" | "memories" | "knowledge">,
+  store: Pick<MessageStore, "notes" | "facts" | "memories" | "knowledge" | "vectors">,
   folder: (principal: string) => Promise<string | undefined>,
 ): DocumentKnowledge => {
   const document = async (principal: string, ref: string) => {
@@ -219,7 +220,11 @@ export const documentKnowledge = (
     },
     searchMemories: async (principal, ref, query, scope, words = {}) => {
       await document(principal, ref)
-      return store.memories.search(query, { subject: ref, ...(scope ? { scope } : {}), ...words, limit: 200 })
+      // A caller that parsed the words itself still gets the plain store search it asked for.
+      if (Object.keys(words).length)
+        return store.memories.search(query, { subject: ref, ...(scope ? { scope } : {}), ...words, limit: 200 })
+      const found = await searchMemoriesQuery(store, query, { subject: ref, ...(scope ? { scope } : {}), limit: 200 })
+      return { items: found.items.map(({ memory }) => memory), hasMore: found.hasMore }
     },
     addFact: async (principal, ref, { statement, type, scope, by, supersedes, occurredAt }) => {
       await document(principal, ref)

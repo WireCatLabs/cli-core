@@ -413,6 +413,7 @@ export const servicesFor = (deps: ServiceDeps): Services => {
   return deps.messenger.services ? { ...base, ...deps.messenger.services(base, deps) } : base
 }
 
+export { withoutFrontMatter } from "../documents/front-matter.js"
 export {
   entriesOfList,
   keyOf,
@@ -566,6 +567,13 @@ export {
   type MeetingTaskView,
   readMeetingTask,
 } from "./meeting-tasks.js"
+export {
+  embedMemories,
+  type FoundMemory,
+  type MemoriesFound,
+  type MemoriesQuery,
+  searchMemoriesQuery,
+} from "./memories-search.js"
 export type { MeaningLane, MeaningSkipped } from "./messages-discovery.js"
 export { meaningLane } from "./messages-meaning.js"
 export type { QueryMetadata, SearchCoverage } from "./messages-search.js"

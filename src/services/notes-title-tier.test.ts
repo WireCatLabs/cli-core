@@ -173,4 +173,18 @@ describe("a note hit's excerpt", () => {
       "Quokka retries": "Three tries, then quokka gives up.",
     })
   })
+
+  it("skips front matter closed by ..., after a byte order mark, and shows nothing for a note of front matter alone", async () => {
+    const { store } = await seeded([
+      { title: "Quokka dots", text: "---\ndate: 2026-03-10\n...\nQuokka runs on Tuesdays." },
+      { title: "Quokka mark", text: "\uFEFF---\nauthor: A\n---\nQuokka runs on Thursdays." },
+      { title: "Quokka empty", text: "---\nauthor: Quokka\n---\n" },
+    ])
+    const hits = (await searchNotes(store, "quokka", { env })).items
+    expect(Object.fromEntries(hits.map(({ title, excerpt }) => [title, excerpt]))).toEqual({
+      "Quokka dots": "Quokka runs on Tuesdays.",
+      "Quokka mark": "Quokka runs on Thursdays.",
+      "Quokka empty": "",
+    })
+  })
 })

@@ -58,6 +58,7 @@ import { meetingListingOver } from "./sqlite/meeting-listing.js"
 import { meetingVectorsOver } from "./sqlite/meeting-vectors.js"
 import { meetingStoreOver } from "./sqlite/meetings.js"
 import { memoriesStoreOver } from "./sqlite/memories.js"
+import { memoryRanker } from "./sqlite/memory-search.js"
 import { sourceMentionStoreOver } from "./sqlite/mention-sources.js"
 import { transactionsStoreOver } from "./sqlite/money-transactions.js"
 import { noteSearchOver } from "./sqlite/note-search.js"
@@ -194,7 +195,7 @@ const storeOver = (context: StoreContext): MessageStore => {
   const decisionRequests = once(() => decisionRequestStoreOver(context))
   const templates = once(() => templateStoreOver(context))
   const records = once(() => recordStoreOver(context))
-  const memories = once(() => memoriesStoreOver(context))
+  const memories = once(() => memoriesStoreOver(context, memoryRanker(context)))
   const proposedActions = once(() => proposedActionsStoreOver(context))
   const agentActions = once(() => agentActionsStoreOver(context, pruneLogsWhenDue))
   const meetings = once(() => meetingStoreOver(context))

@@ -8,6 +8,7 @@ import {
   walkQuery,
 } from "@wirecat/cli-base/query"
 import type * as v from "valibot"
+import { withoutFrontMatter } from "../documents/front-matter.js"
 import { isLocator, parseLocator } from "../domain/locator.js"
 import { formatReference } from "../domain/references.js"
 import { task as taskEntity } from "../entities/task.js"
@@ -838,7 +839,12 @@ export const taskView = async (store: MessageStore, account: AccountKey, task: T
       message: null,
       note:
         note && note.deletedAt === null
-          ? { id: note.id, title: note.title, text: note.text.slice(0, PREVIEW), updatedAt: note.updatedAt }
+          ? {
+              id: note.id,
+              title: note.title,
+              text: withoutFrontMatter(note.text).slice(0, PREVIEW),
+              updatedAt: note.updatedAt,
+            }
           : null,
     }
   }

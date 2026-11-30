@@ -1,3 +1,4 @@
+import { withoutFrontMatter } from "../../documents/front-matter.js"
 import { contractLine, productLine, subscriptionLine, transactionLine, walletLine } from "../../domain/business.js"
 import { dealLine } from "../../domain/deals.js"
 import { invoiceLine, paymentLine } from "../../domain/finance.js"
@@ -66,6 +67,9 @@ const minute = (at: number | null) => iso(at)?.slice(0, 16).replace("T", " ") ??
 const storeId = (text: string) => (/^[1-9]\d{0,15}$/.test(text) ? Number(text) : undefined)
 
 const bodyOr = (body: boolean, column: string) => (body ? column : "NULL")
+/** A note's or document's text without its front matter, which an excerpt showed as `---`. */
+const said = (kind: string, body: unknown) =>
+  body != null && (kind === "document" || kind === "note") ? withoutFrontMatter(String(body)) : body
 
 const PERSON_NAME =
   "coalesce(p.name, (SELECT a.name FROM aliases a WHERE a.aliasable_type = 'person' AND a.aliasable_id = p.id " +
@@ -528,7 +532,7 @@ const readOf = (wanted: Wanted, found: Found | undefined, reader: Reader | undef
     tool: toolOf(found.provider),
     state,
     sender: found.sender,
-    excerpt: excerpt && state === "available" ? cut(flat(found.body), EXCERPT_CHARS) : null,
+    excerpt: excerpt && state === "available" ? cut(flat(said(reader.kind, found.body)), EXCERPT_CHARS) : null,
   }
 }
 
