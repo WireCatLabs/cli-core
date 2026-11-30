@@ -98,7 +98,7 @@ export const addTrackerWriteCommands = <R extends WriteRun>(
       )
       .option("--project <project>", "the project, by its id or name; empty for none")
       .option("--parent <id>", "the issue this one is part of, by its key or id; empty for none")
-  const reference = (command: Command) => command.argument("<issue>", "the issue's key (ENG-12) or id")
+  const reference = (command: Command) => command.argument("<issue>", "the issue's key (ENG-12), id or tracker: ref")
 
   if (options.writes.includes("create"))
     options

@@ -13,6 +13,7 @@ import type { AccountKey } from "../store/types.js"
 import { priorityLabel, priorityOf } from "../tasks/index.js"
 import type { TrackerSource } from "./source.js"
 import { trackerCursorName, trackerSelfOf } from "./sync.js"
+import { trackerIssueNamed } from "./tasks.js"
 import {
   TRACKER_ASSIGN_OTHERS_KEY,
   TRACKER_WRITE_DEFAULTS,
@@ -320,9 +321,7 @@ export const trackerIssueOf = async (
   reference: string,
   param = "<issue>",
 ): Promise<TrackerItem<"issue">> => {
-  const found =
-    (await context.store.tracker.get(context.account, "issue", reference)) ??
-    (await context.store.tracker.issueByKey(context.account, reference))
+  const found = await trackerIssueNamed(context.store, context.account, reference)
   if (!found || found.deletedAt !== null)
     throw new CliError("not_found", `no issue ${reference} in the copy; run sync, then try again`, { param })
   return found

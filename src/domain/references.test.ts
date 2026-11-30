@@ -20,6 +20,8 @@ describe("references", () => {
       "event:12",
       "meeting:1/2",
       "meeting:1/2/3/0",
+      "tracker:linear/user-1/issue/issue-1",
+      "tracker:github/acme/issue/I_kwDOAbc%2F1",
     ])
       expect(formatReference(parseReference(text))).toBe(text)
     expect(parseReference("chat:notes/v/a%2Fb")).toEqual({ type: "chat", provider: "notes", account: "v", chat: "a/b" })
@@ -38,6 +40,7 @@ describe("references", () => {
       "msg:telegram/1/2",
       "chat:telegram/1/%E0",
       "folder:%E0",
+      "tracker:issue/issue-1",
     ])
       expect(() => parseReference(text)).toThrow(expect.objectContaining({ code: "validation_error" }))
   })

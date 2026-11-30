@@ -11,6 +11,8 @@ export type Reference =
   | { type: "message"; provider: string; account: string; chat: string; message: string }
   | { type: "chat"; provider: string; account: string; chat: string }
   | { type: "contact"; provider: string; id: string }
+  /** One item of a tracker's copy in one account: `kind` is the tracker's (`issue`, `comment`), `id` its external id. */
+  | { type: "tracker"; provider: string; account: string; kind: string; id: string }
   | { type: SimpleReference; id: string }
   /** A notes folder, or one subfolder of it: `path` is inside the folder, `null` the folder itself. */
   | { type: "folder"; id: string; path: string | null }
@@ -91,6 +93,7 @@ const folderPath = (path: string): string | null => {
   return clean === "" ? (path.trim() === "" ? "" : null) : clean
 }
 
+const TRACKER_SHAPE = "tracker:<provider>/<account>/<kind>/<id>"
 const MEETING_SHAPE = "meeting:<account>/<meeting>[/<transcript>[/<cue>]] with safe integer ids"
 
 const kind = <R extends Reference>(spec: RefKindSpec<R>) => spec as unknown as RefKindSpec
@@ -154,6 +157,16 @@ export const REF_KINDS: readonly RefKindSpec[] = [
       return { type: "contact", provider, id }
     },
     format: ({ provider, id }) => `contact:${encoded(provider, id)}`,
+  }),
+  kind<Extract<Reference, { type: "tracker" }>>({
+    prefix: "tracker",
+    type: "tracker",
+    shape: TRACKER_SHAPE,
+    parse: (rest, text) => {
+      const [provider, account, kind, id] = parts(rest, 4, text, TRACKER_SHAPE) as [string, string, string, string]
+      return { type: "tracker", provider, account, kind, id }
+    },
+    format: ({ provider, account, kind, id }) => `tracker:${encoded(provider, account, kind, id)}`,
   }),
   kind<Extract<Reference, { type: "folder" }>>({
     prefix: "folder",

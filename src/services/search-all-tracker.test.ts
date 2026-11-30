@@ -2,7 +2,15 @@ import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
-import { addProvider, holdsKind, isDocumentAccountProvider, useProviders } from "../domain/providers.js"
+import {
+  addProvider,
+  hasGlobalItemIds,
+  holdsKind,
+  isDocumentAccountProvider,
+  providerLabel,
+  providerNamed,
+  useProviders,
+} from "../domain/providers.js"
 import { accountsOfList, sourceOf } from "../search/account-list.js"
 import { type MessageStore, openStore } from "../store/store.js"
 import { syncTracker } from "../tracker/index.js"
@@ -36,6 +44,15 @@ it("knows linear as a tracker and a documents account before linear-cli has writ
   expect(holdsKind("linear", "tracker")).toBe(true)
   expect(holdsKind("linear", "documents")).toBe(true)
   expect(isDocumentAccountProvider("linear")).toBe(true)
+})
+
+it("knows github as gthb's tracker and documents account, its node ids one item across accounts", () => {
+  expect(holdsKind("github", "tracker")).toBe(true)
+  expect(holdsKind("github", "documents")).toBe(true)
+  expect(isDocumentAccountProvider("github")).toBe(true)
+  expect(hasGlobalItemIds("github")).toBe(true)
+  expect(providerNamed("gthb")).toMatchObject({ name: "github", command: "gthb" })
+  expect(providerLabel("github")).toBe("GitHub")
 })
 
 it("finds issues, projects and comments by their words, titled as people say an issue", async () => {

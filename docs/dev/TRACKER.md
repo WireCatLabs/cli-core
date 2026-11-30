@@ -188,6 +188,13 @@ narrows by its query, as `deals list` does: `issues list team:ENG label:Bug assi
   `team:`, a state, label or sprint of that team (a label of no team too). A name no row has is refused with
   `tracker.reference` and the nearest names in `candidates` (each with its team), never answered with an empty list; a
   name several rows have matches each of them (every team's `In Progress`), except `team:`, which must be one.
+- **An issue by what was printed.** `issues show`, `issues assign`, `issues update` and `issues comments create` take
+  an issue's id, its key in any letter case (Linear's `ENG-12`, GitHub's `owner/repo#12`: whatever key the provider
+  stores, matched whole, so no provider declares a shape), or the `tracker:<provider>/<account>/<kind>/<id>` ref that
+  `search all` and `issues search` print (`trackerIssueNamed` in `src/tracker/tasks.ts`). A comment's ref names its
+  issue. Another provider's ref is `ref.wrong-provider`, a project's or another kind's `ref.wrong-kind`, another
+  account's `ref.wrong-account`, except for a provider with `globalItemIds`, whose folded hit may carry another
+  sign-in's ref: the id is looked up in this profile's copy. `wcat show` summarises a `tracker:` ref from the store.
 - **`issues search`** ranks as the `tracker` lane of `search all` does (`searchTracker` in
   `src/services/search-all-tracker.ts`, over the same lane): the words joined into one query, so a shell-quoted
   argument is words in any order and only quote marks inside the query make a phrase; a question finds what holds some of its
@@ -287,7 +294,7 @@ lists are fused by reciprocal rank as notes' and messages' are, a question's hit
 says how the lane was searched and, when by words only, why. A hit is an `issue` titled with its key (`ENG-12 Fix
 login`), a `project` or an `issue_comment`, with ref `tracker:<provider>/<account>/<kind>/<id>`: two sign-ins see the
 same issue under the same id. For a provider whose entry says `globalItemIds: true` (seeded for `linear`, whose ids
-name one item in every workspace), copies of one item (same provider, kind and id) that several accounts hold fold
+name one item in every workspace, and for `github`, whose node ids do the same), copies of one item (same provider, kind and id) that several accounts hold fold
 into one hit, the best placed: its `account` and `ref` are that copy's, `accounts` names every account that holds it (that one
 first), and it keeps the best cosine and every way any copy was found. The lane reads each list deep enough for the
 folded page (the page times the accounts read, at most 500), and `accounts` in the answer still lists each account
@@ -297,7 +304,8 @@ the lane with the reason. A tracker account that holds documents too (`linear`, 
 read by this lane under its own key and by the notes lane as `notes:<id>`, each once, with or without `--source`. A
 group naming `linear:<account>` holds its issues and its documents; one naming only `notes:<id>` holds the documents
 alone. With no tracker account the lane is left out quietly, as events and meetings are. `linear` is seeded as a
-tracker, since linear-cli registers no entry. A CLI that gates lanes by list keys gates issues and comments by
+tracker, since linear-cli registers no entry; `github` (gthb, alias `gthb`, `kinds: ["tracker", "documents"]`) is
+seeded the same way before gthb ships. A CLI that gates lanes by list keys gates issues and comments by
 `issues.list` and projects by `projects.list`.
 
 ## A tracker described as data

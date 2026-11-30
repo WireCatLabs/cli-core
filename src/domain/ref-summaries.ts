@@ -210,6 +210,7 @@ const WORDS: Record<RefSummaryKind, string> = {
   subscription: "Subscription",
   wallet: "Wallet",
   transaction: "Transaction",
+  tracker: "Tracker item",
   email: "Email",
   email_thread: "Email thread",
   unknown: "Unknown",

@@ -94,6 +94,7 @@ export const thingOf = (database: CacheDatabase, reference: Reference | string):
       return id === undefined ? undefined : { type: "task", id }
     }
     case "entity":
+    case "tracker":
       return undefined
     default: {
       const id = storeId(parsed.id)

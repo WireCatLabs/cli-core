@@ -196,6 +196,20 @@ const READERS = {
       "(SELECT task_id FROM task_events WHERE kind = 'project' AND json_extract(changes, '$.key[0]') = w.k1 " +
       "ORDER BY id DESC LIMIT 1)) LEFT JOIN projects p ON p.id = x.project_id",
   },
+  tracker: {
+    kind: "tracker",
+    sql: (body) =>
+      `${select({
+        title:
+          "CASE WHEN json_extract(x.data, '$.key') IS NULL THEN x.title ELSE json_extract(x.data, '$.key') || ' ' || x.title END",
+        at: "coalesce(x.source_updated_at, x.synced_at)",
+        provider: "a.provider",
+        account: "a.external_id",
+        deleted: "x.deleted_at",
+        body: bodyOr(body, "x.body"),
+      })} FROM w JOIN accounts a ON a.provider = w.k1 AND a.external_id = w.k2 ` +
+      "JOIN tracker_items x ON x.account_id = a.id AND x.kind = w.k3 AND x.external_id = w.k4",
+  },
   meeting: {
     kind: "meeting",
     sql: (body) =>
@@ -375,6 +389,8 @@ const route = (reference: Reference): { reader: ReaderName; keys: SqlValue[] } |
       }
     case "task":
       return { reader: "task", keys: [reference.id] }
+    case "tracker":
+      return { reader: "tracker", keys: [reference.provider, reference.account, reference.kind, reference.id] }
     case "entity":
       return undefined
     case "folder": {
@@ -443,7 +459,7 @@ const runReader = (
 const toolOf = (provider: string | null) => (provider === null ? null : (providerNamed(provider)?.command ?? null))
 
 const refOfAccount = (reference: Reference): { provider: string | null; account: string | null } =>
-  reference.type === "message" || reference.type === "chat"
+  reference.type === "message" || reference.type === "chat" || reference.type === "tracker"
     ? { provider: reference.provider, account: reference.account }
     : reference.type === "contact"
       ? { provider: reference.provider, account: null }
@@ -498,7 +514,7 @@ const titleOf = (kind: RefSummaryKind, reference: Reference, found: Found): stri
 
 const inOf = (kind: RefSummaryKind, found: Found): string | null =>
   found.holder ??
-  ((kind === "chat" || kind === "contact" || kind === "document") && found.provider !== null
+  ((kind === "chat" || kind === "contact" || kind === "document" || kind === "tracker") && found.provider !== null
     ? providerLabel(found.provider)
     : null)
 

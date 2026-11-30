@@ -1,6 +1,6 @@
 import { CliError } from "@wirecat/cli-base"
 import type { Id, Provider } from "./models.js"
-import { providerLabel, providerNamed } from "./providers.js"
+import { hasGlobalItemIds, providerLabel, providerNamed } from "./providers.js"
 import { looksLikeReference, parseReference, type Reference } from "./references.js"
 
 /** A `chat:` or `msg:` reference given where a messenger command takes a chat or a message. */
@@ -78,6 +78,32 @@ export const contactReferenceOf = (text: string, provider: Provider | undefined)
   if (provider !== undefined && reference.provider !== provider)
     throw wrongProvider(trimmed, reference.provider, reference.type)
   return reference.id
+}
+
+/**
+ * The item a `tracker:` reference names in `account`'s copy, when `text` is one; `undefined` for a key or an id. Another
+ * provider's or another kind's reference is refused. Another account's is refused too, unless the provider's ids name
+ * one item across its accounts: `search all` shows such an item once, under whichever copy it placed best.
+ */
+export const trackerReferenceOf = (
+  text: string,
+  account: { provider: Provider; account: Id },
+  kinds: readonly string[],
+): { kind: string; id: Id } | undefined => {
+  const trimmed = text.trim()
+  if (!trimmed.startsWith("tracker:")) return undefined
+  const reference = parseReference(trimmed)
+  if (reference.type !== "tracker") return undefined
+  if (reference.provider !== account.provider) throw wrongProvider(trimmed, reference.provider, reference.type)
+  if (!kinds.includes(reference.kind))
+    throw new CliError(
+      "validation_error",
+      `${trimmed} names a tracker ${reference.kind}; this takes ${kinds.map((kind) => `${article(kind)} ${kind}`).join(" or ")}`,
+      { reason: "ref.wrong-kind" },
+    )
+  if (reference.account !== account.account && !hasGlobalItemIds(reference.provider))
+    throw wrongAccount({ text: trimmed, account: reference.account }, { account: account.account })
+  return { kind: reference.kind, id: reference.id }
 }
 
 /** The refusal of another account's reference: switching to it silently would read or send as somebody else. */

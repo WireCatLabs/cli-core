@@ -20,7 +20,11 @@ export interface DocumentCommandsFixture {
   word: string
   /** The CLI mounts `mirrors`. */
   mirrors?: boolean
+  /** The CLI chooses the folders with its own commands (`documentLibrary`'s `sourceFolders`): no `folders add|remove`. */
+  sourceFolders?: boolean
 }
+
+const CHOOSING = ["folders add", "folders remove"]
 
 /** Every path the shared builders add, as `<group> <command>`. */
 export const SHARED_DOCUMENT_PATHS = [
@@ -178,7 +182,11 @@ export const documentCommandsContract = (
     name: "tree: every shared path is there, still cli-core's, and says what it reads and writes",
     async run() {
       const fixture = await make()
-      const paths = [...SHARED_DOCUMENT_PATHS, ...(fixture.mirrors ? SHARED_MIRROR_PATHS : [])]
+      const paths = [...SHARED_DOCUMENT_PATHS, ...(fixture.mirrors ? SHARED_MIRROR_PATHS : [])].filter(
+        (path) => !(fixture.sourceFolders && CHOOSING.includes(path)),
+      )
+      for (const path of CHOOSING)
+        if (fixture.sourceFolders) assert.equal(find(fixture.program, path), undefined, `${path} is not mounted`)
       for (const path of paths) {
         const command = find(fixture.program, path)
         assert.ok(command, `${path} is mounted`)

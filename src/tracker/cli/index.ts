@@ -31,7 +31,7 @@ import type { MessageStore } from "../../store/store.js"
 import type { AccountKey } from "../../store/types.js"
 import type { TrackerSource } from "../source.js"
 import { syncTracker } from "../sync.js"
-import { trackerIssueTask } from "../tasks.js"
+import { trackerIssueNamed, trackerIssueTask } from "../tasks.js"
 import type { TrackerWrite } from "../writer.js"
 import {
   ambiguousTrackerReference,
@@ -386,9 +386,7 @@ const withNames = async (run: TrackerRun, items: TrackerItem<"issue">[]) => {
 }
 
 const issueOf = async (run: TrackerRun, reference: string) => {
-  const found =
-    (await run.store.tracker.get(run.account, "issue", reference)) ??
-    (await run.store.tracker.issueByKey(run.account, reference))
+  const found = await trackerIssueNamed(run.store, run.account, reference)
   if (!found) throw new InvalidArgumentError(`no issue ${reference} in the copy; run sync, then try again`)
   return found
 }
@@ -652,7 +650,7 @@ const addTrackerCommandsDefinition = (program: Command, options: TrackerCommandO
   example(
     answerEntity(annotate(issues.command("show"), { effects: LOCAL_READ }), "tracker_issue_detail", trackerView)
       .description("one issue with its state, assignee and comments")
-      .argument("<issue>", "the issue's key (ENG-12) or id"),
+      .argument("<issue>", "the issue's key (ENG-12), id or tracker: ref"),
     "issues show ENG-12",
   ).action(async (reference: string, _opts: unknown, command: Command) => {
     await within(command, true, async (run) => {
@@ -724,7 +722,7 @@ const addTrackerCommandsDefinition = (program: Command, options: TrackerCommandO
         "make an issue the owner's task, whoever it is assigned to: the task points at the issue and shows its key and " +
           "title, which each sync keeps current; the same issue again answers its existing task",
       )
-      .argument("<issue>", "the issue's key (ENG-12) or id")
+      .argument("<issue>", "the issue's key (ENG-12), id or tracker: ref")
       .option(
         "--due <time>",
         "when it is due: an ISO 8601 time, a day, today, or 3d from now",

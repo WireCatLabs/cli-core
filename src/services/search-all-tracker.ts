@@ -1,6 +1,7 @@
 import { CliError } from "@wirecat/cli-base"
 import { timezoneOf } from "@wirecat/cli-base/query"
 import { hasGlobalItemIds } from "../domain/providers.js"
+import { formatReference } from "../domain/references.js"
 import { type TrackerIssue, trackerBodyOf, trackerTitleOf } from "../domain/tracker.js"
 import { runEmbedders, type WarmEmbedders } from "../embeddings/embed.js"
 import { skipsMeaning } from "../embeddings/engine.js"
@@ -111,7 +112,13 @@ export const trackerLane = async (
     excerpt: string,
     foundBy: SearchAllRecordItem["foundBy"],
   ): SearchAllRecordItem => {
-    const ref = `tracker:${at.provider}/${at.account}/${item.kind}/${item.record.externalId}`
+    const ref = formatReference({
+      type: "tracker",
+      provider: at.provider,
+      account: at.account,
+      kind: item.kind,
+      id: item.record.externalId,
+    })
     if (hasGlobalItemIds(at.provider)) items.set(ref, JSON.stringify([at.provider, item.kind, item.record.externalId]))
     records.set(ref, item)
     return {

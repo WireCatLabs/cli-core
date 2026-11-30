@@ -34,6 +34,8 @@ export interface DocumentTexts {
   folderArgument: string
   /** What `folders add` takes in examples and hints: `FOLDER_ID`, or a path for a CLI that adds by path. */
   folderToAdd: string
+  /** The command after the profile that chooses a folder, in hints: `folders add FOLDER_ID`, gthb's `repos add …`. */
+  addFolder: string
   syncLimit: string
   identities: string
   identitiesList: string
@@ -81,6 +83,7 @@ export const wordsOf = (words: DocumentWords): Words => {
       mirrorsSync: `sync both ways with ${place}; a part changed on both sides is reported`,
       mirrorParent: `the ${place} folder to write into, by id or URL`,
       ...words.text,
+      addFolder: words.text?.addFolder ?? `folders add ${words.text?.folderToAdd ?? "FOLDER_ID"}`,
     },
   }
 }

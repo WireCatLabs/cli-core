@@ -1,6 +1,8 @@
 import { CliError } from "@wirecat/cli-base"
-import type { StateType, TrackerIssue } from "../domain/tracker.js"
+import { trackerReferenceOf } from "../domain/ref-arguments.js"
+import type { StateType, TrackerComment, TrackerIssue } from "../domain/tracker.js"
 import { taskAccount } from "../services/task-rules.js"
+import type { TrackerItem } from "../store/sqlite/tracker.js"
 import type { MessageStore } from "../store/store.js"
 import type { AccountKey } from "../store/types.js"
 import { type ClosedState, createTaskService, isClosedState, type Task, type TaskOrigin } from "../tasks/index.js"
@@ -9,6 +11,24 @@ export const TRACKER_ISSUE_TASK = "tracker_issue"
 
 /** The task's locator: the issue in the tracker's copy. */
 export const trackerIssueSource = (externalId: string): string => `tracker:issue/${externalId}`
+
+/**
+ * An issue of the account's copy, deleted or not, by what a person or an agent passes: its id, its key in any case
+ * (`ENG-12`, `owner/repo#12`), or the `tracker:` ref `search all` printed for it or for one of its comments.
+ */
+export const trackerIssueNamed = async (
+  store: MessageStore,
+  account: AccountKey,
+  reference: string,
+): Promise<TrackerItem<"issue"> | undefined> => {
+  const named = trackerReferenceOf(reference, account, ["issue", "comment"])
+  if (named?.kind === "comment") {
+    const comment = await store.tracker.get(account, "comment", named.id)
+    return comment && store.tracker.get(account, "issue", (comment.record as TrackerComment).issue)
+  }
+  if (named) return store.tracker.get(account, "issue", named.id)
+  return (await store.tracker.get(account, "issue", reference)) ?? store.tracker.issueByKey(account, reference)
+}
 
 /** A task's title is at most this long; the store refuses a longer one on edit. */
 const MOST_TITLE = 300
@@ -59,7 +79,7 @@ export const trackerIssueTask = async (
   issue: string,
   { dueAt, now = Date.now() }: { dueAt?: Date; now?: number } = {},
 ): Promise<{ task: Task; created: boolean }> => {
-  const found = (await store.tracker.get(account, "issue", issue)) ?? (await store.tracker.issueByKey(account, issue))
+  const found = await trackerIssueNamed(store, account, issue)
   if (!found || found.deletedAt !== null)
     throw new CliError("not_found", `no issue ${issue} in the copy of ${account.provider}; run sync, then try again`)
   const { task, created } = await addIssueTask(store, account, found.record, "owner", now, dueAt)

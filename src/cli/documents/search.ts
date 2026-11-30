@@ -26,13 +26,13 @@ export interface DocumentSearchCommands {
 
 const notImported = (
   app: string,
-  folder: string,
+  addFolder: string,
   { profile, chosen, documents }: ReturnType<DocumentSearchCommands["imported"]>,
 ) => {
   if (documents > 0) return undefined
   return !chosen
     ? `profile ${profile} has no folders selected, so nothing is imported to search — ` +
-        `${app} ${profile} folders add ${folder}, then ${app} ${profile} sync`
+        `${app} ${profile} ${addFolder}, then ${app} ${profile} sync`
     : `profile ${profile} has imported no documents yet — ${app} ${profile} sync`
 }
 
@@ -55,7 +55,7 @@ const addDocumentSearchCommandDefinition = (program: Command, helpers: DocumentS
         offset: (page - 1) * args.limit,
         exact: args.exact ?? false,
       })
-      const hint = notImported(wording.app, wording.text.folderToAdd, helpers.imported())
+      const hint = notImported(wording.app, wording.text.addFolder, helpers.imported())
       helpers.output(itemOf(hint ? { ...result, not_imported: hint } : result))
     })
 }

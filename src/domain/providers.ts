@@ -63,6 +63,16 @@ export const PROVIDERS: readonly ProviderEntry[] = [
     command: "linear",
     globalItemIds: true,
   },
+  // Seeded as linear is: gthb's issues are the tracker's, its READMEs documents (one folder per repository). GitHub's
+  // node ids name one object across every account, so two sign-ins' copies of an issue are one item.
+  {
+    name: "github",
+    kind: "tracker",
+    kinds: ["tracker", "documents"],
+    aliases: ["gthb"],
+    command: "gthb",
+    globalItemIds: true,
+  },
   // Its meetings come from the notes Telemost mails (`keeper@telemost.yandex.ru`), read by a mail rule.
   { name: "telemost", kind: "meetings", aliases: [] },
   // A phone export's records: its SMS and its calls in the one account the import names.
@@ -84,6 +94,7 @@ const LABELS: Readonly<Record<string, string>> = {
   email: "mail",
   telemost: "Telemost",
   linear: "Linear",
+  github: "GitHub",
 }
 
 /** How a text names a provider to a person: `MAX`, not `max`. */

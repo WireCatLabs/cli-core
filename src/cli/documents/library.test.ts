@@ -23,7 +23,7 @@ import { commandPermissions } from "../permission-keys.js"
 import { createProgram, type ProgramDefinition, run } from "../program.js"
 import { settingsFor } from "../settings.js"
 import { DOCUMENT_HISTORY_SETTINGS, keepVersionsForDays } from "./history.js"
-import { documentLibraryCommands } from "./library.js"
+import { documentLibraryCommands, documentProfile } from "./library.js"
 import {
   documentCommandsContract,
   FAKE_FOLDER,
@@ -55,6 +55,7 @@ const definition = (
   browse?: Browse,
   skipReason?: (file: SourceFile) => string | undefined,
   people?: People,
+  sourceFolders?: boolean,
 ): ProgramDefinition => {
   const configuration = settingsFor(app, { permissions: commandPermissions(), ...DOCUMENT_HISTORY_SETTINGS })
   return {
@@ -96,6 +97,7 @@ const definition = (
         ...(browse ? { browse } : {}),
         ...(skipReason ? { skipReason } : {}),
         ...(people ? { people } : {}),
+        ...(sourceFolders ? { sourceFolders } : {}),
       }),
   }
 }
@@ -107,6 +109,7 @@ const setup = <S extends FeedlessDocumentSource = FakeDocumentSource>(
   browse?: Browse,
   skipReason?: (file: SourceFile) => string | undefined,
   people?: People,
+  sourceFolders?: boolean,
 ) => {
   const root = mkdtempSync(join(tmpdir(), "documents-library-"))
   const env: NodeJS.ProcessEnv = {
@@ -115,11 +118,11 @@ const setup = <S extends FeedlessDocumentSource = FakeDocumentSource>(
     BOX_CONFIG_DIR: join(root, "config"),
     BOX_CACHE_DIR: join(root, "cache"),
   }
-  const program = createProgram(definition(source, words, browse, skipReason, people))
+  const program = createProgram(definition(source, words, browse, skipReason, people, sourceFolders))
   const cli = async (argv: string[]) => {
     const streams = captureStreams()
     const args = argv[0] === "--as" ? argv.slice(1) : ["personal", ...argv]
-    const exit = await run([...args, "--json"], definition(source, words, browse, skipReason, people), {
+    const exit = await run([...args, "--json"], definition(source, words, browse, skipReason, people, sourceFolders), {
       streams,
       tty: false,
       env,
@@ -318,6 +321,33 @@ describe("documentLibraryCommands over a source without a change feed", () => {
     const search = await cli(["search", "quarterly"])
     expect(search.stdout).toContain("box personal folders add /Documents, then box personal sync")
   })
+
+  it("leaves folders add and remove to a CLI whose own command chooses the folders, and names that command", async () => {
+    const words = { ...WORDS, text: { addFolder: "repos add acme/app" } }
+    const { cli, env } = setup(undefined, undefined, words, undefined, undefined, undefined, true)
+    expect((await cli(["folders", "add", "root"])).exit).not.toBe(0)
+    expect((await cli(["folders", "remove", "root"])).exit).not.toBe(0)
+    const profile = documentProfile(app, env, "personal")
+    for (const roots of [["root"], []]) {
+      profile.saveFolders(roots, {})
+      expect((await cli(["sync"])).exit).toBe(0)
+    }
+    const search = await cli(["search", "quarterly"])
+    expect(search.stdout).toContain("box personal repos add acme/app, then box personal sync")
+    profile.saveFolders(["root"], {})
+    expect(JSON.parse((await cli(["folders", "list"])).stdout).items).toEqual([{ id: "root" }])
+    expect((await cli(["sync"])).exit).toBe(0)
+    expect(
+      JSON.parse((await cli(["search", "quarterly"])).stdout).item.hits.map((hit: { id: string }) => hit.id),
+    ).toContain("a")
+  })
+
+  for (const c of documentCommandsContract(async () => {
+    const { program, cli, env } = setup(undefined, undefined, WORDS, undefined, undefined, undefined, true)
+    documentProfile(app, env, "personal").saveFolders(["root"], {})
+    return { program, words: WORDS, run: cli, document: "a", word: "quarterly", sourceFolders: true }
+  }))
+    it(`without folders add: ${c.name}`, c.run)
 
   it("reads a file an older version kept by name for its type once the type is readable, and no read failure again", async () => {
     const PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
