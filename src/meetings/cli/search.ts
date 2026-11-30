@@ -50,7 +50,7 @@ const createMeetingSearchCommandDefinition = (program: Command): Command => {
   const readIn = (zone: string) => command.setOptionValue("timesReadIn", zone)
   const command: Command = search
     .command("meetings")
-    .description("find words in stored meetings, indexing new ones first")
+    .description("find words in stored meetings")
     .argument(
       "<query>",
       'words, OR, (groups), -word, "a phrase", "a b"~N (within N lines), exact:word, from:"Name" (who said the line); date>=30d, project:, tag:, topic: choose meetings; a word also matches its other forms and spellings speech recognition garbled',

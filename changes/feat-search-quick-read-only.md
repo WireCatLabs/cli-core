@@ -29,3 +29,5 @@
 - **A search over rows not indexed yet still answers.** `search all` then says how many rows it could not find by
   their words, and names `<cli> store migrate` as its next step.
 - `meetings batch` no longer builds the meetings index before its searches.
+- `search meetings` and the meetings search MCP tool no longer say they index new meetings first: they read the index
+  as it is.
