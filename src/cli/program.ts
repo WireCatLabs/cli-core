@@ -12,7 +12,7 @@ import {
 } from "@wirecat/cli-base"
 import { metaOf, refuseJoinedPath } from "@wirecat/cli-base/commands"
 import { skillHint } from "@wirecat/cli-base/skill"
-import { COMPACT_FLAG } from "@wirecat/cli-base/standards"
+import { COMPACT_FLAG, type NextStep } from "@wirecat/cli-base/standards"
 import { Command, Help } from "commander"
 import { relayCommand } from "../background/relay.js"
 import { failingNotice, scheduledRuns } from "../background/schedules.js"
@@ -83,6 +83,7 @@ import { assertSharedContracts } from "./shared-contracts.js"
 import { skillSourceOf } from "./skill-command.js"
 import { refreshSkills, skipsSkillRefresh } from "./skill-refresh.js"
 import { commandAt, failureSteps, lineOf, typedCommandPath, withLines } from "./steps.js"
+import { unknownSubcommand } from "./subcommand-hint.js"
 import { isSignIn, unknownProfile } from "./unknown-profile.js"
 import { untrustedMarkOf, withoutRunMarks } from "./untrusted-marks.js"
 
@@ -743,10 +744,12 @@ const runOnce = async (typed: string[], definition: ProgramDefinition, options: 
         message = message.trimEnd()
         message += ` — "${profile}" is not a command, so it was read as a profile name — which left "${rest[0]}" to be one.`
       }
+      const hinted =
+        error.code === "commander.unknownCommand" ? unknownSubcommand(program, rest, message) : { message, next: [] }
       const reason = usageReason(error.code)
-      const failure = new CliError("validation_error", message, reason ? { reason } : {})
+      const failure = new CliError("validation_error", hinted.message, reason ? { reason } : {})
       const settled = await settleFailure(failure, { definition, program, rest, argv, profile, options })
-      return report(streams, reporting, failed(definition, program, rest, failure, settled, debug))
+      return report(streams, reporting, failed(definition, program, rest, failure, settled, debug, hinted.next))
     }
     if (!options.agent) error = queryAfterDashes(error, commandAt(program, typedCommandPath(program, rest)), rest)
     const settled = await settleFailure(error, { definition, program, rest, argv, profile, options })
@@ -968,6 +971,7 @@ const failed = (
   error: unknown,
   settled: { settlementFailed?: true },
   debug: boolean,
+  hints: readonly NextStep[] = [],
 ): Failure => {
   const path = typedCommandPath(program, program.args.length > 0 ? program.args : rest)
   const told =
@@ -987,7 +991,7 @@ const failed = (
   const { next: _named, ...said } = built.error
   const steps = failureSteps(program, {
     ...built.error,
-    next: [...(built.error.next ?? []), ...budgetSteps(program, path, failure)],
+    next: [...(built.error.next ?? []), ...hints, ...budgetSteps(program, path, failure)],
   })
   const object: typeof built = { ...built, error: { ...said, ...(steps.length > 0 ? { next: steps } : {}) } }
   showInputFields(object, (path && commandAt(program, path)) || program)

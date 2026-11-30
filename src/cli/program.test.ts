@@ -286,6 +286,58 @@ describe("running a messenger CLI", () => {
     expect(JSON.parse(stderr[0] ?? "").error.message).toMatch(/ — "chat" is not a command/)
   })
 
+  describe("an unknown word after a command group", () => {
+    const commands = () => [
+      new Command("search")
+        .addCommand(new Command("all").argument("<query...>").action(() => {}))
+        .addCommand(new Command("chats").argument("<query...>").action(() => {})),
+      new Command("chats").addCommand(new Command("list").action(() => {})),
+    ]
+    const failure = async (argv: string[]) => {
+      const streams = captureStreams()
+      const code = await run(argv, { app, commands }, { streams, tty: false, env: process.env })
+      return { code, error: JSON.parse(streams.stderr[0] ?? "").error }
+    }
+
+    it("**names the group's commands and the search it meant**, quoted for a shell, without running it", async () => {
+      const { code, error } = await failure(["search", "MBA", "it's", "--limit", "5"])
+
+      expect(code).toBe(2)
+      expect(error).toMatchObject({ code: "validation_error", reason: "usage.unknown-command" })
+      expect(error.message).toBe(
+        "unknown command 'MBA' — search has all, chats; to search: app search all 'MBA it'\\''s'",
+      )
+      expect(error.next).toEqual([expect.objectContaining({ command: "search all", args: { query: "MBA it's" } })])
+    })
+
+    it("takes the words from the unknown one on, past an option before it", async () => {
+      const { error } = await failure(["search", "--json", "MBA", "Stanford"])
+
+      expect(error.message).toMatch(/; to search: app search all 'MBA Stanford'$/)
+    })
+
+    it("keeps the profile the command line named in the suggested command", async () => {
+      const { error } = await failure(["work", "search", "MBA"])
+
+      expect(error.message).toMatch(/; to search: app work search all 'MBA'$/)
+      expect(error.next[0].line).toBe("app work search all MBA")
+    })
+
+    it("lists the commands of a group without `all`, and suggests no search", async () => {
+      const { error } = await failure(["chats", "lst"])
+
+      expect(error.message).toMatch(/^unknown command 'lst' \(Did you mean list\?\) — chats has list$/)
+      expect(error.next).toBeUndefined()
+    })
+
+    it("leaves an unknown top-level command as it was", async () => {
+      const { error } = await failure(["serch", "MBA"])
+
+      expect(error.message).not.toContain(" has ")
+      expect(error.next).toBeUndefined()
+    })
+  })
+
   it("**closes what the command tracked when --timeout expires**, then reports a timeout", async () => {
     let closed = false
     const { code, stderr } = await call(["--timeout", "20ms", "chats", "list"], async (command) => {
