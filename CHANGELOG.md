@@ -5,6 +5,27 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.6.3 — 30.11.2026
+
+### Added
+
+- **`indexAfterSync` is exported**, with its `SearchUpkeep` and `NotIndexed` types, as 3.6.0 said. 3.6.0 left it out
+  of the stable `.` entry point.
+
+### Fixed
+
+- **`tasks show`, `tasks agenda`, `stats tasks show`, `templates list|show|preview` and `models consents show` open
+  the store read-only.** They opened it writable, so on a store behind this build each one migrated it first: on a
+  version 81 store that built version 82's six indexes inside a read, and a `commands --serve` request waited for it.
+  They now read an older store as it is, as `search all` does since #3519.
+- **Every CLI has `store migrate`, which the search hints name.** A search told the user to run `<cli> store migrate`,
+  but a CLI that mounted no migrate of its own had none (asterisk, files, linear, mail, notion, wordpress, ydisk).
+  `createProgram` now adds cli-core's `store migrate` after the CLI's own commands and `configure`: into the CLI's
+  `store` group when it has one without `migrate`, or as a new `store` group beside `store info` and
+  `store recover`. A CLI that mounts its own `store migrate` keeps it, and gets no second one. A CLI that had no
+  `store` group now also has `store info` and `store recover`, so a damaged-store failure names `store recover` in
+  every CLI. A CLI's command docs, manifest and help snapshots change with its next cli-core bump.
+
 ## 3.6.2 — 30.11.2026
 
 ### Changed — experimental
