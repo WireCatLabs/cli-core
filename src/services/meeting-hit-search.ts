@@ -56,7 +56,7 @@ export const resolveMeetingSelection = async (
   return { input, selection }
 }
 
-/** A search never writes (NEED-169 A): rows still queued wait for the store's upkeep (`store migrate`, `serve`). */
+/** A search never writes: rows still queued wait for the store's upkeep (`store migrate`, `serve`). */
 export const searchMeetingHits = async (
   store: Pick<MessageStore, "meetings"> & { knowledge?: MessageStore["knowledge"] },
   query: string,

@@ -341,8 +341,7 @@ const build = async () => {
     if (!filled.normalized && !filled.indexed && !filled.terms) break
   }
   await store.searchIndex.fillStems({})
-  // One search of every kind drains the queues the searches drain today, so the base store holds no pending rows.
-  await search(store, "договор", {})
+  await store.searchIndex.upkeep()
   await addMessages(store, SIZES.messages, PENDING.messages, total.messages)
   await addMail(store, mailId, SIZES.mail, PENDING.mail, total.mail)
   await addDocuments(store, folder.id, SIZES.documents, PENDING.documents)
@@ -351,6 +350,8 @@ const build = async () => {
     Array.from({ length: PENDING.events }, (_, i) => entry(SIZES.events + i, events)),
     2,
   )
+  // These rows stand for what a sync wrote past its upkeep budget, so the close must not index them as it would.
+  Reflect.set(store.searchIndex, "upkeep", async () => ({ done: false }))
   await store.close()
   const db = new DatabaseSync(file)
   db.exec("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -506,6 +507,9 @@ const runCore = async (reps: number) => {
   await each("writable, 1,000 pending", "warm", 1, copy, false)
   if (args.cold) await each("writable, 1,000 pending", "cold", 1, copy, false)
   freshCopy(WORK_COPY)
+  const drained: Store = await openStore({ path: WORK_COPY })
+  await drained.searchIndex.upkeep()
+  await drained.close()
   for (const mode of MODES) for (const queries of Object.values(QUERIES)) for (const text of queries) await coreSample(WORK_COPY, false, text, mode)
   await each("writable, drained", "warm", reps, () => WORK_COPY, false)
   if (args.cold) await each("writable, drained", "cold", 1, () => WORK_COPY, false)
@@ -561,7 +565,7 @@ const runWcat = (entry: string, reps: number) => {
             progress(`wcat ${state} ${cache} ${mode.name} ${group}`)
           }
   }
-  // wcat opens the store writable; a file it may not write shows what a read-only open gives it today.
+  // A file wcat may not write: wcat 3.3.0 and older refuse it with store.not-writable.
   rmSync(RO_FILE, { force: true })
   copyFileSync(TEMPLATE, RO_FILE)
   chmodSync(RO_FILE, 0o444)

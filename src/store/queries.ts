@@ -24,8 +24,8 @@ import type { AccountKey } from "./store.js"
 export interface QueriesStore {
   matchQuery(execution: QueryExecution): Promise<Page<ScoredHit>>
   /**
-   * Mail in `accounts` whose subject holds every 3+ letter piece of `words` at a word's start or inside a word
-   * (NEED-167 A), word starts first, newest first in each, at most `cap`: what the mail's word index cannot find.
+   * Mail in `accounts` whose subject holds every 3+ letter piece of `words` at a word's start or inside a word, word
+   * starts first, newest first in each, at most `cap`: what the mail's word index cannot find, so it ranks below.
    */
   mailBySubject(words: string, accounts: AccountKey[], cap: number): Promise<ScoredHit[]>
   /** The same matches as `matchQuery`, each counted once, grouped by chat, sender or quarter hour. */

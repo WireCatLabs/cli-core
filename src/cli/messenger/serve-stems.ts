@@ -18,7 +18,7 @@ export interface StemFills {
 }
 
 /**
- * `serve`'s upkeep of the search indexes, which searches never build (NEED-169 A): the stems still building after an
+ * `serve`'s upkeep of the search indexes, which searches never build: the stems still building after an
  * upgrade, and every row synced since — notes, events, mail, memories, tasks, meetings, the typo vocabulary. A short
  * slice per interval, so the store stays free for everything else; stems waiting for a reindex are left alone.
  * @experimental

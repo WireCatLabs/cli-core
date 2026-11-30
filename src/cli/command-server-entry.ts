@@ -17,7 +17,7 @@ const IDLE_SLICE_MS = 50
 
 /**
  * Desktop keeps this server running, so the rows a sync wrote since are indexed here while no request runs: searches
- * never write (NEED-169 A). Only a store file that exists and that this user may write; anything else waits for
+ * never write. Only a store file that exists and that this user may write; anything else waits for
  * `store migrate`.
  */
 const indexWhileIdle = async (entry: CliEntry, env: NodeJS.ProcessEnv, busy: () => boolean): Promise<void> => {

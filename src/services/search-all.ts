@@ -200,7 +200,7 @@ export interface SearchAllFound {
   harder?: HarderResult
   /**
    * Rows synced since the store's last index upkeep, which this search could not find by their words yet, by kind; a
-   * search never builds an index (NEED-169 A). `command` builds them; `serve` and `commands --serve` do it when idle.
+   * search never builds an index. `command` builds them; `serve` and `commands --serve` do it when idle.
    */
   notIndexed?: { rows: number; by: NotIndexed; command: string }
 }

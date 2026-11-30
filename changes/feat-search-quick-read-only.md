@@ -16,12 +16,11 @@
 - `store migrate` answers `upkeep`: the rows each search index took in after the migration.
 - `storeMigrateCommand`, `notIndexedGap`, `indexAfterSync` and `SearchIndexStore.upkeep` are exported.
 
-### Changed
+### Fixed
 
-- **A search never writes to the store** (owner's ruling NEED-169 A). `search all`, `search messages`, notes, events,
-  memories and meetings searches no longer build the index of rows written since the last build. Searches open the
-  store read-only, so a store that cannot be written is still searched. The indexes are built by one upkeep step,
-  run at these points:
+- **A search never writes to the store**, so a store this user may not write is searched too. `search all`, `search
+  messages`, notes, events, memories and meetings searches no longer build the index of rows written since the last
+  build, and open the store read-only. The indexes are built by one upkeep step, run at these points:
   - by `store migrate`;
   - by `serve` in small slices;
   - by `commands --serve` when no request has come for a second;

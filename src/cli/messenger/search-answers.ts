@@ -479,7 +479,7 @@ export const notesAnswer = (
   })
 
 /**
- * Rows written since the search index was last built: a search never builds it (NEED-169 A), so it says how many it
+ * Rows written since the search index was last built: a search never builds it, so it says how many it
  * could not find by their words and names the command that builds it.
  */
 export const notIndexedGap = (waiting: SearchAllFound["notIndexed"]) =>

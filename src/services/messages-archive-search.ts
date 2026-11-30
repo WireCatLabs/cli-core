@@ -42,7 +42,7 @@ const withThreads = async (store: MessageStore, found: SearchFound, request: Sea
  * `search messages` over a store, from the account given — or from `query.accounts`, which a caller such
  * as a bot's search passes after checking it may read them.
  */
-// Before a sync's server search, which reads the indexes to translate the query. A search never writes (NEED-169 A).
+// Before a sync's server search, which reads the indexes to translate the query. A search never writes.
 export const topUp = async (store: MessageStore) => {
   const stop = Date.now() + SEARCH_FILL_MS
   await store.searchIndex.fillSearchIndex({ until: () => Date.now() >= stop })

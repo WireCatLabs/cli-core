@@ -506,6 +506,7 @@ table. "Not" lists the words a term replaces. How `cli-dev lint` runs over a CLI
 | `--port` | `<port>` | number | the local port for --http |  |
 | `--public-url` | `<url>` | string | the public https address of the tunnel |  |
 | `--record` |  | switch | keep this run, with the command as typed and secrets hidden; record_input false leaves the typed words out |  |
+| `--quick` |  | switch | words and word starts only, for typing as you go |  |
 | `--regex` |  | switch | the words are one regular expression |  |
 | `--silent` |  | switch | deliver without a notification |  |
 | `--thread` |  | switch | the stored reply chain instead of time neighbours |  |
@@ -677,7 +678,7 @@ table. "Not" lists the words a term replaces. How `cli-dev lint` runs over a CLI
 | `--identity-id` | `<id>` | id | a stored participant identity whose meetings are selected; does not identify the speaker of a hit |  |
 | `--person-id` | `<id>` | id | a stored person whose linked participant identities select meetings |  |
 | `--series-id` | `<id>` | id | one stored recurring series selected for meeting search |  |
-| `--meeting` | `<id>` | id | a meeting, by its store id |  |
+| `--meeting` | `<id>` | id | a meeting, by its store or service id |  |
 | `--message` | `<message>` | id | a message: its id in --chat, or a msg: locator alone |  |
 | `--new` |  | switch | only what is new since this command last ran, each once; for scheduled runs |  |
 | `--note` | `<reference>` | string | a note: note:<id>, or a file in a notes folder: document:<id> |  |
@@ -801,6 +802,7 @@ table. "Not" lists the words a term replaces. How `cli-dev lint` runs over a CLI
 | `--category` | `<name>` | choice | what it is about; the command lists the categories |  |
 | `--holder` | `<name>` | string | who takes or holds a claim: a session or chat id; the command says its default |  |
 | `--lease` | `<duration>` | duration | how long a claim lasts before it lapses by itself; claiming again extends it |  |
+| `--query` | `<query>` | string | the search whose finds a sync stores |  |
 | `--filter` | `<query>` | string | a query every result must also match, beside the search's own words |  |
 | `--values` | `<json>` | string | cell values as JSON rows for an explicit range update or row append; not a list filter |  |
 | `--about-text` | `<who>` | choice | who sees the about text: everyone, contacts or nobody |  |

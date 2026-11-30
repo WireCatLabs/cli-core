@@ -73,7 +73,7 @@ it("never indexes, and keeps duplicate queries and their own cursors in the sele
       100,
     ),
   )
-  // A batch of searches never writes (NEED-169 A): the store's upkeep built the index before it.
+  // A batch of searches never writes: the store's upkeep built the index before it.
   expect(index).not.toHaveBeenCalled()
   expect(report.read_bytes_reserved).toBe(3 * 4194304)
   expect(report.items.map((item) => item.status)).toEqual(["ok", "ok", "ok"])
