@@ -1,3 +1,4 @@
+import { CliError } from "@wirecat/cli-base"
 import { normalize } from "../normalize.js"
 import type { StoreContext } from "./open.js"
 import { trigramPart } from "./trigram-match.js"
@@ -142,7 +143,24 @@ export interface TitleTrigrams {
    * either way: equal titles first, then whole words, word starts and pieces inside a word, newest first in each,
    * at most `cap`. Live rows only; the caller applies its own scope.
    */
-  holding(kind: TitleKind, words: string, options?: { cap?: number }): Promise<TitleHit[]>
+  holding(kind: TitleKind, words: string, options?: TitleScope): Promise<TitleHit[]>
+}
+
+export interface TitleScope {
+  cap?: number
+  /**
+   * Meetings and persons of this meeting account only, applied before the newest matches are cut: a broad piece
+   * matched in other accounts' titles would otherwise leave this account's older ones out.
+   */
+  accountId?: number
+}
+
+/** A person is in a meeting account when they joined one of its meetings. */
+const IN_ACCOUNT: Partial<Record<TitleKind, string>> = {
+  meeting: "b.account_id = ?",
+  person:
+    "EXISTS (SELECT 1 FROM identity_links l JOIN meeting_participants p ON p.identity_id = l.identity_id " +
+    "JOIN meetings m ON m.id = p.meeting_id WHERE l.person_id = b.id AND m.account_id = ? AND m.deleted_at IS NULL)",
 }
 
 /** A document is also found by the name of a file it is kept in (a Drive file's name, a path's last part). */
@@ -152,21 +170,25 @@ const BY_FILE_NAME =
   "WHERE file_names_fts MATCH ? AND f.deleted_at IS NULL AND d.deleted_at IS NULL"
 
 export const titleTrigramsOver = ({ database }: StoreContext): TitleTrigrams => ({
-  holding: async (kind, words, { cap = TITLE_CAP } = {}) => {
+  holding: async (kind, words, { cap = TITLE_CAP, accountId } = {}) => {
     const pieces = titlePieces(words)
     if (!pieces.length || cap <= 0) return []
     const index: TitleIndex = TITLE_INDEXES[kind]
+    const inAccount = accountId === undefined ? undefined : IN_ACCOUNT[kind]
+    if (accountId !== undefined && inAccount === undefined)
+      throw new CliError("validation_error", `${kind} titles have no meeting account to scope them by`)
+    const scoped = accountId === undefined ? [] : [accountId]
     const columns = kind === "document" ? [...index.columns, "file"] : index.columns
     const own =
       `SELECT b.id, ${index.columns.map((column) => `b.${column}`).join(", ")}${kind === "document" ? ", NULL AS file" : ""}, ` +
       `${index.at} AS at FROM ${index.table} f JOIN ${index.of} b ON b.id = f.rowid ` +
-      `WHERE ${index.table} MATCH ? AND ${index.live}`
+      `WHERE ${index.table} MATCH ? AND ${index.live}${inAccount ? ` AND ${inAccount}` : ""}`
     const match = pieces.map(trigramPart).join(" AND ")
     const rows = database
       .prepare(
         `${kind === "document" ? `${own} UNION ALL ${BY_FILE_NAME}` : own} ORDER BY at DESC, id DESC LIMIT ${Math.max(READ_CAP, cap)}`,
       )
-      .all(...(kind === "document" ? [match, match] : [match]))
+      .all(...(kind === "document" ? [match, match] : [match, ...scoped]))
     const best = new Map<number, TitleTier>()
     for (const row of rows) {
       const tier = tierOf(

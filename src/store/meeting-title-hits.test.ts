@@ -3,6 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, expect, it } from "vitest"
 import { sampleMeeting } from "../meetings/testing/index.js"
+import { openCache } from "./open.js"
 import { openStore } from "./store.js"
 
 const opened: { close(): unknown }[] = []
@@ -36,7 +37,7 @@ const fixture = async () => {
     while (left.remaining)
     return saved.meeting.id
   }
-  return { store, accountId, otherId, save }
+  return { store, accountId, otherId, save, path }
 }
 
 it("finds a meeting by its title after every passage: whole word, then word start, then a piece inside", async () => {
@@ -105,4 +106,30 @@ it("pages from passages into title hits with one cursor", async () => {
   async function firstCursor() {
     return (await store.meetings.searchHits("budget", { accountId, titles: true, limit: 1 })).nextCursor
   }
+})
+
+it("finds an old title or name of the chosen account past a thousand newer matches in another (BUG-13)", async () => {
+  const { store, accountId, otherId, save, path } = await fixture()
+  const titled = await save(accountId, 1, "Harbour review", "nothing here")
+  const named = await save(accountId, 2, "Weekly", "nothing here", "Zebulon Harbourne")
+  const db = await openCache(path)
+  opened.push(db)
+  db.exec("BEGIN")
+  const meeting = db.prepare(
+    "INSERT INTO meetings (account_id, external_id, title, started_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+  )
+  const person = db.prepare("INSERT INTO persons (name, created_at, updated_at) VALUES (?, ?, ?)")
+  for (let at = 0; at < 1001; at++) {
+    meeting.run(otherId, `newer-${at}`, `Harbour ${at}`, 10_000 + at, 10_000, 10_000)
+    person.run(`Harbourne ${at}`, 10_000 + at, 10_000 + at)
+  }
+  db.exec("COMMIT")
+  const page = await store.meetings.searchHits("harbour", { accountId, titles: true })
+  expect(page.items.map(({ meetingId, scope }) => [meetingId, scope])).toEqual(
+    expect.arrayContaining([
+      [titled, "title"],
+      [named, "title"],
+    ]),
+  )
+  expect(page.items.every(({ meetingId }) => meetingId === titled || meetingId === named)).toBe(true)
 })

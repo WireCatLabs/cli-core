@@ -347,6 +347,13 @@ swaps the embedding runtime in tests.
 zoom-cli still mounts its own copies (`src/meeting-semantic-commands.ts`, `src/meeting-search-commands.ts`); moving
 it onto these is its own pull request.
 
+`search all` reads meeting passages by meaning too, with the model every other lane reads (`meaningModel`), so its
+cosines compare with notes, events and messages. It never embeds: an account whose passages have no vector of that
+model is searched by words, and its entry in `meetings` says why (`meaningSkipped`); one that has them says
+`by: "words and meaning"`. Words and meaning are fused as `searchMeetingsCombined` fuses them: a word hit on a line
+inside a passage meaning found is that passage, found both ways. `--quick` and `--exact` read no vectors and load no
+model. A title or name piece is read within the account searched, before the newest 1,000 matches are cut.
+
 ## Tags on calls and other meetings
 
 A meeting is a tag target in the knowledge store (`{ type: "meeting", id }`), with the same `taggings` rows as every

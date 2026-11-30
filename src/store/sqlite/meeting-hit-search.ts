@@ -89,7 +89,7 @@ const fields = ["title", "overview", "sections", "next_steps", "content"]
 const SCOPES = ["transcript", "chat", "summary", "title"] as const
 const PASSAGE_TIERS = 3
 const TITLE_KIND = 3
-/** How many meetings and people a title or name piece may hold before the account's filters apply. */
+/** How many of the account's meetings and people a title or name piece may hold before the other filters apply. */
 const TITLE_READ = 1000
 
 /** The words of a query that is only words and quoted phrases, and whether any is `exact:`; else `undefined`. */
@@ -149,7 +149,7 @@ export function meetingHitSearchOver(context: StoreContext): MeetingSearchStore 
       const pieces = plain ? titlePieces(plain.text) : []
       const heldBy = async (kind: "meeting" | "person"): Promise<[number, number][]> =>
         pieces.length && plain
-          ? (await titles.holding(kind, plain.text, { cap: TITLE_READ }))
+          ? (await titles.holding(kind, plain.text, { cap: TITLE_READ, accountId: input.accountId }))
               // `exact:` asks for words as written: a word's start or a piece inside one is not one.
               .filter(({ tier }) => !plain.exact || WHOLE_WORD_TIERS.includes(tier))
               .map(({ id, tier }): [number, number] => [id, PASSAGE_TIERS + TITLE_TIERS.indexOf(tier)])

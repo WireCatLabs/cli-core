@@ -1,21 +1,29 @@
 import { CliError } from "@wirecat/cli-base"
 import type { QueryAst, QueryNode } from "@wirecat/cli-base/query"
 import { holdsKind } from "../domain/providers.js"
+import type { WarmEmbedders } from "../embeddings/embed.js"
+import { skipsMeaning } from "../embeddings/engine.js"
+import { meaningFloor, textModel, vectorModelKey } from "../embeddings/models.js"
 import {
   formatMeetingReference,
   liftMeetingFields,
   type Meeting,
   type MeetingHitSearchRequest,
   parseMeetingQuery,
+  parseMeetingReference,
   READ_BUDGET_EXCEEDED,
   type SearchHit,
 } from "../meetings/index.js"
+import { RRF_K } from "../search/fusion.js"
 import { fold } from "../store/normalize.js"
 import type { AccountKey, MessageStore, StoredAccount } from "../store/store.js"
 import { excerpt } from "./excerpt.js"
+import { meaningModel } from "./meaning-model.js"
 import { resolveMeetingSelection } from "./meeting-hit-search.js"
+import { localModel, withLocal } from "./notes-search.js"
 import { plainQueryText } from "./notes-title-tier.js"
 import type { Skipped } from "./search-all.js"
+import { QUICK_WORDS_ONLY } from "./search-all-rank.js"
 
 export interface MeetingSearchItem {
   kind: "meeting"
@@ -39,7 +47,7 @@ export interface MeetingSearchItem {
   language?: string | null
   line?: number
   linesTotal?: number
-  foundBy: ("title" | "words")[]
+  foundBy: ("title" | "words" | "meaning")[]
   /** `corrected`: a query word matched only a spelling speech recognition may have garbled, listed in `corrections`. */
   match?: "corrected"
   corrections?: { from: string; to: string[] }[]
@@ -52,6 +60,10 @@ export interface MeetingAccountCoverage {
   /** `pending`: passages saved since the index was last built are not found yet; a sync builds it. */
   indexing: "ready" | "pending"
   hasMore: boolean
+  /** Words always; meaning too when the model is on disk and this account's passages have its vectors. */
+  by: "words" | "words and meaning"
+  /** Why this account's passages were not searched by meaning, when they were not. */
+  meaningSkipped?: string
 }
 
 export interface MeetingLaneRequest {
@@ -71,6 +83,12 @@ export interface MeetingLaneRequest {
   scopes?: readonly StoredAccount["scope"][]
   /** Meetings were asked for by name (`--only meetings`): having none to read is then a skip, not silence. */
   asked?: boolean
+  /** The words meaning looks up, as the other lanes embed them; `undefined` when the query has fields or operators. */
+  meaningWords?: string
+  /** The search's models, shared with the other lanes so the model loads once. */
+  embedders?: Pick<WarmEmbedders, "get">
+  env?: NodeJS.ProcessEnv
+  command?: string
   signal?: AbortSignal
 }
 
@@ -80,6 +98,8 @@ export interface MeetingLaneFound {
   read: StoredAccount[]
   skipped: Skipped<"meetings">[]
   coverage: MeetingAccountCoverage[]
+  /** The best cosine of each meeting meaning found, by its `ref`: one model for every source, so these compare. */
+  cosines: Map<string, number>
 }
 
 /** More passages of one meeting would crowd out every other source. */
@@ -218,7 +238,7 @@ export const meetingLane = async (
             ? "this account is not in the store yet"
             : "no meeting account in this scope",
       })
-    return { items: [], hasMore: false, read, skipped, coverage: [] }
+    return { items: [], hasMore: false, read, skipped, coverage: [], cosines: new Map() }
   }
 
   const lifted = liftMeetingFields(request.text, { accountId: first.id }, undefined, request.timezone)
@@ -236,14 +256,136 @@ export const meetingLane = async (
     try {
       const found = await accountHits(store, account, query, { ...input, accountId: account.id }, request)
       lists.push(found.ranked)
-      coverage.push({ provider: account.provider, account: account.account, ...found.coverage })
+      coverage.push({ provider: account.provider, account: account.account, ...found.coverage, by: "words" })
       answered.push(account)
     } catch (error) {
       if (!(error instanceof CliError) || error.code === "cancelled") throw error
       skipped.push({ source: `${account.provider}:${account.account}`, code: error.code, reason: error.message })
     }
   }
-  return { items: merged(lists), hasMore: coverage.some((one) => one.hasMore), read: answered, skipped, coverage }
+  const byWords = merged(lists)
+  const near = await nearestPassages(store, answered, input, request)
+  for (const [at, one] of answered.entries()) {
+    const reason = near.skipped.get(one.id)
+    const held = coverage[at] as MeetingAccountCoverage
+    if (reason === undefined) held.by = "words and meaning"
+    else held.meaningSkipped = reason
+  }
+  const cosines = new Map<string, number>()
+  for (const { item, score } of near.hits) cosines.set(item.ref, Math.max(score, cosines.get(item.ref) ?? score))
+  return {
+    items: near.hits.length ? fused(byWords, near.hits, request.question === true) : byWords,
+    hasMore: coverage.some((one) => one.hasMore),
+    read: answered,
+    skipped,
+    coverage,
+    cosines,
+  }
+}
+
+interface NearPassage {
+  item: MeetingSearchItem
+  score: number
+  transcriptId: number
+  firstPosition: number
+  lastPosition: number
+}
+
+/**
+ * Each meeting account's passages nearest the words, best first across accounts: one model for every account and
+ * source, the one the other lanes read, so cosines compare. An account without its vectors is skipped with why.
+ */
+const nearestPassages = async (
+  store: MessageStore,
+  accounts: StoredAccount[],
+  { after: _after, limit: _limit, maxReadBytes: _bytes, accountId: _account, ...selection }: MeetingHitSearchRequest,
+  { meaningWords: words, quick, exact, window, env, command, embedders }: MeetingLaneRequest,
+): Promise<{ hits: NearPassage[]; skipped: Map<number, string> }> => {
+  const skipped = new Map<number, string>()
+  const hits: NearPassage[] = []
+  const skipAll = (reason: string, among = accounts) => {
+    for (const one of among) skipped.set(one.id, reason)
+    return { hits, skipped }
+  }
+  if (!accounts.length) return { hits, skipped }
+  // A typing search reads no vectors at all: counting them alone costs more than its budget.
+  if (quick) return skipAll(QUICK_WORDS_ONLY)
+  if (exact) return skipAll("--exact searches words as written")
+  if (words === undefined) return skipAll("the query has fields or operators, which meaning cannot follow")
+  const model = textModel(await meaningModel(store, env), env)
+  const key = vectorModelKey(model)
+  const ready: StoredAccount[] = []
+  for (const one of accounts)
+    if ((await store.meetingVectors.status({ accountId: one.id, model: key })).embedded) ready.push(one)
+    else skipped.set(one.id, `no meeting has vectors of ${model.id} yet, so only words were matched`)
+  if (!ready.length) return { hits, skipped }
+  let vector: Float32Array
+  try {
+    const local = localModel(model.id, env, command)
+    const [one] = await withLocal(
+      local.model,
+      local.directory,
+      undefined,
+      (embedder) => embedder.embed([words], "query"),
+      embedders,
+      local.engine,
+    )
+    vector = one as Float32Array
+  } catch (error) {
+    if (!skipsMeaning(error)) throw error
+    return skipAll(error.message, ready)
+  }
+  const floor = meaningFloor(key)
+  for (const account of ready) {
+    const found = await store.meetingVectors.ranked(key, vector, {
+      ...selection,
+      accountId: account.id,
+      limit: window,
+    })
+    for (const hit of found.items)
+      if (hit.score > floor)
+        hits.push({
+          item: passageItem(account, hit),
+          score: hit.score,
+          transcriptId: hit.transcriptId,
+          firstPosition: hit.firstPosition,
+          lastPosition: hit.lastPosition,
+        })
+  }
+  return { hits: hits.sort((a, b) => b.score - a.score), skipped }
+}
+
+/**
+ * Words and meaning as one list by reciprocal rank fusion, as `search meetings --model` ranks them: a transcript line
+ * found by words inside a passage meaning found is that passage, found both ways. A question's any-word list holds
+ * most of what meaning finds, so there its hit votes once.
+ */
+const fused = (byWords: MeetingSearchItem[], near: NearPassage[], question: boolean): MeetingSearchItem[] => {
+  const scored = byWords.map((item, rank) => ({ item, score: 1 / (RRF_K + rank + 1) }))
+  const perMeeting = new Map<string, number>()
+  for (const { item } of scored) perMeeting.set(item.ref, (perMeeting.get(item.ref) ?? 0) + 1)
+  near.forEach((passage, rank) => {
+    const vote = 1 / (RRF_K + rank + 1)
+    const inside = scored.find(({ item }) => {
+      const cue = item.cueRef === undefined ? undefined : parseMeetingReference(item.cueRef)
+      return (
+        cue?.transcriptId === passage.transcriptId &&
+        cue.cuePosition !== undefined &&
+        passage.firstPosition <= cue.cuePosition &&
+        cue.cuePosition <= passage.lastPosition
+      )
+    })
+    if (inside) {
+      if (!inside.item.foundBy.includes("meaning")) inside.item.foundBy = [...inside.item.foundBy, "meaning"]
+      inside.score = question ? Math.max(inside.score, vote) : inside.score + vote
+      return
+    }
+    const seen = perMeeting.get(passage.item.ref) ?? 0
+    if (seen >= MOST_HITS_PER_MEETING) return
+    perMeeting.set(passage.item.ref, seen + 1)
+    scored.push({ item: passage.item, score: vote })
+  })
+  return scored.sort((a, b) => b.score - a.score).map(({ item }) => item)
 }
 
 /** A hit with what orders it among other accounts' hits: its tier, then how recent its meeting is. */
@@ -307,7 +449,7 @@ const accountHits = async (
         keep({ item: titleItem(account, meeting, text), tier: 1, started: meeting.startedAt ?? 0 })
   // `--exact` asks for words as written: a piece inside a title is not one.
   const typed = titles && !exact ? plainQueryText(text) : undefined
-  const pieces = typed === undefined ? [] : await store.titles.holding("meeting", typed)
+  const pieces = typed === undefined ? [] : await store.titles.holding("meeting", typed, { accountId: account.id })
   const titled = new Set(ranked.map(({ item }) => item.meetingId))
   // NEED-167 A: a piece inside a title ranks below every passage, whole word, word start or other form.
   if (pieces.length)
@@ -392,6 +534,30 @@ const meetingItem = (account: StoredAccount, hit: SearchHit & { ref: string }, q
       }
     : {}),
 })
+
+const passageItem = (
+  account: StoredAccount,
+  hit: Awaited<ReturnType<MessageStore["meetingVectors"]["ranked"]>>["items"][number],
+): MeetingSearchItem => {
+  const at = { type: "meeting" as const, accountId: account.id, meetingId: hit.meetingId }
+  return {
+    kind: "meeting",
+    ref: formatMeetingReference(at),
+    provider: account.provider,
+    account: account.account,
+    accountId: account.id,
+    title: hit.title,
+    timestamp: hit.startedAt === null ? null : new Date(hit.startedAt).toISOString(),
+    // A passage meaning found need not hold any word of the query, so it starts where the passage starts.
+    text: excerpt(hit.text, ""),
+    meetingId: hit.meetingId,
+    scope: "transcript",
+    id: hit.firstRowId ?? hit.firstPosition,
+    startMs: hit.startMs,
+    cueRef: formatMeetingReference({ ...at, transcriptId: hit.transcriptId, cuePosition: hit.firstPosition }),
+    foundBy: ["meaning"],
+  }
+}
 
 const titleItem = (account: StoredAccount, meeting: Meeting, query: string): MeetingSearchItem => ({
   kind: "meeting",

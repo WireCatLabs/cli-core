@@ -134,8 +134,20 @@ describe("meetings in search all", () => {
       "needle from bob",
     ])
     expect(found.meetings).toEqual([
-      { ...alice, indexing: "ready", hasMore: false },
-      { ...bob, indexing: "ready", hasMore: false },
+      {
+        ...alice,
+        indexing: "ready",
+        hasMore: false,
+        by: "words",
+        meaningSkipped: expect.stringContaining("no meeting has vectors"),
+      },
+      {
+        ...bob,
+        indexing: "ready",
+        hasMore: false,
+        by: "words",
+        meaningSkipped: expect.stringContaining("no meeting has vectors"),
+      },
     ])
   })
 
@@ -309,7 +321,15 @@ describe("meetings in search all", () => {
     await save(alice, "a", ["needle"], 1000, {}, { index: false })
     const index = vi.spyOn(store.meetings, "indexSearch")
     const found = await searchAll(store, caller, meetingsOnly())
-    expect(found.meetings).toEqual([{ ...alice, indexing: "pending", hasMore: false }])
+    expect(found.meetings).toEqual([
+      {
+        ...alice,
+        indexing: "pending",
+        hasMore: false,
+        by: "words",
+        meaningSkipped: expect.stringContaining("no meeting has vectors"),
+      },
+    ])
     expect(index).not.toHaveBeenCalled()
   })
 

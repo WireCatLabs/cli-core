@@ -91,8 +91,8 @@ describe("allAnswer", () => {
       {
         ...found(undefined),
         meetings: [
-          { provider: "zoom", account: "ready-one", indexing: "ready", hasMore: false },
-          { provider: "zoom", account: "pending-one", indexing: "pending", hasMore: false },
+          { provider: "zoom", account: "ready-one", indexing: "ready", hasMore: false, by: "words" },
+          { provider: "zoom", account: "pending-one", indexing: "pending", hasMore: false, by: "words" },
         ],
       },
       { limit: 10 },

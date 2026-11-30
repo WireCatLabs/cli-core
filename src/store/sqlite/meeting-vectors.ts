@@ -59,7 +59,14 @@ export interface MeetingVectors {
     query: Float32Array,
     input: MeetingSelection & Scope & TextBudget & { limit: number; maxChunks?: number },
   ): Promise<{
-    items: (MeetingVectorHit & { text: string; title: string | null; startedAt: number | null })[]
+    items: (MeetingVectorHit & {
+      text: string
+      title: string | null
+      startedAt: number | null
+      /** The passage's first line: its stored id and how far into the meeting it is. */
+      firstRowId: number | null
+      startMs: number | null
+    })[]
     scanned: number
     complete: boolean
   }>
@@ -108,11 +115,11 @@ const textOf = (
   signal?.throwIfAborted()
   const rows = context.database
     .prepare(
-      "SELECT position, speaker_name, text FROM meeting_transcript_rows WHERE meeting_transcript_id=? ORDER BY position LIMIT ?",
+      "SELECT id, position, start_ms, speaker_name, text FROM meeting_transcript_rows WHERE meeting_transcript_id=? ORDER BY position LIMIT ?",
     )
     .all(transcriptId, maxRows)
   let text = ""
-  const positions: { position: number; start: number; end: number }[] = []
+  const positions: { id: number; position: number; startMs: number | null; start: number; end: number }[] = []
   for (const row of rows) {
     signal?.throwIfAborted()
     const body = String(row.text)
@@ -121,7 +128,13 @@ const textOf = (
     if (text) text += "\n"
     const start = text.length
     text += line
-    positions.push({ position: Number(row.position), start, end: text.length })
+    positions.push({
+      id: Number(row.id),
+      position: Number(row.position),
+      startMs: row.start_ms == null ? null : Number(row.start_ms),
+      start,
+      end: text.length,
+    })
   }
   return { text, positions, meetingId: Number(parent.meeting_id), readBytes: Number(preflight?.bytes ?? 0) }
 }
@@ -159,6 +172,8 @@ const chunkText = (
     meetingId: document.meetingId,
     firstPosition: cues[0]?.position ?? 0,
     lastPosition: cues.at(-1)?.position ?? 0,
+    firstRowId: cues[0]?.id ?? null,
+    startMs: cues[0]?.startMs ?? null,
   }
 }
 export const meetingVectorsOver = (context: StoreContext): MeetingVectors => ({
@@ -405,6 +420,8 @@ export const meetingVectorsOver = (context: StoreContext): MeetingVectors => ({
           transcriptId: Number(row.chunkable_id),
           firstPosition: text.firstPosition,
           lastPosition: text.lastPosition,
+          firstRowId: text.firstRowId,
+          startMs: text.startMs,
           hash: String(row.content_hash),
           score,
           text: text.text,

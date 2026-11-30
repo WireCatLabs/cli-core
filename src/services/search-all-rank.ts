@@ -7,6 +7,8 @@ import { isFunctionWord, words as plainWords } from "../search/question-plan.js"
 import { type WordsQuery, wordsQueryOf } from "../search/words-query.js"
 import type { SearchAllItem, SearchAllRecordItem } from "./search-all.js"
 
+export const QUICK_WORDS_ONLY = "--quick searches words only"
+
 /**
  * What a deal or a lead is found by: plain words or phrases, all of them or any with OR, and words a hit must not
  * hold. Anything else is refused, so `search all` skips deals with the reason instead of matching a field they lack.

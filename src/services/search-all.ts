@@ -44,6 +44,7 @@ import {
   meaningWordsOf,
   oneList,
   PERIOD_DEPTH,
+  QUICK_WORDS_ONLY,
   titleWords,
 } from "./search-all-rank.js"
 import { isRecordLane, RECORD_LANES, type RecordLane, searchRecordLane } from "./search-all-records.js"
@@ -56,7 +57,6 @@ export { titleWords } from "./search-all-rank.js"
 
 /** How many of the newest messages, and of the newest mails, a 1–2 letter quick search reads. */
 export const QUICK_NEWEST_ROWS = 2_000
-const QUICK_WORDS_ONLY = "--quick searches words only"
 const RECORD_WORDS_ONLY =
   "people, tags, projects, organizations, memories and posts are found by the words of their names and text only"
 // Every meaning lane asks its model through this, and steps aside to words, as for a model not downloaded.
@@ -777,6 +777,10 @@ export const searchAll = async (
             // A question finds passages that hold some of its words, as every other source does.
             text: (discover ? questionLookup(request.text) : undefined) ?? request.text,
             ...(discover ? { question: true } : {}),
+            meaningWords: meaningWordsOf(discover ? questionText(request.text) : request.text),
+            embedders,
+            ...(command === undefined ? {} : { command }),
+            ...(request.env === undefined ? {} : { env: request.env }),
             window: depth,
             ...(scope?.meetings === undefined ? {} : { accounts: scope.meetings }),
             ...(request.meetingScopes === undefined ? {} : { scopes: request.meetingScopes }),
@@ -790,6 +794,7 @@ export const searchAll = async (
           if (!found.read.length) continue
           hasMore ||= found.hasMore
           meetings = found.coverage
+          for (const [ref, cosine] of found.cosines) cosines.set(ref, Math.max(cosine, cosines.get(ref) ?? cosine))
           for (const { id } of found.read) meetingAccountsRead.add(id)
           lists.push(found.items)
           for (const { provider, account } of found.read) accounts.push({ resource, provider, account })
