@@ -28,5 +28,17 @@
     "pr": 3506,
     "until": "2026-12-13",
     "reason": "search all gains --quick and six record lanes for --only (#3506, P3). wcat main's reviewed contract overrides for search all still describe cli-core's search all without --quick, so it refuses to start with contract.unacknowledged-override; it passes on its own cli-core 3.4.1. wirecat PR feat/search-quick-read-only updates the overrides and merges after the release."
+  },
+  {
+    "repo": "beeline-cli",
+    "pr": 3506,
+    "until": "2026-12-13",
+    "reason": "A search never writes (#3506, P3): searchMeetingHits takes no refreshIndex option any more, since a search only reads the index the store's upkeep builds. beeline-cli's src/commands/meetings.ts still passes `{ refreshIndex: indexes }` as a fourth argument, so its build fails with TS2554; it passes on its own cli-core 3.4.1 and drops the argument when it adopts 3.6."
+  },
+  {
+    "repo": "zoom-cli",
+    "pr": 3506,
+    "until": "2026-12-13",
+    "reason": "A search never writes (#3506, P3): the meeting batch reader's `index` is optional, since a batch search no longer builds the index. zoom-cli's src/store-commands.ts and src/store-connection.ts call `(await batchReader()).index(...)` unguarded, so its build fails with TS2722; it passes on its own cli-core 3.4.1 and guards or drops the call when it adopts 3.6."
   }
 ]
