@@ -1784,6 +1784,7 @@ NewPoll · interface · solution?: string;
 NewPoll · interface · };
 NewPoll · interface · closeAfter?: number;
 NewPoll · interface · }
+NotIndexed · type · export type NotIndexed = Partial<Record<"messages" | "notes" | "events" | "mail" | "memories" | "tasks" | "meetings", number>>;
 NoticeOptions · interface · export interface NoticeOptions {
 NoticeOptions · interface · tty?: boolean;
 NoticeOptions · interface · environment?: UpdateEnvironment;
@@ -2430,6 +2431,18 @@ ScheduleLimits · type · export type ScheduleLimits = Partial<Pick<Schedule, "m
 ScheduleLimits · type · models: Partial<Record<Harness, string>>;
 ScheduleLimits · type · leanStart: boolean;
 ScheduleLimits · type · }>;
+SearchUpkeep · interface · export interface SearchUpkeep {
+SearchUpkeep · interface · messages: number;
+SearchUpkeep · interface · stems: number;
+SearchUpkeep · interface · notes: number;
+SearchUpkeep · interface · events: number;
+SearchUpkeep · interface · mail: number;
+SearchUpkeep · interface · memories: number;
+SearchUpkeep · interface · tasks: number;
+SearchUpkeep · interface · meetings: number;
+SearchUpkeep · interface · terms: number;
+SearchUpkeep · interface · done: boolean;
+SearchUpkeep · interface · }
 SecretInput · interface · export interface SecretInput {
 SecretInput · interface · input?: NodeJS.ReadableStream & {
 SecretInput · interface · isTTY?: boolean;
@@ -4327,6 +4340,12 @@ inCommandRun · const · export declare const inCommandRun: <T>(command: Command
 inRun · const · export declare const inRun: <T>(scope: RunScope, body: () => T) => T;
 inSection · const · export declare const inSection: <T extends Command>(command: T, section: HelpSection) => T;
 inboxCommand · const · export declare const inboxCommand: (messenger: import("./index.js").Messenger) => import("commander").Command;
+indexAfterSync · const · export declare const indexAfterSync: (store: {
+indexAfterSync · const · searchIndex: Pick<SearchIndexStore, "upkeep">;
+indexAfterSync · const · }, { budgetMs, signal }?: {
+indexAfterSync · const · budgetMs?: number;
+indexAfterSync · const · signal?: AbortSignal;
+indexAfterSync · const · }) => Promise<SearchUpkeep>;
 inputPolicy · const · export declare const inputPolicy: (input: NodeJS.ReadableStream) => InputPolicy;
 isBody · const · export declare const isBody: (value: unknown) => value is Body;
 isFolderProvider · const · export declare const isFolderProvider: (provider: string) => boolean;

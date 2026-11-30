@@ -210,7 +210,14 @@ describe("generated command help", () => {
   it("reports the commands still on a generated example", () => {
     const report = exampleReport(createProgram(tool))
 
-    expect(report.written).toEqual(["commands info", "messages link"])
+    expect(report.written).toEqual([
+      "commands info",
+      "messages link",
+      "store info",
+      "store recover",
+      "store recover run",
+      "store migrate",
+    ])
     expect(report.generated).toEqual([
       "commands",
       "messages list",
@@ -218,6 +225,6 @@ describe("generated command help", () => {
       "messages delete",
       "search messages",
     ])
-    expect(report.text).toMatch(/^tg: 2 of 7 commands have a written example; 5 show a generated one:/)
+    expect(report.text).toMatch(/^tg: 6 of 11 commands have a written example; 5 show a generated one:/)
   })
 })

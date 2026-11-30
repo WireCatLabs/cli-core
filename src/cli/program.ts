@@ -83,6 +83,7 @@ import { assertSharedContracts } from "./shared-contracts.js"
 import { skillSourceOf } from "./skill-command.js"
 import { refreshSkills, skipsSkillRefresh } from "./skill-refresh.js"
 import { commandAt, failureSteps, lineOf, typedCommandPath, withLines } from "./steps.js"
+import { addStoreMigrate } from "./store-migrate.js"
 import { unknownSubcommand } from "./subcommand-hint.js"
 import { isSignIn, unknownProfile } from "./unknown-profile.js"
 import { untrustedMarkOf, withoutRunMarks } from "./untrusted-marks.js"
@@ -207,6 +208,7 @@ export const createProgram = (definition: ProgramDefinition, { out, err }: Progr
 
   for (const command of mounted) program.addCommand(command)
   configure?.(program)
+  addStoreMigrate(program, app)
   if (!contractsChecked.has(definition)) {
     if (definition.rows) entityRows(definition.rows)
     assertSharedContracts(program)

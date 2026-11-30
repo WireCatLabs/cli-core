@@ -60,6 +60,7 @@ describe("scoped command discovery", () => {
       "messages",
       "chats",
       "contacts",
+      "store",
     ])
     expect(packet.exit_codes.validation_error).toBe(2)
   })
@@ -197,6 +198,10 @@ describe("commands as text", () => {
         app commands [path]                                   every command by section; --json prints its contract, one path per call
         app commands info [path]                              one command contract, or all schemas, error reasons and explicit overrides
         app session start                                     log in (writes)
+        app store info                                        the shared store's format, size and contents, and whether this tool can read it
+        app store recover                                     what is damaged in the store and how to recover it
+        app store recover run                                 rebuild a damaged store from every row it can read (writes)
+        app store migrate [options]                           migrate an older local store (writes)
 
       Other
         app extras show                                       something no section claims"

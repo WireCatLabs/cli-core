@@ -791,6 +791,7 @@
     },
     {
       "includes": [
+        "src/cli/program.ts",
         "src/crm/cli/index.ts",
         "src/errors/reasons.ts",
         "src/store/sqlite/emails.ts",

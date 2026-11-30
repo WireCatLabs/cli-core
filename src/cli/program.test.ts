@@ -1562,3 +1562,38 @@ describe("the daily line about a newer version", () => {
     expect(asked).toBe(before)
   })
 })
+
+describe("store migrate on every CLI", () => {
+  const storeOf = (program: Command) => program.commands.find((command) => command.name() === "store")
+  const leaves = (program: Command) => storeOf(program)?.commands.map((command) => command.name())
+  const tree = (commands: () => Command[], configure?: (program: Command) => void) =>
+    createProgram({ app, commands, ...(configure ? { configure } : {}) })
+
+  it("**mounts a store group with migrate** in a CLI that has no store group", async () => {
+    const program = tree(() => [new Command("chats")])
+    expect(leaves(program)).toEqual(["info", "recover", "migrate"])
+
+    const streams = captureStreams()
+    const env = { ...process.env, MESSAGING_STORE: join(mkdtempSync(join(tmpdir(), "migrate-")), "wirecat.db") }
+    const code = await run(["store", "migrate", "--json"], { app, commands: () => [] }, { streams, tty: false, env })
+    expect(code).toBe(0)
+    expect(JSON.parse(streams.stdout.join("")).item).toMatchObject({ exists: false })
+  })
+
+  it("adds migrate to a store group that has only `store info`", () => {
+    expect(leaves(tree(() => [cli.sharedStoreCommand()]))).toEqual(["info", "migrate"])
+  })
+
+  it("**keeps the CLI's own migrate**, mounted in its commands or in configure, and adds no second", () => {
+    const own = cli.storeMigrateCommand({ app }).description("this CLI's own")
+    const inCommands = tree(() => [cli.sharedStoreCommand().addCommand(own)])
+    expect(leaves(inCommands)).toEqual(["info", "migrate"])
+    expect(storeOf(inCommands)?.commands.find((command) => command.name() === "migrate")).toBe(own)
+
+    const inConfigure = tree(
+      () => [],
+      (program) => program.addCommand(new Command("store").addCommand(new Command("migrate"))),
+    )
+    expect(leaves(inConfigure)).toEqual(["migrate"])
+  })
+})

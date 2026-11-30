@@ -79,7 +79,9 @@ describe("error reasons", () => {
       expect(failed(error).structuredContent).toEqual(object)
       const streams = captureStreams()
       await run(["item", "--json", "--no-record"], failing(error), { streams, tty: false, env: process.env })
-      expect(JSON.parse(streams.stderr[0] ?? "")).toEqual(object)
+      // Every CLI has `store recover`, so a damaged store also names it.
+      const recover = { error: { ...object.error, next: [expect.objectContaining({ command: "store recover" })] } }
+      expect(JSON.parse(streams.stderr[0] ?? "")).toEqual(entry.reason === "store.damaged" ? recover : object)
     },
   )
 
@@ -185,14 +187,6 @@ describe("a damaged store file", () => {
     expect(object.next).toEqual([expect.objectContaining({ command: "store recover" })])
     expect(code).not.toBe(1)
     expect(failed(error).structuredContent).toMatchObject({ error: { reason: "store.damaged" } })
-  })
-
-  it("names no command a CLI without store recover or doctor --deep does not have", async () => {
-    const streams = captureStreams()
-    await run(["item", "--json", "--no-record"], failing(malformed), { streams, tty: false, env: process.env })
-    const { error: object } = JSON.parse(streams.stderr[0] ?? "")
-    expect(object).toMatchObject({ reason: "store.damaged", message: "the store file is damaged" })
-    expect(object.next).toBeUndefined()
   })
 
   it("keeps SQLite's own frames for the run record", () => {
