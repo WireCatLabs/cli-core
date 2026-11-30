@@ -1246,6 +1246,7 @@ its meaning, and this table is regenerated from it. **Bold** marks a clash still
 | `--purposes` | `<purposes>` | the linked chats' purposes to read, comma-separated, or all; a chat left out is counted |  | `projects evidence`, `projects status` |
 | `--query` | `<query>` | store what a search with this query finds on the messenger's server and shows unstored |  | `messages sync` (max, tg only) |
 | `--question` |  | match only questions |  | `replies edit` |
+| `--quick` |  | words and word starts only, for typing as you go: no meaning, no typo fixes, nothing written |  | `search all` |
 | `--quiet` |  | diagnostics off. **max's own copy is worded differently until T6 moves the command onto the shared one (e13)** |  | every command |
 | `--quiz` |  | a quiz: one answer is right, and a vote is final |  | `polls create` (tg-only) |
 | `--read-receipts` | `<on\|off>` | send read receipts |  | `account privacy set` (planned) |

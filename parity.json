@@ -884,6 +884,9 @@
     "--question": {
       "meaning": "match only questions"
     },
+    "--quick": {
+      "meaning": "words and word starts only, for typing as you go: no meaning, no typo fixes, nothing written"
+    },
     "--quiet": {
       "meaning": "diagnostics off",
       "note": "max's own copy is worded differently until T6 moves the command onto the shared one (e13)"
@@ -4253,6 +4256,7 @@
         "--limit": "all",
         "--only": "all",
         "--page": "all",
+        "--quick": "all",
         "--server-time": {
           "in": [],
           "planned": {
