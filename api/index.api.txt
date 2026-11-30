@@ -2321,6 +2321,11 @@ RowShape · interface · sections?: Readonly<Record<string, string>>;
 RowShape · interface · whole?: readonly string[];
 RowShape · interface · hidden?: readonly string[];
 RowShape · interface · oneLine?: boolean;
+RowShape · interface · under?: {
+RowShape · interface · field: string;
+RowShape · interface · row: RowShape;
+RowShape · interface · chars?: number;
+RowShape · interface · };
 RowShape · interface · }
 RunBotCommand · type · export type RunBotCommand = AgentProgram["run"];
 RunContext · type · export type RunContext = Pick<RunMetadata, "cliCommand" | "argv" | "unknownCommand" | "agent" | "via" | "mcp">;
