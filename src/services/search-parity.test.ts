@@ -18,6 +18,7 @@ import { syncTracker } from "../tracker/index.js"
 import { exampleTrackerRows, fakeTrackerSource } from "../tracker/testing/index.js"
 import { searchEvents } from "./events-search.js"
 import { listDocuments } from "./listings.js"
+import { searchMeetingHits } from "./meeting-hit-search.js"
 import { searchNotes } from "./notes-search.js"
 import { type SearchedResource, searchAll } from "./search-all.js"
 
@@ -183,7 +184,7 @@ const SOURCES: Record<string, Source> = {
       while (left.remaining)
     },
     find: async (store, text) =>
-      (await store.meetings.searchHits(text, { accountId: 1, titles: true })).items.map(
+      (await searchMeetingHits(store, text, { accountId: 1 }, { refreshIndex: false })).items.map(
         (hit) => `${hit.source?.title ?? ""} ${hit.text}`,
       ),
   },
