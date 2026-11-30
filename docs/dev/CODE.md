@@ -50,9 +50,17 @@ provider's times as `external_created_at`/`external_updated_at`, `seen_at` for t
 table names, every foreign key and pair indexed, `metadata` JSON only for what is never filtered. The tracker's
 `source_created_at` and `synced_at` are its old names and are not copied (WC-DATA-4).
 
-Every row a sync writes carries `account_id`, so one profile's deletion pass and purge never touch another's rows
-(plan 4: the account is host + user + resource owner). `provider` is on the repository only: every other row reaches
-it through `repository_id`, and a column copied to each row would be one more thing to keep in step.
+Every record a provider names (repository, identity, ref, revision, change, review, comment, release, relation)
+carries `account_id`, so one profile's deletion pass and purge never touch another's rows (plan 4: the account is host
++ user + resource owner). **Child lists do not**, on purpose: `code_ref_heads`, `code_revision_parents`,
+`code_revision_files`, `code_change_files` and `code_change_revisions` have no `account_id`, `external_id` or
+`deleted_at`. They have no identity at the provider; they reach the account through their parent and go with it in a
+purge. A revision's lists never change. A change's files and revisions are a snapshot of the change as last read,
+replaced whole in the save of the change, the one place the code domain removes rows itself: the provider's own
+current list is the fact, and a file a later push took out of a pull request is not "gone at the source". This
+departs from plan 4 and 5.1, which put `account_id` and `deleted_at` on every row (open question 13).
+`provider` is on the repository only: every other row reaches it through `repository_id`, and a column copied to each
+row would be one more thing to keep in step.
 
 ### Repositories, identities, refs
 
@@ -493,8 +501,9 @@ Q18 are answered by tables outside this domain and need no code index.
 | Q19 | which commit changed the setup docs | `code_revision_files_by_path` with `path = 'README.md'` |
 
 **A path is a range.** `path:src/auth/` reads `path >= 'src/auth/' AND path < 'src/auth0'` (the last character plus
-one), which the index serves as one range; `LIKE` and `GLOB` with a leading literal would too, but only under a
-case-insensitive `LIKE` setting the store does not use, so the range is spelled out. `path:src/auth` without a slash
+one), which the index serves as one range. A `GLOB` prefix would use the index too (`query-filter.ts` builds its
+prefixes so), but a path may hold `*`, `?` or `[`, which a pattern must escape and a range never needs, so the range
+is spelled out. `path:src/auth` without a slash
 means the file and the folder: `path = 'src/auth' OR (path >= 'src/auth/' AND path < 'src/auth0')`, two ranges.
 Paths compare as bytes (`BINARY`), as git stores them. A pattern with `*` inside is a later step.
 
@@ -857,7 +866,12 @@ No SQL in a CLI (WC-STORE-5). Every method is one transaction with no `await` in
 
 **One additive migration**, forward only (WC-STORE-7): the tables, indexes and word indexes above, and no change to
 an existing table except new values in open-ended text columns (`chunks.chunkable_type`, `mentions.source_type`).
-`minCompatible` stays where it is: an older build ignores tables it does not know. The number is taken in
+`minCompatible` stays where it is: an older build ignores tables it does not know, and the chunk reads checked
+(`note-search.ts`, `calendar-forget.ts`, `document-pictures.ts`) filter on `chunkable_type`, so a `code_*` chunk is
+not misread (a hedge: not every vector read was checked). One known cost: an older build's `drainMentions` dequeues a
+`mention_pending` row of a source type it does not know without reading it (`src/store/sqlite/mention-drain.ts:310`),
+so a code text queued while an older build wrote next lacks its mentions until `mentions rebuild` (open question
+14). The number is taken in
 [COORDINATION.md](COORDINATION.md#store-migrations) when the schema PR opens (83 is the next free one on
 2026-12-01), with its schema spec (`scripts/schema/code.mjs`, beside `tracker.mjs`), an upgrade test and a changelog
 fragment (WC-STORE-8, WC-STORE-9). The `tracker-key` expression index is its own migration in G5, agreed with the
@@ -929,3 +943,11 @@ Each with the answer this page assumes.
     against G3's final shape for `tracker:` so the two read alike.
 12. **Hit kind names** in `search all` (`change`, `revision`, `review`, `code_comment`, `release`): new words for the
     output vocabulary; G1's vocabulary review may rename them.
+13. **Child lists without `account_id`** and replaced whole on their parent's save (a change's files and revisions),
+    against plan 4's "every `code_*` row carries `account_id`" and the store's "sync never hard-deletes". Assumed:
+    allowed for lists with no provider identity, since the parent carries the account and the provider's current list
+    is the fact. The alternative is `account_id` and `deleted_at` on each child row, more columns on the largest
+    tables for no question the plan asks.
+14. **Mentions queued by a newer build and drained by an older one** are dropped unread. Assumed: acceptable, with
+    `mentions rebuild` as the repair and the code kinds' `MENTION_VERSIONS` marking what to redo; the alternative is a
+    change to the drain so an unknown type stays queued, which helps only builds released after it.
