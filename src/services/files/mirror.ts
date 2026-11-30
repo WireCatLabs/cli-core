@@ -760,8 +760,13 @@ export const syncFileMirror = async (options: FileMirrorOptions): Promise<FileMi
     result.downloaded.push(path)
     return true
   }
-  const expectOf = (file?: RemoteFile): Expect =>
-    file ? { sha256: file.sha256 as string, ...(file.md5 ? { md5: file.md5 } : {}) } : { absent: true }
+  const expectOf = (file: RemoteFile, saved?: FileEntry) => ({
+    sha256: file.sha256 as string,
+    ...(file.md5 ? { md5: file.md5 } : {}),
+    // The step treats an unchanged remote as the file the last sync saw, so it must still be that file. A changed one
+    // was judged by this listing, and some providers give an edited file a new id.
+    id: saved && saved.sha256 === file.sha256 ? saved.id : file.id,
+  })
   const changedHere = (step: Step) => conflict(step, "the local file changed during the sync")
 
   /**
@@ -824,7 +829,7 @@ export const syncFileMirror = async (options: FileMirrorOptions): Promise<FileMi
     save(true)
     versions.log({ path, event: "merged", direction: "both", parts, new: outcome, size: placed.size })
     const sent = { ...here, hash: outcome, size: placed.size, mtimeMs: placed.mtimeMs }
-    await upload(path, sent, expectOf(there), false, undefined, true)
+    await upload(path, sent, expectOf(there, last), false, undefined, true)
     result.merged.push(path)
     return true
   }
@@ -845,20 +850,14 @@ export const syncFileMirror = async (options: FileMirrorOptions): Promise<FileMi
         save()
         return
       case "upload":
-        if (here) await upload(path, here, expectOf(there), !there, there)
+        if (here) await upload(path, here, there ? expectOf(there, last) : { absent: true }, !there, there)
         return
       case "download":
         if (there && !(await download(path, there, here))) changedHere(step)
         return
       case "trash-remote":
         if (!there) return
-        await write("delete", "remote", path, () =>
-          target.trash(
-            remotePath(path),
-            { sha256: there.sha256 as string, ...(there.md5 ? { md5: there.md5 } : {}) },
-            signal,
-          ),
-        )
+        await write("delete", "remote", path, () => target.trash(remotePath(path), expectOf(there, last), signal))
         delete state.entries[path]
         save()
         versions.log({
@@ -911,7 +910,7 @@ export const syncFileMirror = async (options: FileMirrorOptions): Promise<FileMi
         const copy = copyName(path, options.remote, date, (name) => local.has(name) || remote.has(name))
         if (!(await download(copy, there, undefined, false))) return changedHere(step)
         if ((await versions.keep(join(root, copy))) !== there.sha256) await keepRemote(path, there)
-        await upload(path, here, expectOf(there), false)
+        await upload(path, here, expectOf(there, last), false)
         const { size, mtimeMs } = await stat(join(root, copy))
         const copied = { ...here, path: copy, absolute: join(root, copy), hash: there.sha256 as string, size, mtimeMs }
         await upload(copy, copied, { absent: true }, true)

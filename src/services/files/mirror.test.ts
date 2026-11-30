@@ -118,7 +118,12 @@ const fakeDisk = (rewrite?: (text: string, from: string) => string, declared = t
   }
   const check = async (path: string, expect: Expect) => {
     const here = existsSync(join(dir, path)) ? await describe(path) : undefined
-    const ok = "absent" in expect ? !here : here?.sha256 === expect.sha256 && (!expect.md5 || here?.md5 === expect.md5)
+    const ok =
+      "absent" in expect
+        ? !here
+        : here?.sha256 === expect.sha256 &&
+          (!expect.md5 || here?.md5 === expect.md5) &&
+          (!expect.id || here?.id === expect.id)
     if (!ok) throw new CliError("conflict", "the remote file is not as expected")
   }
   const target: FileTarget = {
@@ -179,6 +184,11 @@ const fakeDisk = (rewrite?: (text: string, from: string) => string, declared = t
     writeFrom: async (path: string, from: string) => {
       await pipeline(createReadStream(from), createWriteStream(join(dir, path)))
       touch(path)
+    },
+    /** Another client deletes the file and puts the same content back: another file, with a new id. */
+    recreate: (path: string) => {
+      ids.set(path, `res-${++next}`)
+      revision++
     },
     remove: (path: string) => {
       rmSync(join(dir, path))
@@ -336,7 +346,10 @@ describe("syncFileMirror, the three-way table", () => {
     put(context.root, "a.md", "one, edited")
     const result = await context.sync()
     expect(result).toMatchObject({ uploaded: ["a.md"], unchanged: 1 })
-    expect(context.disk.calls.find((call) => call.op === "upload")?.expect).toEqual(hashes("one"))
+    expect(context.disk.calls.find((call) => call.op === "upload")?.expect).toEqual({
+      ...hashes("one"),
+      id: context.disk.idOf("a.md"),
+    })
     expect(await context.disk.files()).toMatchObject({ "a.md": "one, edited" })
   })
 
@@ -367,17 +380,39 @@ describe("syncFileMirror, the three-way table", () => {
     expect(await context.local()).toMatchObject({ "torn.md": "y local" })
   })
 
-  it("sends a local deletion to the remote trash with the expected md5", async () => {
+  it("sends a local deletion to the remote trash with the expected md5 and the saved id", async () => {
     const context = await synced({ "a.md": "1", "b.md": "2", "c.md": "3", "d.md": "4" })
+    const id = context.disk.idOf("a.md")
     rmSync(join(context.root, "a.md"))
     const result = await context.sync()
     expect(result.trashed).toEqual([{ path: "a.md", side: "remote" }])
     expect(context.disk.calls.find((call) => call.op === "trash")).toEqual({
       op: "trash",
       path: "a.md",
-      expect: hashes("1"),
+      expect: { ...hashes("1"), id },
     })
     expect(context.disk.trash).toEqual([{ path: "a.md", content: "1" }])
+  })
+
+  it("keeps a remote file the same content replaced at that path, and reports a conflict instead of trashing it", async () => {
+    const context = await synced({ "a.md": "1", "b.md": "2", "c.md": "3", "d.md": "4" })
+    const saved = context.port.read().entries["a.md"]?.id
+    context.disk.recreate("a.md")
+    rmSync(join(context.root, "a.md"))
+    const result = await context.sync()
+    expect(result).toMatchObject({ trashed: [], conflicts: [expect.objectContaining({ path: "a.md" })] })
+    expect(context.disk.calls.find((call) => call.op === "trash")?.expect).toMatchObject({ id: saved })
+    expect(context.disk.trash).toEqual([])
+    expect(await context.disk.files()).toHaveProperty("a.md", "1")
+  })
+
+  it("refuses to replace a remote file the same content replaced at that path", async () => {
+    const context = await synced({ "a.md": "1", "b.md": "2", "c.md": "3", "d.md": "4" })
+    context.disk.recreate("a.md")
+    put(context.root, "a.md", "changed here")
+    const result = await context.sync()
+    expect(result).toMatchObject({ uploaded: [], conflicts: [expect.objectContaining({ path: "a.md" })] })
+    expect(await context.disk.files()).toHaveProperty("a.md", "1")
   })
 
   it("moves a remote deletion into the local trash folder, never deleting it", async () => {
@@ -1993,9 +2028,10 @@ describe("syncFileMirror, text merges and conflicts", () => {
     const list = "ONE\ntwo\nthree\nfour\nFIVE\n"
     expect(await context.local()).toEqual({ "plan.md": plan, "list.txt": list })
     expect(await context.disk.files()).toEqual({ "plan.md": plan, "list.txt": list })
-    expect(context.disk.calls.find((call) => call.op === "upload" && call.path === "plan.md")?.expect).toEqual(
-      hashes(PLAN.replace("rest", "rest, read")),
-    )
+    expect(context.disk.calls.find((call) => call.op === "upload" && call.path === "plan.md")?.expect).toEqual({
+      ...hashes(PLAN.replace("rest", "rest, read")),
+      id: context.disk.idOf("plan.md"),
+    })
     expect(context.versions.list("plan.md").at(-1)).toMatchObject({
       event: "merged",
       direction: "both",
@@ -2118,7 +2154,10 @@ describe("syncFileMirror, text merges and conflicts", () => {
     })
     expect(readdirSync(join(context.root, ".wirecat-trash", "2026-11-18"))).toEqual(["a.txt"])
     expect(context.disk.trash).toEqual([{ path: "b.txt", content: "changed there" }])
-    expect(context.disk.calls.find((call) => call.op === "trash")?.expect).toEqual(hashes("changed there"))
+    expect(context.disk.calls.find((call) => call.op === "trash")?.expect).toEqual({
+      ...hashes("changed there"),
+      id: expect.any(String),
+    })
     expect(await context.local()).toEqual({
       "keep.txt": "so the folder is not empty",
       "sub/c.txt": "changed there too",

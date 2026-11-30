@@ -16,9 +16,11 @@ export interface RemoteFile {
 
 /**
  * What a remote write expects to find at the path, from the last listing: nothing, or the file with these hashes.
- * A target that cannot check the condition atomically checks it just before the write.
+ * A target that cannot check the condition atomically checks it just before the write. `id` is the file's id as the
+ * mirror saved it: a target that keeps ids refuses to trash or replace a file at that path with another one, since
+ * a file with the same content can still be another file.
  */
-export type Expect = { absent: true } | { sha256: string; md5?: string }
+export type Expect = { absent: true } | { sha256: string; md5?: string; id?: string }
 
 /**
  * A remote folder of plain files. Writes take the remote path (`root` joined with the relative path) and refuse with

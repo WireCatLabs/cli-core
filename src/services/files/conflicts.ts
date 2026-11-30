@@ -182,8 +182,14 @@ export const resolveFileConflict = async (options: FileConflictResolveOptions): 
       if (form !== sent.sha256) throw changed(`the ${options.remote} file`, "mirror.remote-changed")
       return { sent, settled: form }
     }
+    const saved = options.state.read().entries[path]
+    const savedId = saved && saved.sha256 === found.remote ? saved.id : found.remoteFile?.id
     const expectRemote: Expect = found.remote
-      ? { sha256: found.remote, ...(found.remoteFile?.md5 ? { md5: found.remoteFile.md5 } : {}) }
+      ? {
+          sha256: found.remote,
+          ...(found.remoteFile?.md5 ? { md5: found.remoteFile.md5 } : {}),
+          ...(savedId ? { id: savedId } : {}),
+        }
       : { absent: true }
 
     let sent: RemoteFile | undefined = final === found.remote ? found.remoteFile : undefined

@@ -531,12 +531,12 @@ interface FileTarget {
   exists(path: string, signal?: AbortSignal, id?: string): Promise<boolean>
   download(path: string, into: string, signal?: AbortSignal): Promise<void>
   upload(path: string, from: string, expect: Expect, signal?: AbortSignal): Promise<RemoteFile>
-  trash(path: string, expect: { sha256: string; md5?: string }, signal?: AbortSignal): Promise<void>
+  trash(path: string, expect: { sha256: string; md5?: string; id?: string }, signal?: AbortSignal): Promise<void>
   ensureFolder(path: string, signal?: AbortSignal): Promise<void>
   rewrites?: boolean
   revision?(signal?: AbortSignal): Promise<string>
 }
-type Expect = { absent: true } | { sha256: string; md5?: string }
+type Expect = { absent: true } | { sha256: string; md5?: string; id?: string }
 ```
 
 `list` returns each file's path relative to `root`, its `id` (kept across a move and an overwrite), `size`, `sha256`
@@ -550,8 +550,12 @@ file's `id` from the last sync too, so a provider that keeps ids across a move a
 folder is still there, not deleted. The other calls take the remote path, `root` joined with the relative path. `download` and `upload` stream a local file, so a file of any
 size takes the same memory. Every write is conditional on what the listing saw: `upload` and `trash` refuse with a
 `conflict` error when the remote file is not as `expect` says; a provider without an atomic check reads the file
-just before the write ("checked just before the write": an edit landing after that read is not caught). An editing
-command reuses the same call, `upload(path, file, { sha256: whatWasDownloaded })`.
+just before the write ("checked just before the write": an edit landing after that read is not caught). The mirror
+also passes the file's `id`: the one it saved at the last sync while the remote content is unchanged, the listed one
+when the remote changed. A provider that keeps ids refuses with `conflict` when the file at the path has another id,
+so a file put back at the path with the same content is never trashed or replaced in its place; a provider without
+ids ignores it. An editing command reuses the same call, `upload(path, file, { sha256: whatWasDownloaded })`, with no
+`id`: it knows only the hash the caller read.
 
 A remote that keeps its own form of the text it is sent (Notion turns Markdown into blocks and gives back its own
 Markdown) sets `rewrites: true`. Its `upload` returns the hash of the bytes `download` gives, and `list` must hash the
