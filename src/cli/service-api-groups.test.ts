@@ -45,6 +45,8 @@ const operations: Operation[] = [
   operation("move-page", "POST", "/pages/move", "pages"),
   operation("pages-list", "GET", "/pages", "pages"),
   operation("status", "GET", "/status"),
+  operation("projects-v2-list", "GET", "/projects-v2", "projects-v2"),
+  operation("reports-1-day", "GET", "/reports/1-day", "reports"),
 ]
 
 const manifest: ServiceApiManifest = { operations, servers: [{ url: "https://api.crm.test" }] }
@@ -101,8 +103,48 @@ const fixture = (saved: Record<string, string> = {}) => {
       err,
     }
   }
-  return { cli, sent }
+  return { cli, sent, definition, env }
 }
+
+/** `crm <profile> mcp serve` as an agent runs it: requests on stdin, then stdin closes; the answers are on stdout. */
+const mcpServe = async (saved: Record<string, string>, requests: object[]) => {
+  const { definition, env, sent } = fixture(saved)
+  const stdin = new PassThrough()
+  const stdout = new PassThrough()
+  let written = ""
+  stdout.on("data", (chunk) => {
+    written += chunk
+  })
+  const handshake = [
+    {
+      id: 1,
+      method: "initialize",
+      params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } },
+    },
+    { method: "notifications/initialized" },
+  ]
+  for (const request of [...handshake, ...requests]) stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...request })}\n`)
+  stdin.end()
+  const code = await run(["work", "mcp", "serve"], definition, {
+    streams: captureStreams(),
+    env,
+    tty: false,
+    stdin,
+    stdout,
+  })
+  const answers = written
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as { id: number; result?: { content?: { text: string }[] } })
+  const text = (id: number) => JSON.parse(answers.find((one) => one.id === id)?.result?.content?.[0]?.text ?? "null")
+  return { code, text, sent }
+}
+
+const call = (id: number, name: string, command: string) => ({
+  id,
+  method: "tools/call",
+  params: { name, arguments: { command } },
+})
 
 describe("api subgroups", () => {
   it("mounts a grouped operation as api <group> <command> and keeps the rest flat; the old path is gone", async () => {
@@ -125,6 +167,8 @@ describe("api subgroups", () => {
       ["pages move-page", "pages"],
       ["pages list", "pages"],
       ["status", null],
+      ["projects-v2 list", "projects-v2"],
+      ["reports 1-day", "reports"],
     ])
     for (const name of ["contacts list", "contacts-list"])
       expect((await cli("work", "api", "show", name, "--json")).json.item.operation.id).toBe("contacts-list")
@@ -156,6 +200,33 @@ describe("api subgroups", () => {
     expect(flagged.err).toContain("its command moved, so use api.contacts.list")
     const set = await fixture().cli("work", "config", "set", "permissions.api.contacts-list", "deny")
     expect(set.error?.message).toContain("its command moved, so use permissions.api.contacts.list")
+  })
+
+  it("**takes a saved key whose command name holds a digit**, and refuses that command in the CLI and in MCP", async () => {
+    const saved = { "api.projects-v2.list": "deny", "api.reports.1-day": "deny" }
+    const { cli, sent } = fixture(saved)
+    for (const path of [
+      ["projects-v2", "list"],
+      ["reports", "1-day"],
+    ]) {
+      const refused = await cli("work", "api", ...path, "--json")
+      expect(refused.error).toMatchObject({ code: "permission_error" })
+      expect(refused.code).toBe(5)
+    }
+    expect((await cli("work", "api", "status", "--json")).code).toBe(0)
+    expect((await fixture().cli("work", "config", "set", "permissions.api.reports.1-day", "deny")).code).toBe(0)
+
+    const served = await mcpServe(saved, [
+      call(2, "crm_read", "api projects-v2 list"),
+      call(3, "crm_read", "api reports 1-day"),
+      call(4, "crm_read", "api status"),
+    ])
+    expect(served.code).toBe(0)
+    expect(served.text(2)).toMatchObject({ error: { code: "permission_error" } })
+    expect(served.text(3)).toMatchObject({ error: { code: "permission_error" } })
+    expect(served.text(4)).toMatchObject({ item: { ok: true } })
+    expect(sent).toEqual(["GET /status"])
+    expect(served.sent).toEqual(["GET /status"])
   })
 
   it("puts the new key on a delete's default and in --dry-run, and the old key nowhere", () => {

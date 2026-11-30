@@ -508,10 +508,11 @@ export const RESOURCE_KEY = new RegExp(`^(${RESOURCES.join("|")})(\\.[a-z][a-z-]
 /**
  * A key of a CLI that declares its own commands (`commandPermissions`): any command path. Which paths exist is
  * checked against the program, not here. Past the first word a key may hold capitals, as Google's method ids do
- * (`api.calendar.calendarList.list`).
+ * (`api.calendar.calendarList.list`), and a word past the first may start with a digit, as a command generated from
+ * GitHub's `/copilot/metrics/reports/1-day` path does (`api.reports.1-day`).
  * @experimental
  */
-export const COMMAND_PATH_KEY = /^[a-z][a-z-]*(\.[a-zA-Z][a-zA-Z-]*)*$/
+export const COMMAND_PATH_KEY = /^[a-z][a-z0-9-]*(\.[a-zA-Z0-9][a-zA-Z0-9-]*)*$/
 
 /** Startup overrides are a nearer layer than the saved profile, and never write that profile. @experimental */
 export const permissionOverrides = (
