@@ -259,12 +259,14 @@ describe("words in another form", () => {
     expect(await refs(store, "migrations guides")).toEqual(["issue-2"])
   })
 
-  it("finds the words a query word of three letters or more begins, never one inside a word", async () => {
+  it("finds the words a query word of three letters or more begins; inside a word, only in a title", async () => {
     const store = await withWords()
     expect(await refs(store, "пост")).toEqual(["comment-ru", "issue-ru"])
     expect(await refs(store, "пос")).toEqual(["comment-ru", "issue-ru"])
-    expect(await refs(store, "тав")).toEqual([])
-    expect(await refs(store, "cement")).toEqual([])
+    // "Поставка" in the issue's title, never "Поставщики" in the comment's text.
+    expect(await refs(store, "тав")).toEqual(["issue-ru"])
+    expect(await refs(store, "cement")).toEqual(["issue-replace"])
+    expect(await refs(store, "тав", true)).toEqual([])
   })
 
   it("keeps --exact to the words as written", async () => {

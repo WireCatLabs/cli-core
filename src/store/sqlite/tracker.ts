@@ -24,7 +24,9 @@ import type { AccountKey } from "../types.js"
 import { accountPk, findAccountPk } from "./accounts.js"
 import { excerptOf } from "./crm-files.js"
 import type { StoreContext } from "./open.js"
+import { respelledWords } from "./respelled-query.js"
 import { writeState } from "./sync.js"
+import { titleTrigramsOver } from "./title-trigrams.js"
 import {
   dropTrackerChunks,
   isChunkedTrackerKind,
@@ -37,6 +39,7 @@ import {
 } from "./tracker-chunks.js"
 import { read, write } from "./transaction.js"
 import { dropUnusedVectors } from "./vector-index.js"
+import { SOURCE_WORDS } from "./words.js"
 
 /** One stored tracker record with what the store keeps beside it. */
 export interface TrackerItem<K extends TrackerKind = TrackerKind> {
@@ -231,11 +234,13 @@ const deleteComments = (database: CacheDatabase, accountId: number, issues: read
  * it begins, or a word that begins with its stem. A Snowball stem begins its word, but for the English `y` it turns to
  * `i` (`compani`), so a stem ending in `i` is looked up without it.
  */
-const queryOf = (words: readonly string[], exact: boolean) => {
+const queryOf = (words: readonly string[], exact: boolean, corrections: ReadonlyMap<string, string[]> = new Map()) => {
   const tokens = clausesOf(words)
   const alone = tokens.length === 1 && tokens[0]?.length === 1
   const clauses: QueryWord[][] = tokens.map((clause) =>
-    clause.map((token) => [alone ? aloneProbeOf(token) : probeOf(token)]),
+    clause.map(
+      (token) => corrections.get(normalize(token))?.map(probeOf) ?? [alone ? aloneProbeOf(token) : probeOf(token)],
+    ),
   )
   if (!clauses.length) return undefined
   const termOf = ({ literal, stems, start }: Probe) => {
@@ -247,7 +252,10 @@ const queryOf = (words: readonly string[], exact: boolean) => {
       }
     return terms.size > 1 ? `(${[...terms].join(" OR ")})` : [...terms].join("")
   }
-  const expressions = clauses.map((clause) => `(${clause.flatMap((word) => word.map(termOf)).join(" AND ")})`)
+  const expressions = clauses.map(
+    (clause) =>
+      `(${clause.map((word) => (word.length > 1 ? `(${word.map(termOf).join(" OR ")})` : termOf(word[0] as Probe))).join(" AND ")})`,
+  )
   return { clauses, match: (anyWord: boolean) => expressions.join(anyWord ? " OR " : " AND ") }
 }
 
@@ -498,7 +506,7 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
     return { items: rows.slice(0, limit).map((row) => itemOf<K>(row)), hasMore: rows.length > limit }
   }
 
-  const find = ({
+  const find = async ({
     words,
     anyWord = false,
     without = [],
@@ -508,7 +516,7 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
     limit,
     offset = 0,
   }: TrackerSearch) => {
-    const query = queryOf(words, exact)
+    const query = queryOf(words, exact, await respelledWords(context, words, SOURCE_WORDS.tracker, exact))
     if (!query) return { items: [], hasMore: false }
     const excluded = queryOf(without, exact)?.clauses ?? []
     const most = Math.min(Math.max(limit ?? 100, 1), MOST)
@@ -536,7 +544,7 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
       .map(({ id }) => Number(id))
     const capped = ids.length > CANDIDATES
     const rowsOf = database.prepare(
-      `SELECT ${COLUMNS}, t.id, t.title, t.body, a.provider, a.external_id AS account FROM tracker_items t ` +
+      `SELECT ${COLUMNS}, t.id, t.account_id, t.title, t.body, a.provider, a.external_id AS account FROM tracker_items t ` +
         "JOIN accounts a ON a.id = t.account_id WHERE t.id IN (SELECT value FROM json_each(?))",
     )
     const wanted = offset + most + 1
@@ -563,7 +571,30 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
         if (!anyWord && found.length >= wanted) break
       }
     }
-    const rows = found.sort((a, b) => b.score - a.score || a.at - b.at).slice(offset, wanted)
+    const known = new Set(found.map(({ row }) => Number(row.id)))
+    // A piece inside a title word (`miner` in AsicMinerValue) comes after every hit the words found, as in notes.
+    const titled =
+      exact || (kinds?.length && !kinds.includes("issue"))
+        ? []
+        : (await titleTrigramsOver(context).holding("tracker_item", words.join(" ")))
+            .map(({ id }) => id)
+            .filter((id) => !known.has(id))
+    const scope = new Set(scoped)
+    const pieces = titled.length
+      ? rowsOf
+          .all(JSON.stringify(titled))
+          .filter((row) => accounts === undefined || scope.has(Number(row.account_id)))
+          .filter((row) => {
+            const held = tokensOf([row.title, row.body].filter(Boolean).join("\n")).map((token) => ({
+              token,
+              literal: fold(token),
+            }))
+            return !excluded.some((clause) => clauseIn(clause, held, exact))
+          })
+          .sort((a, b) => titled.indexOf(Number(a.id)) - titled.indexOf(Number(b.id)))
+          .map((row) => ({ row, held: [] as StoredWord[], hit: [] as QueryWord[][], score: 0, at: 0 }))
+      : []
+    const rows = [...found.sort((a, b) => b.score - a.score || a.at - b.at), ...pieces].slice(offset, wanted)
     return {
       items: rows.slice(0, most).map(({ row, held, hit }): TrackerHit => {
         const matched = held

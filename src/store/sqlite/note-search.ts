@@ -30,11 +30,13 @@ import {
 } from "./note-index.js"
 import { documentOf, type Note, noteOf } from "./notes.js"
 import type { StoreContext } from "./open.js"
+import { respelledQuery } from "./respelled-query.js"
 import { stemmerCache } from "./stems.js"
 import { canonicalTagNamed } from "./tags.js"
 import { read } from "./transaction.js"
 import { searchIndex } from "./vector-index.js"
 import { dot } from "./vectors.js"
+import { SOURCE_WORDS } from "./words.js"
 
 export interface NoteQuery {
   root: ResolvedNode
@@ -639,11 +641,14 @@ export const noteSearchOver = (context: StoreContext): NoteSearch => {
     ...documentPicturesOver(context),
     search: async (query) => {
       drain()
-      return searchNotes(context, query)
+      return searchNotes(context, { ...query, root: await respelledQuery(context, query.root, SOURCE_WORDS.notes) })
     },
     matchingRefs: async (query) => {
       drain()
-      return matchingNoteRefs(context, query)
+      return matchingNoteRefs(context, {
+        ...query,
+        root: await respelledQuery(context, query.root, SOURCE_WORDS.notes),
+      })
     },
     indexState: async () => noteIndexState(database),
     indexWritten: async ({ until = () => false } = {}) => {

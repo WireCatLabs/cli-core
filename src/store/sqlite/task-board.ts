@@ -10,13 +10,15 @@ import {
   walkQuery,
 } from "@wirecat/cli-base/query"
 import { TASK_TYPES } from "../../domain/knowledge.js"
-import { taskStemsOf, taskWordsOf } from "../../search/task-similarity.js"
+import { taskStemGroupsOf, taskWordsOf } from "../../search/task-similarity.js"
 import { PRIORITY_LABELS, type PriorityLabel, priorityBand, TASK_STATES } from "../../tasks/index.js"
 import type { CacheDatabase } from "../driver.js"
 import { currentPerson, idsOf, mergedAwaySql } from "./merged-persons.js"
 import type { ColumnMap, Where } from "./query-filter.js"
 import { stemmerCache, storeStemmers } from "./stems.js"
 import { INBOX_KEY_LENGTH } from "./task-keys.js"
+import { titlePieces } from "./title-trigrams.js"
+import { trigramPart } from "./trigram-match.js"
 
 export const TASK_SORTS = ["priority", "due", "created", "updated", "key", "state"] as const
 export type TaskSort = (typeof TASK_SORTS)[number]
@@ -102,8 +104,12 @@ const stemsMatch = (database: CacheDatabase, node: Predicate): string | undefine
   const stemmers = storeStemmers(database)
   if (!stemmers) return undefined
   stemmerFor ??= stemmerCache()
-  const stems = [...taskStemsOf(node.value.replaceAll("*", " "), stemmerFor(stemmers))]
-  return stems.length ? `stems : (${stems.map((stem) => `"${stem.replaceAll('"', '""')}"`).join(" AND ")})` : undefined
+  // English and Spanish stem "reporting" apart: the word matches by either, never only by both.
+  const groups = taskStemGroupsOf(node.value.replaceAll("*", " "), stemmerFor(stemmers))
+  const quoted = (stem: string) => `"${stem.replaceAll('"', '""')}"`
+  return groups.length
+    ? `stems : (${groups.map((stems) => `(${stems.map(quoted).join(" OR ")})`).join(" AND ")})`
+    : undefined
 }
 
 const projectWhere = (node: Predicate): Where => {
@@ -292,11 +298,14 @@ export const projectTaskColumns = (now: number, zone: string, database: CacheDat
       const byKey = { sql: "t.key = ?", params: [node.value.trim().toUpperCase()] as (string | number)[] }
       if (match === undefined) return byKey
       const stems = stemsMatch(database, node)
+      // A piece inside a title word (`miner` in AsicMinerValue), as every title is found.
+      const pieces = node.operator === "term" ? titlePieces(node.value) : []
+      const piece = pieces.length ? pieces.map(trigramPart).join(" AND ") : undefined
       return {
         sql: `(t.id IN (SELECT rowid FROM task_words WHERE task_words MATCH ?)${
           stems ? " OR t.id IN (SELECT rowid FROM task_stems WHERE task_stems MATCH ?)" : ""
-        } OR ${byKey.sql})`,
-        params: [match, ...(stems ? [stems] : []), ...byKey.params],
+        }${piece ? " OR t.id IN (SELECT rowid FROM task_titles_fts WHERE task_titles_fts MATCH ?)" : ""} OR ${byKey.sql})`,
+        params: [match, ...(stems ? [stems] : []), ...(piece ? [piece] : []), ...byKey.params],
       }
     },
   },

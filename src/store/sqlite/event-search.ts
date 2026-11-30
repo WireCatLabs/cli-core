@@ -14,9 +14,11 @@ import {
 } from "./note-index.js"
 import { type Corpus, type CorpusQuery, searchCorpus } from "./note-search.js"
 import type { StoreContext } from "./open.js"
+import { respelledQuery } from "./respelled-query.js"
 import { stemmerCache } from "./stems.js"
 import { read } from "./transaction.js"
 import { dot } from "./vectors.js"
+import { SOURCE_WORDS } from "./words.js"
 
 /** The fields an event has; a message or note field is refused rather than matching nothing. */
 export const EVENT_FIELDS = ["text", "exact", "body", "title", "date", "in"] as const
@@ -178,7 +180,8 @@ export const eventSearchOver = (context: StoreContext): EventSearch => {
       drain()
       const offset = query.offset ?? 0
       const candidates = query.candidates ?? QUERY_LIMITS.candidates
-      const matched = searchCorpus(context, { ...query, limit: candidates, offset: 0 }, EVENT_CORPUS)
+      const root = await respelledQuery(context, query.root, SOURCE_WORDS.events)
+      const matched = searchCorpus(context, { ...query, root, limit: candidates, offset: 0 }, EVENT_CORPUS)
       const truncated = matched.length > candidates
       const rows = truncated ? matched.slice(0, candidates) : matched
       return read(database, () => {

@@ -122,7 +122,6 @@ const SOURCES: Record<string, Source> = {
       (await searchNotes(store, text, { limit: 20, timezone: "UTC", env: {} })).items.map(
         (hit) => `${hit.title ?? ""} ${hit.excerpt ?? ""}`,
       ),
-    gaps: { typo: "notes-search.ts does not correct a misspelt word yet" },
   },
   "documents list": {
     seed: async (store) => {
@@ -139,7 +138,6 @@ const SOURCES: Record<string, Source> = {
       (await listDocuments(store, { text, zone: "UTC", now: NOW, limit: 50, offset: 0 })).items.map(
         (hit) => hit.title ?? "",
       ),
-    gaps: { typo: "a list does not correct a misspelt word" },
   },
   events: {
     seed: async (store) => {
@@ -166,7 +164,6 @@ const SOURCES: Record<string, Source> = {
     },
     find: async (store, text) =>
       (await searchEvents(store, text, { limit: 20, env: {} })).items.map((hit) => `${hit.title ?? ""} ${hit.excerpt}`),
-    gaps: { typo: "events-search.ts does not correct a misspelt word yet" },
   },
   meetings: {
     seed: async (store) => {
@@ -227,7 +224,6 @@ const SOURCES: Record<string, Source> = {
     gaps: {
       "title piece": "content posts have no title trigram index",
       stems: "content posts have no stems table",
-      typo: "posts search does not correct a misspelt word",
     },
   },
   deals: {
@@ -266,7 +262,6 @@ const SOURCES: Record<string, Source> = {
     gaps: {
       "title piece": "a CRM file's name is not indexed",
       stems: "CRM files have no stems table",
-      typo: "CRM files do not correct a misspelt word",
     },
   },
   tracker: {
@@ -295,10 +290,18 @@ const SOURCES: Record<string, Source> = {
       )
     },
     find: lane("tracker"),
-    gaps: {
-      "title piece": "tracker.ts does not read store.titles.holding yet",
-      typo: "the tracker does not correct a misspelt word",
+  },
+  tasks: {
+    seed: async (store) => {
+      await store.knowledge.addProject({ name: "Harbour launch", key: "HRB", type: "work" })
+      for (const doc of [ASIC, PLAN])
+        await store.tasks.create({ project: "HRB", title: doc.title, description: doc.body, type: "chore" }, "owner")
     },
+    find: async (store, text) =>
+      (await store.tasks.board(parseLucene(text, { defaultField: "text" }), { limit: 50 })).items.map(
+        ({ title }) => title,
+      ),
+    gaps: { typo: "tasks list filters in one SQL query, and a correction needs the vocabulary read first" },
   },
   business: {
     seed: async (store) => {

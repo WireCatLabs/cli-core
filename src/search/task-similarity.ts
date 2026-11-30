@@ -76,6 +76,14 @@ export const taskStemsOf = (text: string, stemmer: Stemmer): Set<string> =>
       .map(({ stem }) => stem),
   )
 
+/** Each query word's stems as `taskStemsOf` writes them: one per stemmer a script has, so any of them matches. */
+export const taskStemGroupsOf = (text: string, stemmer: Stemmer): string[][] => {
+  const groups = new Map<string, Set<string>>()
+  for (const { word, stem } of stemmer.explain(joinDigitGroups(text)))
+    if (!STOP_WORDS.has(normalize(word))) groups.set(word, (groups.get(word) ?? new Set()).add(stem))
+  return [...groups.values()].map((stems) => [...stems])
+}
+
 const trigramsOf = (text: string): Set<string> => {
   const grams = new Set<string>()
   for (let at = 0; at + 3 <= text.length; at++) grams.add(text.slice(at, at + 3))

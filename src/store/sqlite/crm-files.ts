@@ -7,8 +7,10 @@ import { accountPk, findAccountPk } from "./accounts.js"
 import type { CopyViewer } from "./copy-viewer.js"
 import { type CrmFileLimits, crmFileLimits } from "./crm-settings.js"
 import type { StoreContext } from "./open.js"
+import { respelledWords } from "./respelled-query.js"
 import { pageOfRows } from "./rows-page.js"
 import { write } from "./transaction.js"
+import { SOURCE_WORDS } from "./words.js"
 
 /** A downloaded file of a CRM record as the store keeps it: never a download link. */
 export interface CrmFileRow {
@@ -117,10 +119,13 @@ export const matchOf = (
   anyWord: boolean,
   exact: boolean,
   without: readonly string[] = [],
+  corrections: ReadonlyMap<string, string[]> = new Map(),
 ): string | undefined => {
   const phrasesOf = (wanted: readonly string[]) => {
     const typed = wanted.map((word) => normalize(word).trim()).filter(Boolean)
     const phrases = typed.map((word) => {
+      const fixes = corrections.get(word)
+      if (fixes?.length) return `(${fixes.map((fix) => `"${fix}"`).join(" OR ")})`
       const quoted = `"${word.replaceAll('"', '""')}"`
       const starts = /^[\p{L}\p{N}]+$/u.test(word) ? wordStart(word, typed.length === 1) : !/\s/u.test(word)
       return exact || !starts ? quoted : `${quoted}*`
@@ -223,8 +228,17 @@ export const crmFilesOver = (context: StoreContext): CrmFileStore => {
       .all(accountId, ...params)
   }
 
-  const find = ({ words, anyWord = false, without, exact = false, accounts, viewers = [], limit }: CrmFileSearch) => {
-    const match = matchOf(words, anyWord, exact, without)
+  const find = async ({
+    words,
+    anyWord = false,
+    without,
+    exact = false,
+    accounts,
+    viewers = [],
+    limit,
+  }: CrmFileSearch) => {
+    const corrections = await respelledWords(context, words, SOURCE_WORDS.crmFiles, exact)
+    const match = matchOf(words, anyWord, exact, without, corrections)
     if (!match) return { items: [], hasMore: false }
     const most = Math.min(Math.max(limit ?? 100, 1), MOST)
     const scoped = accounts?.map((one) => findAccountPk(context, one)).filter((one) => one !== undefined) ?? []
@@ -265,7 +279,7 @@ export const crmFilesOver = (context: StoreContext): CrmFileStore => {
         (row): CrmFileHit => ({
           account: { provider: String(row.provider), account: String(row.account) },
           file: rowOf(row),
-          excerpt: excerptOf(String(row.text ?? ""), words),
+          excerpt: excerptOf(String(row.text ?? ""), [...words, ...[...corrections.values()].flat()]),
         }),
       )
     return pageOfRows(hits, most)

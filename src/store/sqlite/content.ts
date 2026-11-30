@@ -16,8 +16,10 @@ import type { AccountKey } from "../types.js"
 import { accountPk, findAccountPk } from "./accounts.js"
 import { excerptOf, matchOf } from "./crm-files.js"
 import type { StoreContext } from "./open.js"
+import { respelledWords } from "./respelled-query.js"
 import { addTags, ensureTag } from "./tags.js"
 import { write } from "./transaction.js"
+import { SOURCE_WORDS } from "./words.js"
 
 /** One stored record with what the store keeps beside it. */
 export interface ContentItem<K extends ContentKind = ContentKind> {
@@ -395,8 +397,17 @@ export const contentStoreOver = (context: StoreContext): ContentStore => {
     return { items: rows.slice(0, limit).map((row) => itemOf(kind, row)), hasMore: rows.length > limit }
   }
 
-  const find = ({ words, anyWord = false, without, exact = false, accounts, limit, offset = 0 }: ContentSearch) => {
-    const match = matchOf(words, anyWord, exact, without)
+  const find = async ({
+    words,
+    anyWord = false,
+    without,
+    exact = false,
+    accounts,
+    limit,
+    offset = 0,
+  }: ContentSearch) => {
+    const corrections = await respelledWords(context, words, SOURCE_WORDS.posts, exact)
+    const match = matchOf(words, anyWord, exact, without, corrections)
     if (!match) return { items: [], hasMore: false }
     const most = Math.min(Math.max(limit ?? 100, 1), MOST)
     const scoped = accounts?.map((one) => findAccountPk(context, one)).filter((one) => one !== undefined) ?? []
@@ -418,7 +429,10 @@ export const contentStoreOver = (context: StoreContext): ContentStore => {
         (row): ContentHit => ({
           account: { provider: String(row.provider), account: String(row.account) },
           item: itemOf("post", row),
-          excerpt: excerptOf([row.title, row.body].filter(Boolean).join("\n"), words),
+          excerpt: excerptOf([row.title, row.body].filter(Boolean).join("\n"), [
+            ...words,
+            ...[...corrections.values()].flat(),
+          ]),
         }),
       ),
       hasMore: rows.length > most,

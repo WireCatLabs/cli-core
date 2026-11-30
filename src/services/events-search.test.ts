@@ -111,6 +111,17 @@ describe("searchEvents", () => {
     expect((await searchEvents(store, "ana", { exact: true })).items).toEqual([])
   })
 
+  it("ranks the whole word above the words it begins, the newer one ahead", async () => {
+    const store = await calendarStore([
+      entry("g1", "Call Anastasia", NOW + DAY),
+      entry("g2", "Call Ana", NOW + 2 * DAY),
+      entry("g3", "Lunch with Anabel", NOW + 3 * DAY),
+    ])
+    const titles = (await searchEvents(store, "ana")).items.map(({ title }) => title)
+    expect(titles[0]).toBe("Call Ana")
+    expect(new Set(titles.slice(1))).toEqual(new Set(["Call Anastasia", "Lunch with Anabel"]))
+  })
+
   it("finds a 3+ letter piece inside a title below the word hits, one hit per series (NEED-167 A)", async () => {
     const store = await calendarStore([
       ...weekly("w", "AsicMinerValue sync", NOW, 3),
