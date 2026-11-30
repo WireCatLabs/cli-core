@@ -158,7 +158,8 @@ const keyOf = ({ event }: { event: EventHit["event"] }) =>
  */
 const titleHits = async (store: MessageStore, query: string, accountIds: string[] | undefined) => {
   const text = plainQueryText(query)
-  const held = text === undefined ? [] : await store.titles.holding("event", text)
+  const held =
+    text === undefined ? [] : await store.titles.holding("event", text, accountIds === undefined ? {} : { accountIds })
   if (!held.length) return []
   const tiers = new Map(held.map(({ id, tier }) => [id, tier]))
   const order = new Map(held.map(({ id }, at) => [id, at]))

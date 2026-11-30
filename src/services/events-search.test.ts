@@ -404,3 +404,17 @@ describe("a search past what one search reads", () => {
     expect(found.truncated).toBe(true)
   })
 })
+
+it("finds a title piece in the chosen account past fifty newer titles of another account", async () => {
+  const store = await calendarStore([entry("own", "Harbour review", NOW - 400 * DAY)])
+  const other = await secondCalendar(store)
+  await store.calendar.saveEntries(
+    other,
+    Array.from({ length: 60 }, (_, n) => entry(`other-${n}`, `Harbour sync ${n}`, NOW + n * DAY)),
+    2,
+  )
+  await store.searchIndex.upkeep()
+
+  const found = await searchEvents(store, "arbo", { accounts: [{ provider: "google-calendar", account: "owner-1" }] })
+  expect(found.items.map(({ title }) => title)).toEqual(["Harbour review"])
+})

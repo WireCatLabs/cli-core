@@ -153,6 +153,8 @@ export interface TitleScope {
    * matched in other accounts' titles would otherwise leave this account's older ones out.
    */
   accountId?: number
+  /** Events of these stored accounts only, cut the same way. */
+  accountIds?: string[]
 }
 
 /** A person is in a meeting account when they joined one of its meetings. */
@@ -170,19 +172,29 @@ const BY_FILE_NAME =
   "WHERE file_names_fts MATCH ? AND f.deleted_at IS NULL AND d.deleted_at IS NULL"
 
 export const titleTrigramsOver = ({ database }: StoreContext): TitleTrigrams => ({
-  holding: async (kind, words, { cap = TITLE_CAP, accountId } = {}) => {
+  holding: async (kind, words, { cap = TITLE_CAP, accountId, accountIds } = {}) => {
     const pieces = titlePieces(words)
     if (!pieces.length || cap <= 0) return []
     const index: TitleIndex = TITLE_INDEXES[kind]
     const inAccount = accountId === undefined ? undefined : IN_ACCOUNT[kind]
     if (accountId !== undefined && inAccount === undefined)
       throw new CliError("validation_error", `${kind} titles have no meeting account to scope them by`)
-    const scoped = accountId === undefined ? [] : [accountId]
+    if (accountIds !== undefined && kind !== "event")
+      throw new CliError("validation_error", `${kind} titles have no calendar accounts to scope them by`)
+    // Any copy in the accounts: the caller's search keeps those whose copy there is searchable.
+    const inCalendars = accountIds?.length
+      ? "EXISTS (SELECT 1 FROM calendar_entries ce JOIN calendars c ON c.id = ce.calendar_id WHERE ce.event_id = b.id " +
+        "AND c.account_id IN (SELECT CAST(value AS INTEGER) FROM json_each(?)))"
+      : undefined
+    const scoped = [
+      ...(accountId === undefined ? [] : [accountId]),
+      ...(inCalendars ? [JSON.stringify(accountIds)] : []),
+    ]
     const columns = kind === "document" ? [...index.columns, "file"] : index.columns
     const own =
       `SELECT b.id, ${index.columns.map((column) => `b.${column}`).join(", ")}${kind === "document" ? ", NULL AS file" : ""}, ` +
       `${index.at} AS at FROM ${index.table} f JOIN ${index.of} b ON b.id = f.rowid ` +
-      `WHERE ${index.table} MATCH ? AND ${index.live}${inAccount ? ` AND ${inAccount}` : ""}`
+      `WHERE ${index.table} MATCH ? AND ${index.live}${inAccount ? ` AND ${inAccount}` : ""}${inCalendars ? ` AND ${inCalendars}` : ""}`
     const match = pieces.map(trigramPart).join(" AND ")
     const rows = database
       .prepare(
