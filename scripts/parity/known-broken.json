@@ -22,17 +22,5 @@
     "pr": 3498,
     "until": "2026-12-13",
     "reason": "One query syntax in every source (#3498, P4b): `memories search` now hands the store the query's words beside its text (`words: [\"async\", \"reviews\"]`), as P4b means it to. drive-cli's src/knowledge-query.test.ts still expects the call without `words`, and passes on its own cli-core; it updates the expectation when it adopts 3.5.1."
-  },
-  {
-    "repo": "beeline-cli",
-    "pr": 3506,
-    "until": "2026-12-13",
-    "reason": "A search never writes (#3506, P3): searchMeetingHits takes no refreshIndex option any more, since a search only reads the index the store's upkeep builds. beeline-cli's src/commands/meetings.ts still passes `{ refreshIndex: indexes }` as a fourth argument, so its build fails with TS2554; it passes on its own cli-core 3.4.1 and drops the argument when it adopts 3.6."
-  },
-  {
-    "repo": "zoom-cli",
-    "pr": 3506,
-    "until": "2026-12-13",
-    "reason": "A search never writes (#3506, P3): the meeting batch reader's `index` is optional, since a batch search no longer builds the index. zoom-cli's src/store-commands.ts and src/store-connection.ts call `(await batchReader()).index(...)` unguarded, so its build fails with TS2722; it passes on its own cli-core 3.4.1 and guards or drops the call when it adopts 3.6."
   }
 ]
