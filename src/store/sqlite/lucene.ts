@@ -6,7 +6,7 @@ import type { QueryExecution, ResolvedNode, ResolvedPredicate } from "../../sear
 import { isStemmed } from "../../search/lucene/resolved.js"
 import { exhausted, outOfTime, QUERY_LIMITS, searchError, sqliteLimit, tooWideTerm } from "../../search/lucene/types.js"
 import { type SqlValue, TIME_LIMIT_FUNCTION, TimeLimitReached } from "../driver.js"
-import { pageFromCut, scoped } from "./candidate-cut.js"
+import { noMessagesOf, pageFromCut, scoped } from "./candidate-cut.js"
 import { typeCondition, typesCurrent } from "./email-types.js"
 import { emailHitsByPk } from "./emails.js"
 import { placeHits } from "./hit-places.js"
@@ -63,6 +63,7 @@ export const matchingPks = (context: StoreContext, execution: QueryExecution, ca
       newest: true,
     })
     if (leaves.some(({ test }) => test)) return undefined
+    if (noMessagesOf(database, corpus, execution.accounts)) return []
     const statement = `${withRanking}SELECT m.id ${from} WHERE ${where.sql} LIMIT ?`
     const rows = database
       .prepare(scoped(corpus, statement) ?? statement)
@@ -611,6 +612,7 @@ const runCompiled = async (
     joinedFrom,
     evaluate,
   } = compiled
+  if (noMessagesOf(database, corpus, execution.accounts)) return by ? [] : { items: [], hasMore: false }
   if (by === "pks" && leaves.every(({ test }) => !test)) {
     const rows = database
       .prepare(`${withRanking}SELECT m.id AS id ${from} WHERE ${where.sql}`)

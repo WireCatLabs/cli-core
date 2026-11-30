@@ -15,6 +15,25 @@ const SCOPES: Record<string, { index: string; columns: string[] }> = {
 }
 
 /**
+ * Whether a messages search of mail accounts only has nothing to read: mail lives in the mail tables, and only a store
+ * from before them holds mail as messages. One index step, against a read of every candidate's scope.
+ */
+export const noMessagesOf = (
+  database: CacheDatabase,
+  corpus: Corpus,
+  accounts: { provider: string; account: string }[],
+) =>
+  corpus.rows === "messages" &&
+  accounts.length > 0 &&
+  accounts.every(({ provider }) => provider === "email") &&
+  database
+    .prepare(
+      "SELECT 1 FROM accounts ac JOIN messages m ON m.account_id = ac.id WHERE ac.provider = 'email' " +
+        "AND ac.external_id IN (SELECT value FROM json_each(?)) LIMIT 1",
+    )
+    .get(JSON.stringify(accounts.map(({ account }) => account))) === undefined
+
+/**
  * `statement` reading the candidates' rows from the scope index instead, when it reads no other column of theirs:
  * SQLite looks a row up by its key, never by an index that starts with it, unless told to.
  */
