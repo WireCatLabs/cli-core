@@ -54,7 +54,7 @@ it("marks what people said and the meeting's title untrusted, with control chara
   expect(JSON.stringify(answer)).not.toContain("\\u001b")
 })
 
-it("replays every numeric date and selector in continuation and restarts pending indexes without a stale cursor", async () => {
+it("replays every numeric date and selector in continuation, and names store migrate for pending indexes", async () => {
   const search = vi.fn(async () => ({ ...page, hasMore: true, nextCursor: "next" }))
   const response = await callMeetingSearchTool(
     search,
@@ -86,22 +86,10 @@ it("replays every numeric date and selector in continuation and restarts pending
           max_read_bytes: 1024,
         },
       },
-      {
-        step: "meetings.search-again",
-        args: {
-          query: "budget",
-          identity_id: 12,
-          project: "RES",
-          since_time: 1000,
-          until_time: 2000,
-          limit: 1,
-          max_read_bytes: 1024,
-        },
-      },
+      { step: "store.migrate", command: "store migrate", args: {} },
     ],
   })
   const next = (response.structuredContent as { next: { args: Record<string, unknown> }[] }).next
-  expect(next[1]?.args).not.toHaveProperty("cursor")
   await callMeetingSearchTool(search, next[0]?.args, { limit: 100 })
   expect(search).toHaveBeenLastCalledWith(
     "budget",
@@ -145,8 +133,8 @@ it("offers the same bounded search without letting a tool caller choose an accou
       },
     ],
     page: { mode: "cursor", limit: 10, has_more: false },
-    next: [expect.objectContaining({ step: "meetings.search-again", command: "search meetings" })],
-    missing: [expect.objectContaining({ field: "excerpt", step: "meetings.search-again" })],
+    next: [expect.objectContaining({ step: "store.migrate", command: "store migrate" })],
+    missing: [expect.objectContaining({ field: "excerpt", step: "store.migrate" })],
   })
   expect(search).toHaveBeenCalledWith(
     "budget",

@@ -151,6 +151,8 @@ const named = (steps: readonly StepDefinition[]) =>
 
 // The MCP entry an agent's own client reads: a person pastes it into that client's config.
 const AT_A_TERMINAL = new Set(["mcp.config", "bot.mcp-config"])
+// The host CLI mounts `store migrate` beside the meetings commands; the meetings kit has no tool for it.
+const HOST_MOUNTS = new Set(["meetings:store.migrate"])
 
 describe("a next step and the MCP tool it names", () => {
   // A step names its arguments for a tool call as much as for a command line, where a root option such as `--timeout`
@@ -163,7 +165,10 @@ describe("a next step and the MCP tool it names", () => {
     ]
     const wrong = cases.flatMap(([kitName, step]) => {
       const tool = TOOLS[kitName]?.get(step.command)
-      if (!tool) return AT_A_TERMINAL.has(step.id) ? [] : [`${step.id}: ${step.command} is no MCP tool`]
+      if (!tool)
+        return AT_A_TERMINAL.has(step.id) || HOST_MOUNTS.has(`${kitName}:${step.id}`)
+          ? []
+          : [`${step.id}: ${step.command} is no MCP tool`]
       const fields = fieldsOf(tool)
       return step.args.filter((arg) => !fields.includes(arg.name)).map((arg) => `${step.id}: no ${arg.name}`)
     })

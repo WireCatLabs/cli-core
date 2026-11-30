@@ -3322,8 +3322,10 @@ describe("the shared read commands", () => {
       {
         field: "items",
         why: "zoom:zm-profile:carol: meetings saved since its search index was last built are not found yet",
+        step: "store.migrate",
       },
     ])
+    expect(pending.next).toContainEqual(expect.objectContaining({ step: "store.migrate", command: "store migrate" }))
     expect(never).not.toHaveBeenCalled()
   })
 

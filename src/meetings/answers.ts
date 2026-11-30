@@ -286,13 +286,14 @@ const PAGE_NEXT = STEPS.find((step) => step.id === "page.next") as StepDefinitio
 /** The meeting steps; a host lists them beside its own so its step checks know them. */
 export const MEETING_STEPS = defineSteps([
   {
-    id: "meetings.search-again",
-    command: "*",
+    // A search never writes, so only the store's upkeep indexes what was saved since; cli/steps.ts has the same step.
+    id: "store.migrate",
+    command: "store migrate",
     args: [],
-    why: "passages that changed since they were indexed were left out; the next search indexes them first",
+    why: "meetings saved since the search index was last built are not found yet; this builds it",
   },
 ])
-const SEARCH_AGAIN = MEETING_STEPS[0] as StepDefinition
+const STORE_MIGRATE = MEETING_STEPS[0] as StepDefinition
 
 /** `search meetings`: the store's page, its cursor as `page.next`, and passages not indexed yet as `missing`. */
 export const meetingHitItem = (hit: SearchHit & { ref: string }): MeetingHitItem => ({
@@ -334,14 +335,7 @@ export const meetingHitsList = (
     ...(cursor === undefined
       ? []
       : [stepOf(PAGE_NEXT, { command, args: { ...args, cursor, limit }, values: { shown: items.length } })]),
-    ...(pending
-      ? [
-          stepOf(SEARCH_AGAIN, {
-            command,
-            args: Object.fromEntries(Object.entries(args).filter(([key]) => key !== "cursor")),
-          }),
-        ]
-      : []),
+    ...(pending ? [stepOf(STORE_MIGRATE, {})] : []),
   ]
   return {
     items,
@@ -357,8 +351,8 @@ export const meetingHitsList = (
           missing: [
             {
               field: "excerpt",
-              why: "passages that changed since they were indexed were left out",
-              step: "meetings.search-again",
+              why: "passages saved since the search index was last built were left out",
+              step: "store.migrate",
             },
           ],
         }

@@ -102,7 +102,11 @@ describe("allAnswer", () => {
       {
         field: "items",
         why: "zoom:pending-one: meetings saved since its search index was last built are not found yet",
+        step: "store.migrate",
       },
+    ])
+    expect(answer.next).toEqual([
+      expect.objectContaining({ step: "store.migrate", command: "store migrate", args: {} }),
     ])
   })
 
