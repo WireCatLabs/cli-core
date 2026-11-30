@@ -6,6 +6,7 @@ import type { QueryExecution, ResolvedNode, ResolvedPredicate } from "../../sear
 import { isStemmed } from "../../search/lucene/resolved.js"
 import { exhausted, outOfTime, QUERY_LIMITS, searchError, sqliteLimit, tooWideTerm } from "../../search/lucene/types.js"
 import { type SqlValue, TIME_LIMIT_FUNCTION, TimeLimitReached } from "../driver.js"
+import { pageFromCut } from "./candidate-cut.js"
 import { typeCondition, typesCurrent } from "./email-types.js"
 import { emailHitsByPk } from "./emails.js"
 import { placeHits } from "./hit-places.js"
@@ -413,6 +414,8 @@ const compileQuery = (context: StoreContext, execution: QueryExecution, boundedA
   // Rarity picks a chat's hits; today's order picks the chats. Rare words of big groups otherwise filled the page,
   // and a small chat's answer fell past it.
   const acrossChats = `${tiers("")}${ties}`
+  // The keys of the order that read no message row: a cut of the candidates by them keeps every page as it is.
+  const indexOrder = rarity || execution.newest ? undefined : tiers("").replace(/,$/, "")
   const leaves = [...fragments.values()]
   const exact = leaves.filter(({ test }) => test === undefined)
   const projection = exact.map(({ fragment }, index) => `coalesce(${fragment.sql},0) AS q${index}`).join(",")
@@ -473,6 +476,7 @@ const compileQuery = (context: StoreContext, execution: QueryExecution, boundedA
     exactColumn,
     order,
     acrossChats,
+    indexOrder,
     placeTier,
     projection,
     projectionParams,
@@ -574,6 +578,7 @@ const runCompiled = async (
   execution: QueryExecution,
   by?: QueryGrouping | "pks",
 ): Promise<Page<ScoredHit> | QueryGroup[] | number[]> => {
+  const compiled = compileQuery(context, execution)
   const {
     corpus,
     rowsFrom,
@@ -598,12 +603,13 @@ const runCompiled = async (
     exactColumn,
     order,
     acrossChats,
+    indexOrder,
     placeTier,
     projection,
     projectionParams,
     joinedFrom,
     evaluate,
-  } = compileQuery(context, execution)
+  } = compiled
   if (by === "pks" && leaves.every(({ test }) => !test)) {
     const rows = database
       .prepare(`${withRanking}SELECT m.id AS id ${from} WHERE ${where.sql}`)
@@ -626,13 +632,16 @@ const runCompiled = async (
     await new Promise<void>((resolve) => setImmediate(resolve))
     check()
     const room = execution.limit + 1 - exactRows.length
+    const keys = `${beginsOrder}${ranking ? `f.rank IS NULL, ${placeTier}f.rank,` : placeTier}`
     const otherRows =
       room > 0
-        ? database
-            .prepare(
-              `${withRanking}SELECT m.id AS id, ${relevance} AS relevance ${rankedFrom} WHERE ${where.sql} AND m.id NOT IN (SELECT id FROM x) ORDER BY ${beginsOrder}${ranking ? `f.rank IS NULL, ${placeTier}f.rank,` : placeTier}m.sent_at DESC, ac.provider, ac.external_id, c.external_id, m.external_id DESC LIMIT ?`,
-            )
-            .all(...ranked.params, ...where.params, room)
+        ? pageFromCut(
+            compiled,
+            { keys: keys.replace(/,$/, ""), notIn: " WHERE m.id NOT IN (SELECT id FROM x)" },
+            (withRanking) =>
+              `${withRanking}SELECT m.id AS id, ${relevance} AS relevance ${rankedFrom} WHERE ${where.sql} AND m.id NOT IN (SELECT id FROM x) ORDER BY ${keys}m.sent_at DESC, ac.provider, ac.external_id, c.external_id, m.external_id DESC LIMIT ?`,
+            [...where.params, room],
+          )
         : []
     await new Promise<void>((resolve) => setImmediate(resolve))
     check()
@@ -650,13 +659,15 @@ const runCompiled = async (
     }
   }
   if (leaves.every(({ test }) => !test)) {
-    const rows = database
-      .prepare(
+    const rows = pageFromCut(
+      compiled,
+      { keys: indexOrder, notIn: "" },
+      (withRanking) =>
         perChat === undefined
           ? `${withRanking}SELECT m.id AS id, ${relevance} AS relevance${exactColumn} ${rankedFrom} WHERE ${where.sql} ORDER BY ${order} LIMIT ?`
           : `${withRanking}SELECT id, relevance${exactColumn ? ", exact" : ""} FROM (SELECT m.id AS id, ${relevance} AS relevance${exactColumn}, ROW_NUMBER() OVER (PARTITION BY m.chat_id ORDER BY ${order}) AS in_chat, ROW_NUMBER() OVER (ORDER BY ${acrossChats}) AS place ${rankedFrom} WHERE ${where.sql}) WHERE in_chat <= ${perChat} ORDER BY place LIMIT ?`,
-      )
-      .all(...ranked.params, ...where.params, execution.limit + 1)
+      [...where.params, execution.limit + 1],
+    )
     await new Promise<void>((resolve) => setImmediate(resolve))
     check()
     return {

@@ -1,7 +1,7 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "c726137f-6dee-479c-8304-bccc58901259",
+  "id": "0cafa899-75da-4cfc-acac-0b34230098eb",
   "prevIds": [
     "15eb4d04-1e60-4826-95a1-bc71f9b3298d"
   ],
@@ -18258,6 +18258,20 @@
     },
     {
       "table": "emails",
+      "name": "emails_by_sent_or_received",
+      "columns": [
+        {
+          "value": "coalesce(sent_at, received_at)",
+          "isExpression": true
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
+      "table": "emails",
       "name": "emails_by_mail_rule_id",
       "columns": [
         {
@@ -20016,6 +20030,42 @@
         },
         {
           "value": "chat_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
+      "table": "messages",
+      "name": "messages_by_chat_id_outgoing_sender_identity_id",
+      "columns": [
+        {
+          "value": "chat_id",
+          "isExpression": false
+        },
+        {
+          "value": "outgoing",
+          "isExpression": false
+        },
+        {
+          "value": "sender_identity_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
+      "table": "messages",
+      "name": "messages_by_sent_at",
+      "columns": [
+        {
+          "value": "sent_at",
           "isExpression": false
         }
       ],

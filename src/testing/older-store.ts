@@ -5,7 +5,8 @@ import { VERSION_72_TABLES as VERSION_72 } from "./version-72-tables.js"
 // What a migration created that replaying it would create again; a migration that only updates rows needs nothing.
 const UNDO: Record<number, string> = {
   82:
-    "DROP INDEX messages_by_sender_identity_id_outgoing_chat_id; " +
+    "DROP INDEX messages_by_sender_identity_id_outgoing_chat_id; DROP INDEX messages_by_chat_id_outgoing_sender_identity_id; " +
+    "DROP INDEX messages_by_sent_at; DROP INDEX emails_by_sent_or_received; " +
     "CREATE INDEX messages_by_sender_identity_id ON messages (sender_identity_id);",
   81: Object.values(TITLE_INDEXES)
     .map(

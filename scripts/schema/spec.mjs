@@ -237,6 +237,8 @@ const EDITS = {
       "INDEX (id) WHERE normalized_text IS NULL AND deleted_at IS NULL",
       "INDEX (chat_id, thread_external_id) WHERE thread_root_id IS NULL AND thread_external_id IS NOT NULL",
       "INDEX (sender_identity_id, outgoing, chat_id)",
+      "INDEX (chat_id, outgoing, sender_identity_id)",
+      "INDEX (sent_at)",
     ],
   },
   message_revisions: { addPk: true, cols: { captured_at: "created_at" } },
@@ -685,6 +687,7 @@ const NEW = {
       keys: [
         "UNIQUE (account_id, external_id)",
         "INDEX (account_id, sent_at DESC)",
+        "INDEX (coalesce(sent_at, received_at))",
         "INDEX (mail_rule_id) WHERE mail_rule_id IS NOT NULL",
         "INDEX (mail_type)",
         "INDEX (id) WHERE mail_type IS NULL",

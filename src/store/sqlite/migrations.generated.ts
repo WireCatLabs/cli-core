@@ -2362,10 +2362,13 @@ export const GENERATED: { name: string; statements: string[] }[] = [
     ]
   },
   {
-    "name": "20261130040942_version-82-sender-ties",
+    "name": "20261130042710_version-82-search-indexes",
     "statements": [
       "DROP INDEX IF EXISTS `messages_by_sender_identity_id`;",
-      "CREATE INDEX `messages_by_sender_identity_id_outgoing_chat_id` ON `messages` (`sender_identity_id`,`outgoing`,`chat_id`);"
+      "CREATE INDEX `emails_by_sent_or_received` ON `emails` (coalesce(sent_at, received_at));",
+      "CREATE INDEX `messages_by_sender_identity_id_outgoing_chat_id` ON `messages` (`sender_identity_id`,`outgoing`,`chat_id`);",
+      "CREATE INDEX `messages_by_chat_id_outgoing_sender_identity_id` ON `messages` (`chat_id`,`outgoing`,`sender_identity_id`);",
+      "CREATE INDEX `messages_by_sent_at` ON `messages` (`sent_at`);"
     ]
   }
 ]

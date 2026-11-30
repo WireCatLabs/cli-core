@@ -506,7 +506,7 @@ A group's size once a day: the messenger's own count and how many members one re
 | `starred` | integer |  |  | 1 when the owner starred the message; only this account sees the star |
 | `delivery` | integer |  |  | own message: 1 delivered, 2 read; null when no receipt came; only rises |
 
-*Keys and indexes:* `UNIQUE (chat_id, external_id)`, `INDEX (chat_id, sent_at DESC)`, `INDEX (chat_id, sent_at DESC) WHERE starred = 1`, `INDEX (chat_id, reply_to_external_id) WHERE reply_to_external_id IS NOT NULL AND deleted_at IS NULL`, `INDEX (account_id, external_id)`, `INDEX (id) WHERE normalized_text IS NULL AND deleted_at IS NULL`, `INDEX (chat_id, thread_external_id) WHERE thread_root_id IS NULL AND thread_external_id IS NOT NULL`, `INDEX (sender_identity_id, outgoing, chat_id)`, `INDEX (thread_root_id)`
+*Keys and indexes:* `UNIQUE (chat_id, external_id)`, `INDEX (chat_id, sent_at DESC)`, `INDEX (chat_id, sent_at DESC) WHERE starred = 1`, `INDEX (chat_id, reply_to_external_id) WHERE reply_to_external_id IS NOT NULL AND deleted_at IS NULL`, `INDEX (account_id, external_id)`, `INDEX (id) WHERE normalized_text IS NULL AND deleted_at IS NULL`, `INDEX (chat_id, thread_external_id) WHERE thread_root_id IS NULL AND thread_external_id IS NOT NULL`, `INDEX (sender_identity_id, outgoing, chat_id)`, `INDEX (chat_id, outgoing, sender_identity_id)`, `INDEX (sent_at)`, `INDEX (thread_root_id)`
 
 *Checks:* `CHECK ("reply_to" IS NULL OR json_valid("reply_to"))`, `CHECK ("forward" IS NULL OR json_valid("forward"))`, `CHECK ("reactions" IS NULL OR json_valid("reactions"))`, `CHECK ("metadata" IS NULL OR json_valid("metadata"))`, `CHECK ("mentions" IS NULL OR json_valid("mentions"))`
 
@@ -822,7 +822,7 @@ One email.
 | `type_signal` | text |  |  | what decided `mail_type`, such as `list-id`; kept with it |
 | `sort_checked` | integer |  |  | 1: `mail_type` was worked out with the sorting rules; a build before version 77 leaves it null |
 
-*Keys and indexes:* `UNIQUE (account_id, external_id)`, `INDEX (account_id, sent_at DESC)`, `INDEX (mail_rule_id) WHERE mail_rule_id IS NOT NULL`, `INDEX (mail_type)`, `INDEX (id) WHERE mail_type IS NULL`, `INDEX (id) WHERE mail_type IS NOT NULL AND sort_checked IS NULL`, `INDEX (coalesce(json_extract(headers, '$."list-id"'), json_extract(metadata, '$.listId')))`, `INDEX (email_thread_id)`, `INDEX (from_identity_id)`
+*Keys and indexes:* `UNIQUE (account_id, external_id)`, `INDEX (account_id, sent_at DESC)`, `INDEX (coalesce(sent_at, received_at))`, `INDEX (mail_rule_id) WHERE mail_rule_id IS NOT NULL`, `INDEX (mail_type)`, `INDEX (id) WHERE mail_type IS NULL`, `INDEX (id) WHERE mail_type IS NOT NULL AND sort_checked IS NULL`, `INDEX (coalesce(json_extract(headers, '$."list-id"'), json_extract(metadata, '$.listId')))`, `INDEX (email_thread_id)`, `INDEX (from_identity_id)`
 
 *Checks:* `CHECK ("references" IS NULL OR json_valid("references"))`, `CHECK ("headers" IS NULL OR json_valid("headers"))`, `CHECK ("metadata" IS NULL OR json_valid("metadata"))`
 

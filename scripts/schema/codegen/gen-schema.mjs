@@ -92,6 +92,7 @@ const NAMES = {
   "meetings:id WHERE join_url IS NOT NULL AND join_key IS NULL": "meetings_join_key_to_fill",
   "account_identities:identity_id WHERE address_book = 1": "account_identities_in_address_book",
   "emails:coalesce(json_extract(headers, '$.\"list-id\"'), json_extract(metadata, '$.listId'))": "emails_by_list_id",
+  "emails:coalesce(sent_at, received_at)": "emails_by_sent_or_received",
 }
 
 const parseKey = (k) => {

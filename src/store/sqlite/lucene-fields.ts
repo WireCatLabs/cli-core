@@ -48,6 +48,8 @@ export interface Corpus {
   vocab: string
   item: string
   thread: string
+  /** The base table and the expression `m.sent_at` reads, which an index orders: a page's newest rows without theirs. */
+  newest: { table: string; time: string }
 }
 
 export const MESSAGES: Corpus = {
@@ -58,6 +60,7 @@ export const MESSAGES: Corpus = {
   vocab: "message_words_vocab",
   item: "message",
   thread: "chat",
+  newest: { table: "messages", time: "sent_at" },
 }
 
 // The same column names as messages and chats, so every rule reads mail as it reads messages. The text is the
@@ -72,6 +75,7 @@ export const MAIL: Corpus = {
   vocab: "email_words_vocab",
   item: "email",
   thread: "email_thread",
+  newest: { table: "emails", time: "coalesce(sent_at, received_at)" },
 }
 
 /**

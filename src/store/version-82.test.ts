@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { afterEach, expect, it } from "vitest"
 import { rollBackTo } from "../testing/older-store.js"
 import type { CacheDatabase, SqlValue } from "./driver.js"
+import { migrate } from "./migrations.js"
 import { openCache } from "./open.js"
 import { shownReasons } from "./sqlite/person-ties.js"
 import { type AccountKey, openStore } from "./store.js"
@@ -65,7 +66,7 @@ const recorded = (database: CacheDatabase, work: (database: CacheDatabase) => un
   return statements
 }
 
-it("answers the chat ties of a version 81 store's senders from the index, without reading their messages", async () => {
+it("answers the chat ties of a version 81 store's senders from the indexes, without reading their messages", async () => {
   const path = await versionEightyOne()
   const store = await openStore({ path })
   handles.push(store)
@@ -75,7 +76,9 @@ it("answers the chat ties of a version 81 store's senders from the index, withou
   handles.push(database)
 
   const indexes = database
-    .prepare("SELECT name FROM sqlite_schema WHERE type = 'index' AND tbl_name = 'messages' AND name LIKE '%sender%'")
+    .prepare(
+      "SELECT name FROM sqlite_schema WHERE type = 'index' AND tbl_name = 'messages' AND name LIKE 'messages_by_sender%'",
+    )
     .all()
     .map(({ name }) => String(name))
   expect(indexes).toEqual(["messages_by_sender_identity_id_outgoing_chat_id"])
@@ -88,10 +91,27 @@ it("answers the chat ties of a version 81 store's senders from the index, withou
     .prepare(`EXPLAIN QUERY PLAN ${ties?.sql}`)
     .all(...(ties?.params ?? []))
     .map((row) => String(row.detail))
-  const senders = plan.filter((line) => /messages_by_sender_identity_id/.test(line))
-  expect(senders.length, plan.join("\n")).toBeGreaterThan(0)
+  const messages = plan.filter((line) => /^SEARCH [soi] USING/.test(line))
+  expect(messages.length, plan.join("\n")).toBeGreaterThan(0)
   expect(
-    senders.every((line) => line.includes("USING COVERING INDEX")),
+    messages.every((line) => line.includes("USING COVERING INDEX")),
     plan.join("\n"),
   ).toBe(true)
+})
+
+it("orders a version 81 store's messages and mail by time from an index", async () => {
+  const database = await openCache(await versionEightyOne())
+  handles.push(database)
+  migrate(database)
+  const planOf = (sql: string) =>
+    database
+      .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+      .all()
+      .map((row) => String(row.detail))
+  expect(planOf("SELECT id FROM messages ORDER BY sent_at DESC LIMIT 5")).toEqual([
+    "SCAN messages USING COVERING INDEX messages_by_sent_at",
+  ])
+  expect(planOf("SELECT id FROM emails ORDER BY coalesce(sent_at, received_at) DESC LIMIT 5")).toEqual([
+    "SCAN emails USING COVERING INDEX emails_by_sent_or_received",
+  ])
 })

@@ -523,6 +523,8 @@ export const messages = sqliteTable(
       .on(table.chatId, table.threadExternalId)
       .where(sql`thread_root_id IS NULL AND thread_external_id IS NOT NULL`),
     index("messages_by_sender_identity_id_outgoing_chat_id").on(table.senderIdentityId, table.outgoing, table.chatId),
+    index("messages_by_chat_id_outgoing_sender_identity_id").on(table.chatId, table.outgoing, table.senderIdentityId),
+    index("messages_by_sent_at").on(table.sentAt),
     index("messages_by_thread_root_id").on(table.threadRootId),
     check("messages_reply_to_json", sql`"reply_to" IS NULL OR json_valid("reply_to")`),
     check("messages_forward_json", sql`"forward" IS NULL OR json_valid("forward")`),
@@ -868,6 +870,7 @@ export const emails = sqliteTable(
   (table) => [
     unique().on(table.accountId, table.externalId),
     index("emails_by_time").on(table.accountId, desc(table.sentAt)),
+    index("emails_by_sent_or_received").on(sql`coalesce(sent_at, received_at)`),
     index("emails_by_mail_rule_id").on(table.mailRuleId).where(sql`mail_rule_id IS NOT NULL`),
     index("emails_by_mail_type").on(table.mailType),
     index("emails_type_to_work_out").on(table.id).where(sql`mail_type IS NULL`),

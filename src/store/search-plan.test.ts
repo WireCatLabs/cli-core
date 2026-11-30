@@ -87,14 +87,16 @@ describe("the search query plan", () => {
       stemmer,
     })
 
-    // Per search: the exact page, then the rest from the stems.
+    // Per search: the exact page, the candidates in the index's order, then the rest from the stems.
     const searches = statements.filter(({ sql }) => /message_stems MATCH/.test(sql))
-    expect(searches).toHaveLength(4)
+    expect(searches).toHaveLength(6)
     for (const { sql, params } of searches) {
       const plan = planOf(context, sql, params)
       expect(perRow(plan), plan.join("\n")).toBe(false)
-      // The messages are read by key from the index sets, never walked by account or chat.
-      expect(plan.filter((line) => / m\b/.test(line))).toEqual(["SEARCH m USING INTEGER PRIMARY KEY (rowid=?)"])
+      // The messages are read by key from the index sets, never walked by account or chat; the order reads none.
+      expect(plan.filter((line) => / m\b/.test(line))).toEqual([
+        /DENSE_RANK/.test(sql) ? "SCAN m" : "SEARCH m USING INTEGER PRIMARY KEY (rowid=?)",
+      ])
     }
     context.database.close()
   })
