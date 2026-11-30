@@ -2229,6 +2229,13 @@ Reference · type · } | {
 Reference · type · type: "contact";
 Reference · type · provider: string;
 Reference · type · id: string;
+Reference · type · }
+Reference · type · | {
+Reference · type · type: "tracker";
+Reference · type · provider: string;
+Reference · type · account: string;
+Reference · type · kind: TrackerKind;
+Reference · type · id: string;
 Reference · type · } | {
 Reference · type · type: SimpleReference;
 Reference · type · id: string;
