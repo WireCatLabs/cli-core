@@ -5,6 +5,29 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.7.0 — 30.11.2026
+
+### Added
+
+- **`search all` puts the records that may correct a hit under it.** Each of the first five hits can carry `later`: up
+  to two newer records (within 30 days, not already on the page) that follow it in the same chat or share its rare
+  words, oldest first. A plan that changed shows its update under the old plan: in a test where the old booking ranked
+  first, the cancellation that replaced it now sits right below it. On by default; `later: false` in the request turns
+  it off. It costs at most 12 SQL statements and 1–4 ms per search.
+
+### Fixed
+
+- **A note hit's excerpt goes on past a short line.** When the matching line is under 80 characters (a heading such
+  as "Note: New parking space"), the lines after it follow, up to about 240 characters, as a message's or a mail's
+  excerpt does. `search notes` gives the same excerpt.
+- **A file mirror trashes or replaces a remote file only while it is still the file the mirror saved.** `Expect` takes
+  an optional `id`: the mirror passes the id it saved for the file (or the listed one when the remote changed since
+  the last sync) to `FileTarget.trash` and `FileTarget.upload`, on a sync's deletion, replace, merge and keep-both,
+  and on `files conflicts` resolution. Before, the target got only the path and hashes, so another file with the same
+  content at that path could go to the trash. A target that keeps ids compares it with the file's id now and refuses
+  with `conflict` when they differ; the mirror reports the file as a conflict and keeps it. A target that ignores the
+  id works as before.
+
 ## 3.6.3 — 30.11.2026
 
 ### Added
