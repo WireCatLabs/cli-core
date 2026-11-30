@@ -76,6 +76,8 @@ export interface ContentSearch {
   accounts?: AccountKey[]
   limit?: number
   offset?: number
+  /** `false`: a word no row holds stays as typed, with no nearest spellings, for `search all --quick`. */
+  respell?: boolean
 }
 
 /** An author joined to the one person the store knows by the same e-mail. */
@@ -405,8 +407,9 @@ export const contentStoreOver = (context: StoreContext): ContentStore => {
     accounts,
     limit,
     offset = 0,
+    respell = true,
   }: ContentSearch) => {
-    const corrections = await respelledWords(context, words, SOURCE_WORDS.posts, exact)
+    const corrections = await respelledWords(context, words, SOURCE_WORDS.posts, exact || !respell)
     const match = matchOf(words, anyWord, exact, without, corrections)
     if (!match) return { items: [], hasMore: false }
     const most = Math.min(Math.max(limit ?? 100, 1), MOST)

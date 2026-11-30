@@ -53,6 +53,8 @@ export interface NoteQuery {
   /** The store's stemmer, set when a leaf is stemmed. */
   stemmer?: Stemmer
   signal?: AbortSignal
+  /** `false`: a word no note holds stays as typed, with no nearest spellings, for `search all --quick`. */
+  respell?: boolean
 }
 
 export interface NoteHit {
@@ -637,12 +639,12 @@ export const noteSearchOver = (context: StoreContext): NoteSearch => {
       ? undefined
       : { hash: String(row.hash), text: text.slice(Number(row.start), Number(row.end)) }
   }
+  const notesRoot = (query: Pick<NoteQuery, "root" | "respell">) =>
+    query.respell === false ? query.root : respelledQuery(context, query.root, SOURCE_WORDS.notes)
   return {
     ...documentPicturesOver(context),
-    search: async (query) =>
-      searchNotes(context, { ...query, root: await respelledQuery(context, query.root, SOURCE_WORDS.notes) }),
-    matchingRefs: async (query) =>
-      matchingNoteRefs(context, { ...query, root: await respelledQuery(context, query.root, SOURCE_WORDS.notes) }),
+    search: async (query) => searchNotes(context, { ...query, root: await notesRoot(query) }),
+    matchingRefs: async (query) => matchingNoteRefs(context, { ...query, root: await notesRoot(query) }),
     indexState: async () => noteIndexState(database),
     indexWritten: async ({ until = () => false } = {}) => {
       if (isQueryOnly(database)) return 0

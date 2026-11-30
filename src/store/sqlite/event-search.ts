@@ -52,7 +52,11 @@ const EVENT_CORPUS: Corpus = {
  * `accountIds` are stored account ids; `limit` and `offset` count hits, one per series. `candidates` is how many
  * matching events are read before they are grouped (50,000 by default).
  */
-export type EventQuery = CorpusQuery & { candidates?: number }
+export type EventQuery = CorpusQuery & {
+  candidates?: number
+  /** `false`: a word no event holds stays as typed, with no nearest spellings, for `search all --quick`. */
+  respell?: boolean
+}
 
 export interface EventHit {
   /** `event:<id>`, of the occurrence shown. */
@@ -179,7 +183,7 @@ export const eventSearchOver = (context: StoreContext): EventSearch => {
     search: async (query) => {
       const offset = query.offset ?? 0
       const candidates = query.candidates ?? QUERY_LIMITS.candidates
-      const root = await respelledQuery(context, query.root, SOURCE_WORDS.events)
+      const root = query.respell === false ? query.root : await respelledQuery(context, query.root, SOURCE_WORDS.events)
       const matched = searchCorpus(context, { ...query, root, limit: candidates, offset: 0 }, EVENT_CORPUS)
       const truncated = matched.length > candidates
       const rows = truncated ? matched.slice(0, candidates) : matched

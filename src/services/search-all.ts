@@ -556,6 +556,7 @@ export const searchAll = async (
             embedders,
             ...(chosen === undefined ? {} : notesScopeOf(chosen, await store.accounts.storedAccounts())),
             ...(request.exact ? { exact: true } : {}),
+            ...(request.quick ? { quick: true } : {}),
             ...(discover ? { discover: true } : {}),
             ...(request.timezone === undefined ? {} : { timezone: request.timezone }),
             ...(request.env === undefined ? {} : { env: request.env }),
@@ -596,6 +597,7 @@ export const searchAll = async (
             ...(command === undefined ? {} : { command }),
             ...(request.env === undefined ? {} : { env: request.env }),
             ...(request.exact ? { exact: true } : {}),
+            ...(request.quick ? { quick: true } : {}),
             ...(discover ? { discover: true } : {}),
             ...(request.timezone === undefined ? {} : { timezone: request.timezone }),
             ...(request.signal === undefined ? {} : { signal: request.signal }),
@@ -706,6 +708,7 @@ export const searchAll = async (
               anyWord: anyWord || discover,
               without,
               ...(request.exact ? { exact: true } : {}),
+              ...(request.quick ? { respell: false } : {}),
               ...(chosen === undefined ? {} : { accounts: chosen }),
               viewers,
               limit: Math.min(depth, 500),
@@ -739,6 +742,7 @@ export const searchAll = async (
             cosines,
             embedders,
             ...(request.exact ? { exact: true } : {}),
+            ...(request.quick ? { quick: true } : {}),
             ...(command === undefined ? {} : { command }),
             ...(request.env === undefined ? {} : { env: request.env }),
           })
@@ -763,6 +767,7 @@ export const searchAll = async (
             text: request.text,
             words: contentWords(titleWords(request.text, RECORD_WORDS_ONLY), discover),
             window: depth,
+            ...(request.quick ? { quick: true } : {}),
           })
           hasMore ||= found.hasMore
           lists.push(found.items)

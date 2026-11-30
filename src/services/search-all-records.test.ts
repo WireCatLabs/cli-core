@@ -84,4 +84,14 @@ describe("search all's lanes of the owner's own records", () => {
       expect.arrayContaining(["--source names no people account", "--source names no tags account"]),
     )
   })
+
+  it("--quick reads a misspelled word as typed: no note or memory found by its nearest spelling", async () => {
+    const store = await seeded()
+    const kinds = async (quick: boolean) =>
+      (await searchAll(store, ME, { text: "harbuor", limit: 20, only: ["notes", "memories"], quick })).items.map(
+        ({ kind }) => kind,
+      )
+    expect((await kinds(false)).toSorted()).toEqual(["memory", "note"])
+    expect(await kinds(true)).toEqual([])
+  })
 })

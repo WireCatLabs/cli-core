@@ -109,8 +109,8 @@ export interface MemoriesStore {
   /** Each reference it rests on, read back; one deleted since is `missing`. */
   sources(reference: string): Promise<EvidenceSource[]>
   /**
-   * Indexes what was written since, then finds memories holding every word (any with `anyWord`) or a longer one it
-   * starts, best first; one holding a word of `without` is left out.
+   * Finds memories holding every word (any with `anyWord`) or a longer one it starts, best first; one holding a word
+   * of `without` is left out. A memory written since the last upkeep is not found until upkeep indexes it.
    */
   search(
     text: string,
@@ -123,6 +123,8 @@ export interface MemoriesStore {
       words?: string[]
       limit?: number
       offset?: number
+      /** `false`: a word no memory holds stays as typed, with no nearest spellings, for `search all --quick`. */
+      respell?: boolean
     },
   ): Promise<ListResult<Memory>>
   indexState(): Promise<NoteIndexState>
@@ -306,14 +308,16 @@ const memoryMatch = async (
   context: StoreContext,
   words: string[],
   stemmerFor: (stemmers: Stemmers) => Stemmer,
-  { anyWord = false, without = [] }: { anyWord?: boolean; without?: string[] } = {},
+  { anyWord = false, without = [], respell = true }: { anyWord?: boolean; without?: string[]; respell?: boolean } = {},
 ): Promise<{ sql: string; params: string[] }> => {
   const { database } = context
   const state = corpusIndexState(database, CORPORA.memory)
   const stemmers = state.wanted !== null && state.built === state.wanted ? storeStemmers(database) : null
   const stemmer = stemmers ? stemmerFor(stemmers) : undefined
   const plain = words.filter((word) => /^[\p{L}\p{N}]+$/u.test(word))
-  const corrections = await correctWords(vocabularyOver(context, SOURCE_WORDS.memories), plain)
+  const corrections = respell
+    ? await correctWords(vocabularyOver(context, SOURCE_WORDS.memories), plain)
+    : new Map<string, string[]>()
   const params: string[] = []
   const partOf = (word: string) => {
     const selects = [
@@ -585,7 +589,16 @@ export const memoriesStoreOver = (
     sources: async (reference) => evidenceSourcesOf(database, { type: "memory", id: Number(rowOf(reference).id) }),
     search: async (
       text,
-      { subject: subjectRef, scope, anyWord, without = [], words: parsed, limit: asked = 20, offset: from = 0 } = {},
+      {
+        subject: subjectRef,
+        scope,
+        anyWord,
+        without = [],
+        words: parsed,
+        limit: asked = 20,
+        offset: from = 0,
+        respell,
+      } = {},
     ) => {
       const subject = subjectRef === undefined ? undefined : requiredThing(database, subjectRef)
       const wordsOf = (typed: string) =>
@@ -599,6 +612,7 @@ export const memoriesStoreOver = (
       const offset = Math.max(from, 0)
       const { sql: matched, params: matchParams } = await memoryMatch(context, words, stemmerFor, {
         ...(anyWord ? { anyWord } : {}),
+        ...(respell === false ? { respell } : {}),
         without: parsed ? phrases(without) : without.flatMap(wordsOf),
       })
       const rows = database

@@ -67,6 +67,8 @@ interface TrackerLaneRequest {
   depth: number
   discover: boolean
   exact?: boolean
+  /** No nearest spellings of a word no item holds, for `--quick`. */
+  quick?: boolean
   /** Filled with each hit found by meaning, by its cosine. */
   cosines: Map<string, number>
   embedders: Pick<WarmEmbedders, "get">
@@ -82,7 +84,7 @@ const TRACKER_DEPTH = 500
  */
 export const trackerLane = async (
   store: MessageStore,
-  { text, accounts: read, depth, discover, exact, cosines, embedders, command, env }: TrackerLaneRequest,
+  { text, accounts: read, depth, discover, exact, quick, cosines, embedders, command, env }: TrackerLaneRequest,
 ) => {
   const { words, anyWord, without } = contentWords(
     titleWords(text, "issues, projects and comments are found by the words and meaning of their title and text only"),
@@ -96,6 +98,7 @@ export const trackerLane = async (
     anyWord: anyWord || discover,
     without,
     ...(exact ? { exact: true } : {}),
+    ...(quick ? { respell: false } : {}),
     kinds: ["issue", "project", "comment"],
     limit: deep,
     accounts: read,

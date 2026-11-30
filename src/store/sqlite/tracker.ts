@@ -86,6 +86,8 @@ export interface TrackerSearch {
   kinds?: readonly TrackerKind[]
   limit?: number
   offset?: number
+  /** `false`: a word no row holds stays as typed, with no nearest spellings, for `search all --quick`. */
+  respell?: boolean
 }
 
 /** An issue, a project or a comment found by meaning: the cosine of its nearest chunk. */
@@ -515,8 +517,10 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
     kinds,
     limit,
     offset = 0,
+    respell = true,
   }: TrackerSearch) => {
-    const query = queryOf(words, exact, await respelledWords(context, words, SOURCE_WORDS.tracker, exact))
+    const fixes = await respelledWords(context, words, SOURCE_WORDS.tracker, exact || !respell)
+    const query = queryOf(words, exact, fixes)
     if (!query) return { items: [], hasMore: false }
     const excluded = queryOf(without, exact)?.clauses ?? []
     const most = Math.min(Math.max(limit ?? 100, 1), MOST)

@@ -43,6 +43,8 @@ export interface NotesSearchRequest {
   offset?: number
   /** Every word as written: no stems. */
   exact?: boolean
+  /** For typing as you go: a word no note holds is not read as its nearest spellings. */
+  quick?: boolean
   newest?: boolean
   /** Every folder when unset: a notes folder is a place the owner keeps notes, not someone else's account. */
   folderIds?: string[]
@@ -121,6 +123,7 @@ export const searchNotesQuery = async (
     ...(request.source ? { source: request.source } : {}),
     ...(request.signal ? { signal: request.signal } : {}),
     ...(stemmer ? { stemmer } : {}),
+    ...(request.quick ? { respell: false } : {}),
   })
 }
 
@@ -456,6 +459,8 @@ export interface NotesQuery {
   withInternal?: boolean
   source?: Note["source"]
   exact?: boolean
+  /** For typing as you go: a word no note holds is not read as its nearest spellings. */
+  quick?: boolean
   /** A question typed as a sentence finds what holds some of its words, as `search messages --discover` does. */
   discover?: boolean
   timezone?: string
@@ -707,6 +712,7 @@ export const searchNotes = async (
     withInternal,
     source: given,
     exact = false,
+    quick = false,
     discover = false,
     timezone,
     env,
@@ -800,6 +806,7 @@ export const searchNotes = async (
     limit: slice ? limit : Math.max(window, CANDIDATES) + titled.hits.length,
     offset: slice ? offset : 0,
     exact,
+    ...(quick ? { quick } : {}),
     ...scope,
   })
   const ranked = new Map<string, Held>()

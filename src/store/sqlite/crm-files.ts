@@ -56,6 +56,8 @@ export interface CrmFileSearch {
   /** Each limits its own account's rows to the files of records assigned to its user. */
   viewers?: CopyViewer[]
   limit?: number
+  /** `false`: a word no row holds stays as typed, with no nearest spellings, for `search all --quick`. */
+  respell?: boolean
 }
 
 export interface CrmFileStore {
@@ -236,8 +238,9 @@ export const crmFilesOver = (context: StoreContext): CrmFileStore => {
     accounts,
     viewers = [],
     limit,
+    respell = true,
   }: CrmFileSearch) => {
-    const corrections = await respelledWords(context, words, SOURCE_WORDS.crmFiles, exact)
+    const corrections = await respelledWords(context, words, SOURCE_WORDS.crmFiles, exact || !respell)
     const match = matchOf(words, anyWord, exact, without, corrections)
     if (!match) return { items: [], hasMore: false }
     const most = Math.min(Math.max(limit ?? 100, 1), MOST)

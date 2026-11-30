@@ -20,6 +20,8 @@ export interface EventsQuery {
   accounts?: readonly AccountKey[]
   /** Every word as written: no stems. */
   exact?: boolean
+  /** For typing as you go: a word no event holds is not read as its nearest spellings. */
+  quick?: boolean
   /** A question typed as a sentence finds what holds some of its words, as `search messages --discover` does. */
   discover?: boolean
   /** Latest start first instead of best first. */
@@ -185,6 +187,7 @@ export const searchEvents = async (
     offset = 0,
     accounts,
     exact,
+    quick,
     discover,
     newest,
     timezone,
@@ -235,6 +238,7 @@ export const searchEvents = async (
     ...(stemmer ? { stemmer } : {}),
     ...(signal ? { signal } : {}),
     ...(candidates === undefined ? {} : { candidates }),
+    ...(quick ? { respell: false } : {}),
   })
   const truncated = found.truncated ? { truncated: true as const } : {}
   const by = meaning === undefined ? "words" : "words and meaning"

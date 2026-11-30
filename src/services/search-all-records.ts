@@ -88,7 +88,7 @@ const plain = (text: string) => text.replace(/\s+/gu, " ").trim().slice(0, 240)
 export const searchRecordLane = async (
   store: MessageStore,
   lane: RecordLane,
-  { text, words, window }: { text: string; words: Words; window: number },
+  { text, words, window, quick }: { text: string; words: Words; window: number; quick?: boolean },
 ): Promise<RecordLaneFound> => {
   if (lane === "people") {
     const found = await store.people.list({ query: text, kind: "all", limit: window })
@@ -145,7 +145,7 @@ export const searchRecordLane = async (
     }
   }
   if (lane === "memories") {
-    const found = await store.memories.search(text, { limit: window })
+    const found = await store.memories.search(text, { limit: window, ...(quick ? { respell: false } : {}) })
     return {
       items: found.items.map((memory) => ({
         kind: "memory",
@@ -163,6 +163,7 @@ export const searchRecordLane = async (
   const found = await store.content.find({
     words: words.words,
     ...(words.anyWord ? { anyWord: true } : {}),
+    ...(quick ? { respell: false } : {}),
     limit: window,
   })
   const read = new Map<string, { provider: string; account: string }>()
