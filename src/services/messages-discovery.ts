@@ -428,7 +428,7 @@ const followUpsOf = async (
  * The store keys of the messages a filter holds, when there are at most `RANK_WITHIN_MESSAGES`; `undefined` when more,
  * or when only a full search could list them.
  */
-const filterPks = async (
+export const filterPks = async (
   store: MessageStore,
   account: AccountKey,
   request: SearchQuery,

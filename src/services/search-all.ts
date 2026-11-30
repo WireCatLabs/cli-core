@@ -32,7 +32,7 @@ import { calendarAccounts, searchEvents } from "./events-search.js"
 import { excerpt } from "./excerpt.js"
 import type { FoundMessage, SearchFound, SearchQuery } from "./messages.js"
 import { MAX_SEARCH_OFFSET, searchStore } from "./messages-archive-search.js"
-import { type MeaningLane, type MeaningSkipped, nearEligible } from "./messages-discovery.js"
+import { filterPks, type MeaningLane, type MeaningSkipped, nearEligible } from "./messages-discovery.js"
 import type { SearchCoverage } from "./messages-search.js"
 import { importAccounts, notesScopeOf, searchNotes } from "./notes-search.js"
 import { BUSINESS_WORDS_ONLY, searchBusiness } from "./search-all-business.js"
@@ -576,7 +576,13 @@ export const searchAll = async (
               model: chosenTextModel(request.env).id,
             },
           }
-        : await meaning(text, read, embedders)
+        : await meaning(
+            text,
+            read,
+            embedders,
+            // Inside a person's chat meaning ranks that chat's own messages, not the account's nearest.
+            inside && filters ? () => filterPks(store, account, { ...query, text: filters }, messenger) : undefined,
+          )
     if ("skipped" in lane) {
       if (!inside) by[kind] = { by: "words", meaningSkipped: lane.skipped }
       return byWords
@@ -905,16 +911,12 @@ export const searchAll = async (
         command: [command, "store migrate"].filter(Boolean).join(" "),
       }
     : undefined
-  let ordered = insidePeriodFirst(
-    oneList(await withMeetingDocuments(store, lists, meetingAccountsRead), cosines),
-    period,
-  )
-  if (personHits.length) {
-    const found = new Map(ordered.map((item) => [item.ref, item]))
-    const top = personHits.map((item) => found.get(item.ref) ?? item)
-    const refs = new Set(top.map(({ ref }) => ref))
-    ordered = [...top, ...ordered.filter(({ ref }) => !refs.has(ref))]
-  }
+  const merged = oneList(await withMeetingDocuments(store, lists, meetingAccountsRead), cosines)
+  const found = new Map(merged.map((item) => [item.ref, item]))
+  const top = personHits.map((item) => found.get(item.ref) ?? item)
+  const refs = new Set(top.map(({ ref }) => ref))
+  // A named period still leads: the person's hits go first among those outside it.
+  let ordered = insidePeriodFirst([...top, ...merged.filter(({ ref }) => !refs.has(ref))], period)
   let harder: HarderResult | undefined
   if (request.harder) {
     const asking = {
