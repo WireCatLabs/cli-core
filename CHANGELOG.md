@@ -35,6 +35,15 @@ shape of this file.
   - A meeting's participants are found with ё and accents aside: «семен» finds «Семён», `jose` finds "José".
   - `notes list --search`, `contacts list notes:` and annotations find a note still waiting for its index by any piece
     of it in any letter case and script, as they find an indexed one.
+- **A misspelt word is read as its nearest spellings in more searches.** `search notes`, `search events`,
+  `notes list --search` and the Documents page, `posts search`, and the CRM files and tracker issues of `search all`
+  now find «Valencia» for `Valencai`, as messages, memories and meetings already did. A word kept out with `-` or `NOT`
+  is never respelled, and `--exact` never respells.
+- **A piece inside a title finds tracker issues and tasks:** `miner` finds "AsicMinerValue" in the tracker issues of
+  `search all`, after every issue the words found, and in `tasks list`.
+- **One page says what every search supports:** the «Одинаково во всех поисках» section of the query-language
+  reference lists each source against whole words, word starts, title pieces, word forms, misspellings, `-word`,
+  phrases, `OR` and `word*`, with the reason for each gap still open.
 
 ### Fixed
 
@@ -47,6 +56,8 @@ shape of this file.
   words alone are not buried.
 - **Calendar event titles rank as note titles do:** a title holding the words whole comes first, a word's start or a
   piece inside one after every hit the words found.
+- **`tasks list` finds a word by its other forms again when two stemmers read it apart:** `reporting` finds a task
+  about "reports". English and Spanish stem the word differently, and a task had to match both.
 
 ## 3.5.0 — 30.11.2026
 
