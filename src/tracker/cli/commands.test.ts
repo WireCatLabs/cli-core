@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { Command } from "commander"
 import { afterEach, describe, expect, it } from "vitest"
 import { provide } from "../../cli/context.js"
+import { addProvider, useProviders } from "../../domain/providers.js"
 import type { AppIdentity } from "../../ports/app.js"
 import { searchTracker } from "../../services/search-all-tracker.js"
 import { type MessageStore, openStore } from "../../store/store.js"
@@ -203,6 +204,11 @@ describe("tracker commands", () => {
       state: "available",
     })
     expect(await store.refs.accounts(issueRef)).toEqual([ACCOUNT])
+    const gone = "tracker:fake-tracker/workspace/issue/issue-404"
+    const commentRef = "tracker:fake-tracker/workspace/comment/comment-1"
+    const summaries = await store.refs.summaries([gone, commentRef])
+    expect(summaries.get(gone)).toMatchObject({ kind: "tracker", state: "unavailable", title: null })
+    expect(summaries.get(commentRef)).toMatchObject({ state: "available", title: "Seen on three accounts" })
 
     const comment = (await searchTracker(store, { text: "accounts", accounts: [ACCOUNT], limit: 10 })).items.find(
       ({ item }) => item.kind === "comment",
@@ -226,7 +232,20 @@ describe("tracker commands", () => {
     )
     expect((await cli("issues", "show", "acme/app#12")).item).toMatchObject({ external_id: "I_kwDOAbc" })
     expect((await cli("issues", "assign", "Acme/App#12")).item).toMatchObject({ created: true })
+    expect((await cli("issues", "assign", issueRef)).item).toMatchObject({ issue: "tracker:issue/issue-1" })
     expect((await cli("issues", "show", "ENG-1")).item).toMatchObject({ external_id: "issue-1" })
+  })
+
+  it("opens another sign-in's ref in this account's copy when the provider's ids are global", async () => {
+    const { cli } = await setup()
+    await cli("sync")
+    addProvider({ name: "fake-tracker", kind: "tracker", aliases: [], globalItemIds: true })
+    try {
+      const shown = await cli("issues", "show", "tracker:fake-tracker/other/issue/issue-1")
+      expect(shown.item).toMatchObject({ external_id: "issue-1" })
+    } finally {
+      useProviders([])
+    }
   })
 
   it("names a kind the sign-in could not read in meta.issues, and still answers the sync complete", async () => {

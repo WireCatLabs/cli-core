@@ -41,6 +41,9 @@ describe("references", () => {
       "chat:telegram/1/%E0",
       "folder:%E0",
       "tracker:issue/issue-1",
+      "tracker:linear/user-1/issue/issue-1/extra",
+      "tracker:linear//issue/issue-1",
+      "tracker:linear/user-1/bogus/issue-1",
     ])
       expect(() => parseReference(text)).toThrow(expect.objectContaining({ code: "validation_error" }))
   })

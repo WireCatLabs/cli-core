@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
-import type { Command } from "commander"
+import { type Command, Command as CommanderCommand } from "commander"
 import { expect, it } from "vitest"
 import { PROVIDERS } from "../domain/providers.js"
 import { expected, type Manifest } from "../parity/manifest.js"
+import { addTrackerCommands } from "../tracker/cli/index.js"
 import { contactsCommand } from "./messenger/contacts-command.js"
 import type { Messenger } from "./messenger/context.js"
 import { messagesCommand } from "./messenger/messages-command.js"
@@ -30,9 +31,11 @@ const SAMPLE: Record<string, string> = {
   contact: "contact:chat/7",
 }
 
-const opens = PROVIDERS.flatMap(({ name, command, opens = {} }) =>
-  command === undefined ? [] : Object.entries(opens).map(([kind, words]) => [name, kind, words] as const),
-)
+const opensOf = (kind: string) =>
+  PROVIDERS.filter((entry) => entry.kind === kind).flatMap(({ name, command, opens = {} }) =>
+    command === undefined ? [] : Object.entries(opens).map(([kind, words]) => [name, kind, words] as const),
+  )
+const opens = opensOf("messages")
 
 it.each(opens)("%s opens a %s with a command tg, max and wa all have, taking the ref alone", (_, kind, words) => {
   const row = parity.commands[words]
@@ -41,6 +44,23 @@ it.each(opens)("%s opens a %s with a command tg, max and wa all have, taking the
   const command = commandAt(program, words) as Command
   expect(command).toBeDefined()
   const { operands, unknown } = command.parseOptions([SAMPLE[kind] as string])
+  expect(unknown).toEqual([])
+  expect(operands).toHaveLength(1)
+  expect(command.registeredArguments.filter((argument) => argument.required)).toHaveLength(1)
+})
+
+const tracker = new CommanderCommand("tracker")
+addTrackerCommands(tracker, {
+  app: { ...app, command: "tracker" },
+  open: async () => {
+    throw new Error("no store in this test")
+  },
+})
+
+it.each(opensOf("tracker"))("%s opens a %s with the shared tracker command, taking the ref alone", (_, __, words) => {
+  const command = commandAt(tracker, words) as Command
+  expect(command).toBeDefined()
+  const { operands, unknown } = command.parseOptions(["tracker:linear/user-1/issue/issue-1"])
   expect(unknown).toEqual([])
   expect(operands).toHaveLength(1)
   expect(command.registeredArguments.filter((argument) => argument.required)).toHaveLength(1)

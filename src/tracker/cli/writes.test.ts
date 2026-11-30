@@ -175,7 +175,14 @@ describe("tracker write commands", () => {
 
   it("comments create adds the owner's text to the issue, and issues show lists it", async () => {
     const { cli } = await setup()
-    const done = await cli("issues", "comments", "create", "ENG-1", "--text", "Example: fixed in the next release")
+    const done = await cli(
+      "issues",
+      "comments",
+      "create",
+      "tracker:fake-tracker/workspace/issue/issue-1",
+      "--text",
+      "Example: fixed in the next release",
+    )
     expect(done.item.comment).toMatchObject({ issue: "issue-1", body: "Example: fixed in the next release" })
     expect(done.item.untrusted).toContain("comment.body")
     const shown = (await cli("issues", "show", "ENG-1")).item.comments as Record<string, unknown>[]

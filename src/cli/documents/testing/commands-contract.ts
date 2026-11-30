@@ -185,8 +185,8 @@ export const documentCommandsContract = (
       const paths = [...SHARED_DOCUMENT_PATHS, ...(fixture.mirrors ? SHARED_MIRROR_PATHS : [])].filter(
         (path) => !(fixture.sourceFolders && CHOOSING.includes(path)),
       )
-      for (const path of CHOOSING)
-        if (fixture.sourceFolders) assert.equal(find(fixture.program, path), undefined, `${path} is not mounted`)
+      if (fixture.sourceFolders)
+        for (const path of CHOOSING) assert.equal(find(fixture.program, path), undefined, `${path} is not mounted`)
       for (const path of paths) {
         const command = find(fixture.program, path)
         assert.ok(command, `${path} is mounted`)

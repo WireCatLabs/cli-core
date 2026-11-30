@@ -325,8 +325,8 @@ describe("documentLibraryCommands over a source without a change feed", () => {
   it("leaves folders add and remove to a CLI whose own command chooses the folders, and names that command", async () => {
     const words = { ...WORDS, text: { addFolder: "repos add acme/app" } }
     const { cli, env } = setup(undefined, undefined, words, undefined, undefined, undefined, true)
-    expect((await cli(["folders", "add", "root"])).exit).not.toBe(0)
-    expect((await cli(["folders", "remove", "root"])).exit).not.toBe(0)
+    for (const verb of ["add", "remove"])
+      expect((await cli(["folders", verb, "root"])).stderr).toMatch(/unknown command|too many arguments/)
     const profile = documentProfile(app, env, "personal")
     for (const roots of [["root"], []]) {
       profile.saveFolders(roots, {})
@@ -340,6 +340,15 @@ describe("documentLibraryCommands over a source without a change feed", () => {
     expect(
       JSON.parse((await cli(["search", "quarterly"])).stdout).item.hits.map((hit: { id: string }) => hit.id),
     ).toContain("a")
+  })
+
+  it("puts the CLI's own folders browse after folders list when there is no folders remove", () => {
+    const browse: Browse = (folders) => {
+      folders.command("browse").action(() => undefined)
+    }
+    const { program } = setup(undefined, undefined, WORDS, browse, undefined, undefined, true)
+    const folders = program.commands.find((one) => one.name() === "folders")
+    expect(folders?.commands.map((one) => one.name())).toEqual(["list", "browse"])
   })
 
   for (const c of documentCommandsContract(async () => {

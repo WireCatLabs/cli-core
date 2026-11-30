@@ -1,6 +1,6 @@
 import { CliError } from "@wirecat/cli-base"
 import { trackerReferenceOf } from "../domain/ref-arguments.js"
-import type { StateType, TrackerComment, TrackerIssue } from "../domain/tracker.js"
+import type { StateType, TrackerIssue } from "../domain/tracker.js"
 import { taskAccount } from "../services/task-rules.js"
 import type { TrackerItem } from "../store/sqlite/tracker.js"
 import type { MessageStore } from "../store/store.js"
@@ -24,7 +24,7 @@ export const trackerIssueNamed = async (
   const named = trackerReferenceOf(reference, account, ["issue", "comment"])
   if (named?.kind === "comment") {
     const comment = await store.tracker.get(account, "comment", named.id)
-    return comment && store.tracker.get(account, "issue", (comment.record as TrackerComment).issue)
+    return comment && store.tracker.get(account, "issue", comment.record.issue)
   }
   if (named) return store.tracker.get(account, "issue", named.id)
   return (await store.tracker.get(account, "issue", reference)) ?? store.tracker.issueByKey(account, reference)

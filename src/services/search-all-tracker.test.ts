@@ -51,7 +51,7 @@ it("knows github as gthb's tracker and documents account, its node ids one item 
   expect(holdsKind("github", "documents")).toBe(true)
   expect(isDocumentAccountProvider("github")).toBe(true)
   expect(hasGlobalItemIds("github")).toBe(true)
-  expect(providerNamed("gthb")).toMatchObject({ name: "github", command: "gthb" })
+  expect(providerNamed("gthb")).toMatchObject({ name: "github", command: "gthb", opens: { tracker: "issues show" } })
   expect(providerLabel("github")).toBe("GitHub")
 })
 

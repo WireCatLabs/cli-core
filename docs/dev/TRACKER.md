@@ -194,7 +194,8 @@ narrows by its query, as `deals list` does: `issues list team:ENG label:Bug assi
   `search all` and `issues search` print (`trackerIssueNamed` in `src/tracker/tasks.ts`). A comment's ref names its
   issue. Another provider's ref is `ref.wrong-provider`, a project's or another kind's `ref.wrong-kind`, another
   account's `ref.wrong-account`, except for a provider with `globalItemIds`, whose folded hit may carry another
-  sign-in's ref: the id is looked up in this profile's copy. `wcat show` summarises a `tracker:` ref from the store.
+  sign-in's ref: the id is looked up in this profile's copy. `wcat show` summarises a `tracker:` ref from the store, and
+  the seeded `linear` and `github` entries open it with `issues show` (`opens: { tracker: "issues show" }`).
 - **`issues search`** ranks as the `tracker` lane of `search all` does (`searchTracker` in
   `src/services/search-all-tracker.ts`, over the same lane): the words joined into one query, so a shell-quoted
   argument is words in any order and only quote marks inside the query make a phrase; a question finds what holds some of its

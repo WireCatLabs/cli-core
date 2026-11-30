@@ -396,7 +396,8 @@ reads what the user typed: Yandex Disk reads a path) and `browse`. It answers th
 A CLI whose own command chooses the folders (gthb makes one per repository in `repos add`) passes
 `sourceFolders: true`: `folders add` and `folders remove` are not mounted, `folders list` stays, and the CLI writes the
 choice itself with `documentProfile(app, env, profile).saveFolders(roots, files)`, so `status` and the next sync see it
-as they see a `folders add`. Its `words.text.addFolder` (`repos add OWNER/REPO`) is what a hint before any folder
+as they see a `folders add`. That command marks itself with `writesOwnerFiles`, as `folders add` is marked, so an
+agent asks for it through the write tool. Its `words.text.addFolder` (`repos add OWNER/REPO`) is what a hint before any folder
 tells the person to run; it defaults to `folders add <folderToAdd>`. The contract kit's fixture says
 `sourceFolders: true` too, and then checks that the two commands are absent.
 notion-cli and drive-cli predate it and keep their own wiring. `documentLibrary(options)` answers the same commands

@@ -2,6 +2,7 @@ import { CliError } from "@wirecat/cli-base"
 import type { Id, Provider } from "./models.js"
 import { hasGlobalItemIds, providerLabel, providerNamed } from "./providers.js"
 import { looksLikeReference, parseReference, type Reference } from "./references.js"
+import type { TrackerKind } from "./tracker.js"
 
 /** A `chat:` or `msg:` reference given where a messenger command takes a chat or a message. */
 export interface ChatReference {
@@ -88,8 +89,8 @@ export const contactReferenceOf = (text: string, provider: Provider | undefined)
 export const trackerReferenceOf = (
   text: string,
   account: { provider: Provider; account: Id },
-  kinds: readonly string[],
-): { kind: string; id: Id } | undefined => {
+  kinds: readonly TrackerKind[],
+): { kind: TrackerKind; id: Id } | undefined => {
   const trimmed = text.trim()
   if (!trimmed.startsWith("tracker:")) return undefined
   const reference = parseReference(trimmed)

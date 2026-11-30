@@ -2,7 +2,8 @@
 
 - **`tracker:` is a kind of reference.** `tracker:<provider>/<account>/<kind>/<id>`, the ref `search all` and
   `issues search` print for an issue, a project or a comment, now parses (`parseReference`, `REF_KINDS`), is
-  summarised by `store.refs.summaries` and belongs to its account for group locks
+  summarised by `store.refs.summaries`, belongs to its account for group locks, and opens with `issues show` from the
+  seeded `linear` and `github` entries (`opens`)
   ([TRACKER.md](../docs/dev/TRACKER.md#commands)).
 - **`github` is a seeded provider.** gthb's entry (command `gthb`, alias `gthb`, kinds tracker and documents,
   `globalItemIds`), known before gthb has written one, as `linear` is.

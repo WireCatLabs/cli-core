@@ -435,6 +435,19 @@ describe("documents commands contract over a broken CLI", () => {
     }))
     await expect(must(tree).run()).rejects.toThrow("reads and writes what cli-core says")
   })
+  it("refuses a CLI that says its own command chooses the folders yet mounts folders add", async () => {
+    const cli = await reference()
+    const [tree] = documentCommandsContract(() => ({
+      program: cli.program,
+      words: WORDS,
+      run: cli.run,
+      document: "a",
+      word: "quarterly",
+      mirrors: true,
+      sourceFolders: true,
+    }))
+    await expect(must(tree).run()).rejects.toThrow("folders add is not mounted")
+  })
 })
 
 describe("shared documents commands", () => {
