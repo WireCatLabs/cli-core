@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs"
 import { CliError } from "@wirecat/cli-base"
 import { annotate, sharedCommand } from "@wirecat/cli-base/commands"
-import { parseLucene, type QueryRegistry } from "@wirecat/cli-base/query"
+import type { QueryRegistry } from "@wirecat/cli-base/query"
 import type { NextStep } from "@wirecat/cli-base/standards"
 import { type Command, InvalidArgumentError } from "commander"
 import * as v from "valibot"
@@ -25,8 +25,7 @@ import { CONTENT_KINDS, type ContentPost, POST_STATUSES, POST_TYPES, type PostSt
 import { aheadOf } from "../../domain/moment.js"
 import { count, text } from "../../entities/fields.js"
 import type { AppIdentity } from "../../ports/app.js"
-import { SEARCH_QUERY } from "../../search/lucene/types.js"
-import { wordsQueryOf } from "../../search/words-query.js"
+import { typedWordsQuery } from "../../search/words-query.js"
 import { refusedPlace } from "../../sends/upload.js"
 import type { ContentFilter, ContentItem } from "../../store/sqlite/content.js"
 import type { MessageStore } from "../../store/store.js"
@@ -346,9 +345,10 @@ const addContentCommandsDefinition = (program: Command, options: ContentCommandO
     ),
     "posts search 'pricing -draft'",
   ).action(async (words: string[], opts: { limit: number; page: number }, command: Command) => {
-    const query = wordsQueryOf(
-      parseLucene(words.join(" "), { ...SEARCH_QUERY, command: "posts search" }).root,
+    const query = typedWordsQuery(
+      words.join(" "),
       'posts are found by the words of their title and text: words, "phrases", OR and -word',
+      { command: "posts search" },
     )
     await within(command, true, async (run) => {
       const found = await run.store.content.find({

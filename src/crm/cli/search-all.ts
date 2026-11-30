@@ -129,6 +129,7 @@ export const addCrmSearchAll = (
           env,
           only,
           ...(opts.only?.includes("meetings") ? { meetingsAsked: true } : {}),
+          named: opts.only ?? [],
           ...(crmKinds.length < DEAL_KINDS.length ? { crmKinds } : {}),
           crmViewers: viewers,
           ...(out.has("crm_file") ? { crmFiles: false } : {}),

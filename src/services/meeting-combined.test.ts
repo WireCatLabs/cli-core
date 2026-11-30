@@ -83,7 +83,7 @@ describe("combined meeting search", () => {
   it("answers a question by meaning when its words appear nowhere", async () => {
     const { store, accountId, meetings, model } = await fixture()
     const found = await searchMeetingsCombined(store, model, "what did we decide about the price?", { accountId })
-    expect(found.words).toEqual({ query: "decide price", from: "question" })
+    expect(found.words).toEqual({ query: "(decide OR price)", from: "question" })
     expect(found.items[0]).toMatchObject({ meetingId: meetings.pricing, by: ["meaning"], scope: "transcript" })
     expect(found.items[0]?.ref).toBe(found.items[0]?.passage?.first)
     expect(found.coverage).toMatchObject({ meaningScanComplete: true, scanned: 3 })

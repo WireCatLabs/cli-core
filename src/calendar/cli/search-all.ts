@@ -83,6 +83,7 @@ export const addSearchAll = (searches: Command, { within, app, zone, example }: 
             env,
             only,
             ...(opts.only?.includes("meetings") ? { meetingsAsked: true } : {}),
+            named: opts.only ?? [],
             ...(opts.source === undefined ? {} : { source: opts.source }),
             ...(run.locked ? { scope: { events: [run.account] } } : {}),
           },
@@ -100,6 +101,7 @@ export const addSearchAll = (searches: Command, { within, app, zone, example }: 
         for (const { resource, source, reason } of found.skipped) note(`${resource ?? source} not searched: ${reason}`)
         if (found.notes?.meaningSkipped) note(`notes by words only: ${found.notes.meaningSkipped}`)
         if (found.events?.meaningSkipped) note(`events by words only: ${found.events.meaningSkipped}`)
+        if (found.memories?.meaningSkipped) note(`memories by words only: ${found.memories.meaningSkipped}`)
         const again = {
           query: words.join(" "),
           ...(opts.only === undefined ? {} : { only: opts.only.join(",") }),

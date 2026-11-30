@@ -1,9 +1,9 @@
 import { CliError } from "@wirecat/cli-base"
-import type { QueryAst } from "@wirecat/cli-base/query"
-import { timezoneOf } from "@wirecat/cli-base/query"
+import { type QueryAst, timezoneOf } from "@wirecat/cli-base/query"
 import type { ListResult } from "@wirecat/cli-base/standards"
 import { externalIdOf, externalIdText, sourceUrlOf } from "../../domain/external-links.js"
 import { TASK_TYPES, WORK_TASK_TYPES } from "../../domain/knowledge.js"
+import { questionAst } from "../../search/question-plan.js"
 import {
   checkedScore,
   isClosedState,
@@ -426,7 +426,7 @@ export const workTaskOperationsOver = (context: StoreContext): WorkTaskOperation
     database.prepare("UPDATE tasks SET updated_at = ? WHERE id = ?").run(at, task)
   const boardWhere = (query: QueryAst | undefined, zone: string | undefined, at: number): Where => {
     if (query === undefined) return { sql: BOARD_SCOPE, params: [] }
-    const where = queryFilter(query, projectTaskColumns(at, timezoneOf(zone), database), {
+    const where = queryFilter(questionAst(query), projectTaskColumns(at, timezoneOf(zone), database), {
       command: "tasks list",
       now: at,
       zone: timezoneOf(zone),

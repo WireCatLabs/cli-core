@@ -9,7 +9,7 @@ import {
   type SearchHit,
 } from "../meetings/index.js"
 import { RRF_K } from "../search/fusion.js"
-import { questionTerms } from "../search/question-plan.js"
+import { anyOfTerms, isFunctionWord, questionTerms } from "../search/question-plan.js"
 import type { MessageStore } from "../store/store.js"
 import { resolveMeetingSelection } from "./meeting-hit-search.js"
 import type { MeetingEmbedder } from "./meeting-model.js"
@@ -78,8 +78,9 @@ export const searchMeetingsCombined = async (
   const { query, request: words } = liftMeetingFields(typed, chosen)
   const { input, selection } = await resolveMeetingSelection(store, words)
   const { after, limit = 20, maxReadBytes, ...filters } = input
-  const terms = questionTerms(query)
-  const wordQuery = terms === null ? query : terms.join(" ")
+  const terms = questionTerms(query)?.filter((word) => !isFunctionWord(word)) ?? null
+  // Any of a question's content words finds a passage, as every other search reads a question.
+  const wordQuery = terms === null ? query : terms.length ? anyOfTerms(terms, "") : ""
   const key = createHash("sha256")
     .update(JSON.stringify([query, embedder.key, Object.entries(filters).filter(([name]) => name !== "signal")]))
     .digest("base64url")

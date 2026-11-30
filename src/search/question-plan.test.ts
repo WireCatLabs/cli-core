@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
+import { parseLucene, walkQuery } from "@wirecat/cli-base/query"
 import { test } from "vitest"
-import { planQuestion, questionLookup, questionTerms } from "./question-plan.js"
+import { planQuestion, questionAst, questionLookup, questionTerms } from "./question-plan.js"
 
 test("question scaffolding changes while content and filters survive", () => {
   const plan = planQuestion("How many days are logs kept for Canyon log retention? chat:301 from:700")
@@ -121,4 +122,36 @@ test("a question's partial lookup ORs its content words and keeps its fields", (
   )
   for (const typed of ["amber kite", "Amber AND Kite", '"What is Amber Kite?"', "What is"])
     assert.equal(questionLookup(typed), undefined, typed)
+})
+test("questionAst reads a parsed question by any content word and keeps its fields; other queries stay", () => {
+  const parse = (text: string) => parseLucene(text, { defaultField: "text" })
+  const asked = questionAst(parse("where did Anastasia go in Valencia? project:HRB"))
+  assert.deepEqual(
+    asked.root.kind === "boolean" ? asked.root.clauses.map(({ occur, node }) => [occur, node.kind]) : [],
+    [
+      ["must", "boolean"],
+      ["must", "predicate"],
+    ],
+  )
+  const words = parse("anastasia valencia project:HRB")
+  assert.equal(questionAst(words), words)
+  const typed = parse('where is "the plan"?')
+  assert.equal(questionAst(typed), typed)
+  const defaulted = {
+    ...words,
+    root: {
+      kind: "boolean" as const,
+      clauses: [
+        { occur: "must" as const, node: parse("where did Anastasia go?").root },
+        { occur: "must" as const, node: parse("state:(open OR todo)").root },
+      ],
+      span: { start: 0, end: 0 },
+    },
+  }
+  const read = questionAst(defaulted)
+  assert.notEqual(read, defaulted)
+  assert.deepEqual(
+    walkQuery(read.root).map(({ field, value }) => `${field}:${value}`),
+    ["text:anastasia", "text:go", "state:open", "state:todo"],
+  )
 })

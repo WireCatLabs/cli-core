@@ -21,6 +21,8 @@ export interface RecordLaneFound {
   read: { provider: string; account: string }[]
   /** The cosine of each hit meaning found, for the merged list to compare. */
   cosines?: Map<string, number>
+  /** How the lane was searched, when it can search by meaning. */
+  meaning?: { by: "words" | "words and meaning"; meaningSkipped?: string }
 }
 
 interface Words {
@@ -94,14 +96,43 @@ export const searchRecordLane = async (
   lane: RecordLane,
   {
     text,
-    words,
+    words: plainWords,
     window,
     ...options
-  }: { text: string; words: Words; window: number } & Pick<
-    MemoriesQuery,
-    "quick" | "exact" | "env" | "command" | "embedders"
-  >,
+  }: {
+    text: string
+    /** Read only by the lanes that take plain words: memories read the whole query language. */
+    words: () => Words
+    window: number
+  } & Pick<MemoriesQuery, "quick" | "exact" | "env" | "command" | "embedders">,
 ): Promise<RecordLaneFound> => {
+  if (lane === "memories") {
+    const found = await searchMemoriesQuery(store, text, { limit: window, ...options })
+    return {
+      items: found.items.map(({ memory, foundBy }) => ({
+        kind: "memory",
+        ref: memory.ref,
+        ...OWN,
+        title: memory.subjectName,
+        timestamp: memory.updatedAt,
+        text: plain(memory.body),
+        foundBy,
+      })),
+      hasMore: found.hasMore,
+      read: [OWN],
+      cosines: new Map(
+        found.items.flatMap(({ memory, meaningScore }) =>
+          meaningScore === undefined ? [] : [[memory.ref, meaningScore]],
+        ),
+      ),
+      meaning: {
+        by: found.by,
+        ...(found.meaningSkipped === undefined ? {} : { meaningSkipped: found.meaningSkipped }),
+      },
+    }
+  }
+  // The other lanes take plain words: a query they cannot read is refused before any of them is read.
+  const words = plainWords()
   if (lane === "people") {
     const found = await store.people.list({
       query: text,
@@ -159,27 +190,6 @@ export const searchRecordLane = async (
       })),
       hasMore: found.hasMore,
       read: [OWN],
-    }
-  }
-  if (lane === "memories") {
-    const found = await searchMemoriesQuery(store, text, { limit: window, ...options })
-    return {
-      items: found.items.map(({ memory, foundBy }) => ({
-        kind: "memory",
-        ref: memory.ref,
-        ...OWN,
-        title: memory.subjectName,
-        timestamp: memory.updatedAt,
-        text: plain(memory.body),
-        foundBy,
-      })),
-      hasMore: found.hasMore,
-      read: [OWN],
-      cosines: new Map(
-        found.items.flatMap(({ memory, meaningScore }) =>
-          meaningScore === undefined ? [] : [[memory.ref, meaningScore]],
-        ),
-      ),
     }
   }
   const found = await store.content.find({

@@ -1,5 +1,7 @@
 import { CliError } from "@wirecat/cli-base"
-import type { QueryNode } from "@wirecat/cli-base/query"
+import { type ParseOptions, parseLucene, type QueryNode } from "@wirecat/cli-base/query"
+import { SEARCH_QUERY } from "./lucene/types.js"
+import { isFunctionWord, words as plainWords, questionLookup, questionText } from "./question-plan.js"
 
 /**
  * A query as the sources without a compiler of their own take it (deals, tracker, business records, content posts, CRM
@@ -45,4 +47,25 @@ export const wordsQueryOf = (
   }
   if (!words.length) throw new CliError("validation_error", "say what to find beside the words a hit must not hold")
   return { words, anyWord: words.length > 1 && everyOptional, without }
+}
+
+/**
+ * Typed text as `wordsQueryOf` takes it, a question read as every search reads one: any of its content words, without
+ * its "?", which would parse as a wildcard.
+ */
+export const typedWordsQuery = (
+  text: string,
+  refused: string,
+  parsing: Partial<ParseOptions> = {},
+  fields?: readonly string[],
+): WordsQuery => {
+  const question = questionLookup(text) !== undefined
+  const found = wordsQueryOf(
+    parseLucene(question ? questionText(text) : text, { ...SEARCH_QUERY, ...parsing }).root,
+    refused,
+    fields,
+  )
+  if (!question) return found
+  const content = found.words.filter((word) => !plainWords(word).every(isFunctionWord))
+  return { ...found, words: content.length ? content : found.words, anyWord: true }
 }

@@ -22,7 +22,10 @@ export interface EventsQuery {
   exact?: boolean
   /** For typing as you go: a word no event holds is not read as its nearest spellings. */
   quick?: boolean
-  /** A question typed as a sentence finds what holds some of its words, as `search messages --discover` does. */
+  /**
+   * A question typed as a sentence finds what holds some of its content words, as every search does: true unless
+   * false is passed, and never with `exact` or `quick`.
+   */
   discover?: boolean
   /** Latest start first instead of best first. */
   newest?: boolean
@@ -189,7 +192,7 @@ export const searchEvents = async (
     accounts,
     exact,
     quick,
-    discover,
+    discover = true,
     newest,
     timezone,
     signal,
@@ -201,7 +204,7 @@ export const searchEvents = async (
 ): Promise<EventsFound> => {
   if (!query.trim()) throw new CliError("validation_error", "say what to find in the events")
   query = plainQuery(query)
-  const asked = discover && !exact && !newest ? questionLookup(query) : undefined
+  const asked = discover && !exact && !quick && !newest ? questionLookup(query) : undefined
   const { root, stemmer } = await storeQuery(store, asked ?? query, {
     ...(exact ? { exact: true } : {}),
     ...(timezone === undefined ? {} : { timezone }),

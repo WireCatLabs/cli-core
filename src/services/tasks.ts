@@ -12,6 +12,7 @@ import { withoutFrontMatter } from "../documents/front-matter.js"
 import { isLocator, parseLocator } from "../domain/locator.js"
 import { formatReference } from "../domain/references.js"
 import { task as taskEntity } from "../entities/task.js"
+import { questionAst } from "../search/question-plan.js"
 import {
   type CloseSuggestion,
   certaintyOf,
@@ -439,8 +440,9 @@ export const tasksService = (deps: ServiceDeps, categories?: readonly TaskCatego
   return {
     list: ({ query, limit, offset, previews }) =>
       inStore(async (store, account) => {
-        const where = query
-          ? queryFilter(query, await queryColumns(store, account, query), { command: "tasks list", zone: timezoneOf() })
+        const asked = query && questionAst(query)
+        const where = asked
+          ? queryFilter(asked, await queryColumns(store, account, asked), { command: "tasks list", zone: timezoneOf() })
           : undefined
         const rows = await store.tasks.query(taskAccount(account), where, { limit: limit + 1, offset })
         const shown = rows.slice(0, limit)

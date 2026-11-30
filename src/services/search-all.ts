@@ -1,5 +1,5 @@
 import { CliError, type ErrorCode } from "@wirecat/cli-base"
-import { parseLucene, type QueryNode, timezoneOf } from "@wirecat/cli-base/query"
+import { parseLucene, type QueryNode, timezoneOf, walkQuery } from "@wirecat/cli-base/query"
 import { crmViewerOf } from "../crm/index.js"
 import { type HitFile, hitFiles } from "../domain/attachments.js"
 import type { DealKind } from "../domain/deals.js"
@@ -176,6 +176,8 @@ export interface SearchAllFound {
   notes?: { by: "words" | "words and meaning"; meaningSkipped?: string }
   /** How calendar events were searched, when they were. */
   events?: { by: "words" | "words and meaning"; meaningSkipped?: string }
+  /** How memories were searched, when they were. */
+  memories?: { by: "words" | "words and meaning"; meaningSkipped?: string }
   /** How issues, projects and comments were searched, when they were; never by meaning with `exact`. */
   tracker?: { by: "words" | "words and meaning"; meaningSkipped?: string }
   /** How deals and leads were searched, when they were: by meaning too through their activities' vectors. */
@@ -246,6 +248,12 @@ export interface SearchAllRequest {
    * a store with no meeting account says nothing about them, as one with no calendar says nothing of events.
    */
   meetingsAsked?: boolean
+  /**
+   * The lanes the caller named (`--only`), when `only` is filled for another reason too (a profile's denied lanes).
+   * Absent, `only` is what was named. A lane that reads words alone and is not named says nothing of a query of fields
+   * alone (`date:[…]`).
+   */
+  named?: readonly SearchedResource[]
   /** The CRM kinds `crm` reads; absent, deals and leads. */
   crmKinds?: readonly DealKind[]
   /** The CRM accounts' copies a CRM CLI's profile may read only part of, each by its own rule. */
@@ -325,6 +333,24 @@ const strictWords = (text: string): string[] => {
     throw error
   }
 }
+
+/** The lanes that read a record by its words alone: a query of fields alone is nothing they could answer. */
+const WORDS_LANES: ReadonlySet<SearchedResource> = new Set(["crm", "business", ...RECORD_LANES])
+
+const holdsWords = (text: string) => {
+  try {
+    return walkQuery(parseLucene(text, MESSAGE_PARSING).root).some(({ field }) => field === "text" || field === "exact")
+  } catch (error) {
+    if (error instanceof CliError) return true
+    throw error
+  }
+}
+
+/** Whether a lane's skip is told, for a query of fields alone: a words-only lane's refusal only when it was named. */
+const told =
+  (named: readonly SearchedResource[]) =>
+  ({ resource, code }: Skipped<SearchedResource>) =>
+    resource === undefined || code !== "validation_error" || !WORDS_LANES.has(resource) || named.includes(resource)
 
 const accountKeyOf = ({ provider, account }: AccountKey) => `${provider}\u0000${account}`
 
@@ -445,6 +471,7 @@ export const searchAll = async (
   let hasMore = false
   let notes: SearchAllFound["notes"]
   let events: SearchAllFound["events"]
+  let memories: SearchAllFound["memories"]
   let tracker: SearchAllFound["tracker"]
   let crm: SearchAllFound["crm"]
   const by: { messages?: SearchAllFound["messages"]; mail?: SearchAllFound["mail"] } = {}
@@ -777,7 +804,7 @@ export const searchAll = async (
         } else if (isRecordLane(resource)) {
           const found = await searchRecordLane(store, resource, {
             text: request.text,
-            words: contentWords(titleWords(request.text, RECORD_WORDS_ONLY), discover),
+            words: () => contentWords(titleWords(request.text, RECORD_WORDS_ONLY), discover),
             window: depth,
             embedders,
             ...(request.quick ? { quick: true } : {}),
@@ -787,6 +814,7 @@ export const searchAll = async (
           })
           hasMore ||= found.hasMore
           for (const [ref, cosine] of found.cosines ?? []) cosines.set(ref, cosine)
+          if (found.meaning) memories = quickly(found.meaning.by, found.meaning.meaningSkipped)
           lists.push(found.items)
           for (const { provider, account } of found.read) accounts.push({ resource, provider, account })
         } else if (resource === "meetings") {
@@ -885,9 +913,10 @@ export const searchAll = async (
     ...(more && window <= MAX_SEARCH_OFFSET ? { nextOffset: window } : {}),
     searched,
     accounts,
-    skipped,
+    skipped: holdsWords(request.text) ? skipped : skipped.filter(told(request.named ?? asked.only ?? [])),
     ...(notes === undefined ? {} : { notes }),
     ...(events === undefined ? {} : { events }),
+    ...(memories === undefined ? {} : { memories }),
     ...(tracker === undefined ? {} : { tracker }),
     ...(crm === undefined ? {} : { crm }),
     ...(by.messages === undefined ? {} : { messages: by.messages }),

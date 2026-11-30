@@ -580,6 +580,9 @@ export const allAnswer = (
         step: "store.migrate",
       })),
       ...notes.missing,
+      ...(found.memories?.meaningSkipped === undefined || exact
+        ? []
+        : [{ field: "found_by", why: `memories by words only: ${found.memories.meaningSkipped}` }]),
       ...messages.missing,
       ...archive.missing,
       ...limited.missing,

@@ -120,4 +120,34 @@ describe("search all's lanes of the owner's own records", () => {
     ])
     expect(kindsOf(found)).toEqual(["tag:harbour"])
   })
+
+  it("**the memories lane answers exact: and body:**, which the name lanes cannot read", async () => {
+    const store = await seeded()
+    for (const text of ["exact:harbour", "body:/.*harbour.*/"]) {
+      const found = await searchAll(store, ME, { text, limit: 20, only: ["memories", "people"], env: {} })
+      expect(found.items.map(({ kind }) => kind)).toEqual(["memory"])
+      expect(found.searched).toEqual(["memories"])
+      expect(found.skipped.map(({ resource }) => resource)).toEqual(["people"])
+    }
+  })
+
+  it("**says when memories were searched by words only**, as notes and events do", async () => {
+    const store = await seeded()
+    const found = await searchAll(store, ME, { text: "harbour", limit: 20, only: ["memories"], env: {} })
+    expect(found.memories?.by).toBe("words")
+    expect(found.memories?.meaningSkipped).toEqual(expect.any(String))
+    const exact = await searchAll(store, ME, { text: "harbour", limit: 20, only: ["memories"], exact: true, env: {} })
+    expect(exact.memories?.meaningSkipped).toBe("--exact searches words as written")
+  })
+
+  it("**a query of dates alone names no lane that reads words only**, unless --only named it", async () => {
+    const store = await seeded()
+    const text = "date:[2024-03-01 TO 2024-04-01}"
+    const quiet = await searchAll(store, ME, { text, limit: 20, env: {} })
+    expect(quiet.skipped.filter(({ code }) => code === "validation_error")).toEqual([])
+    const named = await searchAll(store, ME, { text, limit: 20, only: ["notes", "people"], named: ["people"], env: {} })
+    expect(named.skipped.map(({ resource }) => resource)).toEqual(["people"])
+    const words = await searchAll(store, ME, { text: "exact:harbour", limit: 20, only: ["people"], env: {} })
+    expect(words.skipped.map(({ resource }) => resource)).toEqual(["people"])
+  })
 })

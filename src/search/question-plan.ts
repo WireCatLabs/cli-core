@@ -1,5 +1,12 @@
 import { CliError } from "@wirecat/cli-base"
-import { implicitTextTerms, parseLucene, walkQuery } from "@wirecat/cli-base/query"
+import {
+  implicitTextTerms,
+  type Occur,
+  parseLucene,
+  type QueryAst,
+  type QueryNode,
+  walkQuery,
+} from "@wirecat/cli-base/query"
 import { normalize } from "../store/normalize.js"
 import { MESSAGE_PARSING } from "./lucene/types.js"
 
@@ -31,7 +38,7 @@ const QUESTION_FILLER = new Set(
 )
 const LINKING = new Set(
   words(
-    "and or but not nor with without this that these those there their they them you your our its his her all any " +
+    "and or but not nor with without this that these those there their they them you your our it its his her all any " +
       "and for into onto over then than also just and при для без над под или либо его её их все всё уже ещё так " +
       "тоже также был была были было будет это эта этот эти там тут",
   ),
@@ -199,6 +206,43 @@ export const questionLookup = (text: string): string | undefined => {
     if (error instanceof CliError) return undefined
     throw error
   }
-  const terms = plan.changed ? lookupTerms(plan) : []
+  const found = plan.changed ? lookupTerms(plan) : []
+  // "how much does it cost?": a word such as "it" holds no topic, and alone it would find nearly every record.
+  const content = found.filter((word) => !isFunctionWord(word))
+  const terms = content.length ? content : found
   return terms.length ? anyOfTerms(terms, plan.scope) : undefined
+}
+
+/**
+ * A parsed list query (`tasks list`) read as a question, as `questionLookup` reads text: its typed words, when they make
+ * one, become any of its content words, and its fields and the list's defaults stay. Anything else is left as parsed.
+ */
+type Clause = { occur: Occur; node: QueryNode }
+
+const questionParts = (clause: Clause, typed: string[], kept: Clause[]): boolean => {
+  const { node, occur } = clause
+  if (!walkQuery(node).some(({ field }) => field === "text")) {
+    kept.push(clause)
+    return true
+  }
+  if (occur !== "must") return false
+  if (node.kind === "boolean") return node.clauses.every((inner) => questionParts(inner, typed, kept))
+  if (!node.implicit || (node.operator !== "term" && node.operator !== "wildcard")) return false
+  typed.push(node.value)
+  return true
+}
+
+export const questionAst = (ast: QueryAst): QueryAst => {
+  const typed: string[] = []
+  const kept: Clause[] = []
+  if (!questionParts({ occur: "must", node: ast.root }, typed, kept)) return ast
+  const lookup = typed.length ? questionLookup(typed.join(" ")) : undefined
+  if (lookup === undefined) return ast
+  const asked = parseLucene(lookup, { defaultField: "text" }).root
+  return {
+    ...ast,
+    root: kept.length
+      ? { kind: "boolean", clauses: [{ occur: "must", node: asked }, ...kept], span: ast.root.span }
+      : asked,
+  }
 }

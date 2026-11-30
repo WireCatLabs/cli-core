@@ -462,7 +462,10 @@ export interface NotesQuery {
   exact?: boolean
   /** For typing as you go: a word no note holds is not read as its nearest spellings. */
   quick?: boolean
-  /** A question typed as a sentence finds what holds some of its words, as `search messages --discover` does. */
+  /**
+   * A question typed as a sentence finds what holds some of its content words, as every search does: true unless
+   * false is passed, and never with `exact` or `quick`.
+   */
   discover?: boolean
   timezone?: string
   env?: NodeJS.ProcessEnv
@@ -712,7 +715,7 @@ export const searchNotes = async (
     source: given,
     exact = false,
     quick = false,
-    discover = false,
+    discover = true,
     timezone,
     env,
     command,
@@ -730,7 +733,7 @@ export const searchNotes = async (
   const filter =
     [expression ? `(${expression})` : "", label === undefined ? "" : `tag:${label}`].filter(Boolean).join(" AND ") ||
     undefined
-  const lookup = discover && !exact ? questionLookup(query) : undefined
+  const lookup = discover && !exact && !quick ? questionLookup(query) : undefined
   const parsed = query.trim() ? parsedQuery(lookup === undefined ? query : questionText(query), exact) : undefined
   const words = parsed === undefined ? "" : meaningWords(parsed)
   const narrowing = allOf([

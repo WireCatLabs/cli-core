@@ -124,6 +124,7 @@ const allCommand = (messenger: Messenger): Command => {
             env: context.env,
             only: only ?? SOURCE_SEARCHED,
             ...(only?.includes("meetings") ? { meetingsAsked: true } : {}),
+            named: only ?? [],
             ...(source === undefined ? {} : { source }),
           }),
         { readOnly: true },
@@ -138,6 +139,8 @@ const allCommand = (messenger: Messenger): Command => {
       for (const line of heldPeriodLines(found.periods)) context.renderer.note(line)
       if (found.notes?.meaningSkipped) context.renderer.note(`notes by words only: ${found.notes.meaningSkipped}`)
       if (found.events?.meaningSkipped) context.renderer.note(`events by words only: ${found.events.meaningSkipped}`)
+      if (found.memories?.meaningSkipped)
+        context.renderer.note(`memories by words only: ${found.memories.meaningSkipped}`)
       if (found.messages?.meaningSkipped)
         context.renderer.note(`messages: ${meaningNote(found.messages.meaningSkipped, messenger.app.command)}`)
       const again = {

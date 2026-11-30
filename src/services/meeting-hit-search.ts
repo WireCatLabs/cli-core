@@ -6,6 +6,7 @@ import {
   refreshMeetingIndex,
 } from "../meetings/index.js"
 import { plainQuery } from "../search/lucene/plain.js"
+import { questionLookup } from "../search/question-plan.js"
 import type { VocabularyKind } from "../store/index.js"
 import type { MessageStore } from "../store/store.js"
 
@@ -64,7 +65,9 @@ export const searchMeetingHits = async (
 ) => {
   const lifted = liftMeetingFields(plainQuery(query, MEETING_FIELD_NAMES), request)
   const { input, selection } = await resolveMeetingSelection(store, lifted.request)
-  const result = await store.meetings.searchHits(lifted.query, { ...input, titles: true })
+  // A question finds the passages that hold some of its content words, as every other search reads one.
+  const asked = input.quick ? undefined : questionLookup(lifted.query)
+  const result = await store.meetings.searchHits(asked ?? lifted.query, { ...input, titles: true })
   input.signal?.throwIfAborted()
   return { ...result, selection }
 }

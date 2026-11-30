@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import type { Message } from "../domain/models.js"
 import { type AccountKey, type MessageStore, openStore } from "../store/store.js"
 import { searchStore } from "./messages-archive-search.js"
-import { embedNotes, noteSourceOfQuery, searchNotesQuery } from "./notes-search.js"
+import { embedNotes, noteSourceOfQuery, searchNotes, searchNotesQuery } from "./notes-search.js"
 
 const account: AccountKey = { provider: "telegram", account: "1" }
 const TEXT = "Budget review is running late. Los pisos en Valencia. Сдаю квартиру в мае."
@@ -233,5 +233,20 @@ describe("noteSourceOfQuery", () => {
   it("leaves a source: it cannot require to the words half", () => {
     expect(noteSourceOfQuery("chapter OR source:file")).toEqual({ rest: "chapter OR source:file" })
     expect(noteSourceOfQuery("chapter -source:file")).toEqual({ rest: "chapter -source:file" })
+  })
+})
+
+describe("a question typed as a sentence", () => {
+  it("**finds the notes holding some of its content words**; --quick and --exact still need every word", async () => {
+    const store = await open()
+    await store.notes.addNote({ text: "Anastasia sent the quarterly report from Valencia" })
+    await store.notes.addNote({ text: "Kai booked the ferry" })
+    await store.searchIndex.upkeep()
+    const found = async (options: { quick?: boolean; exact?: boolean } = {}) =>
+      (await searchNotes(store, "where did Anastasia go in Valencia?", { env: {}, timezone: "UTC", ...options })).items
+        .length
+    expect(await found()).toBe(1)
+    expect(await found({ quick: true })).toBe(0)
+    expect(await found({ exact: true })).toBe(0)
   })
 })

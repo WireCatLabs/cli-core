@@ -11,6 +11,7 @@ import type {
   meetingEntryDetails,
 } from "../entities/listings.js"
 import { formatMeetingReference, type MeetingReference, parseMeetingReference } from "../meetings/index.js"
+import { questionLookup } from "../search/question-plan.js"
 import { type SearchTotal, TOTAL_CAP } from "../search/total.js"
 import type { DocumentListRow, ListedAccount, MeetingRow, MeetingRowKind, MessageStore } from "../store/index.js"
 import { storeQuery } from "./notes-search.js"
@@ -62,7 +63,7 @@ const chosenAccounts = (held: readonly ListedAccount[], sources: readonly string
 export interface DocumentListRequest {
   /** `source:` terms; every account holding documents when none. */
   sources?: readonly string[]
-  /** Words searched as `search notes` searches them, in the document text and titles. */
+  /** Words searched as `search notes` searches them, in the document text and titles; a question by any content word. */
   text?: string
   /** The other terms, over the store's document fields (`kind`, `folder`, `source_modified_at`, `tag`, `person`). */
   query?: QueryAst
@@ -111,7 +112,11 @@ export const listDocuments = async (
   let ids: number[] | undefined
   let capped = false
   if (request.text?.trim()) {
-    const { root, stemmer } = await storeQuery(store, request.text, request.zone ? { timezone: request.zone } : {})
+    const { root, stemmer } = await storeQuery(
+      store,
+      questionLookup(request.text) ?? request.text,
+      request.zone ? { timezone: request.zone } : {},
+    )
     const found = await store.notes.matchingRefs({
       root,
       limit: DOCUMENT_TEXT_CANDIDATES,

@@ -140,7 +140,7 @@ it("builds the vectors with the local default model, then finds a call by meanin
   expect(built.answer.item).toMatchObject({ applied: true, model: { kind: "local", model: "topics" } })
   expect(opened.every((choice) => choice === "topics")).toBe(true)
 
-  const found = await pbx(store, accountId, opened, "search", "meetings", "how much does it cost", "--model", "topics")
+  const found = await pbx(store, accountId, opened, "search", "meetings", "what is the price", "--model", "topics")
   expect(found.stderr).toBe("")
   expect(found.answer.items[0]).toMatchObject({
     meeting: `meeting:${accountId}/${ids.money}`,

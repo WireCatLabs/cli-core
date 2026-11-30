@@ -7,8 +7,7 @@ import type { SourceFile } from "../documents.js"
 import type { Message } from "../domain/models.js"
 import { useProviders } from "../domain/providers.js"
 import { sampleMeeting } from "../meetings/testing/index.js"
-import { SEARCH_QUERY } from "../search/lucene/types.js"
-import { wordsQueryOf } from "../search/words-query.js"
+import { typedWordsQuery } from "../search/words-query.js"
 import { type AccountKey, type MessageStore, openStore } from "../store/store.js"
 import { syncTracker } from "../tracker/index.js"
 import { exampleTrackerRows, fakeTrackerSource } from "../tracker/testing/index.js"
@@ -73,8 +72,6 @@ interface Source {
   gaps?: Partial<Record<Feature, string>>
 }
 
-const STRICT_QUESTION =
-  "reads a question as strict words: only search all, search memories and search messages --discover read it by any word"
 const documentsOf = new Map<MessageStore, { knowledge: ReturnType<typeof documentKnowledge>; ref: string }>()
 const ME: AccountKey = { provider: "telegram", account: "100" }
 const NOW = Date.UTC(2026, 10, 29, 12)
@@ -83,7 +80,6 @@ const lane = (only: SearchedResource, kind?: string) => async (store: MessageSto
   (await searchAll(store, ME, { text, limit: 20, only: [only], timezone: "UTC" })).items
     .filter((item) => kind === undefined || item.kind === kind)
     .map((item) => `${"title" in item ? (item.title ?? "") : ""} ${item.text ?? ""}`)
-const plain = (text: string, what: string) => wordsQueryOf(parseLucene(text, SEARCH_QUERY).root, what)
 
 const message = (id: string, text: string): Message => ({
   id,
@@ -128,7 +124,6 @@ const SOURCES: Record<string, Source> = {
       (await searchNotes(store, text, { limit: 20, timezone: "UTC", env: {} })).items.map(
         (hit) => `${hit.title ?? ""} ${hit.excerpt ?? ""}`,
       ),
-    gaps: { question: `search notes ${STRICT_QUESTION}` },
   },
   "documents list": {
     seed: async (store) => {
@@ -145,7 +140,6 @@ const SOURCES: Record<string, Source> = {
       (await listDocuments(store, { text, zone: "UTC", now: NOW, limit: 50, offset: 0 })).items.map(
         (hit) => hit.title ?? "",
       ),
-    gaps: { question: `the documents list ${STRICT_QUESTION}` },
   },
   events: {
     seed: async (store) => {
@@ -172,7 +166,6 @@ const SOURCES: Record<string, Source> = {
     },
     find: async (store, text) =>
       (await searchEvents(store, text, { limit: 20, env: {} })).items.map((hit) => `${hit.title ?? ""} ${hit.excerpt}`),
-    gaps: { question: `search events ${STRICT_QUESTION}` },
   },
   meetings: {
     seed: async (store) => {
@@ -195,7 +188,6 @@ const SOURCES: Record<string, Source> = {
       (await searchMeetingHits(store, text, { accountId: 1 })).items.map(
         (hit) => `${hit.source?.title ?? ""} ${hit.text}`,
       ),
-    gaps: { question: `search meetings ${STRICT_QUESTION}` },
   },
   memories: {
     seed: async (store) => {
@@ -269,13 +261,12 @@ const SOURCES: Record<string, Source> = {
       )
     },
     find: async (store, text) =>
-      (await store.content.find(plain(text, "posts"))).items.map(
+      (await store.content.find(typedWordsQuery(text, "posts"))).items.map(
         (hit) => `${hit.item.record.title ?? ""} ${hit.item.record.body ?? ""}`,
       ),
     gaps: {
       "title piece": "content posts have no title trigram index",
       stems: "content posts have no stems table",
-      question: "posts read a question's ? as a wildcard and refuse it",
     },
   },
   deals: {
@@ -353,10 +344,7 @@ const SOURCES: Record<string, Source> = {
       (await store.tasks.board(parseLucene(text, { defaultField: "text" }), { limit: 50 })).items.map(
         ({ title }) => title,
       ),
-    gaps: {
-      typo: "tasks list filters in one SQL query, and a correction needs the vocabulary read first",
-      question: `tasks list ${STRICT_QUESTION}`,
-    },
+    gaps: { typo: "tasks list filters in one SQL query, and a correction needs the vocabulary read first" },
   },
   business: {
     seed: async (store) => {
