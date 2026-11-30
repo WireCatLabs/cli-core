@@ -4,5 +4,53 @@
     "pr": 3525,
     "until": "2026-12-13",
     "reason": "Every CLI gets store migrate (#3525): createProgram adds `store info`, `store recover` and `store migrate` to a CLI with no store group, as #3525 means it to. cli-template's src/mcp.test.ts pins its MCP catalogue (contracts/mcp-catalogue.json), which now lists the four store commands; its next cli-core bump updates the file."
+  },
+  {
+    "repo": "files-cli",
+    "pr": 3525,
+    "until": "2026-12-13",
+    "reason": "Every CLI gets store migrate (#3525): createProgram adds `store info`, `store recover` and `store migrate` to a CLI that mounted no store migrate, as #3525 means it to. This CLI pins its MCP catalogue or help snapshots, which now list the store commands; its bump to cli-core 3.6.3 (today) updates them."
+  },
+  {
+    "repo": "linear-cli",
+    "pr": 3525,
+    "until": "2026-12-13",
+    "reason": "Every CLI gets store migrate (#3525): createProgram adds `store info`, `store recover` and `store migrate` to a CLI that mounted no store migrate, as #3525 means it to. This CLI pins its MCP catalogue or help snapshots, which now list the store commands; its bump to cli-core 3.6.3 (today) updates them."
+  },
+  {
+    "repo": "mail-cli",
+    "pr": 3525,
+    "until": "2026-12-13",
+    "reason": "Every CLI gets store migrate (#3525): createProgram adds `store info`, `store recover` and `store migrate` to a CLI that mounted no store migrate, as #3525 means it to. This CLI pins its MCP catalogue or help snapshots, which now list the store commands; its bump to cli-core 3.6.3 (today) updates them."
+  },
+  {
+    "repo": "notion-cli",
+    "pr": 3525,
+    "until": "2026-12-13",
+    "reason": "Every CLI gets store migrate (#3525): createProgram adds `store info`, `store recover` and `store migrate` to a CLI that mounted no store migrate, as #3525 means it to. This CLI pins its MCP catalogue or help snapshots, which now list the store commands; its bump to cli-core 3.6.3 (today) updates them."
+  },
+  {
+    "repo": "wordpress-cli",
+    "pr": 3525,
+    "until": "2026-12-13",
+    "reason": "Every CLI gets store migrate (#3525): createProgram adds `store info`, `store recover` and `store migrate` to a CLI that mounted no store migrate, as #3525 means it to. This CLI pins its MCP catalogue or help snapshots, which now list the store commands; its bump to cli-core 3.6.3 (today) updates them."
+  },
+  {
+    "repo": "ydisk-cli",
+    "pr": 3525,
+    "until": "2026-12-13",
+    "reason": "Every CLI gets store migrate (#3525): createProgram adds `store info`, `store recover` and `store migrate` to a CLI that mounted no store migrate, as #3525 means it to. This CLI pins its MCP catalogue or help snapshots, which now list the store commands; its bump to cli-core 3.6.3 (today) updates them."
+  },
+  {
+    "repo": "gcal-cli",
+    "pr": null,
+    "until": "2026-12-07",
+    "reason": "Not caused by cli-core: src/calendar.test.ts \"a full list that comes back empty is held\" fails the same way on gcal-cli main with its own cli-core 3.6.0 (run locally on 2026-11-30); main CI passed at 07:39 UTC the same day. Its fixture events are dated November 2026 and the test runs on the real clock, so it looks date-bound. gcal-cli fixes the test."
+  },
+  {
+    "repo": "wirecat",
+    "pr": null,
+    "until": "2026-12-07",
+    "reason": "Not caused by cli-core: src/show/command.test.ts \"prints one line per item with --compact\" fails the same way on wirecat main with its own cli-core 3.6.2 (run locally on 2026-11-30); main CI passed at 08:53 UTC the same day. The project view it prints has a 60-day lookback window, so it looks date-bound. wirecat fixes the test."
   }
 ]
