@@ -1,3 +1,8 @@
+### Added
+
+- **`indexAfterSync` is exported**, with its `SearchUpkeep` and `NotIndexed` types, as 3.6.0 said. 3.6.0 left it out
+  of the stable `.` entry point.
+
 ### Fixed
 
 - **Every CLI has `store migrate`, which the search hints name.** A search told the user to run `<cli> store migrate`,
@@ -7,5 +12,3 @@
   `store recover`. A CLI that mounts its own `store migrate` keeps it, and gets no second one. A CLI that had no
   `store` group now also has `store info` and `store recover`, so a damaged-store failure names `store recover` in
   every CLI. A CLI's command docs, manifest and help snapshots change with its next cli-core bump.
-- **`indexAfterSync` is exported**, with its `SearchUpkeep` and `NotIndexed` types, as 3.6.0 said. 3.6.0 left it out
-  of the stable `.` entry point.
