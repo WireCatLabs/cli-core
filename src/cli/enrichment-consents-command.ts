@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs"
 import { CliError, type KeyringStore } from "@wirecat/cli-base"
 import { annotate } from "@wirecat/cli-base/commands"
 import { Command } from "commander"
@@ -13,6 +14,7 @@ import {
   readEnrichmentSetting,
   writeEnrichmentSetting,
 } from "../services/enrichment-setting.js"
+import { storePath } from "../store/path.js"
 import { openStore } from "../store/store.js"
 import { environmentOf } from "./context.js"
 import { grantsAuthority, LOCAL_READ, LOCAL_WRITE } from "./effects.js"
@@ -26,8 +28,12 @@ export interface EnrichmentConsentsOptions {
   diagnostic: (line: string) => void
 }
 
-const withStore = async <T>(env: NodeJS.ProcessEnv, work: (store: Awaited<ReturnType<typeof openStore>>) => T) => {
-  const store = await openStore({ env })
+const withStore = async <T>(
+  env: NodeJS.ProcessEnv,
+  work: (store: Awaited<ReturnType<typeof openStore>>) => T,
+  { readOnly = false } = {},
+) => {
+  const store = await openStore({ env, ...(readOnly && existsSync(storePath(env)) ? { readOnly } : {}) })
   try {
     return await work(store)
   } finally {
@@ -64,8 +70,11 @@ export const enrichmentConsentsCommand = (app: AppIdentity, options: EnrichmentC
     .description("whether enrichment is on, with which provider and model, how many records it covers and the cost")
     .action(async function (this: Command) {
       const env = options.env()
-      const state = await withStore(env, (store) =>
-        enrichmentState(store, env, undefined, { app, ...(options.keyring ? { keyring: options.keyring } : {}) }),
+      const state = await withStore(
+        env,
+        (store) =>
+          enrichmentState(store, env, undefined, { app, ...(options.keyring ? { keyring: options.keyring } : {}) }),
+        { readOnly: true },
       )
       options.output(itemOf({ ...state, off_command: offCommand(app.command) }), this)
     })

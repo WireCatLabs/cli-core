@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { CliError } from "@wirecat/cli-base"
@@ -27,6 +27,7 @@ import { listSchedules } from "../background/schedules.js"
 import { template } from "../entities/index.js"
 import type { AppIdentity } from "../ports/app.js"
 import { agentOf } from "../runs/run-context.js"
+import { storePath } from "../store/path.js"
 import { type MessageStore, openStore, type TemplateAddress } from "../store/store.js"
 import { environmentOf } from "./context.js"
 import { grantsAuthority, LOCAL_READ, LOCAL_WRITE, ownerOnlyOption } from "./effects.js"
@@ -43,8 +44,12 @@ export interface TemplatesOptions {
   editor?: (path: string, env: NodeJS.ProcessEnv) => void
 }
 
-const withStore = async <T>(env: NodeJS.ProcessEnv, work: (store: MessageStore) => T | Promise<T>) => {
-  const store = await openStore({ env })
+const withStore = async <T>(
+  env: NodeJS.ProcessEnv,
+  work: (store: MessageStore) => T | Promise<T>,
+  { readOnly = false } = {},
+) => {
+  const store = await openStore({ env, ...(readOnly && existsSync(storePath(env)) ? { readOnly } : {}) })
   try {
     return await work(store)
   } finally {
@@ -100,7 +105,7 @@ const addressOf = async (
     reportKeyOf(key, [
       ...listSchedules(state, { kind: "agent" }).map((one) => one.name),
       // A removed schedule's templates stay in the store, and must still be shown and reset.
-      ...(await withStore(env, (store) => store.templates.list())).flatMap((row) =>
+      ...(await withStore(env, (store) => store.templates.list(), { readOnly: true })).flatMap((row) =>
         row.key.startsWith("report/") ? [row.key.slice("report/".length)] : [],
       ),
     ])
@@ -178,7 +183,7 @@ export const templatesCommand = (app: AppIdentity, options: TemplatesOptions): C
     .action(async function (this: Command, words: QueryWords) {
       const terms = queryTerms(words, TEMPLATES_QUERY, "templates list")
       const env = options.env()
-      const stored = await withStore(env, (store) => store.templates.list())
+      const stored = await withStore(env, (store) => store.templates.list(), { readOnly: true })
       const own = [...new Set(stored.map((one) => one.key))].flatMap((key) => {
         const known = reportKeyOf(key, [key.slice("report/".length)])
         return known?.schedule ? [known] : []
@@ -220,18 +225,22 @@ export const templatesCommand = (app: AppIdentity, options: TemplatesOptions): C
     .action(async function (this: Command, key: string, given: { channel: ReportChannel; locale?: string }) {
       const env = options.env()
       const { address, kind, channel, schedule } = await addressOf(key, given, env, stateOf(app, env))
-      const item = await withStore(env, (store) => {
-        const row = store.templates.get(address)
-        const applied = appliedBody(store, address, kind, schedule)
-        return {
-          ...address,
-          source: row ? "stored" : applied === undefined ? "default" : "inherited",
-          body: applied ?? defaultTemplate(kind, channel, address.language),
-          updated_at: row ? new Date(row.updatedAt).toISOString() : null,
-          updated_by: row?.updatedBy ?? null,
-          history: historyOf(store, address),
-        }
-      })
+      const item = await withStore(
+        env,
+        (store) => {
+          const row = store.templates.get(address)
+          const applied = appliedBody(store, address, kind, schedule)
+          return {
+            ...address,
+            source: row ? "stored" : applied === undefined ? "default" : "inherited",
+            body: applied ?? defaultTemplate(kind, channel, address.language),
+            updated_at: row ? new Date(row.updatedAt).toISOString() : null,
+            updated_by: row?.updatedBy ?? null,
+            history: historyOf(store, address),
+          }
+        },
+        { readOnly: true },
+      )
       options.output(itemOf(item), this)
     })
 
@@ -361,7 +370,7 @@ export const templatesCommand = (app: AppIdentity, options: TemplatesOptions): C
       const { address, kind, channel, schedule } = await addressOf(key, given, env, stateOf(app, env))
       const stored =
         given.file === undefined
-          ? await withStore(env, (store) => appliedBody(store, address, kind, schedule))
+          ? await withStore(env, (store) => appliedBody(store, address, kind, schedule), { readOnly: true })
           : undefined
       const body = given.file === undefined ? stored : readFileSync(given.file === "-" ? 0 : given.file, "utf8")
       const { against, view } = previewView(stateOf(app, env), kind, address.language, Date.now(), schedule)

@@ -424,7 +424,7 @@ export const tasksCommand = (messenger: Messenger): Command => {
     .argument("<task>", "the task's id or key, as tasks list shows it")
     .action(async function (this: Command, id: string) {
       const context = messengerContext(this, messenger)
-      const shown = await context.withServices((services) => services.tasks.show(id))
+      const shown = await context.withServices((services) => services.tasks.show(id), { readOnly: true })
       renderAnswer(this, context, itemOf(snakeKeys(shown)), () => `${card(shown)}\n`)
     })
 
@@ -628,15 +628,17 @@ export const tasksCommand = (messenger: Messenger): Command => {
         within?: number
       }>()
       const query = listQuery(typedQuery(words), AGENDA_QUERY, "tasks agenda")
-      const agenda = await context.withServices((services) =>
-        services.agenda.show({
-          ...(options.dueWithin === undefined ? {} : { dueWithin: options.dueWithin }),
-          ...(options.unanswered === undefined ? {} : { unanswered: options.unanswered }),
-          ...(options.waiting === undefined ? {} : { waiting: options.waiting }),
-          ...(options.within === undefined ? {} : { within: options.within }),
-          ...(query ? { query } : {}),
-          holder: holderOf(this),
-        }),
+      const agenda = await context.withServices(
+        (services) =>
+          services.agenda.show({
+            ...(options.dueWithin === undefined ? {} : { dueWithin: options.dueWithin }),
+            ...(options.unanswered === undefined ? {} : { unanswered: options.unanswered }),
+            ...(options.waiting === undefined ? {} : { waiting: options.waiting }),
+            ...(options.within === undefined ? {} : { within: options.within }),
+            ...(query ? { query } : {}),
+            holder: holderOf(this),
+          }),
+        { readOnly: true },
       )
       const { next, missing } = agendaGaps(agenda)
       renderAnswer(
@@ -896,16 +898,19 @@ export const tasksStatsCommand = (messenger: Messenger): Command => {
       refuseJsonl(context.format)
       const query = listQuery(typedQuery(words), TASK_STATS_QUERY, "stats tasks show")
       const accounts = messenger.accountsOf?.(this)
-      const { stats, account } = await context.withServices(async (services) => ({
-        stats: await services.tasks.stats({
-          ...(by === undefined ? {} : { by }),
-          ...(type === undefined ? {} : { kind: type }),
-          ...(query === undefined ? {} : { query }),
-          ...(timezone === undefined ? {} : { timezone }),
-          ...(accounts === undefined ? {} : { accounts }),
+      const { stats, account } = await context.withServices(
+        async (services) => ({
+          stats: await services.tasks.stats({
+            ...(by === undefined ? {} : { by }),
+            ...(type === undefined ? {} : { kind: type }),
+            ...(query === undefined ? {} : { query }),
+            ...(timezone === undefined ? {} : { timezone }),
+            ...(accounts === undefined ? {} : { accounts }),
+          }),
+          account: accounts === undefined ? await services.messages.reader() : undefined,
         }),
-        account: accounts === undefined ? await services.messages.reader() : undefined,
-      }))
+        { readOnly: true },
+      )
       if (stats.rows.length === 0) context.renderer.note("no tasks yet")
       renderAnswer(this, context, taskStatsAnswer(stats, account), () =>
         stats.rows.length === 0

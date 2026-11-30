@@ -6,7 +6,9 @@ import { memoryKeyring } from "@wirecat/cli-base"
 import { Command } from "commander"
 import { describe, expect, it } from "vitest"
 import { readEnrichmentSetting } from "../services/enrichment-setting.js"
+import { openFile } from "../store/open.js"
 import { openStore } from "../store/store.js"
+import { rollBackTo } from "../testing/older-store.js"
 import { provide } from "./context.js"
 import type { Body } from "./envelope.js"
 import { modelCatalogueCommand } from "./model-catalogue-command.js"
@@ -58,6 +60,21 @@ describe("models consents", () => {
     })
 
     expect(models.commands.map((command) => command.name())).not.toContain("consents")
+  })
+
+  it("show reads a version 81 store as it is", async () => {
+    const { env, run, item } = await fixture()
+    const path = env.MESSAGING_STORE as string
+    const database = await openFile(path)
+    rollBackTo(database, 82)
+    database.close()
+
+    await run("show")
+
+    expect(item(0)).toMatchObject({ on: false })
+    const after = await openFile(path)
+    expect(after.prepare("SELECT max(version) AS version FROM schema_migrations").get()).toEqual({ version: 81 })
+    after.close()
   })
 
   it("is off until the owner says yes, and the preview names the provider, the records and the cost", async () => {

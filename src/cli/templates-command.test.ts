@@ -7,8 +7,9 @@ import { describe, expect, it, vi } from "vitest"
 import { defaultTemplate, prepareReport } from "../background/report/render.js"
 import { reportKeysOf } from "../background/report/stored-templates.js"
 import { toolsFromCommands } from "../mcp/agent.js"
-import { openCache } from "../store/open.js"
+import { openCache, openFile } from "../store/open.js"
 import { openStore, storedTemplateBodies } from "../store/store.js"
+import { rollBackTo } from "../testing/older-store.js"
 import { provide } from "./context.js"
 import type { Body } from "./envelope.js"
 import { templatesCommand } from "./templates-command.js"
@@ -77,6 +78,24 @@ describe("templates", () => {
 
     expect(preview).toBeDefined()
     expect(Object.keys(preview?.input.entries ?? {})).not.toContain("file")
+  })
+
+  it("list, show and preview read a version 81 store as it is", async () => {
+    const { env, run, answers } = fixture()
+    const path = env.MESSAGING_STORE as string
+    await (await openStore({ path })).close()
+    const database = await openFile(path)
+    rollBackTo(database, 82)
+    database.close()
+
+    await run("list")
+    await run("show", KEY, "--channel", "telegram")
+    await run("preview", KEY, "--channel", "telegram")
+
+    expect(answers).toHaveLength(3)
+    const after = await openFile(path)
+    expect(after.prepare("SELECT max(version) AS version FROM schema_migrations").get()).toEqual({ version: 81 })
+    after.close()
   })
 
   it("reads the template from stdin when --file is -", async () => {
