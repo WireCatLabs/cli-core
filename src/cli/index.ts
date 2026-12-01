@@ -703,6 +703,7 @@ export {
 export { deniedKinds, deniedKindsOf, type LeftOut, type SearchedKind } from "./search-left-out.js"
 export {
   type BodyPermission,
+  type ServiceApiLimits,
   type ServiceApiOptions,
   type ServiceApiPermissionsInput,
   type ServiceApiWrite,
@@ -710,6 +711,7 @@ export {
   serviceApiOperations,
   serviceApiPermissions,
   serviceApiWriter,
+  withoutFields,
 } from "./service-api.js"
 export {
   hostsFetch,

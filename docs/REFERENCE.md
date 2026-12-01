@@ -391,6 +391,38 @@ client id); over HTTP the server's own environment is never read for the agent. 
 (`operation` or `wire`), `transport`, `attempt` and `wait_ms`; `requests` counts wire calls when there are any.
 Local records keep chat, person and file ids and paths; `doctor reports create` turns each into a label.
 
+## Limits of the generated api group
+
+A CLI narrows its `api` group with `limits` beside the manifest, in the object it passes to both
+`serviceApiPermissions` and `serviceApiCommand`, as data, not code:
+
+```ts
+export const API = {
+  manifest: { ...manifest, operations: serviceApiOperations(manifest).offered },
+  service: "GitHub",
+  limits: {
+    effects: ["read"],
+    leftOutPaths: ["contents", "git/blobs", "git/trees", "tarball", "zipball", "gists"],
+    removedFields: ["patch", "diff_hunk", "config.secret"],
+  },
+}
+```
+
+- `effects` keeps only operations of those effects. The effect, not the method, is the test: generation and overrides
+  already set it from what a call does (a search sent as a POST is a read).
+- `leftOutPaths` leaves out every HTTP operation whose path template holds one of them, word by word: `contents`
+  matches `/repos/{owner}/{repo}/contents/{path}` and not `/repos/{owner}/{repo}/contents-index`. A GraphQL or RPC
+  operation has no path, so only `effects` reaches it.
+- An operation left out has no command, no key and no default level. `api show` names why (`contents-get is not
+  offered: this CLI leaves out contents`), as it does for an operation that returns a credential.
+- `removedFields` takes fields out of every answer before it is printed, at any depth and inside lists: a bare name
+  wherever an object has it, a dotted one (`config.secret`) only under that parent. It covers the CLI and MCP, every
+  output format and `--all`, and runs before `--json=<fields>`, `--full` and the large-answer file, so no flag brings
+  a field back. The answer's `missing` names each field it removed, with no value; a field the answer did not hold is
+  not named. `serviceApiWriter` returns the result without them too. `withoutFields(value, fields)` is the same
+  removal for a CLI's own commands.
+- `serviceApiCall`, a source's reads from code, applies no limits: what a source keeps is its own mapping's choice.
+
 ## Command discovery
 
 The handbook's [WC-CMD-28](https://github.com/WireCatLabs/cli-base/blob/main/docs/standards/commands.md#wc-cmd-28--use-the-external-command-line-references-as-a-baseline-and-keep-the-projects-choices-where-they-differ) names

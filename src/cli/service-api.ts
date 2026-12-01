@@ -2,6 +2,7 @@ import { CliError, isCliError } from "@wirecat/cli-base"
 import type { ManifestOperation, OperationPermission, SchemaNode } from "@wirecat/cli-base/codegen/runtime"
 import { annotate } from "@wirecat/cli-base/commands"
 import type { FetchLike } from "@wirecat/cli-base/http"
+import type { Missing } from "@wirecat/cli-base/standards"
 import { Command } from "commander"
 import type * as v from "valibot"
 import type { AppIdentity } from "../ports/app.js"
@@ -50,11 +51,31 @@ export interface BodyPermission {
   applies: (body: unknown) => boolean
 }
 
+/**
+ * What a CLI keeps of its service's API, declared as data beside the manifest: the operations the `api` group offers,
+ * and the answer fields it never shows, such as a code diff or a hook's secret.
+ */
+export interface ServiceApiLimits {
+  /** Only operations of these effects: `["read"]` keeps the group read-only, whatever the method. */
+  effects?: readonly ManifestOperation["effect"][]
+  /**
+   * HTTP operations whose path holds one of these, word by word, are left out: `contents` leaves out
+   * `/repos/{owner}/{repo}/contents/{path}`, `git/blobs` leaves out `/repos/{owner}/{repo}/git/blobs/{sha}`.
+   */
+  leftOutPaths?: readonly string[]
+  /**
+   * Fields removed from every answer before it is printed, at any depth: `patch` wherever an object has it,
+   * `config.secret` wherever an object's `config` has a `secret`. The answer's `missing` names each one removed.
+   */
+  removedFields?: readonly string[]
+}
+
 /** What both halves of the group, the permissions and the command, are built from. */
 export interface ServiceApiPermissionsInput {
   manifest: ServiceApiManifest
   /** By command name: keys beside the manifest's `permissions`, for a body the generator cannot read. */
   bodyPermissions?: Readonly<Record<string, readonly BodyPermission[]>>
+  limits?: ServiceApiLimits
 }
 
 export interface ServiceApiOptions extends ServiceApiPermissionsInput {
@@ -103,9 +124,12 @@ export interface ServiceApiOptions extends ServiceApiPermissionsInput {
  */
 export const serviceApiOperations = (
   manifest: ServiceApiManifest,
+  limits?: ServiceApiLimits,
 ): { offered: readonly ManifestOperation[]; left: readonly { id: string; reason: string }[] } => {
   const reasonOf = (operation: ManifestOperation) =>
-    operation.response?.sensitive ? "it returns a credential, which is never printed" : unsendableBody(operation)
+    operation.response?.sensitive
+      ? "it returns a credential, which is never printed"
+      : (unsendableBody(operation) ?? limitedOut(operation, limits))
   return {
     offered: manifest.operations.filter((operation) => reasonOf(operation) === undefined),
     left: manifest.operations.flatMap((operation) => {
@@ -113,6 +137,54 @@ export const serviceApiOperations = (
       return reason ? [{ id: operation.id, reason }] : []
     }),
   }
+}
+
+const pathWords = (path: string) => path.split("/").filter(Boolean)
+
+const holdsWords = (words: readonly string[], part: readonly string[]) =>
+  part.length > 0 && words.some((_, at) => part.every((word, offset) => words[at + offset] === word))
+
+/** Why the CLI's limits leave an operation out of the `api` group, or `undefined` when they keep it. */
+const limitedOut = (operation: ManifestOperation, limits: ServiceApiLimits | undefined): string | undefined => {
+  if (limits?.effects && !limits.effects.includes(operation.effect))
+    return `this CLI offers only ${limits.effects.join(" and ")} operations`
+  if (operation.binding.kind !== "http") return undefined
+  const words = pathWords(operation.binding.path)
+  const left = limits?.leftOutPaths?.find((path) => holdsWords(words, pathWords(path)))
+  return left === undefined ? undefined : `this CLI leaves out ${left}`
+}
+
+/**
+ * The answer without each of `fields` wherever an object in it has that path, and the fields it held. A bare name
+ * matches at any depth; `config.secret` matches a `secret` under any `config`. Lists are walked through.
+ * @experimental
+ */
+export const withoutFields = (
+  value: unknown,
+  fields: readonly string[],
+): { value: unknown; removed: readonly string[] } => {
+  const paths = fields.map((field) => ({ field, words: field.split(".") }))
+  const removed = new Set<string>()
+  const walk = (node: unknown, above: readonly string[]): unknown => {
+    if (Array.isArray(node)) return node.map((one) => walk(one, above))
+    if (!isObject(node)) return node
+    return Object.fromEntries(
+      Object.entries(node).flatMap(([key, child]) => {
+        const at = [...above, key]
+        const match = paths.find(
+          ({ words }) =>
+            words.length <= at.length && words.every((word, index) => at[at.length - words.length + index] === word),
+        )
+        if (match) {
+          removed.add(match.field)
+          return []
+        }
+        return [[key, walk(child, at)]]
+      }),
+    )
+  }
+  const kept = fields.length === 0 ? value : walk(value, [])
+  return { value: kept, removed: fields.filter((field) => removed.has(field)) }
 }
 
 /** How far `--all` reads: a service that never stops paging must not run a command forever. */
@@ -233,7 +305,8 @@ export const serviceApiPermissions = (
   extra: readonly PermissionKey[]
 } => {
   const checks = new Map<string, (PermissionKey | ConditionalKey)[]>()
-  for (const operation of input.manifest.operations) {
+  const operations = input.manifest.operations.filter((operation) => !limitedOut(operation, input.limits))
+  for (const operation of operations) {
     checks.set(pathOf(operation), [
       ...permissionsOf(operation).map((permission) => {
         const when = whenOf(permission)
@@ -248,9 +321,7 @@ export const serviceApiPermissions = (
     alsoChecks: (path) => (path[0] === "api" ? (checks.get(path.slice(1).join(" ")) ?? []) : []),
     defaults: {
       ...Object.fromEntries(keys.map((key) => [key, "ask" as const])),
-      ...Object.fromEntries(
-        input.manifest.operations.filter(destructive).map((operation) => [keyOf(operation), "ask" as const]),
-      ),
+      ...Object.fromEntries(operations.filter(destructive).map((operation) => [keyOf(operation), "ask" as const])),
     },
   }
 }
@@ -292,7 +363,7 @@ const API_QUERY = {
  */
 const serviceApiCore = (options: ServiceApiOptions) => {
   const { app, configuration, manifest } = options
-  const { offered: operations, left } = serviceApiOperations(manifest)
+  const { offered: operations, left } = serviceApiOperations(manifest, options.limits)
   // Without variables the server is known now, and a CLI built against a manifest it cannot reach fails at once.
   if (!options.serverVariables) manifestBaseUrl(manifest, options.baseUrl)
   const baseUrlOf = (command: Command) => manifestBaseUrl(manifest, options.baseUrl, options.serverVariables?.(command))
@@ -433,6 +504,15 @@ const serviceApiCore = (options: ServiceApiOptions) => {
     guardOf(command, extra).refuse({ chatId: null, kind: "edit", key: keyOf(operation), operationId: newOperationId() })
   }
 
+  /** The answer as it may be printed, and a `missing` entry for each field the limits removed from it. */
+  const shown = (answer: unknown): { value: unknown; missing: Missing[] } => {
+    const { value, removed } = withoutFields(answer, options.limits?.removedFields ?? [])
+    return {
+      value,
+      missing: removed.map((field) => ({ field, why: `${app.command} removes it from every api answer` })),
+    }
+  }
+
   return {
     operations,
     left,
@@ -442,6 +522,7 @@ const serviceApiCore = (options: ServiceApiOptions) => {
     operationOf,
     readsFreely,
     refuseBeforeBody,
+    shown,
     signed,
     write,
   }
@@ -449,7 +530,7 @@ const serviceApiCore = (options: ServiceApiOptions) => {
 
 export const serviceApiCommand = (options: ServiceApiOptions): Command => {
   const { app, configuration, manifest } = options
-  const { operations, baseUrlOf, exchange, operationOf, readsFreely, refuseBeforeBody, signed, write } =
+  const { operations, baseUrlOf, exchange, operationOf, readsFreely, refuseBeforeBody, shown, signed, write } =
     serviceApiCore(options)
   const send = async (command: Command, operation: ManifestOperation, request: HttpApiRequest) =>
     (await exchange(command, operation, request)).answer
@@ -505,10 +586,11 @@ export const serviceApiCommand = (options: ServiceApiOptions): Command => {
         } else call = step.next.input
       }
     })
+    const { value, missing } = shown(items)
     renderAnswer(
       command,
       outputFor(command),
-      listOf(`api ${pathOf(operation)}`, { items, limit: items.length, has_more: false }),
+      listOf(`api ${pathOf(operation)}`, { items: value as unknown[], limit: items.length, has_more: false, missing }),
     )
   }
 
@@ -552,7 +634,8 @@ export const serviceApiCommand = (options: ServiceApiOptions): Command => {
       const answer = read
         ? await baseContext(command, configuration.resolveSettings).run(() => send(command, operation, request))
         : await write(command, operation, extra, request)
-      renderAnswer(command, outputFor(command), itemOf(answer))
+      const { value, missing } = shown(answer)
+      renderAnswer(command, outputFor(command), itemOf(value, { missing }))
     },
   })
 
@@ -646,7 +729,7 @@ const writerBody = (
  * can be asked. A read that no key guards goes through `serviceApiCall`.
  */
 export const serviceApiWriter = (options: ServiceApiOptions): ServiceApiWrite => {
-  const { baseUrlOf, operationOf, signed, write } = serviceApiCore(options)
+  const { baseUrlOf, operationOf, shown, signed, write } = serviceApiCore(options)
   return async (command, name, input, { confirmed } = {}) => {
     const operation = operationOf(name)
     // The api group offers only declared parameters; code must not reach further, as WordPress's `_method` turns a
@@ -690,6 +773,7 @@ export const serviceApiWriter = (options: ServiceApiOptions): ServiceApiWrite =>
       operation,
       httpApiRequest(operation, writerBody(operation, input, schemas), baseUrlOf(command)),
     )
-    return write(command, operation, extra, request, confirmed)
+    const written = await write(command, operation, extra, request, confirmed)
+    return { ...written, result: shown(written.result).value }
   }
 }
