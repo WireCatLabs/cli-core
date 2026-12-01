@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { isCliError } from "@wirecat/cli-base"
 import type { TestProject } from "vitest/node"
 
 declare module "vitest" {
@@ -18,7 +19,17 @@ export default async function setup(project: TestProject): Promise<() => void> {
   const path = join(dir, "migrated.db")
   const { openSqlite } = await import("../store/sqlite/open.js")
   const { migrate } = await import("../store/migrations.js")
-  const { database } = await openSqlite(path)
+  const opened = await openSqlite(path).catch((error: unknown) => {
+    // Windows on ARM has no sqlite-vec build; its native-runtime job opens no store and must still start.
+    if (isCliError(error) && error.details.reason === "store.vector-extension-missing") return undefined
+    throw error
+  })
+  const removeDir = () => rmSync(dir, { recursive: true, force: true })
+  if (!opened) {
+    removeDir()
+    return () => {}
+  }
+  const { database } = opened
   try {
     migrate(database)
   } finally {
@@ -28,5 +39,5 @@ export default async function setup(project: TestProject): Promise<() => void> {
   // In watch mode this module is not loaded again, so an edited migration would not reach the file; without it each
   // test file migrates its own, as it would with no global setup.
   project.onTestsRerun(() => rmSync(path, { force: true }))
-  return () => rmSync(dir, { recursive: true, force: true })
+  return removeDir
 }

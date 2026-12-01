@@ -8,6 +8,8 @@ on:
     paths:
       - "src/embeddings/**"
       - "src/services/model-downloads.ts"
+      - "src/testing/migrated-store.ts"
+      - "vitest.config.ts"
       - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
       - ".github/workflows/native-runtime.yml"

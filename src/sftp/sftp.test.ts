@@ -40,15 +40,22 @@ const socketPair = (): [Duplex, Duplex] => {
 }
 const PASSWORD = "secret-marker-7f3a"
 
-const hostKeys = utils.generateKeyPairSync("ed25519")
+// ssh2 1.17 drops a leading zero byte of the public key, so about 1 key in 256 has 31 bytes and parseKey refuses it.
+const keyPair = () => {
+  for (;;) {
+    const pair = utils.generateKeyPairSync("ed25519")
+    if (!(utils.parseKey(pair.private) instanceof Error) && !(utils.parseKey(pair.public) instanceof Error)) return pair
+  }
+}
+const hostKeys = keyPair()
 const blob = (publicKey: string) => {
   const parsed = utils.parseKey(publicKey)
   if (parsed instanceof Error) throw parsed
   return (Array.isArray(parsed) ? parsed[0] : parsed).getPublicSSH()
 }
 const FINGERPRINT = `SHA256:${createHash("sha256").update(blob(hostKeys.public)).digest("base64").replace(/=+$/, "")}`
-const OTHER = utils.generateKeyPairSync("ed25519")
-const clientKeys = utils.generateKeyPairSync("ed25519")
+const OTHER = keyPair()
+const clientKeys = keyPair()
 
 const MTIME = Date.UTC(2026, 10, 12, 10, 0, 0) / 1000
 const recording = Buffer.from(Array.from({ length: 200_000 }, (_, index) => index % 251))
