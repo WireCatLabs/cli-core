@@ -1,5 +1,11 @@
 import { CliError } from "@wirecat/cli-base"
-import { type CodeActor, type CodePart, type CodeStream, unknownCodeField } from "../../domain/code.js"
+import {
+  type CodeActor,
+  type CodePart,
+  type CodeStream,
+  forbiddenCodeField,
+  unknownCodeField,
+} from "../../domain/code.js"
 import type { CacheDatabase, SqlValue } from "../driver.js"
 import { fold } from "../normalize.js"
 
@@ -63,8 +69,16 @@ export const upsertRow = (
   return { id, changed: false }
 }
 
-/** A record of one stream as the domain types say, or a `validation_error` naming the key no type holds. */
+/**
+ * A record of one stream as the domain types say, or a `validation_error` naming the key no type holds, or the key at
+ * any depth that holds code, which is never stored: the store's own refusal, whatever filter an adapter forgot.
+ */
 export const checkCodeRecord = (kind: CodeStream | "files" | "changeRevisions", record: object) => {
+  const forbidden = forbiddenCodeField(record)
+  if (forbidden)
+    throw new CliError("validation_error", `${kind}: ${forbidden} holds code, which the store never keeps`, {
+      reason: "code.forbidden-field",
+    })
   const extra = unknownCodeField(kind, record)
   if (extra)
     throw new CliError("validation_error", `${kind}: ${extra} is not a field of the code domain`, {

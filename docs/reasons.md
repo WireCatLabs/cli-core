@@ -77,6 +77,7 @@ headings.
 | `chat-sending.owner-only` | `permission_error` | only the owner makes models chats less strict, not an agent |  |
 | `chat.not-read` | `not_found` | a chat shared with this person is not held whole in the store |  |
 | `code.ambiguous` | `validation_error` | a repository name or a revision prefix more than one row of the code copy has |  |
+| `code.forbidden-field` | `validation_error` | a code record holds a patch, a diff hunk or file contents, at any depth |  |
 | `code.queue` | `validation_error` | a code sync task that moved on, that has no parts, or a stream with no deletion pass or no comment kind |  |
 | `code.reference` | `validation_error` | a repository, revision or change no row of the code copy has |  |
 | `code.repository-required` | `validation_error` | a code stream other than repositories is saved one repository at a time |  |

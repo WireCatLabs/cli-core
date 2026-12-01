@@ -372,7 +372,7 @@ export const forbiddenCodeField = (value: unknown, at = "$"): string | undefined
 
 /**
  * A copy without the keys the domain forbids, at any depth. An adapter runs its answers through it: `serviceApiCall`
- * hands a provider's JSON over whole, `patch` and `diff_hunk` included.
+ * removes only its `limits.removedFields`, and the store refuses a record that still holds one of these keys.
  */
 export const withoutForbiddenCodeFields = <T>(value: T): T => {
   if (Array.isArray(value)) return value.map(withoutForbiddenCodeFields) as T
