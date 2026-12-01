@@ -124,6 +124,10 @@ interface Resume {
   rescan?: true
 }
 
+/** `passRound`'s own guard: an empty list, or more than half of ten or more stored rows, holds the pass. */
+const guarded = (listed: number, unlisted: number, stored: number) =>
+  (listed === 0 && unlisted > 0) || (stored >= 10 && unlisted > stored * 0.5)
+
 const notFound = (error: unknown) => isCliError(error) && error.code === "not_found"
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
@@ -239,14 +243,22 @@ export const syncCode = async (
       },
       unread: () => held || refusedHere(),
       count: () => each((kind) => store.code.count(account, stream, repository, kind)),
-      sweep: async (_listed, started, { dryRun, state }) => {
+      sweep: async (listed, started, { dryRun, state }) => {
+        const unlisted = () =>
+          each((kind) => store.code.sweepUnlisted(account, stream, repository, started, now, { ...kind, dryRun: true }))
         if (dryRun) {
           // Refs are never confirmed: a ref marked deleted by mistake is listed again by the next refs round.
-          if (stream !== "refs" && !source.traits.stablePaging && source.exists && !refusedHere())
-            held = !(await confirm(started))
-          return each((kind) =>
-            store.code.sweepUnlisted(account, stream, repository, started, now, { ...kind, dryRun }),
+          if (stream === "refs" || source.traits.stablePaging || !source.exists || refusedHere()) return unlisted()
+          const found = await unlisted()
+          if (found === 0) return 0
+          // Confirming writes at once, so a pass the guard will hold, or the owner let through, confirms nothing.
+          if (
+            found <= mode.allowed ||
+            guarded(listed.length, found, await each((kind) => store.code.count(account, stream, repository, kind)))
           )
+            return found
+          held = !(await confirm(started))
+          return unlisted()
         }
         let swept = 0
         for (const [at, kind] of kinds.entries())
@@ -275,7 +287,7 @@ export const syncCode = async (
           // Each answer is saved at once, so a run stopped mid-confirmation does not ask the same row again.
           if (await exists(stream, scope, id, context))
             await store.code.markListed(account, stream, repository, [id], now, only)
-          else await store.code.markGone(account, stream, repository, [id], now, only)
+          else if (!refusedHere()) await store.code.markGone(account, stream, repository, [id], now, only)
         }
       }
       return true
@@ -295,7 +307,6 @@ export const syncCode = async (
       unlisted: 0,
     }
     report.synced.push(result)
-    const name = key
     const scope: CodeScope = { repository }
     let stop: BudgetStop | null = null
     try {
@@ -304,7 +315,7 @@ export const syncCode = async (
         stop = await stopping(() =>
           syncRound(
             run,
-            name,
+            key,
             LABEL[stream],
             result,
             mode,
@@ -319,11 +330,11 @@ export const syncCode = async (
           ),
         )
       const every = passEvery[stream]
-      if (!stop && every !== undefined && (await passDue(run, name, mode, every))) {
+      if (!stop && every !== undefined && (await passDue(run, key, mode, every))) {
         rounded.add(key)
         // A ref marked deleted by mistake loses nothing and is listed again next round: refs are never held.
         const guard = stream === "refs" ? { ...mode, allowed: Number.POSITIVE_INFINITY } : mode
-        stop = await stopping(() => passRound(run, name, LABEL[stream], result, guard, passCalls(stream, repository)))
+        stop = await stopping(() => passRound(run, key, LABEL[stream], result, guard, passCalls(stream, repository)))
       }
     } catch (error) {
       rounded.delete(key)
@@ -332,7 +343,10 @@ export const syncCode = async (
       report.state = "partial"
       return null
     }
-    if (stop) return stop
+    if (stop) {
+      if (rounded.has(key)) result.pass ??= "partial"
+      return stop
+    }
     result.state = "complete"
     rounded.delete(key)
     done.add(key)
@@ -388,7 +402,7 @@ export const syncCode = async (
       if (refused.has(queued.repository)) return
       saved = await store.code.saveFiles(account, queued, answer.items, end(answer), now)
     } else if (queued.error?.startsWith(GONE) && source.exists) {
-      if (await source.exists("changes", scope, queued.externalId, context)) {
+      if ((await source.exists("changes", scope, queued.externalId, context)) || refused.has(queued.repository)) {
         await store.code.failQueued(account, queued.id, "the change answered 404 but is still listed", now)
         skip.push(queued.id)
         return

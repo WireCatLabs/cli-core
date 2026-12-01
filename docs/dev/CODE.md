@@ -1334,7 +1334,8 @@ beside the source kit, `@experimental`), and the fake's sync faults `review`, `g
   makes every edge to that start a boundary, and the 404 gives the task up at once.
 - **The backfill is done** when no walk waits and no edge above the floor is open; an edge whose parent has a given-up
   walk does not count, so a lost parent never holds the backfill. `--since-time` lower than the stored floor clears the
-  boundaries and the done mark; a higher one keeps the stored floor. Without `--since-time` a first sync reaches 90
+  boundaries and the done mark, and walks again from every live head the store lacks; a higher one keeps the stored
+  floor. Without `--since-time` a first sync reaches 90
   days back (a default taken in night mode, `BACKFILL` in `sync.ts`).
 - **Generations** are written by `finishRound` once the backfill is done, parents first, then raised upwards where an
   older round arrived below stored rows. A source with `traits.graph: false` gets none.
@@ -1353,8 +1354,10 @@ beside the source kit, `@experimental`), and the fake's sync faults `review`, `g
   `passRound` still keeps each page's ids in the sync state, as the tracker's pass does, and now keeps the last page
   too (`listed`), so a pass whose end stopped goes on without listing again. A source without `stablePaging` has the
   unlisted rows confirmed with `exists`, at most 50, each from the budget and saved as it is answered (`markGone`);
-  more holds the pass. Refs are never confirmed. A source without `exists` sweeps them unconfirmed. Commit and release
-  comments share one weekly pass.
+  more holds the pass (as a pass the sign-in could not read). Nothing is confirmed when `passRound`'s guard will hold
+  the pass anyway, or when `--allow-deletions` covers the count. `exists` answers `false` only for a row gone from a
+  readable repository; a lost repository throws or calls `gap` (`codeSourceContract` checks it). Refs are never
+  confirmed. A source without `exists` sweeps them unconfirmed. Commit and release comments share one weekly pass.
 - **A change that answers 404** is not confirmed by the same read: its task notes the 404 and waits for the next run,
   whose read of the task is the `exists` call, so a run of one request still gets there. Gone: marked deleted, its tasks dropped. Still listed:
   an attempt.

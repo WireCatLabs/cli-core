@@ -445,6 +445,14 @@ export const codeSourceContract = (make: () => CodeSourceFixture | Promise<CodeS
         assert.ok(!answer.items?.length, `${what} of ${repository}: no rows from a lost repository`)
         assert.ok(gaps.length > 0, `${what} of ${repository}: a lost repository calls gap, never an empty answer alone`)
       }
+      if (change && source.exists) {
+        const { gaps, context } = recording()
+        const answer = await source.exists("changes", lost, change, context).catch(() => "refused")
+        assert.ok(
+          answer === "refused" || gaps.length > 0,
+          `exists in ${repository}: a lost repository throws or calls gap, never answers false alone`,
+        )
+      }
     },
   },
   {

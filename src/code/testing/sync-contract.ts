@@ -200,8 +200,8 @@ export const codeSyncContract = (make: () => CodeSyncFixture | Promise<CodeSyncF
         const whole = await make()
         const requests = (await sync(whole, whole.now)).progress.requests
         const fixture = await make()
-        const runs = await stepped(fixture, fixture.now, requests * 2 + 10)
-        assert.ok(runs <= requests * 2 + 10, "each run goes on from where the last stopped")
+        // Past this many runs, stepped fails: each run must go on from where the last stopped.
+        await stepped(fixture, fixture.now, requests * 2 + 10)
         await matchesHost(fixture, fixture.since)
       },
     },

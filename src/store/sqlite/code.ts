@@ -419,7 +419,7 @@ export const codeStoreOver = (context: StoreContext): CodeStore => {
     walkGone: async (key, queued, error, now) =>
       writing(key, (account) => walkGone(database, account.id, queued, error, now)),
     floor: async (key, repository, since) =>
-      writing(key, (account) => setFloor(database, account.id, repository, since)),
+      writing(key, (account) => setFloor(database, account.id, repository, since, context.now())),
     finishRound: async (key, repository, now, { graph = true } = {}) =>
       writing(key, (account) => {
         const name = graphState(repository)

@@ -111,11 +111,14 @@ describe("syncCode's commit graph", () => {
   it("gives every stored revision a generation above each stored parent's once the backfill is done", async () => {
     const store = await opened()
     const source = fakeCodeSource({ repositories: exampleCodeRows() })
+    source.forcePush("repo-2", "branch:orphan", "o-1", [revision("o-1", day(1), [], "An orphan branch's start")])
     await syncCode(source, store, account, { now: NOW, since: day(5, 0) })
+    expect(await store.code.revision(account, "repo-2", "o-1")).toBeUndefined()
     expect((await store.code.revision(account, "repo-1", "c-login"))?.generation).not.toBeNull()
     expect(await store.code.revision(account, "repo-1", "c-base")).toBeUndefined()
 
     await syncCode(source, store, account, { now: NOW + 60_000, since: day(1, 0) })
+    expect(await store.code.revision(account, "repo-2", "o-1"), "a head wholly below the old floor").toBeDefined()
     const app = await store.code.repository(account, "repo-1")
     expect(app?.backfillFrom).toBe(day(1, 0))
     expect(app?.backfillDoneAt).toBe(NOW + 60_000)

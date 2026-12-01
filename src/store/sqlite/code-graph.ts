@@ -4,7 +4,7 @@ import type { CodeQueued } from "./code-queue.js"
 import { dropQueued, queueTask, repositoryRowOf } from "./code-rows.js"
 import { saveCodeRecords } from "./code-save.js"
 
-/** The revisions a force-push walk may call dropped; past it the walk marks nothing (CODE.md, open question 16). */
+/** The revisions a force-push walk may call dropped; past it the walk marks nothing, rather than guess. */
 export const FORCED_WALK_CAP = 1_000
 /** Revisions any one graph walk reads before it gives up and marks nothing. */
 export const GRAPH_WALK_CAP = 100_000
@@ -34,18 +34,30 @@ const repositoryOf = (database: CacheDatabase, accountId: number, repository: st
  * The oldest commit time the walks reach. A first floor is kept; a lower one clears the boundaries and the done mark,
  * so the walks go on below; a higher one changes nothing, since what is stored stays.
  */
-export const setFloor = (database: CacheDatabase, accountId: number, repository: string, since: number): number => {
+export const setFloor = (
+  database: CacheDatabase,
+  accountId: number,
+  repository: string,
+  since: number,
+  now: number,
+): number => {
   const { id, from } = repositoryOf(database, accountId, repository)
   if (from !== null && since >= from) return from
   database
     .prepare("UPDATE code_repositories SET backfill_from = ?, backfill_done_at = NULL WHERE id = ?")
     .run(since, id)
-  if (from !== null)
-    database
-      .prepare(
-        "UPDATE code_revision_parents SET boundary_at = NULL WHERE repository_id = ? AND boundary_at IS NOT NULL",
-      )
-      .run(id)
+  if (from === null) return since
+  database
+    .prepare("UPDATE code_revision_parents SET boundary_at = NULL WHERE repository_id = ? AND boundary_at IS NOT NULL")
+    .run(id)
+  // A head whose whole history lay below the old floor has no edge to clear: its walk starts again from the head.
+  for (const row of database
+    .prepare(
+      "SELECT h.revision_external_id FROM code_ref_heads h JOIN code_refs r ON r.id = h.ref_id " +
+        "WHERE r.repository_id = ? AND r.deleted_at IS NULL AND h.ended_at IS NULL AND h.revision_id IS NULL",
+    )
+    .all(id))
+    queueTask(database, accountId, id, { task: "walk", externalId: String(row.revision_external_id) }, now)
   return since
 }
 
