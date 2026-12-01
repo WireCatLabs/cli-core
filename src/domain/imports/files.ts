@@ -25,14 +25,47 @@ const isZip = (file: ExportFile) =>
   /\.zip$/i.test(file.name) ||
   (file.text === undefined && file.bytes?.[0] === 0x50 && file.bytes[1] === 0x4b && file.bytes[2] === 0x03)
 
-/** The files with each zip opened into the files it holds; a folder inside an archive stays part of the name. */
-export const unpacked = (files: ExportFile[]): ExportFile[] =>
+/** What an export reader reads: anything else in a zip is listed by name and never inflated. */
+const READ = /\.(csv|vcf|ics|txt|json)$/i
+
+/**
+ * The files with each zip opened into the files it holds; a folder inside an archive stays part of the name. A file
+ * that is not text (`Rich Media/photo.jpg`) keeps only its name; a zip that cannot be read is an issue.
+ */
+export const unpacked = (files: ExportFile[], issues: ImportIssue[] = []): ExportFile[] =>
   files.flatMap((file) => {
     if (!isZip(file) || file.bytes === undefined) return [file]
-    return Object.entries(unzipSync(file.bytes))
-      .filter(([name]) => !name.endsWith("/"))
-      .map(([name, bytes]) => ({ name, bytes }))
+    const names: string[] = []
+    try {
+      const read = unzipSync(file.bytes, {
+        filter: ({ name }) => {
+          if (!name.endsWith("/")) names.push(name)
+          return READ.test(name)
+        },
+      })
+      return names.map((name) => (read[name] === undefined ? { name } : { name, bytes: read[name] }))
+    } catch (error) {
+      issues.push({
+        file: file.name,
+        message: `not a zip that can be read (${(error as Error).message}): nothing read`,
+      })
+      return []
+    }
   })
+
+const encoder = new TextEncoder()
+
+/** The text cut at a line end, where one is near, so that its JSON string takes at most `bytes`. */
+export const fitted = (text: string, bytes: number): string => {
+  const size = (value: string) => encoder.encode(JSON.stringify(value)).length
+  let cut = text
+  while (size(cut) > bytes) {
+    const end = Math.floor(cut.length * (bytes / size(cut)) * 0.98)
+    const line = cut.lastIndexOf("\n", end)
+    cut = cut.slice(0, line > end * 0.9 ? line : end)
+  }
+  return cut
+}
 
 const decoder = new TextDecoder("utf-8")
 

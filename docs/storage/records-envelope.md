@@ -363,7 +363,8 @@ calendar, or of a call into a meeting, is refused (`record.moved`); a deleted re
 
 A service's own export file, read as an envelope with no column mapping. Each reader is a pure function in
 `src/domain/imports/` that takes text or the files of a folder or zip (`ExportFile`: `{ name, text }` or
-`{ name, bytes }`; a `.zip` is opened with `fflate`) and gives `{ envelope, issues }`. Nothing is dropped quietly: every
+`{ name, bytes }`; a `.zip` is opened with `fflate`, only its text files inflated, and one that cannot be read is an
+issue) and gives `{ envelope, issues }`. Nothing is dropped quietly: every
 row or file left out or read otherwise than it says is an `ImportIssue` (`{ file, line?, message }`, the line from 1).
 `detectExport(files)` names the kind by file names and shape only (`linkedin`, `google-contacts`, `vcard`), never by
 sending content anywhere; `undefined` when none fits. `ingestLinkedin` and `ingestGoogleContacts` convert and import in
@@ -380,43 +381,50 @@ so a missing or added column is no error.
 | `Connections.csv` | a `person` per row: `external_id` and `profile_url` the profile page as `profileUrlOf` reads it, `name`, `email`, `position`, `organization` (the company) and `connected_on` (`01 Dec 2026` read as `2026-12-01`) when present; an `organization` per company name (`org:<folded name>`, as a vCard's), the person `member-of` it with the title as its position |
 | `messages.csv` | a `message` of kind `linkedin` per row: `thread` the `CONVERSATION ID`, `name` its title, `subject`, `body` (`CONTENT`), `sent_at` (`DATE`, UTC), `folder`, `attachments`; `sender` and `recipients` the person of each profile page, made from the page and the name when the connections lack it |
 | `Invitations.csv` | an invitation with a message is a `message` of kind `linkedin`, subject `Invitation`, thread `invitation:<the other's page>`; `Sent At` (`11/28/26, 4:05 PM`) is read as UTC |
-| any other `.csv` (`Profile.csv`, `Positions.csv`, …) | a `document`, external id `file:<path in the archive>`, titled with the path, its text the file as written, so search reads it |
+| any other `.csv` (`Profile.csv`, `Positions.csv`, …) | a `document`, external id `file:<path beside Connections.csv>` (the archive's top folder left out, so a later export is the same document), titled with the path, its text the file as written, so search reads it |
 
 - **Both forms of `Connections.csv`.** The header is found wherever it is, after the `Notes:` preamble or without one.
   The form LinkedIn writes from 2026-12-20 (`First Name,Last Name,URL,Connected On`, no address, company or title)
-  gives people with their name, page and day only. Known limit: importing it into the account an older export filled
-  updates those people without their company, so their `member-of` links are withdrawn (an address they gave stays
-  their identity); import it into another account to keep them.
-- **The owner.** The pages of the invitations the owner sent or received, and the page of every message whose `FROM`
-  is `Profile.csv`'s name. A message from one of them is `direction: out` with no sender; the owner is never a
-  recipient and gets no person record, so they are no member of their own chats. When neither is found, every message
-  is `in` and an issue says so.
+  gives people with their name, page and day only, and an issue says so. Known limit: importing it into the account
+  an older export filled updates those people without their company, so their `member-of` links are withdrawn (an
+  address they gave stays their identity); import it into another account to keep them.
+- **The owner.** The pages of the invitations the owner sent or received. Without one, the page that sends messages
+  under `Profile.csv`'s name, never a connection's page (a namesake connection is somebody else), and only when
+  exactly one page does. A message from the owner is `direction: out` with no sender; the owner is never a recipient
+  and gets no person record, so they are no member of their own chats. When no owner is found, every message is `in`
+  and an issue says so.
 - **Stable ids.** A message's `external_id` is a hash of its conversation, time, sender, subject and text, with the
   place among exact repeats; `FOLDER` takes no part, so a message archived between two exports stays the same record.
   An invitation's is a hash of both pages, the time and the text. The same archive again is all `unchanged`.
 - **Issues.** A connection repeated (the first row kept) or without a profile page (kept, matched by address only), a
   message without a conversation, with a date that is no time or marked a draft (left out), a sender without a page
   (the message kept without a sender, the name in `fields.from`), a recipient that is no page, an invitation without a
-  message (no record), a title, subject or text over the field's limit (cut), a table over 1,000,000 characters (cut
-  at a line), a file that is not a table (`Rich Media`, `.html`: not read).
+  message (no record), a title, subject or text over the field's limit (cut), a table larger than a document takes
+  (1 MiB of JSON: cut at a line), files that are not tables (one issue per folder, such as `Rich Media`: not read).
 - **Lost.** Attachments are named, not copied. A company is a name only: each account gets its own organization for
-  it. Reactions, endorsements and the other tables are text, not records.
+  it. The title is the `member-of` link's position, never its role (`as`), unlike a vCard's. Reactions, endorsements
+  and the other tables are text, not records.
 
 ### Google Contacts CSV
 
 The "Google CSV" export of contacts.google.com, the current header (`First Name`, `Organization Name`,
 `E-mail 1 - Value`) and the older one (`Name`, `Given Name`, `Organization 1 - Name`) alike.
-`envelopeOfGoogleContacts(text, { provider, account, batchId, region })` reads it as `envelopeOfVcard` reads a card.
+`envelopeOfGoogleContacts(text, { provider, account, batchId, region, file })` reads it as `envelopeOfVcard` reads a
+card; `file` names the file in the issues.
 
 - One `person` per row: `Name`, else the first, middle and last names, else the nickname. Every `E-mail N - Value` and
   `Phone N - Value`, each cell split on ` ::: `; a phone read to E.164, a national number only with `region`
   (else kept in `phone_unread` and reported).
 - Each organization name is an `organization` (`org:<folded name>`) the person is `member-of`; the first title is the
-  `position`. `Notes` is kept in `fields.note` and, under an import-only provider, is a `document` about the person,
-  so search finds its words, as a vCard `NOTE` is. Addresses (`Address N - Formatted`), websites, labels
-  (`Labels`, `Group Membership`) and the birthday are kept in the fields.
-- `external_id` is a hash of the name, the numbers and the addresses: the export has no id, so a contact whose number
-  changes is a new record. A row the same as an earlier one, and a row with no name, number or address, are issues.
+  `position` (the link's position, not its `as`). `Notes` is kept in `fields.note` (cut at 32 KiB, with an issue) and,
+  under an import-only provider, whole as a `document` about the person, so search finds its words, as a vCard `NOTE`
+  is. Addresses (`Address N - Formatted`), websites, labels (`Labels`, `Group Membership`, without Google's own
+  `* myContacts`) and the birthday are kept in the fields.
+- `external_id` is a hash of the name, the numbers as typed (digits only, so `region` does not change it) and the
+  addresses: the export has no id, so a contact whose number changes is a new record. A row the same as an earlier
+  one, and a row with no name, number or address, are issues.
+- **Lost.** Name prefix and suffix, phonetic names, department, relations, events, instant messengers, custom fields,
+  the photo and every title after the first.
 - People are found by name in a people search; by address or number through their identities
   (`people.personOf({ provider: "email", id })`): a people search matches names, not addresses.
 

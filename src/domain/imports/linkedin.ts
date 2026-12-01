@@ -1,7 +1,7 @@
 import { profileUrlOf } from "../profile-url.js"
 import type { EnvelopeRecord, RecordRelation, RecordsEnvelope } from "../records.js"
 import { foldedName, hashed, organizationId } from "../vcard.js"
-import { baseName, type ExportFile, type ImportIssue, type Table, tableOf, textOfFile, unpacked } from "./files.js"
+import { baseName, type ExportFile, fitted, type ImportIssue, tableOf, textOfFile, unpacked } from "./files.js"
 
 /** @experimental */
 export interface LinkedinOptions {
@@ -14,7 +14,8 @@ const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "
 const NAME_MAX = 200
 const SUBJECT_MAX = 500
 const BODY_MAX = 20_000
-const DOCUMENT_MAX = 1_000_000
+// The store takes a document's fields up to 1 MiB of JSON; the rest is room for the title.
+const DOCUMENT_BYTES = 1_040_000
 
 const isConnectionsHeader = (cells: string[]) =>
   cells.includes("first name") && cells.includes("last name") && cells.includes("url")
@@ -93,8 +94,13 @@ export const envelopeOfLinkedin = (
   given: ExportFile[],
   { provider, account, batchId }: LinkedinOptions,
 ): { envelope: RecordsEnvelope; issues: ImportIssue[] } => {
-  const files = unpacked(given)
   const issues: ImportIssue[] = []
+  const opened = unpacked(given, issues)
+  // An archive's files sit in a top folder named after the export day: ids leave it out, so a re-export is the same.
+  const root = fileNamed(opened, "connections.csv")?.name.replace(/[^\\/]*$/, "") ?? ""
+  const files = opened.map((file) =>
+    root && file.name.startsWith(root) ? { ...file, name: file.name.slice(root.length) } : file,
+  )
   const people = new Map<string, Person>()
   const organizations = new Map<string, EnvelopeRecord>()
   const messages: EnvelopeRecord[] = []
@@ -110,7 +116,9 @@ export const envelopeOfLinkedin = (
       return undefined
     }
     if (mapped) used.add(file)
-    return { file: file.name, ...read }
+    const report = (line: number | undefined, message: string) =>
+      issues.push({ file: file.name, ...(line === undefined ? {} : { line }), message })
+    return { file: file.name, report, ...read }
   }
 
   const meet = (url: string, name: string | undefined) => {
@@ -120,43 +128,52 @@ export const envelopeOfLinkedin = (
   }
 
   const connections = table("connections.csv", isConnectionsHeader, "First Name, Last Name and URL")
-  for (const row of connections?.rows ?? []) {
-    const { cell, file } = connections as Table & { file: string }
-    const name = [cell(row, "first name"), cell(row, "last name")].filter(Boolean).join(" ")
-    const email = cell(row, "email address", "email").toLowerCase()
-    const company = cell(row, "company")
-    const position = cell(row, "position")
-    const connectedOn = cell(row, "connected on")
-    const raw = cell(row, "url")
-    const url = profileUrlOf(raw)
-    if (url === undefined) {
-      if (!name && !email) {
-        issues.push({ file, line: row.line, message: "a connection with no name, address or profile page: left out" })
+  if (connections && !["email address", "company", "position"].some((one) => connections.header.includes(one)))
+    connections.report(
+      undefined,
+      "no Email Address, Company or Position (LinkedIn's form from 2026-12-20): imported into the account of an " +
+        "earlier export, these people lose their company there",
+    )
+  if (connections)
+    for (const row of connections.rows) {
+      const { cell, report } = connections
+      const name = [cell(row, "first name"), cell(row, "last name")].filter(Boolean).join(" ")
+      const email = cell(row, "email address", "email").toLowerCase()
+      const company = cell(row, "company")
+      const position = cell(row, "position")
+      const connectedOn = cell(row, "connected on")
+      const raw = cell(row, "url")
+      const url = profileUrlOf(raw)
+      if (url === undefined) {
+        if (!name && !email) {
+          report(row.line, "a connection with no name, address or profile page: left out")
+          continue
+        }
+        const id = hashed("linkedin:", [foldedName(name), email])
+        if (people.has(id)) {
+          report(row.line, `${name || email} is a connection twice, with no profile page: the first row is kept`)
+          continue
+        }
+        report(
+          row.line,
+          `${name || email} has no profile page${raw ? ` (${raw} is none)` : ""}: kept, ` +
+            (email ? "matched by address only" : "matched by nothing"),
+        )
+      }
+      const key = url ?? hashed("linkedin:", [foldedName(name), email])
+      if (url !== undefined && people.has(url)) {
+        report(row.line, `${url} is a connection twice: the first row is kept`)
         continue
       }
-      const id = hashed("linkedin:", [foldedName(name), email])
-      issues.push({
-        file,
-        line: row.line,
-        message: `${name || email} has no profile page${raw ? ` (${raw} is none)` : ""}: kept, matched by address only`,
+      people.set(key, {
+        url: key,
+        ...(name ? { name } : {}),
+        ...(email ? { email } : {}),
+        ...(company ? { company } : {}),
+        ...(position ? { position } : {}),
+        ...(connectedOn ? { connectedOn } : {}),
       })
-      if (people.has(id)) continue
-      people.set(id, { url: id, ...(name ? { name } : {}), ...(email ? { email } : {}), connectedOn })
-      continue
     }
-    if (people.has(url)) {
-      issues.push({ file, line: row.line, message: `${url} is a connection twice: the first row is kept` })
-      continue
-    }
-    people.set(url, {
-      url,
-      ...(name ? { name } : {}),
-      ...(email ? { email } : {}),
-      ...(company ? { company } : {}),
-      ...(position ? { position } : {}),
-      ...(connectedOn ? { connectedOn } : {}),
-    })
-  }
 
   const profile = table(
     "profile.csv",
@@ -169,18 +186,25 @@ export const envelopeOfLinkedin = (
     ? foldedName([profile?.cell(ownerRow, "first name"), profile?.cell(ownerRow, "last name")].join(" "))
     : ""
   const owner = new Set<string>()
+  const connected = new Set(people.keys())
 
   const invitations = table(
     "invitations.csv",
     (cells) => cells.includes("from") && cells.includes("to") && cells.includes("sent at"),
     "From, To and Sent At",
   )
-  const invitationDirection = (row: { cells: string[] }) => invitations?.cell(row, "direction").toUpperCase() ?? ""
+  const invited = (row: { cells: string[] }) => {
+    const cell = invitations?.cell ?? (() => "")
+    return {
+      direction: cell(row, "direction").toUpperCase(),
+      inviter: profileUrlOf(cell(row, "inviterprofileurl", "inviter profile url")),
+      invitee: profileUrlOf(cell(row, "inviteeprofileurl", "invitee profile url")),
+    }
+  }
   for (const row of invitations?.rows ?? []) {
-    const inviter = profileUrlOf(invitations?.cell(row, "inviterprofileurl", "inviter profile url") ?? "")
-    const invitee = profileUrlOf(invitations?.cell(row, "inviteeprofileurl", "invitee profile url") ?? "")
-    if (invitationDirection(row) === "OUTGOING" && inviter) owner.add(inviter)
-    if (invitationDirection(row) === "INCOMING" && invitee) owner.add(invitee)
+    const { direction, inviter, invitee } = invited(row)
+    if (direction === "OUTGOING" && inviter) owner.add(inviter)
+    if (direction === "INCOMING" && invitee) owner.add(invitee)
   }
 
   const messageFile = table(
@@ -188,11 +212,20 @@ export const envelopeOfLinkedin = (
     (cells) => cells.includes("conversation id") && cells.includes("date"),
     "CONVERSATION ID and DATE",
   )
-  if (ownerName)
-    for (const row of messageFile?.rows ?? []) {
-      const url = profileUrlOf(messageFile?.cell(row, "sender profile url") ?? "")
-      if (url && foldedName(messageFile?.cell(row, "from") ?? "") === ownerName) owner.add(url)
+  // By name only when no invitation tells, never a connection's page: a namesake connection is somebody else.
+  if (owner.size === 0 && ownerName && messageFile) {
+    const named = new Set<string>()
+    for (const row of messageFile.rows) {
+      const url = profileUrlOf(messageFile.cell(row, "sender profile url"))
+      if (url && !connected.has(url) && foldedName(messageFile.cell(row, "from")) === ownerName) named.add(url)
     }
+    if (named.size === 1) for (const url of named) owner.add(url)
+    else if (named.size > 1)
+      messageFile.report(
+        undefined,
+        `${named.size} profile pages send as the owner's name ${ownerName} and none is told by an invitation: none is taken`,
+      )
+  }
   if (owner.size === 0 && (messageFile?.rows.length || invitations?.rows.length))
     issues.push({
       file: messageFile?.file ?? invitations?.file ?? "Profile.csv",
@@ -216,123 +249,125 @@ export const envelopeOfLinkedin = (
       .map((one) => ({ role: "recipients", type: "person", external_id: one })),
   ]
 
-  for (const row of messageFile?.rows ?? []) {
-    const { cell, file } = messageFile as Table & { file: string }
-    const report = (message: string) => issues.push({ file, line: row.line, message })
-    const thread = cell(row, "conversation id")
-    const sentAt = instantOf(cell(row, "date"))
-    if (!thread) {
-      report("a message with no CONVERSATION ID: left out")
-      continue
-    }
-    if (sentAt === undefined) {
-      report(`the DATE ${cell(row, "date") || "(empty)"} is not a time: left out`)
-      continue
-    }
-    if (/^(yes|true)$/i.test(cell(row, "is message draft"))) {
-      report("a draft, never sent: left out")
-      continue
-    }
-    const from = cell(row, "from")
-    const rawSender = cell(row, "sender profile url")
-    const sender = profileUrlOf(rawSender)
-    const out = sender !== undefined && owner.has(sender)
-    if (sender === undefined)
-      report(`${from || "the sender"} has no profile page${rawSender ? ` (${rawSender})` : ""}: kept without a sender`)
-    else if (!out) meet(sender, from || undefined)
-    const rawUrls = urlsOf(cell(row, "recipient profile urls", "recipient profile url"))
-    const names = cell(row, "to")
-      .split(",")
-      .map((one) => one.trim())
-    const recipients: string[] = []
-    for (const [index, raw] of rawUrls.entries()) {
-      const url = profileUrlOf(raw)
-      if (url === undefined) {
-        report(`the recipient ${raw} is no profile page: left out of the recipients`)
+  if (messageFile)
+    for (const row of messageFile.rows) {
+      const { cell } = messageFile
+      const report = (message: string) => messageFile?.report(row.line, message)
+      const thread = cell(row, "conversation id")
+      const sentAt = instantOf(cell(row, "date"))
+      if (!thread) {
+        report("a message with no CONVERSATION ID: left out")
         continue
       }
-      recipients.push(url)
-      if (!owner.has(url)) meet(url, names.length === rawUrls.length ? names[index] || undefined : undefined)
+      if (sentAt === undefined) {
+        report(`the DATE ${cell(row, "date") || "(empty)"} is not a time: left out`)
+        continue
+      }
+      if (/^(yes|true)$/i.test(cell(row, "is message draft"))) {
+        report("a draft, never sent: left out")
+        continue
+      }
+      const from = cell(row, "from")
+      const rawSender = cell(row, "sender profile url")
+      const sender = profileUrlOf(rawSender)
+      const out = sender !== undefined && owner.has(sender)
+      if (sender === undefined)
+        report(
+          `${from || "the sender"} has no profile page${rawSender ? ` (${rawSender})` : ""}: kept without a sender`,
+        )
+      else if (!out) meet(sender, from || undefined)
+      const rawUrls = urlsOf(cell(row, "recipient profile urls", "recipient profile url"))
+      const names = cell(row, "to")
+        .split(",")
+        .map((one) => one.trim())
+      const recipients: string[] = []
+      for (const [index, raw] of rawUrls.entries()) {
+        const url = profileUrlOf(raw)
+        if (url === undefined) {
+          report(`the recipient ${raw} is no profile page: left out of the recipients`)
+          continue
+        }
+        recipients.push(url)
+        if (!owner.has(url)) meet(url, names.length === rawUrls.length ? names[index] || undefined : undefined)
+      }
+      const title = cell(row, "conversation title")
+      const subject = cell(row, "subject")
+      const body = cell(row, "content")
+      const attachments = cell(row, "attachments")
+      const id = uniqueId("linkedin-message:", [thread, sentAt, sender ?? from, subject, body])
+      messages.push({
+        key: `message:${id}`,
+        type: "message",
+        external_id: id,
+        operation: "upsert",
+        fields: {
+          kind: "linkedin",
+          direction: out ? "out" : "in",
+          thread,
+          ...(title ? { name: clipped(title, NAME_MAX, "CONVERSATION TITLE", report) } : {}),
+          ...(subject ? { subject: clipped(subject, SUBJECT_MAX, "SUBJECT", report) } : {}),
+          body: clipped(body, BODY_MAX, "CONTENT", report),
+          sent_at: sentAt,
+          ...(sender === undefined && from ? { from } : {}),
+          ...(cell(row, "folder") ? { folder: cell(row, "folder") } : {}),
+          ...(attachments ? { attachments } : {}),
+        },
+        relations: relationsOf(out ? undefined : sender, recipients),
+      })
     }
-    const title = cell(row, "conversation title")
-    const subject = cell(row, "subject")
-    const body = cell(row, "content")
-    const attachments = cell(row, "attachments")
-    const id = uniqueId("linkedin-message:", [thread, sentAt, sender ?? from, subject, body])
-    messages.push({
-      key: `message:${id}`,
-      type: "message",
-      external_id: id,
-      operation: "upsert",
-      fields: {
-        kind: "linkedin",
-        direction: out ? "out" : "in",
-        thread,
-        ...(title ? { name: clipped(title, NAME_MAX, "CONVERSATION TITLE", report) } : {}),
-        ...(subject ? { subject: clipped(subject, SUBJECT_MAX, "SUBJECT", report) } : {}),
-        body: clipped(body, BODY_MAX, "CONTENT", report),
-        sent_at: sentAt,
-        ...(sender === undefined && from ? { from } : {}),
-        ...(cell(row, "folder") ? { folder: cell(row, "folder") } : {}),
-        ...(attachments ? { attachments } : {}),
-      },
-      relations: relationsOf(out ? undefined : sender, recipients),
-    })
-  }
 
-  for (const row of invitations?.rows ?? []) {
-    const { cell, file } = invitations as Table & { file: string }
-    const report = (message: string) => issues.push({ file, line: row.line, message })
-    const note = cell(row, "message")
-    if (!note) {
-      report("an invitation with no message: no record")
-      continue
+  if (invitations)
+    for (const row of invitations.rows) {
+      const { cell } = invitations
+      const report = (message: string) => invitations?.report(row.line, message)
+      const note = cell(row, "message")
+      if (!note) {
+        report("an invitation with no message: no record")
+        continue
+      }
+      const { direction, inviter, invitee } = invited(row)
+      const out = direction === "OUTGOING" || (direction === "" && inviter !== undefined && owner.has(inviter))
+      const other = out ? invitee : inviter
+      const sentAt = instantOf(cell(row, "sent at"))
+      if (other === undefined) {
+        report(`the ${out ? "invitee" : "inviter"} has no profile page: left out`)
+        continue
+      }
+      if (sentAt === undefined) {
+        report(`Sent At ${cell(row, "sent at") || "(empty)"} is not a time: left out`)
+        continue
+      }
+      meet(other, cell(row, out ? "to" : "from") || undefined)
+      const id = uniqueId("linkedin-invitation:", [inviter ?? "", invitee ?? "", sentAt, note])
+      messages.push({
+        key: `message:${id}`,
+        type: "message",
+        external_id: id,
+        operation: "upsert",
+        fields: {
+          kind: "linkedin",
+          direction: out ? "out" : "in",
+          thread: `invitation:${other}`,
+          subject: "Invitation",
+          body: clipped(note, BODY_MAX, "Message", report),
+          sent_at: sentAt,
+        },
+        relations: relationsOf(out ? undefined : other, out ? [other] : []),
+      })
     }
-    const inviter = profileUrlOf(cell(row, "inviterprofileurl", "inviter profile url"))
-    const invitee = profileUrlOf(cell(row, "inviteeprofileurl", "invitee profile url"))
-    const direction = invitationDirection(row)
-    const out = direction === "OUTGOING" || (direction === "" && inviter !== undefined && owner.has(inviter))
-    const other = out ? invitee : inviter
-    const sentAt = instantOf(cell(row, "sent at"))
-    if (other === undefined) {
-      report(`the ${out ? "invitee" : "inviter"} has no profile page: left out`)
-      continue
-    }
-    if (sentAt === undefined) {
-      report(`Sent At ${cell(row, "sent at") || "(empty)"} is not a time: left out`)
-      continue
-    }
-    meet(other, cell(row, out ? "to" : "from") || undefined)
-    const id = uniqueId("linkedin-invitation:", [inviter ?? "", invitee ?? "", sentAt, note])
-    messages.push({
-      key: `message:${id}`,
-      type: "message",
-      external_id: id,
-      operation: "upsert",
-      fields: {
-        kind: "linkedin",
-        direction: out ? "out" : "in",
-        thread: `invitation:${other}`,
-        subject: "Invitation",
-        body: clipped(note, BODY_MAX, "Message", report),
-        sent_at: sentAt,
-      },
-      relations: relationsOf(out ? undefined : other, out ? [other] : []),
-    })
-  }
 
+  const unread = new Map<string, number>()
   for (const file of files) {
     if (used.has(file)) continue
     if (!/\.csv$/i.test(file.name)) {
-      issues.push({ file: file.name, message: "not a table: not read" })
+      const folder = file.name.includes("/") ? file.name.replace(/\/[^/]*$/, "") : file.name
+      unread.set(folder, (unread.get(folder) ?? 0) + 1)
       continue
     }
-    let text = textOfFile(file)
-    if (text.length > DOCUMENT_MAX) {
-      const cut = text.lastIndexOf("\n", DOCUMENT_MAX)
-      text = text.slice(0, cut > 0 ? cut : DOCUMENT_MAX)
-      issues.push({ file: file.name, message: `longer than ${DOCUMENT_MAX} characters: the rest is not searchable` })
-    }
+    const whole = textOfFile(file)
+    const text = fitted(whole, DOCUMENT_BYTES)
+    if (text.length < whole.length)
+      issues.push({ file: file.name, message: "larger than a document takes: the rest is not searchable" })
     documents.push({
       key: `document:${file.name}`,
       type: "document",
@@ -341,6 +376,12 @@ export const envelopeOfLinkedin = (
       fields: { title: file.name, text },
     })
   }
+
+  for (const [folder, count] of unread)
+    issues.push({
+      file: folder,
+      message: count === 1 ? "not a table: not read" : `${count} files that are not tables: not read`,
+    })
 
   const persons = [...people.values()].map((person): EnvelopeRecord => {
     let relations: RecordRelation[] = []

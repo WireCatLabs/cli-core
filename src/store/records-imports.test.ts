@@ -73,7 +73,8 @@ it("imports the connections export after 2026-12-20, names and profile pages onl
   const { store } = await recordsFixture(handles)
   const options = { provider: "import", account: "linkedin", batchId: "li-1" }
   const receipt = await ingestLinkedin(store, exportFolder("linkedin-2026-12-20"), options)
-  expect(receipt).toMatchObject({ created: 3, errors: [], export: [] })
+  expect(receipt).toMatchObject({ created: 3, errors: [] })
+  expect(receipt.export.map(({ message }) => message)).toEqual([expect.stringContaining("2026-12-20")])
   expect(await names(store, "Farah")).toEqual(["Ines Farah"])
   expect(await ingestLinkedin(store, exportFolder("linkedin-2026-12-20"), options)).toMatchObject({ unchanged: 3 })
 })

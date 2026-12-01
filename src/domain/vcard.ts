@@ -26,7 +26,7 @@ interface Property {
   value: string
 }
 
-export const MAX_ID = 512
+const MAX_ID = 512
 const AS_WORD = new RegExp(`^${WORD_BODY}$`)
 
 /** Whether a file is a vCard address book rather than a JSON or JSONL envelope. @experimental */

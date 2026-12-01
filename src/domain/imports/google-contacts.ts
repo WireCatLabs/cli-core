@@ -2,8 +2,7 @@ import type { PhoneCountry } from "../phones.js"
 import { isImportedProvider } from "../providers.js"
 import type { EnvelopeRecord, RecordRelation, RecordsEnvelope } from "../records.js"
 import { e164, hashed, organizationId } from "../vcard.js"
-import type { ImportIssue } from "./files.js"
-import { tableOf } from "./files.js"
+import { fitted, type ImportIssue, tableOf } from "./files.js"
 
 /** @experimental */
 export interface GoogleContactsOptions {
@@ -12,8 +11,11 @@ export interface GoogleContactsOptions {
   batchId: string
   /** The country a number without `+` is read in. Left out, such a number is kept as text and reported. */
   region?: PhoneCountry
+  /** The file's name, for the issues; `contacts.csv` when left out. */
+  file?: string
 }
 
+const NOTE_BYTES = 32_768
 const NUMBERED_VALUE = /^(e-mail|phone) \d+ - value$/
 
 /** The current export (`First Name`, `Organization Name`) and the older one (`Given Name`, `Organization 1 - Name`). */
@@ -46,8 +48,7 @@ const items = (value: string) =>
  */
 export const envelopeOfGoogleContacts = (
   text: string,
-  { provider, account, batchId, region: given }: GoogleContactsOptions,
-  file = "contacts.csv",
+  { provider, account, batchId, region: given, file = "contacts.csv" }: GoogleContactsOptions,
 ): { envelope: RecordsEnvelope; issues: ImportIssue[] } => {
   const region = given?.toLowerCase() as PhoneCountry | undefined
   const issues: ImportIssue[] = []
@@ -93,7 +94,9 @@ export const envelopeOfGoogleContacts = (
       report("a contact with no name, number or address: left out")
       continue
     }
-    const externalId = hashed("google:", [name ?? "", ...[...phones].sort(), ...[...emails].sort()])
+    // The numbers as typed, digits only: an id read through `region` would change with it.
+    const digits = all(row, /^phone \d+ - value$/).map((one) => one.replace(/\D/g, ""))
+    const externalId = hashed("google:", [name ?? "", ...digits.sort(), ...[...emails].sort()])
     if (seen.has(externalId)) {
       report(`the same name, numbers and addresses as an earlier row: left out`)
       continue
@@ -101,7 +104,10 @@ export const envelopeOfGoogleContacts = (
     seen.add(externalId)
     const companies = [...new Set([...items(cell(row, "organization name")), ...all(row, /^organization \d+ - name$/)])]
     const title = items(cell(row, "organization title"))[0] ?? all(row, /^organization \d+ - title$/)[0]
-    const note = cell(row, "notes")
+    const fullNote = cell(row, "notes")
+    // The whole note goes into its document; the person's own fields take at most 64 KiB.
+    const note = fitted(fullNote, NOTE_BYTES)
+    if (note.length < fullNote.length) report("Notes is too long for the person: cut there, whole in its document")
     const relations: RecordRelation[] = companies.map((company) => {
       const id = organizationId(company)
       if (!organizations.has(id))
@@ -130,18 +136,23 @@ export const envelopeOfGoogleContacts = (
         ...(note ? { note } : {}),
         ...kept("address", all(row, /^address \d+ - formatted$/)),
         ...kept("website", all(row, /^website \d+ - value$/)),
-        ...kept("labels", [...items(cell(row, "labels")), ...items(cell(row, "group membership"))]),
+        ...kept(
+          "labels",
+          [...items(cell(row, "labels")), ...items(cell(row, "group membership"))].filter(
+            (one) => one !== "* myContacts",
+          ),
+        ),
         ...(cell(row, "birthday") ? { birthday: cell(row, "birthday") } : {}),
       },
       ...(relations.length ? { relations } : {}),
     })
-    if (note && isImportedProvider(provider))
+    if (fullNote && isImportedProvider(provider))
       notes.push({
         key: `note:${externalId}`,
         type: "document",
         external_id: `note:${externalId}`,
         operation: "upsert",
-        fields: { title: name ?? emails[0] ?? externalId, text: note },
+        fields: { title: name ?? emails[0] ?? externalId, text: fullNote },
         relations: [{ role: "about", type: "person", external_id: externalId }],
       })
   }

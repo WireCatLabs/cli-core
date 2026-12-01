@@ -83,7 +83,7 @@ describe("envelopeOfLinkedin", () => {
       { file: "messages.csv", line: 6, message: "the DATE yesterday is not a time: left out" },
       { file: "messages.csv", line: 7, message: "LinkedIn Member has no profile page: kept without a sender" },
       { file: "Invitations.csv", line: 3, message: "an invitation with no message: no record" },
-      { file: "Rich Media/quay-photo.jpg", message: "not a table: not read" },
+      { file: "Rich Media", message: "not a table: not read" },
     ])
   })
 
@@ -92,11 +92,26 @@ describe("envelopeOfLinkedin", () => {
     const zip = zipSync(Object.fromEntries(folder.map(({ name, bytes }) => [name, bytes as Uint8Array])))
     const fromZip = envelopeOfLinkedin([{ name: "Basic_LinkedInDataExport_12-01-2026.zip", bytes: zip }], SOURCE)
     expect(fromZip.envelope.records).toEqual(envelopeOfLinkedin(folder, SOURCE).envelope.records)
+    const inTopFolder = zipSync(
+      Object.fromEntries(
+        folder.map(({ name, bytes }) => [`Basic_LinkedInDataExport_12-01-2026/${name}`, bytes as Uint8Array]),
+      ),
+    )
+    expect(envelopeOfLinkedin([{ name: "export.zip", bytes: inTopFolder }], SOURCE).envelope.records).toEqual(
+      fromZip.envelope.records,
+    )
   })
 
   it("reads the connections export after 2026-12-20, without address, company or position", () => {
     const { envelope, issues } = envelopeOfLinkedin(exportFolder("linkedin-2026-12-20"), SOURCE)
-    expect(issues).toEqual([])
+    expect(issues).toEqual([
+      {
+        file: "Connections.csv",
+        message:
+          "no Email Address, Company or Position (LinkedIn's form from 2026-12-20): imported into the account of an " +
+          "earlier export, these people lose their company there",
+      },
+    ])
     expect(envelope.records.map(({ type, external_id, fields }) => [type, external_id, fields])).toEqual([
       [
         "person",
@@ -128,6 +143,80 @@ describe("envelopeOfLinkedin", () => {
     expect(issues.map(({ message }) => message)).toContainEqual(
       expect.stringContaining("owner's profile page was not found"),
     )
+  })
+})
+
+const connection = (first: string, slug: string) => `${first},Lee,https://www.linkedin.com/in/${slug},,,,01 Dec 2026`
+const CONNECTIONS = "First Name,Last Name,URL,Email Address,Company,Position,Connected On"
+const MESSAGES = "CONVERSATION ID,FROM,SENDER PROFILE URL,TO,RECIPIENT PROFILE URLS,DATE,CONTENT,IS MESSAGE DRAFT"
+
+describe("envelopeOfLinkedin, edge cases", () => {
+  const directions = (files: { name: string; text: string }[]) =>
+    envelopeOfLinkedin(files, SOURCE)
+      .envelope.records.filter(({ type }) => type === "message")
+      .map(({ fields, relations }) => [fields?.direction, relations?.map(({ role }) => role)])
+
+  it("never takes a connection who shares the owner's name for the owner", () => {
+    const files = [
+      { name: "Connections.csv", text: `${CONNECTIONS}\n${connection("Ann", "ann-lee-other")}\n` },
+      { name: "Profile.csv", text: "First Name,Last Name\nAnn,Lee\n" },
+      {
+        name: "messages.csv",
+        text:
+          `${MESSAGES}\n` +
+          "c-1,Ann Lee,https://linkedin.com/in/ann-lee-other,Ann Lee,https://linkedin.com/in/ann-lee,2026-11-20 09:00:00 UTC,Hi,\n" +
+          "c-1,Ann Lee,https://linkedin.com/in/ann-lee,Ann Lee,https://linkedin.com/in/ann-lee-other,2026-11-20 09:05:00 UTC,Hello,\n" +
+          "c-1,Ann Lee,https://linkedin.com/in/ann-lee,Ann Lee,https://linkedin.com/in/ann-lee-other,2026-11-20 09:06:00 UTC,Draft,Yes\n",
+      },
+    ]
+    expect(directions(files)).toEqual([
+      ["in", ["sender"]],
+      ["out", ["recipients"]],
+    ])
+    const { envelope, issues } = envelopeOfLinkedin(files, SOURCE)
+    expect(envelope.records.filter(({ type }) => type === "person").map(({ external_id }) => external_id)).toEqual([
+      "https://linkedin.com/in/ann-lee-other",
+    ])
+    expect(issues).toEqual([{ file: "messages.csv", line: 4, message: "a draft, never sent: left out" }])
+  })
+
+  it("reads an incoming invitation with a message as from its inviter", () => {
+    const files = [
+      { name: "Connections.csv", text: `${CONNECTIONS}\n` },
+      {
+        name: "Invitations.csv",
+        text:
+          "From,To,Sent At,Message,Direction,inviterProfileUrl,inviteeProfileUrl\n" +
+          'Ravi Menon,Ann Lee,"11/29/26, 9:12 AM",Glad to connect,INCOMING,https://linkedin.com/in/ravi,https://linkedin.com/in/ann\n',
+      },
+    ]
+    expect(directions(files)).toEqual([["in", ["sender"]]])
+  })
+
+  it("cuts a table too large for a document, counting the bytes its JSON takes", () => {
+    const row = '"Комментарий, с ""кавычками""",ещё\n'
+    const text = `Date,Message\n${row.repeat(Math.ceil(1_100_000 / row.length))}`
+    const { envelope, issues } = envelopeOfLinkedin(
+      [
+        { name: "Connections.csv", text: `${CONNECTIONS}\n` },
+        { name: "Comments.csv", text },
+      ],
+      SOURCE,
+    )
+    const [document] = envelope.records
+    expect(new TextEncoder().encode(JSON.stringify(document?.fields)).length).toBeLessThan(1_048_576)
+    expect(String(document?.fields?.text).endsWith("ещё")).toBe(true)
+    expect(issues).toEqual([
+      { file: "Comments.csv", message: "larger than a document takes: the rest is not searchable" },
+    ])
+  })
+
+  it("reports a zip that cannot be read instead of throwing", () => {
+    const broken = [{ name: "export.zip", bytes: new Uint8Array([0x50, 0x4b, 0x03, 0x04, 1, 2, 3]) }]
+    expect(detectExport(broken)).toBeUndefined()
+    expect(envelopeOfLinkedin(broken, SOURCE).issues).toEqual([
+      expect.objectContaining({ file: "export.zip", message: expect.stringContaining("nothing read") }),
+    ])
   })
 })
 

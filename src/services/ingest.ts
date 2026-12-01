@@ -226,13 +226,14 @@ export interface IngestGoogleContactsOptions extends IngestOptions, Omit<GoogleC
 export const ingestGoogleContacts = async (
   store: Pick<MessageStore, "records">,
   text: string,
-  { provider, batchId, region, ...options }: IngestGoogleContactsOptions,
+  { provider, batchId, region, file, ...options }: IngestGoogleContactsOptions,
 ): Promise<IngestReceipt & { export: ImportIssue[] }> => {
   const { envelope, issues } = envelopeOfGoogleContacts(text, {
     provider,
     account: options.account,
     batchId,
     ...(region === undefined ? {} : { region }),
+    ...(file === undefined ? {} : { file }),
   })
   return { ...(await ingest(store, envelope, options)), export: issues }
 }

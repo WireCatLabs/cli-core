@@ -20,7 +20,7 @@ it("reads the current Google CSV: several values of a cell, organization and tit
       position: "Harbour Engineer",
       note: "Prefers calls about the breakwater after lunch",
       address: ["Muelle 1\nValencia"],
-      labels: ["* myContacts", "Work"],
+      labels: ["Work"],
       birthday: "1990-04-02",
     },
     relations: [{ role: "member-of", type: "organization", external_id: "org:harbour works" }],
@@ -67,7 +67,6 @@ it("reads the older Google CSV with numbered organizations", () => {
         title: "Operations Manager",
         position: "Operations Manager",
         note: "Met at the pontoon trials",
-        labels: ["* myContacts"],
       },
     ],
     ["document", { title: "Dana Whitlock", text: "Met at the pontoon trials" }],
@@ -83,5 +82,28 @@ it("tells a Google CSV from another table and refuses one without its header", (
       line: 1,
       message: "no Google Contacts header (E-mail 1 - Value, Given Name, …): nothing read",
     },
+  ])
+})
+
+it("keeps a contact's id whether a region is given or not, and tells two namesakes apart by their numbers", () => {
+  const text =
+    "First Name,Last Name,Organization Name,Phone 1 - Value\nJohn,Smith,,612 111 111\nJohn,Smith,,612 222 222\n"
+  const ids = (region?: "es") =>
+    envelopeOfGoogleContacts(text, { ...SOURCE, ...(region ? { region } : {}) }).envelope.records.map(
+      ({ external_id }) => external_id,
+    )
+  expect(ids("es")).toEqual(ids())
+  expect(new Set(ids()).size).toBe(2)
+})
+
+it("cuts a note too long for the person, whole in its document, and names the caller's file", () => {
+  const note = "Long note about the quay.".repeat(4000)
+  const text = `First Name,Last Name,Organization Name,Notes\nLena,Ortiz,,"${note}"\n`
+  const { envelope, issues } = envelopeOfGoogleContacts(text, { ...SOURCE, file: "Lena.csv" })
+  const [person, document] = envelope.records
+  expect(String(person?.fields?.note).length).toBeLessThan(note.length)
+  expect(document?.fields?.text).toBe(note)
+  expect(issues).toEqual([
+    { file: "Lena.csv", line: 2, message: "Notes is too long for the person: cut there, whole in its document" },
   ])
 })
