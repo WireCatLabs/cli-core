@@ -64,7 +64,7 @@ export const checkCodeRecord = (kind: CodeStream | "files" | "changeRevisions", 
   const extra = unknownCodeField(kind, record)
   if (extra)
     throw new CliError("validation_error", `${kind}: ${extra} is not a field of the code domain`, {
-      reason: "code.unknown_field",
+      reason: "code.unknown-field",
     })
 }
 
@@ -83,7 +83,8 @@ export const identityOf = (
   if (actor === undefined) return undefined
   const key = actor === null ? undefined : identityKey(actor)
   if (actor === null || key === undefined) return null
-  return upsertRow(
+  const signature = actor.externalId === undefined
+  const saved = upsertRow(
     database,
     "code_identities",
     ["account_id", "external_id"],
@@ -93,22 +94,40 @@ export const identityOf = (
       kind: actor.kind ?? (actor.externalId ? "user" : "signature"),
       login: actor.login,
       login_folded: actor.login === undefined ? undefined : actor.login === null ? null : fold(actor.login),
-      name: actor.name,
+      // One e-mail signs commits under several names; the first is kept so the row does not flip between them.
+      name: signature ? undefined : actor.name,
       email: actor.email,
       seen_at: now,
       updated_at: now,
     },
-    { insertOnly: { created_at: now } },
-  ).id
+    { insertOnly: { created_at: now, ...(signature ? { name: actor.name } : {}) } },
+  )
+  resolveRelations(database, accountId, "code_identity", key, saved.id)
+  return saved.id
 }
+
+/** Fills `to_id` on the relations that named a row before it was stored (`code_relations_unresolved`). */
+export const resolveRelations = (database: CacheDatabase, accountId: number, type: string, ref: string, id: number) =>
+  database
+    .prepare(
+      "UPDATE code_relations SET to_id = ? WHERE account_id = ? AND to_type = ? AND target_external_ref = ? " +
+        "AND to_id IS NULL",
+    )
+    .run(id, accountId, type, ref)
 
 /** The stored repository a scoped read wrote into; the engine saves repositories first. */
 export const repositoryRowOf = (database: CacheDatabase, accountId: number, repository: string | null) => {
-  if (repository === null) throw new CliError("validation_error", "this stream is saved one repository at a time")
+  if (repository === null)
+    throw new CliError("validation_error", "this stream is saved one repository at a time", {
+      reason: "code.repository-required",
+    })
   const row = database
     .prepare("SELECT id, vcs FROM code_repositories WHERE account_id = ? AND external_id = ?")
     .get(accountId, repository)
-  if (!row) throw new CliError("not_found", `no repository ${repository} is stored for this account`)
+  if (!row)
+    throw new CliError("validation_error", `no repository ${repository} is stored for this account`, {
+      reason: "code.reference",
+    })
   return { id: Number(row.id), vcs: String(row.vcs) }
 }
 
@@ -123,13 +142,19 @@ export const CODE_TABLES: Record<CodeStream, string> = {
   relations: "code_relations",
 }
 
-/** Each stream's rows of one repository: reviews reach theirs through their change, relations through the account. */
-export const scopeWhere = (stream: CodeStream): string =>
+/**
+ * Each stream's rows of one repository: reviews reach theirs through their change, relations through the account (they
+ * are saved with their repository's page, but have no repository column). Comments are one kind at a time, since each
+ * kind is its own id space and its own pass.
+ */
+export const scopeWhere = (stream: CodeStream, kind?: string): string =>
   stream === "repositories" || stream === "relations"
     ? "account_id = ?"
     : stream === "reviews"
       ? "change_id IN (SELECT id FROM code_changes WHERE repository_id = ?)"
-      : "repository_id = ?"
+      : kind === undefined
+        ? "repository_id = ?"
+        : "repository_id = ? AND kind = ?"
 
 export type CodeTask = "change" | "reviews" | "walk" | "files"
 
@@ -171,10 +196,20 @@ export const queueTask = (
   if (task === "change" && started && Number(waiting.resets) < MAX_RESETS)
     database
       .prepare(
-        "UPDATE code_sync_queue SET part = NULL, page = NULL, part_started_at = NULL, resets = resets + 1 WHERE id = ?",
+        "UPDATE code_sync_queue SET part = NULL, page = NULL, part_started_at = NULL, error = NULL, resets = resets + 1 " +
+          "WHERE id = ?",
       )
       .run(Number(waiting.id))
 }
 
-export const dropQueued = (database: CacheDatabase, accountId: number, id: number) =>
+/** Ends a task; a revision whose files task ends unread may be queued again. */
+export const dropQueued = (database: CacheDatabase, accountId: number, id: number) => {
+  database
+    .prepare(
+      "UPDATE code_revisions SET files_queued = 0 WHERE files_queued = 1 AND id IN (SELECT v.id FROM code_sync_queue q " +
+        "JOIN code_revisions v ON v.repository_id = q.repository_id AND v.external_id = q.external_id " +
+        "WHERE q.id = ? AND q.account_id = ? AND q.task = 'files')",
+    )
+    .run(id, accountId)
   database.prepare("DELETE FROM code_sync_queue WHERE id = ? AND account_id = ?").run(id, accountId)
+}

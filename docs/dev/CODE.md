@@ -1148,9 +1148,9 @@ cli-testing first (plan 5.3).
 | Method | What it does |
 |---|---|
 | `save(account, stream, scope, records, now, state?)` | upserts a page; a field a read leaves out keeps its stored value, a child list given replaces the stored one; resolves parents, heads, relations and comment parents; runs the revert and agent rules; cuts chunks; answers how many rows changed |
-| `savePart(account, scope, change, part, records, last, now, state?)` | one page of one change's part, with its queue row |
-| `queue`, `nextQueued`, `finishRound(account, scope, now)` | the sync queue; generations and the rebase rule at a round's end |
-| `markListed`, `sweepUnlisted(account, stream, scope, started, now, options?)` | the scoped deletion pass, dry run too |
+| `savePart(account, queued, items, end, now)`, `saveFiles(account, queued, files, end, now)` | one page of the part or the revision files a queued task reads; the task moves on with it |
+| `queue`, `nextQueued`, `failQueued`, `dropQueued`, `finishRound(account, scope, now)` | the sync queue; generations and the rebase rule at a round's end |
+| `markListed`, `sweepUnlisted(account, stream, scope, started, now, options?)` | the scoped deletion pass, dry run too; comments one `kind` at a time |
 | `setStatus(account, repository, status, now)` | `active`, `inaccessible`, `out-of-scope` |
 | `repository(account, lookup)`, `repositories(account, filter?)` | by id, `org/app` or a name alone |
 | `revision(account, repository, idOrPrefix)`, `revisions(account, query)` | prefix lookups, the query fields |
@@ -1294,11 +1294,20 @@ G4-3 is split in two pull requests, as this file's order allows: `store.code`'s 
 - **Built.** `src/store/sqlite/code.ts` (the area and its reads), `code-save.ts` (`save`), `code-queue.ts` (the queue,
   `savePart`, `saveFiles` and the deletion pass), `code-rows.ts` (the upsert, the allow-list and identities).
 - **The allow-list.** `save`, `savePart` and `saveFiles` refuse a key no domain type holds, such as a provider's raw
-  `node_id`, with `validation_error` and reason `code.unknown_field` (`unknownCodeField`); the source contract checks
+  `node_id`, with `validation_error` and reason `code.unknown-field` (`unknownCodeField`); the source contract checks
   the same.
-- **`savePart` takes the queued task**, not a change and a part: the task names both, and its page. The part's rows
-  are written at the time its first page was read (`part_started_at`); the last page removes the older rows, so a stop
-  between pages keeps the old list plus what was read.
+- **`savePart` takes the queued task**, not a change and a part: the task names both, and its page. The store reads
+  the task again and refuses a copy from before a reset (`code.queue`). The part's rows are written at the time its
+  first page was read (`part_started_at`); the last page removes the older rows, so a stop between pages keeps the old
+  list plus what was read. A refused part (`items` absent) is noted on the task (`error = 'refused <part>'`), and
+  the task's end then leaves `read_at` and `reviews_read_at` alone. A page that saves clears the task's attempts.
+- **Relations** spell their target as above; a comment as a source is `<kind>/<id>`. A relation whose source is not
+  stored is skipped, and one the owner or a rule made is never rewritten by a sync. A comment's `review_id` is filled
+  only when its review is stored first: a change task reads reviews before comments.
+- **A release made again for its tag** is a new id; the old row is marked deleted and its tag becomes
+  `<tag>@<its id>`, so `UNIQUE (repository_id, tag_name)` holds.
+- **The queue skips** repositories that are not `active` or are deleted. A files task read again from its first page
+  is dropped when the revision already has its files, and otherwise starts the list over.
 - **A row read again as stored is not changed.** `seen_at` and `read_at` still move, so a second sync of the same
   pages answers 0.
 - **Left out here.** The revert and agent rules, chunks, `context`, `stats`, `find`, `nearest`, `ancestry`, `people`

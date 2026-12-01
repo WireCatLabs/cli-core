@@ -76,6 +76,11 @@ headings.
 | `chat-sending.denied` | `permission_error` | models chats is denied: chat text never goes to a model off this computer, even with --yes |  |
 | `chat-sending.owner-only` | `permission_error` | only the owner makes models chats less strict, not an agent |  |
 | `chat.not-read` | `not_found` | a chat shared with this person is not held whole in the store |  |
+| `code.ambiguous` | `validation_error` | a repository name or a revision prefix more than one row of the code copy has |  |
+| `code.queue` | `validation_error` | a code sync task that moved on, that has no parts, or a stream with no deletion pass or no comment kind |  |
+| `code.reference` | `validation_error` | a repository, revision or change no row of the code copy has |  |
+| `code.repository-required` | `validation_error` | a code stream other than repositories is saved one repository at a time |  |
+| `code.unknown-field` | `validation_error` | a code record holds a key no type of the code domain has, such as a raw node_id |  |
 | `config.unreadable` | `configuration_error` | the config file cannot be read |  |
 | `config.unrepairable` | `configuration_error` | the settings file's damage has more than one reading; nothing was changed, so it is fixed by hand |  |
 | `content.already-published` | `validation_error` | a published post cannot be scheduled; unpublish it first |  |

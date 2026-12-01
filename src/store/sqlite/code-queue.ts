@@ -27,7 +27,8 @@ export interface CodeQueued {
 export const NEXT_QUEUED =
   "SELECT q.id, q.task, q.external_id, q.part, q.page, q.attempts, r.external_id AS repository " +
   "FROM code_sync_queue q JOIN code_repositories r ON r.id = q.repository_id " +
-  "WHERE q.account_id = ? AND q.given_up_at IS NULL ORDER BY q.priority, q.order_at DESC, q.id LIMIT 1"
+  "WHERE q.account_id = ? AND q.given_up_at IS NULL AND r.status = 'active' AND r.deleted_at IS NULL " +
+  "ORDER BY q.priority, q.order_at DESC, q.id LIMIT 1"
 
 export const nextQueued = (database: CacheDatabase, accountId: number): CodeQueued | undefined => {
   const row = database.prepare(NEXT_QUEUED).get(accountId)
@@ -53,7 +54,7 @@ export const failQueued = (database: CacheDatabase, accountId: number, id: numbe
     )
     .run(error, MAX_ATTEMPTS, now, id, accountId)
 
-const changeOf = (database: CacheDatabase, accountId: number, externalId: string) =>
+const changeRowOf = (database: CacheDatabase, accountId: number, externalId: string) =>
   database
     .prepare("SELECT id, repository_id FROM code_changes WHERE account_id = ? AND external_id = ?")
     .get(accountId, externalId) as { id: number; repository_id: number } | undefined
@@ -72,82 +73,122 @@ export const saveQueuedPart = <P extends CodePart>(
   { next, truncated = false }: { next?: string; truncated?: boolean },
   now: number,
 ): number => {
-  const parts = PARTS[queued.task] as readonly CodePart[]
-  const part = queued.part as P
-  const change = changeOf(database, accountId, queued.externalId)
+  const task = taskOf(database, accountId, queued.id)
+  const parts = PARTS[task.task]
+  if (!parts) throw new CliError("validation_error", `a ${task.task} task has no parts`, { reason: "code.queue" })
+  const part = (task.part ?? parts[0]) as P
+  if (part !== queued.part || task.page !== (queued.page ?? null))
+    throw new CliError("validation_error", "the task moved on since it was read; read it again", {
+      reason: "code.queue",
+    })
+  const change = changeRowOf(database, accountId, task.external_id)
   if (!change) {
     dropQueued(database, accountId, queued.id)
     return 0
   }
-  const startedRow = database.prepare("SELECT part_started_at FROM code_sync_queue WHERE id = ?").get(queued.id)
-  const started = Number(startedRow?.part_started_at ?? now)
+  const started = task.part_started_at ?? now
+  const before = (table: string) =>
+    Number(
+      database
+        .prepare(`SELECT count(*) AS n FROM ${table} WHERE change_id = ? AND read_at >= ?`)
+        .get(change.id, started)?.n,
+    )
+  const from = part === "files" ? before("code_change_files") : 0
   let changed = 0
-  if (items !== undefined) {
-    for (const [index, item] of items.entries()) {
-      if (part === "files") {
-        const file = item as CodeFile
-        checkCodeRecord("files", file)
-        changed += Number(
-          upsertRow(database, "code_change_files", ["change_id", "path"], {
-            change_id: change.id,
-            path: file.path,
-            position: index,
-            repository_id: change.repository_id,
-            old_path: file.oldPath,
-            status: file.status,
-            additions: file.additions,
-            deletions: file.deletions,
-            read_at: started,
-          }).changed,
-        )
-      }
-      if (part === "revisions") {
-        const revision = item as CodeChangeRevision
-        checkCodeRecord("changeRevisions", revision)
-        const stored = database
-          .prepare("SELECT id FROM code_revisions WHERE repository_id = ? AND external_id = ?")
-          .get(change.repository_id, revision.revision)
-        changed += Number(
-          upsertRow(database, "code_change_revisions", ["change_id", "revision_external_id"], {
-            change_id: change.id,
-            revision_external_id: revision.revision,
-            position: revision.position,
-            repository_id: change.repository_id,
-            revision_id: stored ? Number(stored.id) : null,
-            read_at: started,
-          }).changed,
-        )
-      }
-      if (part === "reviews")
-        changed += Number(saveReview(database, accountId, item as CodePartRecords["reviews"], started, now))
-      if (part === "comments")
-        changed += Number(
-          saveComment(database, accountId, change.repository_id, item as CodePartRecords["comments"], started, now)
-            .changed,
-        )
+  for (const [index, item] of (items ?? []).entries()) {
+    if (part === "files") {
+      const file = item as CodeFile
+      checkCodeRecord("files", file)
+      changed += Number(
+        upsertRow(database, "code_change_files", ["change_id", "path"], {
+          change_id: change.id,
+          path: file.path,
+          position: from + index,
+          repository_id: change.repository_id,
+          old_path: file.oldPath,
+          status: file.status,
+          additions: file.additions,
+          deletions: file.deletions,
+          read_at: started,
+        }).changed,
+      )
     }
+    if (part === "revisions") {
+      const revision = item as CodeChangeRevision
+      checkCodeRecord("changeRevisions", revision)
+      const stored = database
+        .prepare("SELECT id FROM code_revisions WHERE repository_id = ? AND external_id = ?")
+        .get(change.repository_id, revision.revision)
+      changed += Number(
+        upsertRow(database, "code_change_revisions", ["change_id", "revision_external_id"], {
+          change_id: change.id,
+          revision_external_id: revision.revision,
+          position: revision.position,
+          repository_id: change.repository_id,
+          revision_id: stored ? Number(stored.id) : null,
+          read_at: started,
+        }).changed,
+      )
+    }
+    if (part === "reviews" || part === "comments") checkCodeRecord(part, item)
+    if (part === "reviews")
+      changed += Number(saveReview(database, accountId, item as CodePartRecords["reviews"], started, now))
+    if (part === "comments")
+      changed += Number(
+        saveComment(database, accountId, change.repository_id, item as CodePartRecords["comments"], started, now)
+          .changed,
+      )
   }
+  // A refused part is noted on the task, so its end does not stamp the change as read in full.
+  database
+    .prepare(
+      "UPDATE code_sync_queue SET attempts = 0, error = CASE WHEN ? THEN ? WHEN error LIKE 'refused %' THEN error END " +
+        "WHERE id = ? AND account_id = ?",
+    )
+    .run(Number(items === undefined), `refused ${part}`, queued.id, accountId)
   if (next !== undefined) {
     database
-      .prepare("UPDATE code_sync_queue SET page = ?, part_started_at = ? WHERE id = ?")
-      .run(next, started, queued.id)
+      .prepare("UPDATE code_sync_queue SET page = ?, part_started_at = ? WHERE id = ? AND account_id = ?")
+      .run(next, started, queued.id, accountId)
     return changed
   }
   if (items !== undefined) changed += endPart(database, change.id, part, started, truncated, now)
   const following = parts[parts.indexOf(part) + 1]
-  if (following)
+  if (following) {
     database
-      .prepare("UPDATE code_sync_queue SET part = ?, page = NULL, part_started_at = NULL WHERE id = ?")
-      .run(following, queued.id)
-  else {
-    dropQueued(database, accountId, queued.id)
+      .prepare(
+        "UPDATE code_sync_queue SET part = ?, page = NULL, part_started_at = NULL WHERE id = ? AND account_id = ?",
+      )
+      .run(following, queued.id, accountId)
+    return changed
+  }
+  const refused = taskOf(database, accountId, queued.id).error?.startsWith("refused ") ?? false
+  dropQueued(database, accountId, queued.id)
+  if (!refused)
     database
       .prepare(
         "UPDATE code_changes SET reviews_read_at = ?, read_at = CASE WHEN ? THEN ? ELSE read_at END WHERE id = ?",
       )
-      .run(now, Number(queued.task === "change"), now, change.id)
-  }
+      .run(now, Number(task.task === "change"), now, change.id)
   return changed
+}
+
+/** The stored task: the caller's copy may be from before a reset. */
+const taskOf = (database: CacheDatabase, accountId: number, id: number) => {
+  const row = database
+    .prepare(
+      "SELECT task, external_id, part, page, part_started_at, error FROM code_sync_queue WHERE id = ? AND account_id = ?",
+    )
+    .get(id, accountId)
+  if (!row) throw new CliError("validation_error", `no queued task ${id} for this account`, { reason: "code.queue" })
+  return {
+    task: String(row.task) as CodeTask,
+    external_id: String(row.external_id),
+    part: row.part === null ? undefined : (String(row.part) as CodePart),
+    page: row.page === null ? null : String(row.page),
+    part_started_at: row.part_started_at === null ? undefined : Number(row.part_started_at),
+    error: row.error === null ? undefined : String(row.error),
+  }
 }
 
 /** The last page of a part: the rows an earlier read left and this one did not list go, or are marked deleted. */
@@ -183,8 +224,8 @@ const endPart = (
 }
 
 /**
- * One page of a revision's files from the provider: pages only append, since a revision's files never change, and
- * the last one sets `files_status` and ends the task.
+ * One page of a revision's files from the provider: later pages append, since a revision's files never change, and
+ * the last one sets `files_status` and ends the task. Answers how many files it wrote.
  */
 export const saveQueuedFiles = (
   database: CacheDatabase,
@@ -196,16 +237,30 @@ export const saveQueuedFiles = (
 ): number => {
   const revision = database
     .prepare(
-      "SELECT v.id, v.repository_id, v.committed_at, v.author_identity_id FROM code_revisions v " +
+      "SELECT v.id, v.repository_id, v.committed_at, v.author_identity_id, v.files_status FROM code_revisions v " +
         "JOIN code_repositories r ON r.id = v.repository_id WHERE v.account_id = ? AND r.external_id = ? " +
         "AND v.external_id = ?",
     )
     .get(accountId, queued.repository, queued.externalId) as
-    | { id: number; repository_id: number; committed_at: number; author_identity_id: number | null }
+    | {
+        id: number
+        repository_id: number
+        committed_at: number
+        author_identity_id: number | null
+        files_status: string
+      }
     | undefined
   if (!revision) {
     dropQueued(database, accountId, queued.id)
     return 0
+  }
+  if (taskOf(database, accountId, queued.id).page === null) {
+    // Files a clone or an earlier read already gave stay; rows a stopped read left are read again from the start.
+    if (revision.files_status !== "none") {
+      dropQueued(database, accountId, queued.id)
+      return 0
+    }
+    database.prepare("DELETE FROM code_revision_files WHERE revision_id = ?").run(revision.id)
   }
   const from = Number(
     database.prepare("SELECT count(*) AS n FROM code_revision_files WHERE revision_id = ?").get(revision.id)?.n,
@@ -231,7 +286,9 @@ export const saveQueuedFiles = (
       )
   }
   if (next !== undefined) {
-    database.prepare("UPDATE code_sync_queue SET page = ? WHERE id = ?").run(next, queued.id)
+    database
+      .prepare("UPDATE code_sync_queue SET page = ?, attempts = 0 WHERE id = ? AND account_id = ?")
+      .run(next, queued.id, accountId)
     return files.length
   }
   database
@@ -254,11 +311,16 @@ const scoped = (database: CacheDatabase, accountId: number, stream: CodeStream, 
 
 /** The streams with a deletion pass: revisions never leave the host, a change's reviews go with its full read. */
 const PASSED: readonly CodeStream[] = ["repositories", "refs", "changes", "comments", "releases"]
-const passed = (stream: CodeStream) => {
-  if (!PASSED.includes(stream)) throw new CliError("validation_error", `${stream} have no deletion pass`)
+const passed = (stream: CodeStream, kind: string | undefined) => {
+  if (!PASSED.includes(stream))
+    throw new CliError("validation_error", `${stream} have no deletion pass`, { reason: "code.queue" })
+  if (stream === "comments" && kind === undefined)
+    throw new CliError("validation_error", "a comments pass lists one kind at a time; name it", {
+      reason: "code.queue",
+    })
 }
 
-/** One page of a deletion pass: the rows the provider listed are seen now. */
+/** One page of a deletion pass: the rows the provider listed are seen now, and live again if a pass had missed them. */
 export const markListed = (
   database: CacheDatabase,
   accountId: number,
@@ -266,15 +328,17 @@ export const markListed = (
   repository: string | null,
   ids: readonly string[],
   now: number,
+  kind?: string,
 ) => {
-  passed(stream)
+  passed(stream, kind)
   const scope = scoped(database, accountId, stream, repository)
   if (scope === undefined || ids.length === 0) return 0
   const mark = database.prepare(
-    `UPDATE ${CODE_TABLES[stream]} SET seen_at = ? WHERE ${scopeWhere(stream)} AND external_id = ?`,
+    `UPDATE ${CODE_TABLES[stream]} SET seen_at = ?, deleted_at = NULL WHERE ${scopeWhere(stream, kind)} ` +
+      "AND external_id = ?",
   )
   let marked = 0
-  for (const id of ids) marked += Number(mark.run(now, scope, id).changes)
+  for (const id of ids) marked += Number(mark.run(now, scope, ...(kind === undefined ? [] : [kind]), id).changes)
   return marked
 }
 
@@ -289,22 +353,22 @@ export const sweepUnlisted = (
   repository: string | null,
   started: number,
   now: number,
-  dryRun = false,
+  { dryRun = false, kind }: { dryRun?: boolean; kind?: string } = {},
 ): number => {
-  passed(stream)
+  passed(stream, kind)
   const scope = scoped(database, accountId, stream, repository)
   if (scope === undefined) return 0
-  const where = `${scopeWhere(stream)} AND deleted_at IS NULL AND seen_at < ?`
+  const where = `${scopeWhere(stream, kind)} AND deleted_at IS NULL AND seen_at < ?`
+  const params = [scope, ...(kind === undefined ? [] : [kind]), started]
   const table = CODE_TABLES[stream]
-  if (dryRun)
-    return Number(database.prepare(`SELECT count(*) AS n FROM ${table} WHERE ${where}`).get(scope, started)?.n)
+  if (dryRun) return Number(database.prepare(`SELECT count(*) AS n FROM ${table} WHERE ${where}`).get(...params)?.n)
   if (stream === "refs")
     database
       .prepare(
         `UPDATE code_ref_heads SET ended_at = ? WHERE ended_at IS NULL AND ref_id IN (SELECT id FROM code_refs WHERE ${where})`,
       )
-      .run(now, scope, started)
-  return Number(database.prepare(`UPDATE ${table} SET deleted_at = ? WHERE ${where}`).run(now, scope, started).changes)
+      .run(now, ...params)
+  return Number(database.prepare(`UPDATE ${table} SET deleted_at = ? WHERE ${where}`).run(now, ...params).changes)
 }
 
 /** Live rows of a stream in one repository (the account's, for repositories): the guard against a short list. */
@@ -313,12 +377,14 @@ export const countLive = (
   accountId: number,
   stream: CodeStream,
   repository: string | null,
+  kind?: string,
 ) => {
   const scope = scoped(database, accountId, stream, repository)
   if (scope === undefined) return 0
-  const table = CODE_TABLES[stream]
+  const where = `${scopeWhere(stream, kind)} AND deleted_at IS NULL`
   return Number(
-    database.prepare(`SELECT count(*) AS n FROM ${table} WHERE ${scopeWhere(stream)} AND deleted_at IS NULL`).get(scope)
-      ?.n,
+    database
+      .prepare(`SELECT count(*) AS n FROM ${CODE_TABLES[stream]} WHERE ${where}`)
+      .get(scope, ...(kind === undefined ? [] : [kind]))?.n,
   )
 }

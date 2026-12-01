@@ -173,6 +173,10 @@ export interface CodeRelease {
 export interface CodeRelation {
   kind: "closes" | "duplicate-of" | "review-requested" | "contains" | "reverts" | "same-user"
   from: { type: "change" | "revision" | "release" | "comment" | "review"; externalId: string }
+  /**
+   * `ref` names a code row as `<repository external id>/<external id>`, an identity by its external id, a tracker item
+   * as `<provider>/<account external id>/<kind>/<external id>`. A comment as `from` is `<kind>/<external id>`.
+   */
   to: { type: "change" | "revision" | "release" | "identity" | "tracker_item"; ref: string }
   createdAt?: number | null
 }
@@ -208,8 +212,18 @@ export const codeRecordTime = (record: object): number | null => {
   return times.updatedAt ?? times.submittedAt ?? times.publishedAt ?? times.createdAt ?? null
 }
 
-const ACTOR = ["externalId", "kind", "login", "name", "email"]
-const KEYS: Record<CodeStream | "files" | "changeRevisions", readonly string[]> = {
+type CodeShapes = CodeRecords & { files: CodeFile; changeRevisions: CodeChangeRevision }
+/** Each type's keys, all of them: `tsc` fails when a field is added to a type and not here, or named here wrongly. */
+type AllKeys<T> = { [K in keyof T]: readonly (keyof T[K])[] }
+type Complete<T, L extends AllKeys<T>> = {
+  [K in keyof T]: Exclude<keyof T[K], L[K][number]> extends never
+    ? L[K]
+    : { missing: Exclude<keyof T[K], L[K][number]> }
+}
+const allKeys = <const L extends AllKeys<CodeShapes>>(keys: L & Complete<CodeShapes, L>) => keys
+
+const ACTOR: readonly (keyof CodeActor)[] = ["externalId", "kind", "login", "name", "email"]
+const KEYS: Record<keyof CodeShapes, readonly string[]> = allKeys({
   repositories: [
     "externalId",
     "nodeId",
@@ -306,7 +320,7 @@ const KEYS: Record<CodeStream | "files" | "changeRevisions", readonly string[]> 
   relations: ["kind", "from", "to", "createdAt"],
   files: ["path", "oldPath", "status", "additions", "deletions"],
   changeRevisions: ["revision", "position"],
-}
+})
 const NESTED: Record<string, readonly string[]> = {
   author: ACTOR,
   committer: ACTOR,

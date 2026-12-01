@@ -5,9 +5,9 @@ import { DatabaseSync } from "node:sqlite"
 import { afterEach, describe, expect, it } from "vitest"
 import type { CodeSource } from "../code/source.js"
 import { exampleCodeRows, fakeCodeSource } from "../code/testing/index.js"
-import type { CodeRecords, CodeStream } from "../domain/code.js"
+import type { CodeFile, CodeRecords, CodeStream } from "../domain/code.js"
 import type { MessageStore } from "./message-store.js"
-import { NEXT_QUEUED } from "./sqlite/code-queue.js"
+import { type CodeQueued, NEXT_QUEUED } from "./sqlite/code-queue.js"
 import { openStore } from "./store.js"
 
 const account = { provider: "fake-code", account: "acme" }
@@ -89,7 +89,8 @@ describe("store.code save", () => {
       { n: 0 },
     ])
     expect(sql("SELECT count(*) AS n FROM code_comments WHERE commentable_id IS NULL")).toEqual([{ n: 0 }])
-    expect(sql("SELECT kind, to_type, to_id IS NOT NULL AS resolved FROM code_relations")).toEqual([
+    expect(sql("SELECT kind, to_type, to_id IS NOT NULL AS resolved FROM code_relations ORDER BY kind")).toEqual([
+      { kind: "reverts", to_type: "code_revision", resolved: 1 },
       { kind: "review-requested", to_type: "code_identity", resolved: 1 },
     ])
     expect(sql("SELECT kind, count(*) AS n FROM code_identities GROUP BY kind ORDER BY kind")).toEqual([
@@ -108,6 +109,9 @@ describe("store.code save", () => {
     expect(sql("SELECT title, body FROM code_changes WHERE external_id = 'pr-1'")).toEqual([
       { title: "Add the login form, again", body: "Closes #7" },
     ])
+    expect(sql("SELECT count(*) AS n FROM code_changes WHERE normalized_text LIKE '%form, again%closes%'")).toEqual([
+      { n: 1 },
+    ])
     await store.code.save(account, "changes", "repo-1", [{ ...withoutBody, body: null }], NOW)
     expect(sql("SELECT body FROM code_changes WHERE external_id = 'pr-1'")).toEqual([{ body: null }])
 
@@ -118,6 +122,54 @@ describe("store.code save", () => {
       author: { login: "ana", user: {} },
     } as CodeRecords["changes"]
     await expect(store.code.save(account, "changes", "repo-1", [leaked], NOW)).rejects.toThrow(/author\.user/)
+  })
+
+  it("fills the pointers of rows saved before what they name, within their own repository only", async () => {
+    const { store, sql } = await opened()
+    const source = fakeCodeSource({ repositories: exampleCodeRows() })
+    await store.code.save(account, "repositories", null, await listAll(source, "repositories", null), NOW)
+    const [, , , pr4] = await listAll(source, "changes", "repo-1")
+    await store.code.save(account, "changes", "repo-1", [pr4 as CodeRecords["changes"]], NOW)
+    await store.code.save(account, "relations", "repo-1", await listAll(source, "relations", "repo-1"), NOW)
+    expect(sql("SELECT count(*) AS n FROM code_relations WHERE to_id IS NULL")).toEqual([{ n: 1 }])
+    for (const stream of ["comments", "refs"] as const)
+      await store.code.save(account, stream, "repo-1", await listAll(source, stream, "repo-1"), NOW)
+    expect(sql("SELECT count(*) AS n FROM code_relations WHERE to_id IS NULL")).toEqual([{ n: 0 }])
+    const forkComment = {
+      externalId: "comment-fork",
+      kind: "revision" as const,
+      on: { type: "revision" as const, externalId: "c-base" },
+      body: "The same sha in another repository.",
+      createdAt: NOW,
+    }
+    await store.code.save(account, "comments", "repo-2", [forkComment], NOW)
+    expect(sql("SELECT count(*) AS n FROM code_ref_heads WHERE revision_id IS NULL")).toEqual([{ n: 2 }])
+
+    await saveAll(store, source)
+    expect(sql("SELECT count(*) AS n FROM code_relations WHERE to_id IS NULL")).toEqual([{ n: 0 }])
+    expect(sql("SELECT count(*) AS n FROM code_ref_heads WHERE revision_id IS NULL")).toEqual([{ n: 0 }])
+    expect(sql("SELECT external_id, commentable_id IS NULL AS open FROM code_comments ORDER BY external_id")).toEqual([
+      { external_id: "comment-1", open: 0 },
+      { external_id: "comment-2", open: 0 },
+      { external_id: "comment-3", open: 0 },
+      { external_id: "comment-fork", open: 1 },
+    ])
+  })
+
+  it("keeps a release made again for its tag, and finds a change by a provider id of digits", async () => {
+    const { store, sql } = await opened()
+    await saveAll(store, fakeCodeSource({ repositories: exampleCodeRows() }))
+    const again = { externalId: "release-2", tagName: "v1.0", target: "c-squash", prerelease: false }
+    await store.code.save(account, "releases", "repo-1", [again], NOW)
+    expect(sql("SELECT external_id, tag_name, deleted_at FROM code_releases ORDER BY external_id")).toEqual([
+      { external_id: "release-1", tag_name: "v1.0@release-1", deleted_at: NOW },
+      { external_id: "release-2", tag_name: "v1.0", deleted_at: null },
+    ])
+
+    const numbered = { externalId: "98765", number: 5, title: "Synthetic", status: "open" as const, draft: false }
+    await store.code.save(account, "changes", "repo-2", [{ ...numbered, createdAt: NOW, updatedAt: NOW }], NOW)
+    expect((await store.code.change(account, "lib", "98765"))?.record.number).toBe(5)
+    expect((await store.code.change(account, "lib", "#5"))?.record.externalId).toBe("98765")
   })
 })
 
@@ -144,8 +196,19 @@ describe("store.code queue", () => {
       files.push(queued.externalId)
       await store.code.dropQueued(account, queued.id)
     }
-    expect(files[0]).toBe("c-agent")
-    expect(files.at(-1)).toMatch(/^(c-root|l-one)$/)
+    expect(files).toEqual([
+      "c-agent",
+      "c-revert",
+      "c-rebase-2",
+      "c-rebase-1",
+      "c-squash",
+      "c-merge",
+      "l-two",
+      "c-login",
+      "c-base",
+      "c-root",
+      "l-one",
+    ])
   })
 
   it("gives a task up at its third failure, and starts a change read again at most three times", async () => {
@@ -163,13 +226,16 @@ describe("store.code queue", () => {
     const second = await store.code.nextQueued(account)
     if (!second) throw new Error("a task waits")
     for (let reset = 0; reset < 5; reset += 1) {
-      const answer = await source.part({ repository: second.repository }, second.externalId, "files")
-      await store.code.savePart(account, second, answer.items, {}, NOW)
-      await store.code.queue(account, second.repository, { task: "change", externalId: second.externalId }, NOW)
+      const queued = await store.code.nextQueued(account)
+      if (queued?.id !== second.id) throw new Error("the same task waits")
+      const answer = await source.part({ repository: queued.repository }, queued.externalId, queued.part ?? "files")
+      await store.code.savePart(account, queued, answer.items, {}, NOW)
+      await store.code.queue(account, queued.repository, { task: "change", externalId: queued.externalId }, NOW)
     }
     expect(sql("SELECT resets, part FROM code_sync_queue WHERE id = ?", second.id)).toEqual([
-      { resets: 3, part: "revisions" },
+      { resets: 3, part: "reviews" },
     ])
+    await expect(store.code.savePart(account, second, [], {}, NOW)).rejects.toThrow(/moved on/)
   })
 })
 
@@ -198,12 +264,13 @@ describe("store.code savePart", () => {
     await store.code.savePart(account, await task(), old, {}, NOW)
     expect(files()).toEqual(["a.ts", "b.ts", "c.ts"])
 
-    let queued = await task()
-    await store.code.savePart(account, queued, [{ path: "a.ts", status: "modified" }], { next: "2" }, NOW + 10)
+    await store.code.savePart(account, await task(), [{ path: "a.ts", status: "modified" }], { next: "2" }, NOW + 10)
     expect(files()).toEqual(["a.ts", "b.ts", "c.ts"])
-    queued = { ...queued, page: "2" }
-    await store.code.savePart(account, queued, [{ path: "d.ts", status: "added" }], {}, NOW + 20)
+    const second = await store.code.nextQueued(account)
+    expect(second).toMatchObject({ externalId: "pr-2", part: "files", page: "2" })
+    await store.code.savePart(account, second as CodeQueued, [{ path: "d.ts", status: "added" }], {}, NOW + 20)
     expect(files()).toEqual(["a.ts", "d.ts"])
+    expect(sql("SELECT status FROM code_change_files WHERE path = 'a.ts'")).toEqual([{ status: "modified" }])
 
     await store.code.savePart(account, await task(), undefined, {}, NOW + 30)
     expect(files()).toEqual(["a.ts", "d.ts"])
@@ -212,6 +279,65 @@ describe("store.code savePart", () => {
     expect(sql("SELECT files_status FROM code_changes WHERE external_id = 'pr-2'")).toEqual([
       { files_status: "complete" },
     ])
+  })
+
+  it("stamps a change read in full only when no part of it was refused", async () => {
+    const { store, sql } = await opened()
+    await saveAll(store, fakeCodeSource({ repositories: exampleCodeRows() }))
+    const readAll = async (refused?: string) => {
+      for (let queued = await store.code.nextQueued(account); queued?.task === "change"; ) {
+        const items = queued.part === refused ? undefined : []
+        await store.code.savePart(account, queued, items, {}, NOW + 50)
+        queued = await store.code.nextQueued(account)
+      }
+    }
+    await store.code.queue(account, "repo-1", { task: "change", externalId: "pr-3" }, NOW)
+    await readAll("comments")
+    expect(sql("SELECT read_at FROM code_changes WHERE external_id = 'pr-3'")).toEqual([{ read_at: null }])
+    await store.code.queue(account, "repo-1", { task: "change", externalId: "pr-3" }, NOW)
+    await readAll()
+    expect(sql("SELECT read_at, reviews_read_at FROM code_changes WHERE external_id = 'pr-3'")).toEqual([
+      { read_at: NOW + 50, reviews_read_at: NOW + 50 },
+    ])
+  })
+
+  it("saves a revision's files page by page, and leaves files already read when the task comes again", async () => {
+    const { store, sql } = await opened()
+    await saveAll(store, fakeCodeSource({ repositories: exampleCodeRows() }))
+    const filesTask = async (revision = "c-agent") => {
+      for (let queued = await store.code.nextQueued(account); queued; queued = await store.code.nextQueued(account)) {
+        if (queued.task === "files" && queued.externalId === revision) return queued
+        await store.code.dropQueued(account, queued.id)
+      }
+      throw new Error(`${revision}'s files task waits`)
+    }
+    expect(
+      await store.code.saveFiles(account, await filesTask(), [{ path: "a.md", status: "added" }], { next: "2" }, NOW),
+    ).toBe(1)
+    await store.code.saveFiles(
+      account,
+      await filesTask(),
+      [{ path: "b.md", status: "added" }],
+      { truncated: true },
+      NOW,
+    )
+    const stored = () =>
+      sql(
+        "SELECT f.position, f.path, v.files_status, v.files_queued FROM code_revision_files f " +
+          "JOIN code_revisions v ON v.id = f.revision_id WHERE v.external_id = 'c-agent' ORDER BY f.position",
+      )
+    expect(stored()).toEqual([
+      { position: 0, path: "a.md", files_status: "truncated", files_queued: 0 },
+      { position: 1, path: "b.md", files_status: "truncated", files_queued: 0 },
+    ])
+    await store.code.queue(account, "repo-1", { task: "files", externalId: "c-agent" }, NOW)
+    expect(await store.code.saveFiles(account, await filesTask(), [{ path: "c.md", status: "added" }], {}, NOW)).toBe(0)
+    expect(stored().map((row) => row.path)).toEqual(["a.md", "b.md"])
+    await store.code.queue(account, "repo-1", { task: "files", externalId: "c-base" }, NOW)
+    const raw = { path: "x.ts", status: "added", blob_url: "https://example.test/x" } as CodeFile
+    await expect(store.code.saveFiles(account, await filesTask("c-base"), [raw], {}, NOW)).rejects.toThrow(
+      /blob_url is not a field/,
+    )
   })
 })
 
@@ -225,9 +351,34 @@ describe("store.code passes and lookups", () => {
     expect(await store.code.sweepUnlisted(account, "changes", "repo-1", started, started)).toBe(1)
     expect(sql("SELECT external_id FROM code_changes WHERE deleted_at IS NOT NULL")).toEqual([{ external_id: "pr-4" }])
     expect(await store.code.count(account, "changes", "repo-2")).toBe(1)
+    await store.code.markListed(account, "changes", "repo-1", ["pr-4"], started + 1)
+    expect(sql("SELECT count(*) AS n FROM code_changes WHERE deleted_at IS NOT NULL")).toEqual([{ n: 0 }])
     await expect(store.code.markListed(account, "revisions", "repo-1", ["c-root"], started)).rejects.toThrow(
       /no deletion pass/,
     )
+
+    await expect(store.code.markListed(account, "comments", "repo-1", [], started)).rejects.toThrow(/one kind/)
+    await store.code.markListed(account, "comments", "repo-1", ["comment-1"], started, { kind: "conversation" })
+    expect(
+      await store.code.sweepUnlisted(account, "comments", "repo-1", started, started, { kind: "conversation" }),
+    ).toBe(1)
+    expect(sql("SELECT external_id FROM code_comments WHERE deleted_at IS NOT NULL")).toEqual([
+      { external_id: "comment-2" },
+    ])
+
+    const other = { ...account, account: "other" }
+    await store.code.save(
+      other,
+      "repositories",
+      null,
+      exampleCodeRows()
+        .map((one) => one.repository)
+        .slice(0, 1),
+      NOW,
+    )
+    await store.code.sweepUnlisted(other, "repositories", null, started, started)
+    expect(await store.code.count(other, "repositories", null)).toBe(0)
+    expect(await store.code.count(account, "repositories", null)).toBe(2)
   })
 
   it("finds a repository by id, full name or a name alone, a revision by prefix, and a change by number", async () => {

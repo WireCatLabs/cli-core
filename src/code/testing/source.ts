@@ -523,6 +523,11 @@ export const exampleCodeRows = (): FakeCodeRepository[] => [
         to: { type: "identity", ref: "user-ben" },
         createdAt: day(13),
       },
+      {
+        kind: "reverts",
+        from: { type: "revision", externalId: "c-revert" },
+        to: { type: "revision", ref: "repo-1/c-squash" },
+      },
     ],
   },
   {

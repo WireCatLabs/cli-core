@@ -12,25 +12,50 @@ import type {
 } from "../../domain/code.js"
 import type { CacheDatabase } from "../driver.js"
 import { fold, normalize } from "../normalize.js"
-import { checkCodeRecord, identityOf, queueTask, repositoryRowOf, upsertRow, type Values } from "./code-rows.js"
+import {
+  checkCodeRecord,
+  identityOf,
+  queueTask,
+  repositoryRowOf,
+  resolveRelations,
+  upsertRow,
+  type Values,
+} from "./code-rows.js"
 
-/** Where a pointer of each kind of target lives, and how a stored one is found by its provider id. */
-const TARGETS = {
-  change: { type: "code_change", find: "SELECT id FROM code_changes WHERE account_id = ? AND external_id = ?" },
-  revision: {
-    type: "code_revision",
-    find: "SELECT id FROM code_revisions WHERE account_id = ? AND repository_id = ? AND external_id = ?",
-  },
-  release: { type: "code_release", find: "SELECT id FROM code_releases WHERE account_id = ? AND external_id = ?" },
-  comment: { type: "code_comment", find: "SELECT id FROM code_comments WHERE account_id = ? AND external_id = ?" },
-  review: { type: "code_review", find: "SELECT id FROM code_reviews WHERE account_id = ? AND external_id = ?" },
-  identity: { type: "code_identity", find: "SELECT id FROM code_identities WHERE account_id = ? AND external_id = ?" },
-  tracker_item: { type: "tracker_item", find: undefined },
+/** The type a pointer to each kind of row carries. */
+const TYPES = {
+  change: "code_change",
+  revision: "code_revision",
+  release: "code_release",
+  comment: "code_comment",
+  review: "code_review",
+  identity: "code_identity",
+  tracker_item: "tracker_item",
 } as const
 
-type Target = keyof typeof TARGETS
+type Target = keyof typeof TYPES
 
-/** A text's searchable copy, or `undefined` when a part of it was left out and the stored copy must stay. */
+/** A change, revision or release of one repository by its provider id. */
+const rowIn = (
+  database: CacheDatabase,
+  target: "change" | "revision" | "release",
+  repositoryId: number,
+  id: string,
+) => {
+  const row = database
+    .prepare(`SELECT id FROM ${TYPES[target]}s WHERE repository_id = ? AND external_id = ?`)
+    .get(repositoryId, id)
+  return row ? Number(row.id) : null
+}
+
+/** Saves the text's searchable copy from the stored row, when the read left a part of it out. */
+const refreshText = (database: CacheDatabase, table: string, id: number, columns: readonly string[]) => {
+  const row = database.prepare(`SELECT ${columns.join(", ")} FROM ${table} WHERE id = ?`).get(id)
+  const text = columns.map((column) => row?.[column]).filter((part): part is string => typeof part === "string")
+  database.prepare(`UPDATE ${table} SET normalized_text = ? WHERE id = ?`).run(normalize(text.join("\n")), id)
+}
+
+/** A text's searchable copy, or `undefined` when a part of it was left out and it is made from the stored row. */
 const textOf = (...parts: (string | null | undefined)[]) =>
   parts.some((part) => part === undefined) ? undefined : normalize(parts.filter(Boolean).join("\n"))
 
@@ -44,31 +69,59 @@ export const saveCodeRecords = <S extends CodeStream>(
   now: number,
 ): number => {
   for (const record of records) checkCodeRecord(stream, record)
+  // A relation names a code row as `<repository external id>/<external id>`, a comment's id as `<kind>/<id>`.
   const accountId = account.id
   const scope = stream === "repositories" ? undefined : repositoryRowOf(database, accountId, repository)
   const repositoryId = scope?.id as number
   const who = (actor: Parameters<typeof identityOf>[2]) => identityOf(database, accountId, actor, now)
-  const find = (target: Target, externalId: string): number | null => {
-    const { find: sql } = TARGETS[target]
-    if (!sql) return null
-    const params = target === "revision" ? [accountId, repositoryId, externalId] : [accountId, externalId]
-    const row = database.prepare(sql).get(...params)
-    return row ? Number(row.id) : null
+  const repositoryOf = (externalId: string) => {
+    const row = database
+      .prepare("SELECT id FROM code_repositories WHERE account_id = ? AND external_id = ?")
+      .get(accountId, externalId)
+    return row ? Number(row.id) : undefined
   }
-  const pointAt = (target: Target, externalId: string, id: number) => {
-    const type = TARGETS[target].type
+  const relationTarget = (target: Target, ref: string): number | null => {
+    if (target === "tracker_item") return null
+    if (target === "identity") {
+      const row = database
+        .prepare("SELECT id FROM code_identities WHERE account_id = ? AND external_id = ?")
+        .get(accountId, ref)
+      return row ? Number(row.id) : null
+    }
+    const slash = ref.indexOf("/")
+    const inRepository = slash > 0 ? repositoryOf(ref.slice(0, slash)) : undefined
+    if (inRepository === undefined || (target !== "change" && target !== "revision" && target !== "release"))
+      return null
+    return rowIn(database, target, inRepository, ref.slice(slash + 1))
+  }
+  const relationSource = (target: CodeRelation["from"]["type"], externalId: string): number | null => {
+    if (target === "comment") {
+      const [kind, ...rest] = externalId.split("/")
+      const row = database
+        .prepare("SELECT id FROM code_comments WHERE repository_id = ? AND kind = ? AND external_id = ?")
+        .get(repositoryId, kind ?? "", rest.join("/"))
+      return row ? Number(row.id) : null
+    }
+    if (target === "review") {
+      const row = database
+        .prepare(
+          "SELECT v.id FROM code_reviews v JOIN code_changes c ON c.id = v.change_id " +
+            "WHERE c.repository_id = ? AND v.external_id = ?",
+        )
+        .get(repositoryId, externalId)
+      return row ? Number(row.id) : null
+    }
+    return rowIn(database, target, repositoryId, externalId)
+  }
+  /** Points the comments and relations that named a row before it was stored at it. */
+  const pointAt = (target: "change" | "revision" | "release", externalId: string, id: number) => {
     database
       .prepare(
-        "UPDATE code_comments SET commentable_id = ? WHERE account_id = ? AND commentable_type = ? " +
+        "UPDATE code_comments SET commentable_id = ? WHERE repository_id = ? AND commentable_type = ? " +
           "AND commentable_external_id = ? AND commentable_id IS NULL",
       )
-      .run(id, accountId, type, externalId)
-    database
-      .prepare(
-        "UPDATE code_relations SET to_id = ? WHERE account_id = ? AND to_type = ? AND target_external_ref = ? " +
-          "AND to_id IS NULL",
-      )
-      .run(id, accountId, type, externalId)
+      .run(id, repositoryId, TYPES[target], externalId)
+    resolveRelations(database, accountId, TYPES[target], `${repository}/${externalId}`, id)
   }
   const common = (values: Values): Values => ({ ...values, account_id: accountId, seen_at: now, updated_at: now })
   const options = (extra: Values = {}) => ({ insertOnly: { created_at: now, ...extra }, revive: true })
@@ -106,6 +159,8 @@ export const saveCodeRecords = <S extends CodeStream>(
         options({ normalized_text: normalize(one.fullName) }),
       )
       changed += Number(saved.changed)
+      if (text === undefined && saved.changed)
+        refreshText(database, "code_repositories", saved.id, ["full_name", "description"])
     }
 
     if (stream === "refs") {
@@ -127,7 +182,7 @@ export const saveCodeRecords = <S extends CodeStream>(
             "INSERT INTO code_ref_heads (ref_id, revision_external_id, revision_id, observed_at, created_at) " +
               "VALUES (?, ?, ?, ?, ?)",
           )
-          .run(saved.id, one.head, find("revision", one.head), now, now)
+          .run(saved.id, one.head, rowIn(database, "revision", repositoryId, one.head), now, now)
       }
       changed += Number(saved.changed || head?.revision_external_id !== one.head)
     }
@@ -161,6 +216,7 @@ export const saveCodeRecords = <S extends CodeStream>(
         options({ normalized_text: normalize(one.title) }),
       )
       changed += Number(saved.changed)
+      if (one.body === undefined && saved.changed) refreshText(database, "code_revisions", saved.id, ["title", "body"])
       // A revision's parents never change: written with its first read, kept after.
       const hasParents = database.prepare("SELECT 1 FROM code_revision_parents WHERE revision_id = ?").get(saved.id)
       if (!hasParents)
@@ -170,7 +226,7 @@ export const saveCodeRecords = <S extends CodeStream>(
               "INSERT INTO code_revision_parents (revision_id, position, repository_id, parent_external_id, parent_id) " +
                 "VALUES (?, ?, ?, ?, ?)",
             )
-            .run(saved.id, position, repositoryId, parent, find("revision", parent))
+            .run(saved.id, position, repositoryId, parent, rowIn(database, "revision", repositoryId, parent))
       database
         .prepare(
           "UPDATE code_revision_parents SET parent_id = ? WHERE repository_id = ? AND parent_external_id = ? " +
@@ -243,6 +299,7 @@ export const saveCodeRecords = <S extends CodeStream>(
         options({ normalized_text: normalize(one.title) }),
       )
       changed += Number(saved.changed)
+      if (one.body === undefined && saved.changed) refreshText(database, "code_changes", saved.id, ["title", "body"])
       pointAt("change", one.externalId, saved.id)
       if (saved.changed)
         queueTask(database, accountId, repositoryId, { task: "change", externalId: one.externalId }, now)
@@ -257,6 +314,14 @@ export const saveCodeRecords = <S extends CodeStream>(
 
     if (stream === "releases") {
       const one = record as CodeRelease
+      const text = textOf(one.tagName, one.name, one.body)
+      // A release deleted and made again for its tag is a new id; the old row keeps its history under a freed tag.
+      database
+        .prepare(
+          "UPDATE code_releases SET tag_name = tag_name || '@' || external_id, deleted_at = coalesce(deleted_at, ?) " +
+            "WHERE repository_id = ? AND tag_name = ? AND external_id <> ?",
+        )
+        .run(now, repositoryId, one.tagName, one.externalId)
       const saved = upsertRow(
         database,
         "code_releases",
@@ -267,7 +332,7 @@ export const saveCodeRecords = <S extends CodeStream>(
           tag_name: one.tagName,
           name: one.name,
           body: one.body,
-          normalized_text: textOf(one.tagName, one.name, one.body),
+          normalized_text: text,
           target_revision_external_id: one.target,
           author_identity_id: who(one.author),
           prerelease: one.prerelease,
@@ -278,25 +343,36 @@ export const saveCodeRecords = <S extends CodeStream>(
         options({ normalized_text: normalize(one.tagName) }),
       )
       changed += Number(saved.changed)
+      if (text === undefined && saved.changed)
+        refreshText(database, "code_releases", saved.id, ["tag_name", "name", "body"])
       pointAt("release", one.externalId, saved.id)
     }
 
     if (stream === "relations") {
       const one = record as CodeRelation
-      const from = find(one.from.type, one.from.externalId)
+      const from = relationSource(one.from.type, one.from.externalId)
       // A relation is kept by its source row; one whose source is not stored yet comes again with it.
       if (from === null) continue
+      const key = [TYPES[one.from.type], from, one.kind, TYPES[one.to.type], one.to.ref]
+      const held = database
+        .prepare(
+          "SELECT method FROM code_relations WHERE from_type = ? AND from_id = ? AND kind = ? AND to_type = ? " +
+            "AND target_external_ref = ?",
+        )
+        .get(...key)
+      // WC-DATA-6: a sync never rewrites a relation the owner or a rule made.
+      if (held && held.method !== "provider") continue
       const saved = upsertRow(
         database,
         "code_relations",
         ["from_type", "from_id", "kind", "to_type", "target_external_ref"],
         common({
           kind: one.kind,
-          from_type: TARGETS[one.from.type].type,
+          from_type: TYPES[one.from.type],
           from_id: from,
-          to_type: TARGETS[one.to.type].type,
+          to_type: TYPES[one.to.type],
           target_external_ref: one.to.ref,
-          to_id: find(one.to.type, one.to.ref),
+          to_id: relationTarget(one.to.type, one.to.ref),
           method: "provider",
           confidence: 1,
           author: "sync",
@@ -318,7 +394,6 @@ export const saveReview = (
   seenAt: number,
   now: number,
 ): boolean => {
-  checkCodeRecord("reviews", one)
   const change = database
     .prepare("SELECT id FROM code_changes WHERE account_id = ? AND external_id = ?")
     .get(accountId, one.change)
@@ -346,7 +421,7 @@ export const saveReview = (
   return saved.changed
 }
 
-const ON: Record<CodeComment["on"]["type"], Target> = { change: "change", revision: "revision", release: "release" }
+const ON = { change: "change", revision: "revision", release: "release" } as const
 
 /**
  * A comment, pointed at its parent now or when the parent comes, and at its review when that is stored: a change's
@@ -360,12 +435,8 @@ export const saveComment = (
   seenAt: number,
   now: number,
 ) => {
-  checkCodeRecord("comments", one)
   const target = ON[one.on.type]
-  const parentSql = TARGETS[target].find as string
-  const parent = database
-    .prepare(parentSql)
-    .get(...(target === "revision" ? [accountId, repositoryId, one.on.externalId] : [accountId, one.on.externalId]))
+  const parent = rowIn(database, target, repositoryId, one.on.externalId)
   const review =
     one.review == null
       ? one.review
@@ -381,9 +452,9 @@ export const saveComment = (
       repository_id: repositoryId,
       kind: one.kind,
       external_id: one.externalId,
-      commentable_type: TARGETS[target].type,
+      commentable_type: TYPES[target],
       commentable_external_id: one.on.externalId,
-      commentable_id: parent ? Number(parent.id) : null,
+      commentable_id: parent,
       review_id: review === undefined || review === null ? review : Number((review as { id: unknown }).id),
       thread_external_id: one.thread,
       reply_to_external_id: one.replyTo,

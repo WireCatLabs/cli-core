@@ -597,6 +597,14 @@ const OTHERS: Entry[] = [
     "tracker.reference",
     "a team, state, label, project, user or sprint no single row of the copy has by that name",
   ),
+  validation("code.unknown-field", "a code record holds a key no type of the code domain has, such as a raw node_id"),
+  validation("code.repository-required", "a code stream other than repositories is saved one repository at a time"),
+  validation("code.reference", "a repository, revision or change no row of the code copy has"),
+  validation("code.ambiguous", "a repository name or a revision prefix more than one row of the code copy has"),
+  validation(
+    "code.queue",
+    "a code sync task that moved on, that has no parts, or a stream with no deletion pass or no comment kind",
+  ),
   validation("tracker.team-required", "a new issue needs its team: name one, or sync a copy that holds one"),
   ["tracker.no-record", "invalid_response", "the tracker answered a write with no record and no error; sync and look"],
   [

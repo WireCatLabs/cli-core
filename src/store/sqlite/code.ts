@@ -1,6 +1,7 @@
 import { CliError } from "@wirecat/cli-base"
 import type {
   CodeChange,
+  CodeComment,
   CodeFile,
   CodePart,
   CodePartRecords,
@@ -54,7 +55,7 @@ export interface CodeStoredRepository extends CodeStored<CodeRepository> {
   backfillDoneAt: number | null
 }
 
-/** How one page of a queued read ends: `next` names the page after it; the provider capped the list. */
+/** How one page of a queued read ends: `next`, the page after it; `truncated`, the provider capped the list. */
 export interface CodePageEnd {
   next?: string
   truncated?: boolean
@@ -101,13 +102,17 @@ export interface CodeStore {
   nextQueued(key: AccountKey): Promise<CodeQueued | undefined>
   failQueued(key: AccountKey, id: number, error: string, now: number): Promise<void>
   dropQueued(key: AccountKey, id: number): Promise<void>
-  /** One page of a deletion pass over a stream in one repository: the ids the provider listed. */
+  /**
+   * One page of a deletion pass over a stream in one repository: the ids the provider listed are seen, and a deleted
+   * one is live again. A comments pass names its `kind`: each kind is its own id space and its own pass.
+   */
   markListed(
     key: AccountKey,
     stream: CodeStream,
     repository: string | null,
     ids: readonly string[],
     now: number,
+    options?: { kind?: CodeComment["kind"] },
   ): Promise<number>
   /** Marks deleted the live rows the pass that began at `started` did not list; a dry run counts them. */
   sweepUnlisted(
@@ -116,9 +121,15 @@ export interface CodeStore {
     repository: string | null,
     started: number,
     now: number,
-    options?: { dryRun?: boolean },
+    options?: { dryRun?: boolean; kind?: CodeComment["kind"] },
   ): Promise<number>
-  count(key: AccountKey, stream: CodeStream, repository: string | null): Promise<number>
+  /** Live rows of a stream in one repository (the account's, for repositories and relations), comments of one kind. */
+  count(
+    key: AccountKey,
+    stream: CodeStream,
+    repository: string | null,
+    options?: { kind?: CodeComment["kind"] },
+  ): Promise<number>
   setStatus(key: AccountKey, repository: string, status: CodeRepositoryStatus, now: number): Promise<void>
   /** By the provider's id, `org/app` in any letter case, or a name alone when one repository has it. */
   repository(key: AccountKey, lookup: string): Promise<CodeStoredRepository | undefined>
@@ -227,24 +238,26 @@ export const codeStoreOver = (context: StoreContext): CodeStore => {
       const accountId = findAccountPk(context, key)
       return accountId === undefined ? none : body(accountId)
     })
+  /** A live repository first: a renamed or re-created one keeps its deleted row under the same name. */
+  const onlyLive = (lookup: string, found: Row[]): Row | undefined => {
+    const live = found.filter((one) => one.deleted_at === null)
+    if (live.length > 1)
+      throw new CliError(
+        "validation_error",
+        `${lookup} names ${live.length} repositories: ${live.map((one) => one.full_name).join(", ")}`,
+        { reason: "code.ambiguous" },
+      )
+    return live[0] ?? found[0]
+  }
   const repositoryRow = (accountId: number, lookup: string): Row | undefined => {
     const byId = database
       .prepare("SELECT * FROM code_repositories WHERE account_id = ? AND external_id = ?")
       .get(accountId, lookup)
     if (byId) return byId
-    if (lookup.includes("/")) {
-      const { sql, params } = repositoryByNameSql(accountId, lookup)
-      return database.prepare(sql).get(...params)
-    }
-    const { sql, params } = repositoriesByShortNameSql(accountId, lookup)
-    const found = database.prepare(sql).all(...params)
-    if (found.length > 1)
-      throw new CliError(
-        "validation_error",
-        `${lookup} names ${found.length} repositories: ${found.map((one) => one.full_name).join(", ")}`,
-        { reason: "code.ambiguous_repository" },
-      )
-    return found[0]
+    const { sql, params } = lookup.includes("/")
+      ? repositoryByNameSql(accountId, lookup)
+      : repositoriesByShortNameSql(accountId, lookup)
+    return onlyLive(lookup, database.prepare(sql).all(...params))
   }
 
   return {
@@ -271,14 +284,12 @@ export const codeStoreOver = (context: StoreContext): CodeStore => {
       writing(key, (account) => {
         dropQueued(database, account.id, id)
       }),
-    markListed: async (key, stream, repository, ids, now) =>
-      writing(key, (account) => markListed(database, account.id, stream, repository, ids, now)),
+    markListed: async (key, stream, repository, ids, now, options = {}) =>
+      writing(key, (account) => markListed(database, account.id, stream, repository, ids, now, options.kind)),
     sweepUnlisted: async (key, stream, repository, started, now, options = {}) =>
-      writing(key, (account) =>
-        sweepUnlisted(database, account.id, stream, repository, started, now, options.dryRun ?? false),
-      ),
-    count: async (key, stream, repository) =>
-      reading(key, (accountId) => countLive(database, accountId, stream, repository), 0),
+      writing(key, (account) => sweepUnlisted(database, account.id, stream, repository, started, now, options)),
+    count: async (key, stream, repository, options = {}) =>
+      reading(key, (accountId) => countLive(database, accountId, stream, repository, options.kind), 0),
     setStatus: async (key, repository, status, now) =>
       writing(key, (account) => {
         const id = repositoryRowOf(database, account.id, repository).id
@@ -314,7 +325,7 @@ export const codeStoreOver = (context: StoreContext): CodeStore => {
             throw new CliError(
               "validation_error",
               `${idOrPrefix} starts more than one revision: ${found.map((one) => one.external_id).join(", ")}`,
-              { reason: "code.ambiguous_revision" },
+              { reason: "code.ambiguous" },
             )
           return found[0] ? revisionOf(database, found[0]) : undefined
         },
@@ -327,12 +338,14 @@ export const codeStoreOver = (context: StoreContext): CodeStore => {
           const scope = repositoryRow(accountId, repository)
           if (!scope) return undefined
           const number = /^#?(\d+)$/.exec(numberOrId)?.[1]
-          const lookup =
-            number === undefined
-              ? changeByExternalIdSql(accountId, numberOrId)
-              : changeByNumberSql(Number(scope.id), Number(number))
-          const row = database.prepare(lookup.sql).get(...lookup.params)
-          return row && Number(row.repository_id) === Number(scope.id) ? changeOf(row) : undefined
+          const byNumber = number === undefined ? undefined : changeByNumberSql(Number(scope.id), Number(number))
+          // A provider's id is often all digits too (GitHub's REST id): a number no change has is tried as one.
+          const byId = numberOrId.startsWith("#") ? undefined : changeByExternalIdSql(accountId, numberOrId)
+          for (const lookup of [byNumber, byId]) {
+            const row = lookup && database.prepare(lookup.sql).get(...lookup.params)
+            if (row && Number(row.repository_id) === Number(scope.id)) return changeOf(row)
+          }
+          return undefined
         },
         undefined,
       ),
