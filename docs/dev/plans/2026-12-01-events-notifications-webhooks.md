@@ -148,7 +148,8 @@ CREATE TABLE system_events (
   category TEXT NOT NULL,
   level TEXT NOT NULL,
   tool TEXT NOT NULL,                     -- 'tg', 'mail', 'wcat'
-  profile TEXT,                           -- null for store-wide events
+  profile TEXT,                           -- the profile name a person knows; null for store-wide events
+  account_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,  -- when the event is about one account
   subject TEXT,                           -- a ref: 'account:3', 'schedule:morning'
   run TEXT,                               -- the run record's id, when one exists
   data TEXT,                              -- JSON, only the keys the registry allows
@@ -163,6 +164,13 @@ CREATE INDEX system_events_by_level_at ON system_events (level, at);
 `AUTOINCREMENT` matters: without it the rowid of a deleted newest row may be reused
 ([AUTOINCREMENT](https://www.sqlite.org/autoinc.html)). One writer at a time means `seq` order is commit order.
 `store_settings` gets an `events_store_id` so a reader can tell a replaced file from the same one.
+
+**Code layout, as every store table has it.** The SQL blocks in this plan only illustrate; the tables are Drizzle
+tables in `src/store/sqlite/schema.ts` (or a file under `schema/`), the migration is generated and listed in
+`src/store/sqlite/manifest.ts` with the tables it adds, and each table gets one adapter in `src/store/sqlite/`
+behind a store interface, as `MailRulesStore` is for `mail_rules` (`src/store/sqlite/mail-rules.ts:45`). Account
+data keys on `account_id` with a foreign key to `accounts`, as `bot_updates`, `syncs` and `mail_rules` do. Commands
+reach the store only through these interfaces.
 
 ### How agents, CLIs and Desktop read them
 
@@ -208,7 +216,7 @@ leaves the computer names its profile; there is no default account.
 | `desktop` | `desktop` | new | Stored for WireCat Desktop: a bell with the unread list, and an OS notice through `notify-rust` (it reports a click) while the app is open. Read on open when it was closed |
 | `email` | `email:<profile>/<address>` | exists | through `mail <profile> messages send` |
 | `telegram-bot` | `telegram-bot:<profile>/<chat id>` | exists | through `tg <profile> bot messages send` |
-| `saved-messages` | `saved-messages:<tool>/<profile>` | new | The owner's own "Saved messages" in tg or max through the user session (`<tool> <profile> messages send --to me`). Needs no bot |
+| `saved-messages` | `saved-messages:<tool>/<profile>` | new | The owner's own "Saved messages" through the user session. Needs no bot. tg already takes `me` as the chat (`tg <profile> messages send me …`; tg-cli `src/telegram/chats.ts:7,60`); max not checked, may need the same target |
 | later | `webhook-out`, Slack, mobile push, WhatsApp bot | — | `webhook-out` is the first design's signed outbound webhook (Standard Webhooks), now a channel |
 
 ### Rules: from events to notifications
@@ -239,11 +247,18 @@ carried by backups, changed only through commands.
 
 ### Who sends them
 
-In v1 (NEED-11) **the command that wrote the event sends its notifications at its end**, as schedules already
-deliver after their run (`schedules.ts:665-691`). A send that fails stays pending; the next command of any tool that
-opens the store retries what is due, at most a few per command. When the one background server exists (the first
-design's NEED-5 and NEED-6: it never stops on its own, "Start at login"), it takes over sending, and commands stop
-doing it.
+Two rules from today's schedules hold: **a run never sends on its own behalf** (only the schedule file names a
+route, "the run itself never sends", `src/background/deliver.ts:7-11`), and **a read-only run cannot send** (scheduled
+agents run with `<PREFIX>_READ_ONLY=1`, "so it reads and drafts and cannot send", `src/cli/schedule/schedule-command.ts:726`).
+So in v1 (NEED-11):
+
+- **`os` and `desktop` are shown by the command that wrote the event, at its end.** They stay on this computer.
+- **Channels that leave the computer** (`email`, `telegram-bot`, `saved-messages`) are sent only by a process that
+  is neither an agent caller nor read-only: the schedule host after a run (as `schedules.ts:665-691` does today), or
+  the next command the owner runs in any tool, which sends what is due, a few per command. Inside an agent call or a
+  read-only run the delivery stays `pending`.
+- When the one background server exists (the first design's NEED-5 and NEED-6: it never stops on its own, "Start at
+  login"), it sends everything, and commands stop doing it.
 
 ### Delivery state
 
@@ -319,14 +334,15 @@ handling (`webhook-receiver.ts:2-6`, `bot-updates.ts:54`, `log-pruning.ts:8-22`)
 ```sql
 CREATE TABLE inbound_webhooks (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  tool TEXT NOT NULL, profile TEXT NOT NULL, source TEXT NOT NULL,  -- 'github', 'gmail', 'telegram-bot'
-  external_id TEXT NOT NULL,                                        -- the provider's delivery id
+  account_id INTEGER NOT NULL REFERENCES accounts(id),  -- resolved from the URL's tool and profile when received
+  source TEXT NOT NULL,                                 -- 'github', 'gmail', 'telegram-bot'
+  external_id TEXT NOT NULL,                            -- the provider's delivery id
   headers TEXT,                                                     -- only the headers the processor needs
   payload TEXT,                                                     -- nulled by retention
   status TEXT NOT NULL,       -- received | processed | ignored | failed
   attempts INTEGER NOT NULL DEFAULT 0, next_at INTEGER, error_code TEXT,
   received_at INTEGER NOT NULL, processed_at INTEGER,
-  UNIQUE (tool, profile, source, external_id)
+  UNIQUE (account_id, source, external_id)            -- the dedupe, as bot_updates has it
 );
 ```
 
@@ -383,9 +399,11 @@ Each slice ships on its own and is useful alone.
 - **NEED-10 · How does a Desktop page refresh live without per-row events?** A: `store watch` with a cheap per-table
   check, no rows written. B: short-lived change events kept 1 day. Pick **A**: no log grows, and it covers every
   table a page shows.
-- **NEED-11 · Who sends notifications before the background server exists?** A: the command that wrote the event,
-  at its end, with retries by later commands. B: wait for the server (slice 6). Pick **A**: schedules already work
-  this way, and slice 2 ships without the server's risks. A delay remains: a pending retry waits for the next command.
+- **NEED-11 · Who sends notifications before the background server exists?** A: `os` and `desktop` at the end of
+  the command that wrote the event; email and messenger channels by the schedule host or the owner's next command,
+  never from an agent call or a read-only run. B: wait for the server (slice 6). Pick **A**: it keeps today's rule
+  that a run never sends, and slice 2 ships without the server's risks. The cost: an email or Telegram notice about
+  an event in an agent's run waits until the owner next runs a command.
 - **NEED-12 · Where do routing rules live?** A: in each tool's config. B: in the store, `notification_rules`, like
   `mail_rules`. Pick **B**: events cross tools, Desktop edits one list, backups carry it.
 - **NEED-13 · Retention numbers.** Events: `info` 14 days, `notice`/`warning` 30, `error`/`audit` 90, cap 50,000 rows.
