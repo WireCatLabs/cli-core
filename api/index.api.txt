@@ -2612,6 +2612,11 @@ ServiceApiCallWithHeaders · type · export type ServiceApiCallWithHeaders = (op
 ServiceApiCallWithHeaders · type · body: unknown;
 ServiceApiCallWithHeaders · type · headers: Headers;
 ServiceApiCallWithHeaders · type · }>;
+ServiceApiLimits · interface · export interface ServiceApiLimits {
+ServiceApiLimits · interface · effects?: readonly ManifestOperation["effect"][];
+ServiceApiLimits · interface · leftOutPaths?: readonly string[];
+ServiceApiLimits · interface · removedFields?: readonly string[];
+ServiceApiLimits · interface · }
 ServiceApiManifest · interface · export interface ServiceApiManifest {
 ServiceApiManifest · interface · operations: readonly ManifestOperation[];
 ServiceApiManifest · interface · servers?: readonly ApiServer[];
@@ -2641,6 +2646,7 @@ ServiceApiOptions · interface · }
 ServiceApiPermissionsInput · interface · export interface ServiceApiPermissionsInput {
 ServiceApiPermissionsInput · interface · manifest: ServiceApiManifest;
 ServiceApiPermissionsInput · interface · bodyPermissions?: Readonly<Record<string, readonly BodyPermission[]>>;
+ServiceApiPermissionsInput · interface · limits?: ServiceApiLimits;
 ServiceApiPermissionsInput · interface · }
 ServiceApiWrite · type · export type ServiceApiWrite = (command: Command, operation: string, input: ApiCommandInput, options?: {
 ServiceApiWrite · type · confirmed?: readonly PermissionKey[];
@@ -4579,7 +4585,7 @@ serviceApiCall · const · export declare const serviceApiCall: (options: Servic
 serviceApiCall · const · withHeaders: ServiceApiCallWithHeaders;
 serviceApiCall · const · };
 serviceApiCommand · const · export declare const serviceApiCommand: (options: import("./service-api.js").ServiceApiOptions) => import("commander").Command;
-serviceApiOperations · const · export declare const serviceApiOperations: (manifest: ServiceApiManifest) => {
+serviceApiOperations · const · export declare const serviceApiOperations: (manifest: ServiceApiManifest, limits?: ServiceApiLimits) => {
 serviceApiOperations · const · offered: readonly ManifestOperation[];
 serviceApiOperations · const · left: readonly {
 serviceApiOperations · const · id: string;
