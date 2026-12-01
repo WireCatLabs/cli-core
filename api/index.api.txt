@@ -1429,6 +1429,7 @@ ManifestVerifyOptions · interface · manifest: ServiceApiManifest;
 ManifestVerifyOptions · interface · service: string;
 ManifestVerifyOptions · interface · verify: CliVerify;
 ManifestVerifyOptions · interface · fetch: (command: Command, site: string | undefined) => FetchLike;
+ManifestVerifyOptions · interface · headers?: ServiceApiOptions["headers"];
 ManifestVerifyOptions · interface · }
 MarkdownFormatting · interface · export interface MarkdownFormatting {
 MarkdownFormatting · interface · formatMarkdown(text: string): Promise<FormattedText>;
@@ -4413,7 +4414,7 @@ loadScenarios · const · }>;
 loginQr · const · export declare const loginQr: ({ diagnostic, note, indent: pad, columns, terminal, json, }: LoginQrOptions) => LoginQr;
 logsInOrOut · const · export declare const logsInOrOut: <T extends Command>(command: T) => T;
 manifestBaseUrl · const · export declare const manifestBaseUrl: (manifest: ServiceApiManifest, given?: string, variables?: Readonly<Record<string, string>>) => string;
-manifestVerify · const · export declare const manifestVerify: ({ manifest, service, verify, fetch }: ManifestVerifyOptions) => TokenSessionOptions["verify"];
+manifestVerify · const · export declare const manifestVerify: ({ manifest, service, verify, fetch, headers }: ManifestVerifyOptions) => TokenSessionOptions["verify"];
 mayRevoke · const · export declare const mayRevoke: (app: AppIdentity, env: NodeJS.ProcessEnv, keyring?: KeyringStore) => boolean;
 mcpCommand · const · export declare const mcpCommand: (messenger: import("./index.js").Messenger) => import("commander").Command;
 meetingAnswerBody · const · export declare const meetingAnswerBody: (command: Command | string, value: unknown) => Body;
