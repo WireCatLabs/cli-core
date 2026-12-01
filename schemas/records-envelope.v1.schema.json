@@ -550,10 +550,12 @@
           "description": "The person's name"
         },
         "email": {
-          "description": "E-mail addresses, one or a list: an exact one links the record to the one person who has it"
+          "description": "E-mail addresses, one or a list: an exact one links the record to the one person who has it",
+          "items": {}
         },
         "phone": {
-          "description": "Phone numbers, one or a list: an exact one, read to E.164, links like an e-mail"
+          "description": "Phone numbers, one or a list: an exact one, read to E.164, links like an e-mail",
+          "items": {}
         },
         "position": {
           "description": "The job title, kept beside each member-of as its position: never the role"

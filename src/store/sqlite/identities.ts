@@ -6,7 +6,8 @@ import type { PeopleLookup } from "../../resolve.js"
 import type { CacheDatabase } from "../driver.js"
 import { fold } from "../normalize.js"
 import type { AccountKey, PersonFacts } from "../types.js"
-import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, sql } from "./drizzle/core.js"
+import { crmAccountPrefix } from "./crm-ids.js"
+import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, or, sql } from "./drizzle/core.js"
 import { folded } from "./folded.js"
 import { holdingText } from "./note-index.js"
 import type { Orm, StoreContext } from "./open.js"
@@ -312,10 +313,19 @@ export const people = (
       .from(accountIdentities)
       .innerJoin(accounts, eq(accounts.id, accountIdentities.accountId))
       .where(and(eq(accounts.provider, provider), inArray(accounts.externalId, within)))
+  // An import's or a CRM's contacts are never recorded as seen: the account made them, under its own id prefix.
+  const madeBy =
+    within &&
+    or(
+      ...within.map((one) => {
+        const prefix = crmAccountPrefix({ provider, account: one })
+        return sql`substr(${identities.externalId}, 1, ${prefix.length}) = ${prefix}`
+      }),
+    )
   const everyone: Contact[] = orm
     .select({ id: identities.externalId, name: identities.name, username: identities.username })
     .from(identities)
-    .where(and(eq(identities.provider, provider), seenBy ? inArray(identities.id, seenBy) : undefined))
+    .where(and(eq(identities.provider, provider), seenBy ? or(inArray(identities.id, seenBy), madeBy) : undefined))
     .all()
     .map((row) => ({ ...row, description: null, lastMessagedAt: null }))
   if (account !== undefined) {

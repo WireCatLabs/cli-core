@@ -38,12 +38,15 @@ export interface TableColumn {
 }
 
 /**
- * Where a pointer into the envelope came from in the sheet: its line from 1 (the header is 1), and the column.
+ * Where a pointer into the envelope came from in the sheet: its line from 1 (the header is 1), and the column. In JSON
+ * rows the line is the row's place in the array, from 1.
  * @experimental
  */
 export interface TablePlace {
   line: number
   column?: string
+  /** The file's name, when the import read several. */
+  file?: string
 }
 
 /** @experimental */
@@ -97,7 +100,7 @@ const fieldColumn = (name: string, schema: FieldSchema, required: boolean, kind:
     shape,
     description: schema.description ?? "",
     ...(values ? { values } : {}),
-    ...(shape === "list" ? { many: true } : {}),
+    ...(shape === "list" || (typesOf(schema).length === 0 && schema.items !== undefined) ? { many: true } : {}),
   }
 }
 
@@ -288,13 +291,15 @@ const normalized = (column: TableColumn, raw: string): unknown => {
         .split(LIST_SEPARATOR)
         .map((v) => v.trim())
         .filter(Boolean)
-    default:
-      return column.many
-        ? value
-            .split(LIST_SEPARATOR)
-            .map((v) => v.trim())
-            .filter(Boolean)
-        : value
+    default: {
+      if (!column.many) return value
+      const values = value
+        .split(LIST_SEPARATOR)
+        .map((v) => v.trim())
+        .filter(Boolean)
+      // One value stays a value, so a sheet imported before it split keeps its fingerprint.
+      return values.length === 1 ? values[0] : values
+    }
   }
 }
 
@@ -335,14 +340,31 @@ export const envelopeOfCsv = (
   text: string,
   { type, source, options }: { type: string; source: EnvelopeSource; options?: EnvelopeOptions },
 ): TableEnvelope => {
-  const columns = recordColumns(type)
-  if (columns.length === 0) throw new TableError([unknownType(type)])
+  if (recordColumns(type).length === 0) throw new TableError([unknownType(type)])
   const body = text.startsWith(BOM) ? text.slice(1) : text
   const separator = csvSeparator(body.slice(0, body.search(/\r?\n|$/)))
   const [head, ...rows] = csvRows(body, separator)
   if (!head) throw new TableError([{ pointer: "", code: "envelope.invalid", message: "the file has no header row" }])
+  return envelopeOfRows(
+    head.cells.map((name) => name.trim()),
+    rows,
+    { type, source, ...(options ? { options } : {}) },
+  )
+}
+
+/**
+ * Reads the rows of a table of one type, each its cells in the header's order and its line, as an envelope; what
+ * `envelopeOfCsv` does once the text is split.
+ * @experimental
+ */
+export const envelopeOfRows = (
+  header: readonly string[],
+  rows: readonly { cells: readonly string[]; line: number }[],
+  { type, source, options }: { type: string; source: EnvelopeSource; options?: EnvelopeOptions },
+): TableEnvelope => {
+  const columns = recordColumns(type)
+  if (columns.length === 0) throw new TableError([unknownType(type)])
   const byName = new Map(columns.map((c) => [c.name, c]))
-  const header = head.cells.map((name) => name.trim())
   const unknown = header.filter((name) => name !== "" && !byName.has(name))
   if (unknown.length > 0)
     throw new TableError([

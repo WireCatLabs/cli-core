@@ -103,3 +103,15 @@ describe("reading a sheet", () => {
     expect(csvRows('a,"b, ""c""\nd"\n', ",")).toEqual([{ cells: ["a", 'b, "c"\nd'], line: 1 }])
   })
 })
+
+it("splits a person's e-mails and phones on |, and keeps one as it was", () => {
+  const { envelope } = envelopeOfCsv(
+    "external_id,email,phone\nP-1,a@acme-test.org | b@acme-test.org,+34 600 000 001\n",
+    { type: "person", source },
+  )
+  expect(envelope.records[0]?.fields).toEqual({
+    email: ["a@acme-test.org", "b@acme-test.org"],
+    phone: "+34 600 000 001",
+  })
+  expect(envelopeErrors(envelope, source.account)).toEqual([])
+})

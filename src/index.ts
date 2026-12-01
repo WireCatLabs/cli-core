@@ -158,8 +158,16 @@ export {
   type RecordsEnvelope,
 } from "./domain/records.js"
 export {
+  envelopeOfFolder,
+  envelopeOfJsonRows,
+  isJsonRows,
+  type TableFile,
+  tableTypeOfFile,
+} from "./domain/records-folder.js"
+export {
   type ColumnShape,
   envelopeOfCsv,
+  envelopeOfRows,
   recordColumns,
   recordTemplate,
   TABLE_RECORD_TYPES,

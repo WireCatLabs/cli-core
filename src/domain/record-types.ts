@@ -101,6 +101,8 @@ export interface RecordTypeSpec {
  * no identifier or no name.
  */
 const kept = (description: string): FieldSchema => ({ description })
+/** One value or a list of them, of any type, as v1 kept it: a sheet's cell splits on `|`. */
+const keptList = (description: string): FieldSchema => ({ description, items: {} })
 
 const PARTY = ["person", "organization"] as const
 const ORGANIZATION = ["organization"] as const
@@ -199,8 +201,8 @@ export const RECORD_TYPES = {
     tombstone: false,
     fields: objectOf({
       name: kept("The person's name"),
-      email: kept("E-mail addresses, one or a list: an exact one links the record to the one person who has it"),
-      phone: kept("Phone numbers, one or a list: an exact one, read to E.164, links like an e-mail"),
+      email: keptList("E-mail addresses, one or a list: an exact one links the record to the one person who has it"),
+      phone: keptList("Phone numbers, one or a list: an exact one, read to E.164, links like an e-mail"),
       position: kept("The job title, kept beside each member-of as its position: never the role"),
     }),
     roles: { "member-of": { targets: ORGANIZATION, relationship: "member-of", kept: true } },

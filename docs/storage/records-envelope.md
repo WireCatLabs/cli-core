@@ -266,6 +266,22 @@ turns a receipt's pointer into the sheet's line and column.
 - **What Excel writes.** The separator is read from the header (`;`, `,` or a tab); a byte-order mark is skipped;
   `10 000,50` is read as `10000.50` and `09.11.2026` as `2026-11-09`; a currency is upper-cased. Anything else is left
   for the envelope's own checks.
+- **Lists in a cell.** A person's `email` and `phone` take one value or several split on `|`
+  (`marta@acme-test.org|mq@acme-test.org`); one value stays a value, so a sheet read before keeps its fingerprints.
+- **JSON rows.** `envelopeOfJsonRows(text, { type, source })` reads a `.json` file holding an array of objects, each a
+  row keyed by the template's column names, as that type's sheet: a list (`["a@acme-test.org", "b@acme-test.org"]`)
+  is a cell's `|`-split values, a number or `true` its text. An object with `records` is an envelope and stays one;
+  `isJsonRows(text)` tells the two apart. In JSON rows a place's `line` is the row's place in the array, from 1.
+- **A folder is one import.** `envelopeOfFolder(files, { source })` takes every `{ name, text }` of a folder and gives
+  one envelope of one account, so one `ingest` writes it in one run and a dry run checks every file in one
+  transaction: a relation from `deals.csv` to `people.csv` resolves, never waits. Each file's type comes from its name
+  (`tableTypeOfFile`): the type or its plural (`deals.csv`, `invoice.csv`), and `people`, `persons`, `contacts` for a
+  person, `companies`, `organizations`, `orgs` for an organization, `meetings` and `events` for an event, `notes` for
+  a document. A `.csv` is a sheet, a `.json` JSON rows. A name that names no table, another extension or a file that
+  cannot be read refuses the whole folder before anything is written, each refusal naming its file. Organizations are
+  read first, then people, then projects, then the rest in the order given. The same folder again is all `unchanged`.
+- **Places.** `placeOf(pointer)` gives the line from 1 (the header is 1) and the column; a folder's also gives the
+  `file`, so a refusal reads `people.csv:14 email: …`.
 - SMS and calls have no table: they come from a phone's own export. A `document` has one (`metadata` excepted), and
   its template's provider is `import`: it is import-only.
 
