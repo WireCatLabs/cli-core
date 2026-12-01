@@ -778,7 +778,7 @@ export const noteSearchOver = (context: StoreContext): NoteSearch => {
                   for (const row of firsts.all(model, String(kind), JSON.stringify(owners), ...scope.params))
                     first.set(`${kind}:${row.owner}`, Number(row.first))
                 }
-                for (const [key, held] of best) held.first = first.get(key) ?? Number.NaN
+                for (const [key, held] of best) held.first = first.get(key) ?? 0
                 const results = ranked(best)
                 return { results, best: results.map(([, { chunk }]) => chunk) }
               },
@@ -806,7 +806,10 @@ export const noteSearchOver = (context: StoreContext): NoteSearch => {
       const nearest = indexed() ?? scanned()
       const notes = notesByKey(
         database,
-        nearest.map(([key]) => ({ type: String(key.split(":")[0]), id: Number(key.split(":")[1]) })),
+        nearest.map(([key]) => {
+          const [type = "", id] = key.split(":")
+          return { type, id: Number(id) }
+        }),
       )
       return nearest.flatMap(([key, { score, start, end }]) => {
         const note = notes.get(key)

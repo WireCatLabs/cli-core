@@ -255,7 +255,9 @@ describe("reading the notes a search found", () => {
     const times = (sqls: string[], pattern: RegExp) => sqls.filter((sql) => pattern.test(sql)).length
     const reads = /^SELECT \* FROM (documents|notes) WHERE id/
 
+    answered.count = 0
     const nearest = await executed(context, () => notes.nearest(MODEL, unit(), { limit: 150 }))
+    expect(answered.count, "the index answered").toBeGreaterThan(0)
     expect(nearest.found.length).toBeGreaterThan(100)
     expect(times(nearest.sqls, reads)).toBe(2)
     // A note's first chunk breaks ties: one lookup per answer of the index, not one per note.
