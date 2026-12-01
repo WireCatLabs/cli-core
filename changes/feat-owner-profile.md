@@ -8,11 +8,15 @@
   the role.
 - **`accounts.setOrganization(key, organization, scope?)`** files an account, such as a folder of a company's
   documents, under an organization and makes it `work`.
-- **`Organization` carries `own` and `ownBy`**, and `organizations` takes `own:true` in its query.
 - **`folder:<id>` also names an import account**, so a folder `files import` read can be linked to what it is about.
 
 ### Fixed
 
 - **A CRM sync makes its users employees, and its typed companies customers, suppliers or partners, of every own
-  company in the store**, the ones the owner marked included, not only the CRM account's own. Every user's employee
-  link is withdrawn once no own company is left. `crm.own-unknown` now says that no own company is stored at all.
+  company the owner marked**, beside the ones the CRM itself flags; another CRM's own company stays that CRM's. Every
+  user's employee link is withdrawn once no such company is left.
+
+### Changed — experimental
+
+- **`Organization` carries `own` and `ownBy`** (`owner`, `crm` or `null`), and the `organization` entity `own` and
+  `own_by`; `organizations` takes `own:true` in its query. A fake that builds an `Organization` adds both.

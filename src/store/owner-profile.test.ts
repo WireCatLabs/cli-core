@@ -87,6 +87,11 @@ describe("the owner's profile", () => {
       by: "owner",
     })
 
+    const roles = (await store.notes.links({ from: saved.note.ref })).map(({ kind, role }) => [kind, role])
+    expect(roles).toEqual([["about", "profile"]])
+    const proposed = await store.notes.addNote({ text: "Written by an agent" })
+    await store.notes.addLink({ from: proposed.ref, to: me, kind: "about", role: "profile", confirmed: false })
+
     const profile = await store.knowledge.ownerProfile()
     expect(profile.about).toEqual({
       ref: bio.ref,

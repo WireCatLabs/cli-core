@@ -533,6 +533,20 @@ it("makes the users employees and typed companies customers of an own company th
   expect(await reported(northwind.ref)).toEqual([])
 })
 
+it("keeps another CRM's own company out of this CRM's staff", async () => {
+  const { store, sync, person } = await acme()
+  const other = { provider: PORTAL.provider, account: "southwind.example" }
+  const second = fakeCrmSource({ traits: { removedInChanges: true } })
+  second.put("organization", { externalId: "my2", name: "Southwind Test", own: true })
+  await syncCrm(second, store, other, { rescan: true })
+  await sync()
+  const emma = await person("emma@northstar.example")
+  const employers = (await store.knowledge.relations(null, emma))
+    .filter(({ kind, standing }) => kind === "member-of" && standing === "reported")
+    .map(({ to }) => to)
+  expect(employers).toEqual([(await store.knowledge.organizations(parseLucene('name:"Northstar Consulting"')))[0]?.ref])
+})
+
 it("records which lists the last sync could not read, replaced by the next", async () => {
   const { store, crm, sync } = await acme()
   await syncCrm(

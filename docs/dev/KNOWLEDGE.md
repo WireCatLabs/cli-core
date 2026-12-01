@@ -369,15 +369,15 @@ answer, not an error.
 
 The CRM sync uses it for every relationship a CRM reports: a contact `member-of` its companies with role `contact`
 (the job title in `metadata.position`), a deal's or lead's contacts with their deal role, the deal's `assignee` as
-`owner`, each active user `member-of` every own company in the store, not only the account's
-(`organizations.metadata.own` with `own_by`: the CRM sets and clears only its own mark,
+`owner`, each active user `member-of` every own company the owner marked and the ones this CRM flagged, never another
+CRM's (`organizations.metadata.own` with `own_by`: the CRM sets and clears only its own mark,
 `knowledge.setOwnOrganization` sets the owner's, which no sync changes) as `employee` (an inactive user's withdrawn,
 and every user's once no own company is left), and, when the CRM
 lists departments, `reports-to` the head of the user's department, a head the head of the parent one
 (`metadata.derived = "department-head"`; no head, no link). A CRM user is an identity `<account>/user/<id>`, joined
 to a person by exact email as a contact is. With `crm.<provider>:<account>.company-types` mapping a company type to
 `customer-of`, `supplier` or `partner-of`, a company of that type becomes a customer of, a supplier to or a partner
-of each own company; every stored company is checked once the run read the companies, so a new setting applies on the
+of each of those own companies; every stored company is checked once the run read the companies, so a new setting applies on the
 next sync. A field the CRM left out (`organizations`, `people`, `assignee`, `type`, `users()`,
 `departments()`, a user's `departments`) withdraws nothing. A relationship whose other end is not stored yet waits in
 the account's sync state (`crm:pending-relations`, read and written once per page) and is written at the end of a

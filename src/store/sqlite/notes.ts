@@ -379,7 +379,18 @@ export const insertLink = (context: StoreContext, input: LinkInput): Link => {
           (relationship ? " AND account_id IS NULL AND (? IS NULL OR ifnull(role, '') = ?)" : ""),
       )
       .get(from.type, from.id, to.type, to.id, kind, input.anchor ?? null, ...(relationship ? [role, role] : []))
-    if (existing) return linkOf(database, existing)
+    // An `about` link is not keyed by role, so the owner's role (`profile`) lands on the plain one already there.
+    const retitled =
+      existing &&
+      kind === "about" &&
+      input.role !== undefined &&
+      input.confirmed !== false &&
+      existing.role !== textOf(input.role, "a role", 200)
+    if (retitled)
+      database
+        .prepare("UPDATE links SET role = ?, updated_at = ? WHERE id = ?")
+        .run(textOf(input.role as string, "a role", 200), now(), Number(existing.id))
+    if (existing) return linkOf(database, retitled ? { ...existing, role: input.role?.trim() } : existing)
   }
   const at = now()
   const provenance = input.provenance === undefined ? undefined : textOf(input.provenance, "provenance", 2000)
@@ -418,20 +429,6 @@ export const insertLink = (context: StoreContext, input: LinkInput): Link => {
     )
   if (to === null && targetText !== null) resolveKey(database, targetKey(targetText))
   return linkOf(database, database.prepare("SELECT * FROM links WHERE id = ?").get(Number(row?.id)) as Row)
-}
-
-/**
- * The owner's `about` link with a role, such as `profile` for the one note or folder that tells who a person or
- * company is. `about` links are not keyed by role, so a plain one already there takes it.
- */
-export const roleAbout = (context: StoreContext, from: string, to: string, role: string): Link => {
-  const link = insertLink(context, { from, to, kind: "about", origin: "owner", role })
-  const wanted = textOf(role, "a role", 200)
-  if (link.role === wanted) return link
-  context.database
-    .prepare("UPDATE links SET role = ?, updated_at = ? WHERE id = ?")
-    .run(wanted, context.now(), Number(link.id))
-  return { ...link, role: wanted }
 }
 
 /** A folder's `accounts` row; its format lives in `settings`. */
@@ -833,7 +830,9 @@ export const notesStoreOver = (context: StoreContext): Omit<NotesStore, keyof No
             at,
           )
         const id = Number(row?.id)
-        if (role !== undefined) for (const reference of about) roleAbout(context, `note:${id}`, reference, role)
+        if (role !== undefined)
+          for (const reference of about)
+            insertLink(context, { from: `note:${id}`, to: reference, kind: "about", origin: "owner", role })
         else
           for (const reference of about.slice(1))
             insertLink(context, { from: `note:${id}`, to: reference, kind: "about", origin: "owner" })

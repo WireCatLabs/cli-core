@@ -112,7 +112,7 @@ headings.
 | `crm.item-invalid` | `validation_error` | a CRM item has a field the store refuses, such as a status it does not know |  |
 | `crm.narrowing-held` | `validation_error` | the default scope mine would mark most of a kind's stored rows deleted; none is, until the owner sets the scope |  |
 | `crm.not-reported` | `validation_error` | the CRM did not list users or departments; what they would say is unknown, nothing withdrawn |  |
-| `crm.own-unknown` | `validation_error` | no own company is stored, so the CRM's users are no one's employees yet |  |
+| `crm.own-unknown` | `validation_error` | no own company is marked by the owner or flagged by this CRM, so its users are no one's employees yet |  |
 | `crm.owner-unknown` | `validation_error` | owner: names no CRM user: me without a known sign-in user, or not a user id |  |
 | `crm.pending-dropped` | `validation_error` | relationships waited too long for an end that never came; they were dropped |  |
 | `crm.pipeline-required` | `validation_error` | the CRM has more than one pipeline of the kind; the command names one |  |

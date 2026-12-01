@@ -34,7 +34,7 @@ export interface ProfileFolder {
   /** The folder on this computer, when the import kept it in the account's settings. */
   path: string | null
   documents: number
-  /** The account's last write, which every import run makes. */
+  /** When a document of it last changed, else when the account was last written. */
   importedAt: string
 }
 
@@ -74,7 +74,7 @@ export const ownerProfileOver = (context: StoreContext): OwnerProfileStore => {
     const row = database
       .prepare(
         "SELECT n.id, n.body, n.revision, n.updated_at FROM links l JOIN notes n ON n.id = l.from_id " +
-          `WHERE l.from_type = 'note' AND l.kind = ${linkKind("about")} AND l.role = ? AND l.to_type = ? AND l.to_id = ? ` +
+          `WHERE l.from_type = 'note' AND l.kind = ${linkKind("about")} AND l.role = ? AND l.confirmed = 1 AND l.to_type = ? AND l.to_id = ? ` +
           "AND l.deleted_at IS NULL AND n.deleted_at IS NULL ORDER BY n.updated_at DESC, n.id DESC LIMIT 1",
       )
       .get(PROFILE_ROLE, type, id)
@@ -104,10 +104,11 @@ export const ownerProfileOver = (context: StoreContext): OwnerProfileStore => {
   const folders = (type: string, id: number): ProfileFolder[] =>
     database
       .prepare(
-        "SELECT DISTINCT a.id, a.provider, a.external_id, a.settings, a.updated_at, " +
+        "SELECT DISTINCT a.id, a.provider, a.external_id, a.settings, " +
+          "coalesce((SELECT max(d.updated_at) FROM documents d WHERE d.account_id = a.id), a.updated_at) AS read_at, " +
           "(SELECT count(*) FROM documents d WHERE d.account_id = a.id AND d.deleted_at IS NULL) AS documents " +
           "FROM links l JOIN accounts a ON a.id = l.from_id " +
-          `WHERE l.from_type = 'account' AND l.kind = ${linkKind("about")} AND l.role = ? AND l.to_type = ? ` +
+          `WHERE l.from_type = 'account' AND l.kind = ${linkKind("about")} AND l.role = ? AND l.confirmed = 1 AND l.to_type = ? ` +
           "AND l.to_id = ? AND l.deleted_at IS NULL ORDER BY a.id",
       )
       .all(PROFILE_ROLE, type, id)
@@ -120,7 +121,7 @@ export const ownerProfileOver = (context: StoreContext): OwnerProfileStore => {
           source: `${row.provider}:${row.external_id}`,
           path: typeof path === "string" ? path : null,
           documents: Number(row.documents),
-          importedAt: iso(row.updated_at),
+          importedAt: iso(row.read_at),
         }
       })
   const domains = (id: number): string[] =>

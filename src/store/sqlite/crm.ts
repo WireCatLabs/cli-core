@@ -763,13 +763,19 @@ export const crmCopiesOver = (context: StoreContext, people: AccountPeople): Crm
       return { saved: organizations.length, skipped: [] }
     })
 
-  /** Every own company in the store, the owner's marks and any CRM's alike (NEED-2963 A), not only this account's. */
-  const ownCompanies = (): string[] =>
+  /**
+   * The own companies this account's users work for: every one the owner marked, and the ones this CRM flagged. Another
+   * CRM's own company is that CRM's, so two CRMs for two businesses keep their staff apart.
+   */
+  const ownCompanies = (accountId: number): string[] =>
     database
       .prepare(
-        "SELECT id FROM organizations WHERE deleted_at IS NULL AND json_extract(metadata, '$.own') = 1 ORDER BY id",
+        "SELECT o.id FROM organizations o WHERE o.deleted_at IS NULL AND json_extract(o.metadata, '$.own') = 1 AND " +
+          "(json_extract(o.metadata, '$.own_by') = 'owner' OR EXISTS (SELECT 1 FROM records r WHERE r.account_id = ? " +
+          "AND r.type = 'organization' AND r.entity_type = 'organization' AND r.entity_id = o.id AND r.deleted_at IS NULL)) " +
+          "ORDER BY o.id",
       )
-      .all()
+      .all(accountId)
       .map((row) => String(row.id))
 
   /**
@@ -781,7 +787,7 @@ export const crmCopiesOver = (context: StoreContext, people: AccountPeople): Crm
       const accountId = account(key)
       const tally = tallied()
       const types = crmCompanyTypes(database, key)
-      const own = ownCompanies()
+      const own = ownCompanies(accountId)
       const mine = own.map((id) => `organization:${id}`)
       const companies = database
         .prepare(
@@ -815,11 +821,11 @@ export const crmCopiesOver = (context: StoreContext, people: AccountPeople): Crm
     const pending = pendingBook(accountId)
     for (const user of users) nameUnnamed(key, user.externalId, "user", textOf(user.name, 200))
     const active = new Map(users.filter((user) => user.active !== false).map((user) => [user.externalId, user]))
-    const own = ownCompanies()
+    const own = ownCompanies(accountId)
     if (own.length === 0)
       tally.issues.push({
         reason: "crm.own-unknown",
-        message: "no own company is stored, so no user is its employee yet",
+        message: "no own company is marked by the owner or flagged by this CRM, so no user is its employee yet",
       })
     const byId = new Map((departments ?? []).map((department) => [department.externalId, department]))
     for (const user of users) {

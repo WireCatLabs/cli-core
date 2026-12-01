@@ -17,7 +17,6 @@ import {
   type NoteFolder,
   pathParts,
   requiredThing,
-  roleAbout,
   thingRef,
 } from "./notes.js"
 import type { StoreContext } from "./open.js"
@@ -302,10 +301,13 @@ export const addedSourcesOver = (context: StoreContext): AddedSources => {
     const at = now()
     for (const subject of subjects) {
       if (by === "owner") {
-        const link =
-          role === undefined
-            ? insertLink(context, { from: `document:${id}`, to: subject, kind: "about", origin: "owner" })
-            : roleAbout(context, `document:${id}`, subject, role)
+        const link = insertLink(context, {
+          from: `document:${id}`,
+          to: subject,
+          kind: "about",
+          origin: "owner",
+          ...(role === undefined ? {} : { role }),
+        })
         // An agent's proposal of the same subject is what the owner now states.
         if (!link.confirmed)
           database
