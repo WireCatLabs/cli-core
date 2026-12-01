@@ -124,6 +124,27 @@ describe("store.code save", () => {
     await expect(store.code.save(account, "changes", "repo-1", [leaked], NOW)).rejects.toThrow(/author\.user/)
   })
 
+  it("**refuses a patch, a diff hunk or file contents at any depth**, whatever filter the adapter forgot", async () => {
+    const { store, sql } = await opened()
+    const source = fakeCodeSource({ repositories: exampleCodeRows() })
+    await saveAll(store, source)
+    const [change] = await listAll(source, "changes", "repo-1")
+    const [comment] = await listAll(source, "comments", "repo-1")
+    const before = sql("SELECT * FROM code_changes ORDER BY id")
+    const author = (change as CodeRecords["changes"]).author
+    const leaks: [CodeStream, object, RegExp][] = [
+      ["changes", { ...change, patch: "@@ -1 +1 @@" }, /\$\.patch holds code/],
+      ["changes", { ...change, author: { ...author, diff_hunk: "@@" } }, /\$\.author\.diff_hunk holds code/],
+      ["comments", { ...comment, diffHunk: "@@ -3,4 +3,5 @@" }, /\$\.diffHunk holds code/],
+    ]
+    for (const [stream, record, at] of leaks)
+      await expect(
+        store.code.save(account, stream, "repo-1", [record as CodeRecords[CodeStream]], NOW),
+      ).rejects.toMatchObject({ message: expect.stringMatching(at), details: { reason: "code.forbidden-field" } })
+    expect(sql("SELECT * FROM code_changes ORDER BY id")).toEqual(before)
+    expect(sql("SELECT count(*) AS n FROM code_comments WHERE body LIKE '%@@%'")).toEqual([{ n: 0 }])
+  })
+
   it("fills the pointers of rows saved before what they name, within their own repository only", async () => {
     const { store, sql } = await opened()
     const source = fakeCodeSource({ repositories: exampleCodeRows() })
