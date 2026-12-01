@@ -38,8 +38,8 @@ What differs here:
   breaks something. `pnpm docs:check` checks the shape.
 - **No `docs_ai/` in this repository.** It is gitignored; a plan for open work that others need is
   committed in `docs/dev/` and deleted when its work is merged. Open work is [`BACKLOG.md`](BACKLOG.md).
-- **Parallel sessions.** Work in a worktree, rebase on `origin/main` before pushing, and take a store
-  migration number first ([`COORDINATION.md`](COORDINATION.md#store-migrations)).
+- **Parallel sessions.** Work in a worktree and rebase on `origin/main` before pushing. A store migration takes the
+  next free version in its own pull request ([`COORDINATION.md`](COORDINATION.md#store-migrations)).
 
 A link from one repository to another is a GitHub URL. A relative path into a sibling checkout
 resolves on one machine and nowhere else, and `pnpm docs:check` refuses it.

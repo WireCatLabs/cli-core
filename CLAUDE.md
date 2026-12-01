@@ -19,7 +19,8 @@ vulnerabilities are reported as the [security policy](SECURITY.md) says.
 2. **The store is the owner's system of record.** Migrations are forward-only and cannot be undone.
    No test and no branch build may open the real file (`~/.local/share/WireCat/wirecat.db`) — `MESSAGING_STORE` points elsewhere.
 3. **Other sessions work here at the same time.** Work in a worktree off `origin/main`, rebase before
-   pushing, and take a migration number in [COORDINATION.md](docs/dev/COORDINATION.md#store-migrations) before writing it.
+   pushing; a migration takes the next free version in its own pull request
+   ([COORDINATION.md](docs/dev/COORDINATION.md#store-migrations)).
 4. **A change reaches the CLIs only through a release.** Each pins an exact version
    ([`scripts/parity/downstream.json`](scripts/parity/downstream.json) lists them).
 5. **Merge when green, release in batches** ([COORDINATION.md, "Releases"](docs/dev/COORDINATION.md#releases)).

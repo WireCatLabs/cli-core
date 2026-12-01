@@ -285,6 +285,6 @@ This proposal includes the separately agreed breaking window required by the
    consumer moves when the breaking shared release lands. The breaking default switch does not proceed while its quality gates are unmet.
 
 No migration number is needed now. If saved conversion or later semantic work requires schema
-changes, reserve a number first through [coordination](COORDINATION.md#store-migrations).
+changes, the migration takes the next free version, as [coordination](COORDINATION.md#store-migrations) says.
 Approval covers the lexical design, quality gates, deferred meaning phase and coordinated SDK
 transition. Any failure to meet those gates returns to a measured proposal before release.
