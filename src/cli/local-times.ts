@@ -1,9 +1,10 @@
 import { timezoneOf } from "@wirecat/cli-base/query"
 import type { Command } from "commander"
+import { UTC_TIME } from "../domain/moment.js"
 import { environmentOf } from "./context.js"
 import { type AnswerOutput, type Body, renderAnswer } from "./envelope.js"
 
-export const UTC_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/u
+export { localIso, shownDay, shownSpan, shownTime, UTC_TIME } from "../domain/moment.js"
 
 /** `YYYY-MM-DD HH:MM` on the wall clock of `zone`, with no offset: the answer names the zone once. @experimental */
 export const wallClock = (zone: string) => {

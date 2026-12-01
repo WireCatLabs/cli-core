@@ -71,7 +71,7 @@ describe("generated command help", () => {
 
     expect(code).toBe(0)
     expect(stdout.slice(stdout.indexOf("Returns:"))).toMatchInlineSnapshot(`
-      "Returns:       message — ref, id, chat_id, sender_id, sender_name, sender_is_me, timestamp, edited_at, and 31 more; every field: tg commands info messages list
+      "Returns:       message — ref, id, chat_id, sender_id, sender_name, sender_is_me, timestamp, edited_at, and 34 more; every field: tg commands info messages list
       Next usually:  tg messages link <chat> <message>
                      tg messages delete <chat> <message>
       Example:       tg personal messages list Team
@@ -91,7 +91,7 @@ describe("generated command help", () => {
 
   it("lists the fields of every variant when the output is a union", async () => {
     expect((await help(["messages", "send"])).stdout).toContain(
-      "Returns:       message send — operation_id, message, messages, scheduled_for, chat_id, saved;",
+      "Returns:       message send — operation_id, message, messages, scheduled_for, scheduled_for_local, chat_id, saved;",
     )
   })
 
@@ -196,7 +196,7 @@ describe("generated command help", () => {
 
   it("renders the same three as Markdown for docs/commands.md", () => {
     expect(commandHelpMarkdown(createProgram(tool), ["messages", "list"])).toEqual([
-      "**Returns:** message — ref, id, chat_id, sender_id, sender_name, sender_is_me, timestamp, edited_at, and 31 more; every field: tg commands info messages list",
+      "**Returns:** message — ref, id, chat_id, sender_id, sender_name, sender_is_me, timestamp, edited_at, and 34 more; every field: tg commands info messages list",
       "**Next usually:** `tg messages link <chat> <message>`, `tg messages delete <chat> <message>`",
       "**Example:** `tg personal messages list Team`",
     ])

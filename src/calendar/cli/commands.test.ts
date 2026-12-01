@@ -6,6 +6,7 @@ import { captureStreams } from "@wirecat/cli-base"
 import { describeProgram, flatten } from "@wirecat/cli-base/commands"
 import { Command } from "commander"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { withoutLocal } from "../../../test/local-times.fixture.js"
 import { commandsCommand } from "../../cli/commands-command.js"
 import { contractEvidence } from "../../cli/contract-evidence.js"
 import { itemOf } from "../../cli/envelope.js"
@@ -502,7 +503,7 @@ describe("calendar commands", () => {
       NOW + HOUR,
     )
     const changed = await cli("events", "list", 'changed_at>="2026-10-27T09:30:00Z"')
-    expect(changed.items).toEqual([
+    expect(withoutLocal(changed.items)).toEqual([
       expect.objectContaining({
         title: "Example roadmap planning",
         change: "moved",
@@ -615,7 +616,7 @@ describe("calendar commands", () => {
     await store.calendar.saveEntries(b, [planning({ externalId: "b", icalUid: "shared" })], NOW)
     await store.calendar.saveEntries(c, [planning({ externalId: "c", icalUid: "shared" })], NOW)
     const review = await cli("links", "review")
-    expect(review.meta).toEqual({ accounts: ["google-calendar:owner-1"], complete: true })
+    expect(review.meta).toEqual({ accounts: ["google-calendar:owner-1"], complete: true, timezone: expect.any(String) })
     const [open] = review.items as { id: string; candidates: { ref: string; title: string }[] }[]
     expect(open?.candidates).toHaveLength(2)
     expect(open?.candidates[0]?.title).toBe("Example roadmap planning")
@@ -634,7 +635,11 @@ describe("calendar commands", () => {
     expect(theirs?.calendarId).toBe(d?.id)
     const across = await cli("links", "review")
     expect(across.items.map(({ id }) => id)).toEqual([String(theirs?.id)])
-    expect(across.meta).toEqual({ accounts: ["google-calendar:owner-1", "google-calendar:owner-2"], complete: true })
+    expect(across.meta).toEqual({
+      accounts: ["google-calendar:owner-1", "google-calendar:owner-2"],
+      complete: true,
+      timezone: expect.any(String),
+    })
     await expect(cli("links", "resolve", String(theirs?.id), `event:${first?.eventId}`)).rejects.toMatchObject({
       code: "permission_error",
     })

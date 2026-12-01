@@ -2,6 +2,7 @@ import { CliError } from "@wirecat/cli-base"
 import { metaOf } from "@wirecat/cli-base/commands"
 import type { Command } from "commander"
 import { ENTITIES } from "../entities/index.js"
+import { withLocalNames, withLocalTimes } from "../entities/local-times.js"
 import { answerEntitySchema, answerProjectionSchema } from "./answer-entity.js"
 
 /** Provider adapters may describe a result whose fields differ from the shared entity. */
@@ -17,8 +18,13 @@ const declaredEntity = (command: Command | undefined): string | undefined => {
 
 const isNames = (fields: EntityFields): fields is readonly string[] => Array.isArray(fields)
 
+/** Each time field with its `<field>_local` companion, as a `--json` answer carries it (WC-TIME-2). */
 const namesOf = (fields: EntityFields | undefined): string[] | undefined =>
-  fields === undefined ? undefined : isNames(fields) ? [...fields] : Object.keys(fields.entries)
+  fields === undefined
+    ? undefined
+    : isNames(fields)
+      ? withLocalNames(fields)
+      : Object.keys(withLocalTimes(fields).entries)
 
 /**
  * An app's own entities, by the name (or `name.view`) its commands declare in `annotate(…, { output })`, so
@@ -48,7 +54,7 @@ const schemaFields = (schema: unknown): string[] | undefined => {
 /** The fields of the answer a command declares (`annotate(…, { output })`); nothing until it declares one. */
 export const answerFields = (command: Command | undefined, resolve?: JsonFieldsResolver): string[] | undefined => {
   const own = resolve?.(command)
-  if (own !== undefined) return [...own]
+  if (own !== undefined) return [...new Set(own)]
   const schema = answerProjectionSchema(command) ?? answerEntitySchema(command)
   return schemaFields(schema)
 }

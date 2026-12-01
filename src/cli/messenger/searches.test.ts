@@ -6,6 +6,7 @@ import { itemEnvelopeSchema, listEnvelopeSchema } from "@wirecat/cli-base/standa
 import * as v from "valibot"
 import { describe, expect, it } from "vitest"
 import { ENTITIES } from "../../entities/index.js"
+import { withLocalTimes } from "../../entities/local-times.js"
 import { savedSearch } from "../../entities/saved-search.js"
 import { openStore } from "../../store/store.js"
 import { seedSearchRecipes } from "../../testing/search-recipes.js"
@@ -80,7 +81,7 @@ describe("searches", () => {
   it("**saves a search, runs it with --saved and more words, and keeps every run in the history**", async () => {
     const call = await setup()
     const saved = v.parse(
-      itemEnvelopeSchema(savedSearch),
+      itemEnvelopeSchema(withLocalTimes(savedSearch)),
       json(await call("searches", "create", "invoices", "invoice", "--limit", "2", "--newest", "--json")),
     ).item
     expect(saved).toMatchObject({ name: "invoices", command: "search", runs: 0, params: { text: "invoice", limit: 2 } })
@@ -94,7 +95,10 @@ describe("searches", () => {
     const stats = json(await call("stats", "messages", "show", "--saved", "invoices", "--by", "sender", "--json"))
     expect(v.parse(itemEnvelopeSchema(ENTITIES.message_counts), stats).item.total).toBe(4)
 
-    const history = v.parse(listEnvelopeSchema(savedSearch), json(await call("searches", "history", "--json")))
+    const history = v.parse(
+      listEnvelopeSchema(withLocalTimes(savedSearch)),
+      json(await call("searches", "history", "--json")),
+    )
     const runs = history.items.map(({ command, params }) => `${command} ${String(params.text)}`)
     expect(runs[0]).toBe("stats invoice")
     expect(runs.sort()).toEqual(["search (invoice) AND (alpha)", "search invoice", "search invoice", "stats invoice"])

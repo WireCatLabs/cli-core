@@ -121,6 +121,15 @@ describe("an app's own entities", () => {
     expect(answerFields(folders, resolve)).toEqual(["path"])
   })
 
+  it("lists `<field>_local` beside each time field an answer carries", () => {
+    const named = app.command("named")
+    annotate(named, { output: { entity: "app_event" } })
+    const times = entityFields({ app_event: ["id", "created_at", "due_date"] })
+    expect(answerFields(named, times)).toEqual(["id", "created_at", "created_at_local", "due_date"])
+    const messages = annotate(app.command("messages").command("list"), { output: { entity: "message" } })
+    expect(answerFields(messages)).toEqual(expect.arrayContaining(["timestamp", "timestamp_local", "edited_at_local"]))
+  })
+
   it("leaves cli-core's entities and undeclared commands as they were", () => {
     expect(answerFields(shared, resolve)).toEqual(answerFields(list))
     expect(answerFields(app.command("plain"), resolve)).toBeUndefined()

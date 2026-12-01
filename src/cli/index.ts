@@ -53,6 +53,7 @@ export {
   meetingEntry,
   meetingEntryDetails,
 } from "../entities/listings.js"
+export { withLocalTimes } from "../entities/local-times.js"
 export { syncProgress } from "../entities/store-records.js"
 export { isCliFailure, isCommanderFailure, storeBusy, storeDamaged } from "../errors/failures.js"
 export { type AppErrors, failureContext } from "../errors/reasons.js"
@@ -532,7 +533,7 @@ export {
   type MeetingWindowMeta,
   meetingListRequest,
 } from "./listings.js"
-export { answerLocally, type ShownTime, wallClock } from "./local-times.js"
+export { answerLocally, localIso, type ShownTime, shownDay, shownSpan, shownTime, wallClock } from "./local-times.js"
 export { searchWords, takesRef } from "./mcp-marks.js"
 export {
   MCP_HTTP_DEFAULT_PORT,

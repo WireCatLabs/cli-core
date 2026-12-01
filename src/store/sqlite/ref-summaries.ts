@@ -2,6 +2,7 @@ import { withoutFrontMatter } from "../../documents/front-matter.js"
 import { contractLine, productLine, subscriptionLine, transactionLine, walletLine } from "../../domain/business.js"
 import { dealLine } from "../../domain/deals.js"
 import { invoiceLine, paymentLine } from "../../domain/finance.js"
+import { shownTime } from "../../domain/moment.js"
 import { orderLine } from "../../domain/orders.js"
 import { filesAccountSql, providerLabel, providerNamed } from "../../domain/providers.js"
 import {
@@ -63,7 +64,7 @@ const cut = (text: string | null, chars: number) =>
   text === null || text.length <= chars ? text : `${text.slice(0, chars - 1)}…`
 
 const iso = (at: number | null) => (at === null ? null : new Date(at).toISOString())
-const minute = (at: number | null) => iso(at)?.slice(0, 16).replace("T", " ") ?? null
+const minute = (at: number | null) => (at === null ? null : shownTime(new Date(at).toISOString()))
 const storeId = (text: string) => (/^[1-9]\d{0,15}$/.test(text) ? Number(text) : undefined)
 
 const bodyOr = (body: boolean, column: string) => (body ? column : "NULL")

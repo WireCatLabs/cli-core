@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { captureStreams } from "@wirecat/cli-base"
 import * as v from "valibot"
 import { describe, expect, it } from "vitest"
+import { withoutLocal } from "../../../test/local-times.fixture.js"
 import type { Chat, Message } from "../../domain/models.js"
 import { ENTITIES } from "../../entities/index.js"
 import { openStore } from "../../store/store.js"
@@ -117,7 +118,7 @@ describe("chats documents list", () => {
     const sender = { id: "10", name: "Alice Synthetic" }
     const listed = await call("chats", "documents", "list", "7", "--json")
     expect(listed.stderr).toBe("")
-    expect(json(listed)).toEqual({
+    expect(withoutLocal(json(listed))).toEqual({
       items: [
         {
           url: doc(GONE),
@@ -166,7 +167,12 @@ describe("chats documents list", () => {
         },
       ],
       page: { mode: "page", limit: 20, has_more: false },
-      meta: { run_id: expect.any(String), duration_ms: expect.any(Number), complete: true },
+      meta: {
+        run_id: expect.any(String),
+        duration_ms: expect.any(Number),
+        complete: true,
+        timezone: expect.any(String),
+      },
     })
   })
 

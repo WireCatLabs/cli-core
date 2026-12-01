@@ -5,6 +5,7 @@ import { captureStreams } from "@wirecat/cli-base"
 import { itemEnvelopeSchema } from "@wirecat/cli-base/standards"
 import * as v from "valibot"
 import { describe, expect, it, vi } from "vitest"
+import { withoutLocal } from "../../../test/local-times.fixture.js"
 import type { OfficialChatStats } from "../../domain/models.js"
 import { ENTITIES } from "../../entities/index.js"
 import type { MessengerAdapter } from "../../ports/messenger.js"
@@ -81,7 +82,7 @@ describe("stats chats official", () => {
     const result = await setup({ officialChatStats })(["@synthetic", "--json"])
     expect(result.code).toBe(0)
     const body = v.parse(itemEnvelopeSchema(ENTITIES.official_stats), JSON.parse(result.stdout))
-    expect(body.item).toEqual({
+    expect(withoutLocal(body.item)).toEqual({
       chat_id: "-1007",
       title: "Synthetic channel",
       kind: "channel",

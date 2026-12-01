@@ -5,6 +5,7 @@ import { CliError } from "@wirecat/cli-base"
 import { annotate } from "@wirecat/cli-base/commands"
 import { Command } from "commander"
 import { parseDuration } from "../../domain/duration.js"
+import { shownTime } from "../../domain/moment.js"
 import { isCliFailure } from "../../errors/failures.js"
 import { envName } from "../../ports/app.js"
 import { runEvent } from "../../runs/scope.js"
@@ -548,7 +549,7 @@ export const jobsCommand = (messenger: Messenger): Command => {
 }
 
 const jobLine = (one: ReturnType<typeof jobItem>) =>
-  `${one.id}  ${one.state.padEnd(9)}  ${one.started_at.slice(0, 16).replace("T", " ")}  ${one.chat}  ` +
+  `${one.id}  ${one.state.padEnd(9)}  ${shownTime(one.started_at)}  ${one.chat}  ` +
   `${one.fetched} fetched${one.issue ? `  ${one.issue.message}` : ""}${one.error ? `  ${one.error.message}` : ""}`
 
 const findJob = (messenger: Messenger, context: MessengerContext, id: string | undefined): Job => {

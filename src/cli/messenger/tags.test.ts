@@ -6,6 +6,7 @@ import { listEnvelopeSchema } from "@wirecat/cli-base/standards"
 import * as v from "valibot"
 import { describe, expect, it } from "vitest"
 import { ENTITIES, tagging } from "../../entities/index.js"
+import { withLocalTimes } from "../../entities/local-times.js"
 import { openStore, type TagTarget, type TaskTagTarget } from "../../store/store.js"
 import { seedSearchRecipes } from "../../testing/search-recipes.js"
 import { run } from "../program.js"
@@ -127,7 +128,10 @@ describe("tags", () => {
       unchanged: ["work"],
     })
 
-    const listed = v.parse(listEnvelopeSchema(tagging), json(await call("tags", "list", "tag:work", "--json")))
+    const listed = v.parse(
+      listEnvelopeSchema(withLocalTimes(tagging)),
+      json(await call("tags", "list", "tag:work", "--json")),
+    )
     expect(listed.page).toEqual({ mode: "page", limit: 20, has_more: false })
     expect(listed.items.map(({ type }: { type: string }) => type)).toEqual(["chat", "contact", "message", "message"])
     expect(json(await call("tags", "list", "type:contact", "--json")).items).toHaveLength(2)

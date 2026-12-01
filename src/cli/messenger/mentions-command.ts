@@ -1,6 +1,7 @@
 import { annotate } from "@wirecat/cli-base/commands"
 import { Argument, Command } from "commander"
 import { MENTION_KINDS, type MentionKind } from "../../domain/mentions.js"
+import { shownDay } from "../../domain/moment.js"
 import type { Mention } from "../../services/mentions.js"
 import { MENTION_QUERY } from "../../store/store.js"
 import { actorOf } from "../author.js"
@@ -105,7 +106,7 @@ export const mentionsCommand = (messenger: Messenger): Command => {
             .map(
               ({ domain, links, chats, firstAt, lastAt }) =>
                 `${domain}  ${links} link${links === 1 ? "" : "s"} in ${chats} chat${chats === 1 ? "" : "s"}  ` +
-                `${firstAt.slice(0, 10)}…${lastAt.slice(0, 10)}\n`,
+                `${shownDay(firstAt)}…${shownDay(lastAt)}\n`,
             )
             .join(""),
       )

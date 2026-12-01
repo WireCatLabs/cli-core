@@ -5,6 +5,7 @@ import { captureStreams } from "@wirecat/cli-base"
 import { metaOf } from "@wirecat/cli-base/commands"
 import { Command } from "commander"
 import { describe, expect, it } from "vitest"
+import { withoutLocal } from "../../../test/local-times.fixture.js"
 import type { Chat, ChatEvent, MessageEvent } from "../../domain/models.js"
 import type { HistoryBatch, MessengerAdapter } from "../../ports/messenger.js"
 import { storeModeDeps } from "../../services/deps.js"
@@ -146,7 +147,7 @@ describe("chat events of a messenger whose history is pushed to the store", () =
 
     expect(stderr).toBe("")
     expect(code).toBe(0)
-    expect(JSON.parse(stdout).items).toEqual([
+    expect(withoutLocal(JSON.parse(stdout).items)).toEqual([
       {
         chat_id: "7",
         time: added.timestamp,

@@ -1,6 +1,7 @@
 import { CliError } from "@wirecat/cli-base"
 import { annotate } from "@wirecat/cli-base/commands"
 import { Command } from "commander"
+import { shownTime } from "../../domain/moment.js"
 import { savedSearch } from "../../entities/index.js"
 import { isAdminSelection } from "../../services/admin-statistics.js"
 import { readRankingSelection } from "../../services/rankings-selection.js"
@@ -22,7 +23,7 @@ const line = ({ id, name, command, params, runs, lastRunAt }: StoredSearch) =>
     command,
     JSON.stringify(params.text ?? params.ast ?? ""),
     `${runs} runs`,
-    lastRunAt?.slice(0, 16).replace("T", " ") ?? "never run",
+    lastRunAt ? shownTime(lastRunAt) : "never run",
   ].join("  ")
 
 /**

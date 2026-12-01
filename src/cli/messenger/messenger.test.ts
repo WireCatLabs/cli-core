@@ -17,9 +17,11 @@ import { itemEnvelopeSchema, listEnvelopeSchema } from "@wirecat/cli-base/standa
 import { memoryKeyring } from "@wirecat/cli-base/testing"
 import * as v from "valibot"
 import { describe, expect, it, vi } from "vitest"
+import { withoutLocal } from "../../../test/local-times.fixture.js"
 import { parseMarkdown } from "../../domain/markdown.js"
 import type { AddressBookEntry, Chat, Message, WindowedMessage } from "../../domain/models.js"
 import { conversation, ENTITIES } from "../../entities/index.js"
+import { withLocalTimes } from "../../entities/local-times.js"
 import { placeEngines } from "../../kit/engines.js"
 import { sampleMeeting } from "../../meetings/testing/index.js"
 import type { MessengerAdapter, RemoteFile, SendOptions } from "../../ports/messenger.js"
@@ -1640,7 +1642,7 @@ describe("the shared read commands", () => {
     const unlisted = await call(["reactions", "list", "Book", "3"], async () => reacting, env)
 
     const body = JSON.parse(listed.stdout[0] ?? "")
-    expect(body.items).toEqual([
+    expect(withoutLocal(body.items)).toEqual([
       { person: { id: "91", name: "Ana", username: null }, reaction: "🔥", reacted_at: reactor.reactedAt },
     ])
     expect(v.safeParse(ENTITIES.reaction, body.items[0]).success).toBe(true)
@@ -2312,7 +2314,7 @@ describe("the shared read commands", () => {
     const hidden = await voters()
     const unlisted = await call(["polls", "voters", "Book", "3"], async () => polling, env)
 
-    expect(JSON.parse(listed.stdout[0] ?? "").items).toEqual([
+    expect(withoutLocal(JSON.parse(listed.stdout[0] ?? "").items)).toEqual([
       { person_id: "91", name: "Ana", username: null, answers: ["MA"], voted_at: vote.votedAt },
     ])
     expect(asked).toEqual([{ limit: 5, answerId: "MA" }])
@@ -3846,7 +3848,7 @@ describe("the shared read commands", () => {
       { provider: "telegram" },
     )
     expect(v.safeParse(ENTITIES.contact_context, JSON.parse(inChat.stdout[0] ?? "null").item).success).toBe(true)
-    expect(JSON.parse(inChat.stdout[0] ?? "null").item.chats).toEqual([
+    expect(withoutLocal(JSON.parse(inChat.stdout[0] ?? "null").item.chats)).toEqual([
       expect.objectContaining({ chat: { id: "11", title: "Ana", kind: "dialog" }, messages: [{ at, text: "hello" }] }),
     ])
     const detailed = await call(
@@ -4416,7 +4418,7 @@ describe("the shared read commands", () => {
     const built = await call(["conversations", "links", "rebuild", "--chat", "7", "--json"], never, env)
     expect(JSON.parse(built.stdout[0] ?? "").item).toMatchObject({ chat: "7", messages: 3, conversations: 1 })
     const listed = v.parse(
-      listEnvelopeSchema(conversation),
+      listEnvelopeSchema(withLocalTimes(conversation)),
       JSON.parse((await call(["conversations", "list", "7", "--json"], never, env)).stdout[0] ?? ""),
     )
     expect(listed.items).toMatchObject([{ first_message: "msg:chat/500/7/1", messages_count: 3, senders_count: 1 }])

@@ -9,6 +9,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest"
 import type { Message } from "../../domain/models.js"
 import { ENTITIES } from "../../entities/index.js"
 import { job as jobEntity } from "../../entities/job.js"
+import { withLocalTimes } from "../../entities/local-times.js"
 import { messageSync } from "../../entities/message-transfer.js"
 import type { MessengerAdapter, ServerReads } from "../../ports/messenger.js"
 import type { Fetching } from "../../ports/traits.js"
@@ -112,7 +113,8 @@ const call = async (
     if (entity) for (const item of body.items ?? [body.item]) v.parse(ENTITIES[entity] as v.GenericSchema, item)
   }
 
-  if (code === 0 && argv[0] === "messages" && argv[1] === "sync" && body?.item) v.parse(messageSync, body.item)
+  if (code === 0 && argv[0] === "messages" && argv[1] === "sync" && body?.item)
+    v.parse(withLocalTimes(messageSync), body.item)
   return {
     code,
     body,
@@ -656,7 +658,7 @@ describe("store fetch in the background", () => {
     expect(calls[0]?.env).toMatchObject({ CHAT_PROFILE: "default", CHAT_BACKFILL_JOB: job })
     expect(calls[0]?.env.CHAT_TIMEOUT).toBeUndefined()
     const listed = v.parse(
-      listEnvelopeSchema(jobEntity),
+      listEnvelopeSchema(withLocalTimes(jobEntity)),
       (await call(["store", "jobs", "list", "--json"], idle, env)).answer,
     )
     expect(listed.items).toEqual([

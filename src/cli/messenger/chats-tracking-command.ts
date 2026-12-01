@@ -1,5 +1,6 @@
 import { annotate } from "@wirecat/cli-base/commands"
 import { Command } from "commander"
+import { shownDay } from "../../domain/moment.js"
 import { TRACKED_DAYS } from "../../services/chats.js"
 import { LOCAL_READ, LOCAL_WRITE } from "../effects.js"
 import { itemOf, renderAnswer, snakeKeys } from "../envelope.js"
@@ -37,7 +38,7 @@ export const trackingCommand = (messenger: Messenger): Command => {
         lines(({ chat_id, title, tracked_at, last_count }) =>
           [
             title ? `${title} (${chat_id})` : chat_id,
-            tracked_at.slice(0, 10),
+            shownDay(tracked_at),
             last_count
               ? `${last_count.day}: ${last_count.participants ?? "?"}${last_count.complete ? "" : " (partial)"}`
               : "",

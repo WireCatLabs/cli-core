@@ -127,7 +127,7 @@ describe("replies test", () => {
     expect(JSON.parse(modeled.stdout.join("")).meta).toEqual(
       expect.objectContaining({ window: { since: expect.stringMatching(/Z$/) } }),
     )
-    expect(JSON.parse(modeled.stdout.join("")).meta).not.toHaveProperty("timezone")
+    expect(JSON.parse(modeled.stdout.join("")).meta.timezone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone)
     expect(fetcher).toHaveBeenCalledTimes(1)
     const configPath = join(env.CHAT_CONFIG_DIR, "config.json")
     const config = JSON.parse(readFileSync(configPath, "utf8"))

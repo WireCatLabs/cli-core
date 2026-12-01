@@ -90,6 +90,7 @@ import {
   topicIcon,
 } from "./list-results.js"
 import { messageEvent, serveSummary, watchedMessage, watchItem } from "./listener.js"
+import { withLocalTimes } from "./local-times.js"
 import { mailCounts } from "./mail-counts.js"
 import { mailFindings } from "./mail-findings.js"
 import { mediaArchive, mediaArchiveCheck, mediaArchiveMove, mediaArchiveTimer } from "./media-archive.js"
@@ -410,7 +411,7 @@ export {
   watchItem,
 }
 
-export const ENTITIES = {
+const DECLARED = {
   sync_progress: syncProgress,
   deal,
   lead,
@@ -707,6 +708,11 @@ export const ENTITIES = {
   task_stats: taskStats,
   template,
 } as const
+
+/** Every answer entity, each UTC time with its optional `<key>_local` companion. */
+export const ENTITIES = Object.fromEntries(
+  Object.entries(DECLARED).map(([name, schema]) => [name, withLocalTimes(schema)]),
+) as typeof DECLARED
 
 export type EntityName = keyof typeof ENTITIES
 

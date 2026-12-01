@@ -1,5 +1,6 @@
 import { CliError } from "@wirecat/cli-base"
 import { parseLucene, type QueryNode } from "@wirecat/cli-base/query"
+import { shownDay } from "../domain/moment.js"
 import { providerNamed } from "../domain/providers.js"
 import { PROFILE_PLACEHOLDER, storedProfilesFor } from "../domain/ref-summaries.js"
 import { MESSAGE_PARSING } from "../search/lucene/types.js"
@@ -199,7 +200,7 @@ export const heldPeriodsOf = async (
   }
 }
 
-const day = (at: string | null) => at?.slice(0, 10) ?? "no date"
+const day = (at: string | null) => (at ? shownDay(at) : "no date")
 
 const GAPS = {
   before: "the period asked starts before what it holds",

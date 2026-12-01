@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises"
 import { CliError } from "@wirecat/cli-base"
 import type { Chat, ChatKind, Id, Message } from "../domain/models.js"
+import { shownDay } from "../domain/moment.js"
 import type { ActionableError } from "../domain/recovery.js"
 import { capability, type MessengerAdapter, type ThreadRefresh, type ThreadRoot } from "../ports/messenger.js"
 import type { Fetching } from "../ports/traits.js"
@@ -582,7 +583,7 @@ export const fetchInto = async ({
     before = byTime
       ? new Date(boundary + (fresh > 0 && !(window && fetching.beforeInclusive) ? 1 : 0)).toISOString()
       : String(boundary)
-    note(`${fetched} messages so far, back to ${fromAt.slice(0, 10)}`)
+    note(`${fetched} messages so far, back to ${shownDay(fromAt)}`)
     const wait = fetching.jitter ? pauseMs * (1 + Math.random()) : pauseMs
     await sleep(wait, undefined, { signal: stop }).catch(() => {})
   }

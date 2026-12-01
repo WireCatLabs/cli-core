@@ -5,6 +5,7 @@ import { hitFiles } from "../../domain/attachments.js"
 import { BUSINESS_KINDS, type BusinessKind } from "../../domain/business.js"
 import { formatLocator, parseLocator } from "../../domain/locator.js"
 import { senderIsMe } from "../../domain/models.js"
+import { shownDay } from "../../domain/moment.js"
 import { chosenTextModel } from "../../embeddings/models.js"
 import type { ENTITIES } from "../../entities/index.js"
 import type { SearchTotal } from "../../search/total.js"
@@ -146,7 +147,7 @@ const metaOf = (
     : {}),
 })
 
-const day = (at: string | null) => at?.slice(0, 10) ?? "no date"
+const day = (at: string | null) => (at ? shownDay(at) : "no date")
 
 /**
  * What the store holds of a chat that is not complete, in words. A chat that reaches its first message is only

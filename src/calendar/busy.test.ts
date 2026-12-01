@@ -1,6 +1,7 @@
 import { metaSchema } from "@wirecat/cli-base/standards"
 import * as v from "valibot"
 import { describe, expect, it } from "vitest"
+import { withoutLocal } from "../../test/local-times.fixture.js"
 import { freeSlots, workingHoursOf } from "./busy.js"
 import { repeatRule } from "./recurrence.js"
 import { calendarTestProgram } from "./testing/answers.js"
@@ -45,7 +46,7 @@ describe("calendars busy", () => {
   it("answers the synced calendars and each person named, with only their busy times", async () => {
     const { cli } = await setup()
     const answer = await cli("calendars", "busy", "starts_at>=today", "ends_at<=today", "person:Ana@example.com")
-    expect(answer).toEqual({
+    expect(withoutLocal(answer)).toEqual({
       starts_at: "2026-11-02T00:00:00.000Z",
       ends_at: "2026-11-03T00:00:00.000Z",
       timezone: "UTC",
@@ -76,7 +77,7 @@ describe("calendars busy", () => {
       ...["calendars", "busy", "ends_at<=2026-11-02", "person:ana@example.com", "person:bo@example.com"],
       ...["--duration-minutes", "60", "--hours", "08:00-13:00"],
     )
-    expect(answer.slots).toEqual([
+    expect(withoutLocal(answer.slots)).toEqual([
       { starts_at: "2026-11-02T08:00:00.000Z", ends_at: "2026-11-02T09:00:00.000Z" },
       { starts_at: "2026-11-02T10:00:00.000Z", ends_at: "2026-11-02T11:00:00.000Z" },
       { starts_at: "2026-11-02T12:00:00.000Z", ends_at: "2026-11-02T13:00:00.000Z" },

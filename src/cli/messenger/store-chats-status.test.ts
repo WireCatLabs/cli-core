@@ -5,6 +5,7 @@ import { captureStreams } from "@wirecat/cli-base"
 import { itemEnvelopeSchema } from "@wirecat/cli-base/standards"
 import * as v from "valibot"
 import { describe, expect, it } from "vitest"
+import { withoutLocal } from "../../../test/local-times.fixture.js"
 import type { Message } from "../../domain/models.js"
 import { ENTITIES } from "../../entities/index.js"
 import { openCache } from "../../store/open.js"
@@ -129,7 +130,7 @@ describe("store chats status", () => {
     expect(result.code, result.stderr).toBe(0)
     const body = JSON.parse(result.stdout)
     v.parse(itemEnvelopeSchema(ENTITIES.chat_coverage), body)
-    expect(body.item).toEqual({
+    expect(withoutLocal(body.item)).toEqual({
       chats: 4,
       fetched: 1,
       partial: 2,

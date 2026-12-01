@@ -14,6 +14,7 @@ import { dirname, join } from "node:path"
 import { captureStreams } from "@wirecat/cli-base"
 import * as v from "valibot"
 import { describe, expect, it } from "vitest"
+import { withoutLocal } from "../../../test/local-times.fixture.js"
 import { holdersOf } from "../../background/processes.js"
 import { RULES_VERSION } from "../../conversations/link.js"
 import { DEFAULT_TASK_CATEGORIES } from "../../domain/task-categories.js"
@@ -235,7 +236,7 @@ describe("store check", () => {
     ;(await seeded(env)).close()
 
     const { answer } = await call(["store", "check", "--json"], env)
-    expect(answer.chats_behind).toEqual([
+    expect(withoutLocal(answer.chats_behind)).toEqual([
       {
         provider: "chat",
         account: "500",

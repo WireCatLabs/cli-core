@@ -5,6 +5,7 @@ import { captureStreams } from "@wirecat/cli-base"
 import { Command } from "commander"
 import * as v from "valibot"
 import { afterEach, expect, it } from "vitest"
+import { withLocalTimes } from "../entities/local-times.js"
 import { addMeetingSearchCommand } from "../meetings/cli/index.js"
 import { type MeetingSave, meetingTagChange, meetingTagging } from "../meetings/index.js"
 import { sampleMeeting } from "../meetings/testing/index.js"
@@ -101,7 +102,7 @@ it("marks every call of the account where the words are said, and a rerun marks 
   const first = await pbx(store, office, "tags", "add", "complaint", "--matching", "refund")
   expect(first.stderr).toBe("")
   expect(first.code).toBe(0)
-  v.parse(meetingTagChange, first.answer.item)
+  v.parse(withLocalTimes(meetingTagChange), first.answer.item)
   expect(first.answer.item).toMatchObject({ tags: ["complaint"], matched: 2 })
   expect(first.answer.item.changed).toHaveLength(2)
   for (const id of [ids.refund, ids.twice])
@@ -122,7 +123,7 @@ it("marks every call of the account where the words are said, and a rerun marks 
 
   const listed = await pbx(store, office, "tags", "list", "tag:complaint")
   expect(listed.code).toBe(0)
-  for (const item of listed.answer.items) v.parse(meetingTagging, item)
+  for (const item of listed.answer.items) v.parse(withLocalTimes(meetingTagging), item)
   expect(listed.answer.items.map((item: { meeting_id: number }) => item.meeting_id).sort()).toEqual(
     [ids.refund, ids.twice, later.meeting.id].sort(),
   )

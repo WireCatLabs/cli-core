@@ -19,6 +19,8 @@ import type { Command } from "commander"
 import * as v from "valibot"
 import { currentRun } from "../runs/scope.js"
 import { readsZone } from "../search/service-query.js"
+import { answerEntitySchema } from "./answer-entity.js"
+import { exchangedLocally } from "./beside-local.js"
 import { compactText, entityRows, rowShapeOf, rowsOfEntity, TEXT_CHARS } from "./compact.js"
 import { environmentOf, setExitCode } from "./context.js"
 import { largeAnswerSteps, SOFT_OUTPUT_BYTES } from "./output-budget.js"
@@ -271,8 +273,15 @@ export const renderAnswer = <T>(
   const sealedBody = sealed(kept) as ListEnvelope<T> | ItemEnvelope<T>
   const environment = environmentOf(command)
   const drawn = compact && !environment.agent
-  const whole =
-    format === "json" && !drawn && !environment.agent ? withLargeAnswerStep(command, sealedBody) : sealedBody
+  const exchanged =
+    (format === "json" || format === "jsonl") && !drawn
+      ? exchangedLocally(
+          sealedBody,
+          timezoneOf(command.optsWithGlobals<{ timezone?: string }>().timezone),
+          answerEntitySchema(command),
+        )
+      : sealedBody
+  const whole = format === "json" && !drawn && !environment.agent ? withLargeAnswerStep(command, exchanged) : exchanged
   if (drawn) {
     const lined = whole.next ? { ...whole, next: compactSteps(root, whole.next) } : whole
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone

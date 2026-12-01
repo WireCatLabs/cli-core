@@ -1597,8 +1597,8 @@ describe("the MCP server", () => {
           {} as SendGuard,
         ),
       )
-      expect(threadAnswer(await direct.messages.thread("7", "5"), { provider: "chat", account: "500" }).item).toEqual(
-        context.body.item,
+      expect(context.body.item).toMatchObject(
+        threadAnswer(await direct.messages.thread("7", "5"), { provider: "chat", account: "500" }).item,
       )
     } finally {
       await store.close()

@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { captureStreams } from "@wirecat/cli-base"
 import * as v from "valibot"
 import { describe, expect, it } from "vitest"
+import { withoutLocal } from "../../../test/local-times.fixture.js"
 import type { Message } from "../../domain/models.js"
 import { ENTITIES, type EntityName } from "../../entities/index.js"
 import { openStore } from "../../store/store.js"
@@ -215,7 +216,7 @@ describe("mentions", () => {
     const { code, stdout } = await chat("mentions", "domains", "--json")
 
     expect(code).toBe(0)
-    expect(JSON.parse(stdout).items).toEqual([
+    expect(withoutLocal(JSON.parse(stdout).items)).toEqual([
       {
         domain: "google.com",
         links: 1,

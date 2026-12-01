@@ -5,6 +5,7 @@ import { captureStreams } from "@wirecat/cli-base"
 import { Command } from "commander"
 import * as v from "valibot"
 import { afterEach, expect, it } from "vitest"
+import { withLocalTimes } from "../entities/local-times.js"
 import { callStats, type MeetingSave } from "../meetings/index.js"
 import { sampleMeeting } from "../meetings/testing/index.js"
 import { readCallStats } from "../services/call-stats.js"
@@ -139,7 +140,7 @@ const show = async (store: MessageStore, accountId: number, ...args: string[]) =
   expect(streams.stderr.join("")).toBe("")
   expect(code).toBe(0)
   const answer = JSON.parse(streams.stdout.join(""))
-  v.parse(callStats, answer.item)
+  v.parse(withLocalTimes(callStats), answer.item)
   return answer
 }
 

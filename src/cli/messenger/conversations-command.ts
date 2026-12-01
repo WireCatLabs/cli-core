@@ -4,6 +4,7 @@ import { Command, Option } from "commander"
 import { analysisConsents } from "../../analysis/consents.js"
 import { openAnalysis, providerIdentity } from "../../analysis/provider.js"
 import { runAnalysis } from "../../analysis/runner.js"
+import { shownSpan, shownTime } from "../../domain/moment.js"
 import { DEFAULT_TEXT_MODEL } from "../../embeddings/models.js"
 import { isLocal } from "../../embeddings/remote.js"
 import { chatSendingAllowed, chatSendingAskRefusal } from "../../models/chat-sending.js"
@@ -393,7 +394,7 @@ export const conversationsCommand = (messenger: Messenger): Command => {
       `${batch.batch}\n${batch.messages
         .map(
           (one) =>
-            `${one.answer ? "?" : " "} ${one.id}  ${one.at.slice(0, 16).replace("T", " ")}  ${one.sender.name ?? one.sender.id ?? ""}` +
+            `${one.answer ? "?" : " "} ${one.id}  ${shownTime(one.at)}  ${one.sender.name ?? one.sender.id ?? ""}` +
             `${one.replyTo ? `  ↳ ${one.replyTo}` : ""}\n    ${one.text.replaceAll("\n", "\n    ")}\n`,
         )
         .join("")}`,
@@ -835,11 +836,11 @@ export const linksCommand = (messenger: Messenger): Command =>
     })
 
 const line = (one: ConversationSummary) =>
-  `${one.id}  ${one.firstAt.slice(0, 16).replace("T", " ")}–${one.lastAt.slice(11, 16)}  ` +
+  `${one.id}  ${shownSpan(one.firstAt, one.lastAt)}  ` +
   `${one.messageCount} messages · ${one.senders} people · from message ${one.firstMessageId}`
 
 const itemLine = (one: ConversationItem) =>
-  `${one.id}  ${one.started_at.slice(0, 16).replace("T", " ")}–${one.ended_at.slice(11, 16)}  ` +
+  `${one.id}  ${shownSpan(one.started_at, one.ended_at)}  ` +
   `${one.messages_count} messages · ${one.senders_count} people · from ${one.first_message}`
 
 /** In a scheduled agent's run (`mark`), other people's lines go between the run's markers, as JSON marks them. */
@@ -851,7 +852,7 @@ const hitLine = ({ summary, chunk, score, stale, locator, lines }: FoundConversa
 const readinessLine = ({ chat, state, graph, pending, vectors }: ChatReadiness, model: string) =>
   graph === null
     ? `${chat}  ${state} — \`conversations links rebuild --chat ${chat}\``
-    : `${chat}  ${state}  built ${graph.builtAt.slice(0, 16).replace("T", " ")}, rules v${graph.rulesVersion}` +
+    : `${chat}  ${state}  built ${shownTime(graph.builtAt)}, rules v${graph.rulesVersion}` +
       `${graph.outdatedRules ? " (outdated)" : ""} · not in the build: ${pending.new} new, ${pending.edited} edited, ` +
       `${pending.deleted} deleted · ${model}: ${vectors.current} current, ${vectors.stale} stale, ` +
       `${vectors.missing} missing of ${vectors.chunks} chunks`

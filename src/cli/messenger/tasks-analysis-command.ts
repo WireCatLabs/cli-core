@@ -1,6 +1,7 @@
 import { annotate } from "@wirecat/cli-base/commands"
 import type { Command } from "commander"
 import { formatLocator } from "../../domain/locator.js"
+import { shownTime } from "../../domain/moment.js"
 import { storedChatId } from "../../services/message-resolution.js"
 import { momentOf } from "../../services/moment.js"
 import {
@@ -21,7 +22,7 @@ import { positiveCount } from "../paging.js"
 import { nextStep } from "../steps.js"
 import { type Messenger, messengerContext, refuseLocalWrite } from "./context.js"
 
-const when = (at: string | null) => (at === null ? "—" : at.slice(0, 16).replace("T", " "))
+const when = (at: string | null) => (at === null ? "—" : shownTime(at))
 
 const sinceOf = (typed: string | undefined) =>
   typed === undefined ? undefined : new Date(momentOf(typed, "--since-time")).toISOString()

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Command } from "commander"
 import { afterEach, describe, expect, it } from "vitest"
+import { withoutLocal } from "../../../test/local-times.fixture.js"
 import { provide } from "../../cli/context.js"
 import { withUntrustedMarked } from "../../cli/untrusted-marks.js"
 import { addProvider, useProviders } from "../../domain/providers.js"
@@ -160,7 +161,7 @@ describe("tracker commands", () => {
   it("lists sprints, narrows issues by sprint, and says when deletions are next looked for", async () => {
     const { cli } = await setup()
     const synced = await cli("sync")
-    expect(synced.item.deletions).toEqual({
+    expect(withoutLocal(synced.item.deletions)).toEqual({
       checked: new Date(NOW).toISOString(),
       due: new Date(NOW + 86_400_000).toISOString(),
     })

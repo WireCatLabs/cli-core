@@ -27,6 +27,7 @@ import {
 import type { Ran, ServerSystem } from "../../background/system.js"
 import type { Chat } from "../../domain/models.js"
 import { scheduledJob } from "../../entities/index.js"
+import { withLocalTimes } from "../../entities/local-times.js"
 import type { MailWaiting } from "../../mail/marks.js"
 import type { MessengerAdapter } from "../../ports/messenger.js"
 import { pickChat } from "../../resolve.js"
@@ -1343,7 +1344,7 @@ describe.runIf(process.platform !== "win32")("an agent gated on new mail", () =>
       max_cost_per_day_usd: 5,
       last: { cost_usd: 3, skipped: { why: expect.stringContaining("$5.00"), reason: "cost.day-cap" } },
     })
-    expect(v.safeParse(scheduledJob, listed).success).toBe(true)
+    expect(v.safeParse(withLocalTimes(scheduledJob), listed).success).toBe(true)
 
     const spend = join(file, "..", "spend.json")
     writeFileSync(spend, JSON.stringify({ day: "2000-01-01", usd: 6 }))
@@ -1813,7 +1814,7 @@ describe("delivery after a run", () => {
     ])
     const listed = JSON.parse((await call(["list", "--json"], env, system)).out).items[0]
     expect(listed.deliver_to).toEqual(["telegram-bot:personal/user:42", "email:work/me@example.com"])
-    expect(v.safeParse(scheduledJob, listed).success).toBe(true)
+    expect(v.safeParse(withLocalTimes(scheduledJob), listed).success).toBe(true)
 
     const bad = await call(
       ["agent", "other", "claude", "p", "--at", "08:30", "--deliver-to", "telegram-bot:personal/Family"],
@@ -1841,7 +1842,7 @@ describe("a schedule kept without its timer", () => {
     expect(JSON.parse(readFileSync(file, "utf8")).paused).toBe(true)
     expect(JSON.parse((await call(["list", "--json"], env, system)).out).items[0]).toMatchObject({ paused: true })
     const listed = JSON.parse((await call(["list", "--json"], env, system)).out).items[0]
-    expect(v.safeParse(scheduledJob, listed).success).toBe(true)
+    expect(v.safeParse(withLocalTimes(scheduledJob), listed).success).toBe(true)
 
     expect((await call(["resume", "keep"], env, system)).code).toBe(0)
     expect(existsSync(join(units, "chat-schedule-keep.timer"))).toBe(true)

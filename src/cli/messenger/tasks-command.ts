@@ -1,6 +1,7 @@
 import { CliError } from "@wirecat/cli-base"
 import { annotate } from "@wirecat/cli-base/commands"
 import { Command } from "commander"
+import { shownTime } from "../../domain/moment.js"
 import { readOnlyLockOf, readOnlyRefusal } from "../../ports/app.js"
 import { AGENDA_QUERY, type Agenda, agendaItem } from "../../services/agenda.js"
 import { storedChatId } from "../../services/message-resolution.js"
@@ -42,7 +43,7 @@ const line = ({ id, key, state, kind, group, createdAt, message, note }: TaskVie
     state.padEnd(9),
     kind.padEnd(8),
     group,
-    createdAt.toISOString().slice(0, 16).replace("T", " "),
+    shownTime(createdAt.toISOString()),
     note
       ? `${note.title ?? "Note"}: ${note.text.replace(/\s+/g, " ").slice(0, 80)}`
       : message
@@ -50,7 +51,7 @@ const line = ({ id, key, state, kind, group, createdAt, message, note }: TaskVie
         : "(not in the store)",
   ].join("  ")
 
-const when = (at: string | null) => (at === null ? "—" : at.slice(0, 16).replace("T", " "))
+const when = (at: string | null) => (at === null ? "—" : shownTime(at))
 
 const toReview = (count: number | undefined) =>
   count ? `; ${count} possible duplicate pair(s) went to tasks duplicates list` : ""
@@ -922,7 +923,7 @@ export const tasksStatsCommand = (messenger: Messenger): Command => {
                   `${open} open`,
                   `${created} created`,
                   `${closed} closed`,
-                  oldestOpenAt ? `oldest ${oldestOpenAt.toISOString().slice(0, 16).replace("T", " ")}` : "",
+                  oldestOpenAt ? `oldest ${shownTime(oldestOpenAt.toISOString())}` : "",
                   medianCloseMs === undefined ? "" : `median ${minutes(medianCloseMs)} to close`,
                 ]
                   .filter(Boolean)

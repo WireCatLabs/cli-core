@@ -1,5 +1,6 @@
 import { CliError } from "@wirecat/cli-base"
 import { timezoneOf, zonedMoment } from "@wirecat/cli-base/query"
+import { clockMeta } from "@wirecat/cli-base/standards"
 
 export interface MomentZone {
   /** The IANA zone a date or a time without a zone is read in; the computer's zone when left out. */
@@ -25,6 +26,36 @@ export const calendarMoment = (wanted: string, flag: string, { zone, end = false
 /** The `YYYY-MM-DD` day `at` falls on in `zone`. */
 export const dayIn = (at: number, zone: string) =>
   new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(at)
+
+export const UTC_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/u
+
+/** The same moment on the zone's wall clock with its offset, `2026-01-15T00:30:00.000+01:00` (WC-TIME-2). @experimental */
+export const localIso = (at: string | number, zone: string): string =>
+  clockMeta(typeof at === "number" ? at : Date.parse(at), zone).now_local
+
+/**
+ * A stored UTC time as a person reads it, `2026-01-15 00:30 +01:00` (WC-TIME-4): read as UTC near midnight it names
+ * the wrong day. Text that is not a UTC time is only cut, since reading it as one would move it.
+ * @experimental
+ */
+export const shownTime = (at: string, zone = timezoneOf()): string => {
+  if (!UTC_TIME.test(at)) return at.slice(0, 16).replace("T", " ")
+  const local = localIso(at, zone)
+  return `${local.slice(0, 16).replace("T", " ")} ${local.slice(23)}`
+}
+
+/** A stored UTC time's day on the zone's calendar. @experimental */
+export const shownDay = (at: string, zone = timezoneOf()): string =>
+  UTC_TIME.test(at) ? localIso(at, zone).slice(0, 10) : at.slice(0, 10)
+
+/** `2026-01-15 00:30–01:10 +01:00`, or both ends whole when they fall on other days or offsets. @experimental */
+export const shownSpan = (from: string, to: string, zone = timezoneOf()): string => {
+  const start = shownTime(from, zone)
+  const end = shownTime(to, zone)
+  return start.slice(0, 10) === end.slice(0, 10) && start.slice(16) === end.slice(16)
+    ? `${start.slice(0, 16)}–${end.slice(11)}`
+    : `${start} – ${end}`
+}
 
 export const MINUTE = 60_000
 export const YEAR = 365 * 24 * 60 * MINUTE

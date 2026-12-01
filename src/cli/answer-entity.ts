@@ -2,6 +2,7 @@ import { annotate, metaOf } from "@wirecat/cli-base/commands"
 import type { Command } from "commander"
 import type * as v from "valibot"
 import { ENTITIES, type EntityName } from "../entities/index.js"
+import { withLocalTimes } from "../entities/local-times.js"
 import type { RowShape } from "./compact.js"
 
 const schemas = new WeakMap<
@@ -22,7 +23,13 @@ export const answerEntity = (
     throw new Error("an answer entity needs an object schema or a union of object schemas")
   if (options.project && !("entries" in options.project) && options.project.type !== "union")
     throw new Error("projection needs an object schema or a union of object schemas")
-  schemas.set(command, { name, schema, ...options })
+  const { project, row } = options
+  schemas.set(command, {
+    name,
+    schema: withLocalTimes(schema),
+    ...(project ? { project: withLocalTimes(project) } : {}),
+    ...(row ? { row } : {}),
+  })
   return annotate(command, { output: { entity: name } })
 }
 

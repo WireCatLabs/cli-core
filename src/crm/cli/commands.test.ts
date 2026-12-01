@@ -8,6 +8,7 @@ import { timezoneOf } from "@wirecat/cli-base/query"
 import { Command } from "commander"
 import * as v from "valibot"
 import { afterEach, describe, expect, it } from "vitest"
+import { withoutLocal } from "../../../test/local-times.fixture.js"
 import { answerEntitySchema } from "../../cli/answer-entity.js"
 import { commandsCommand } from "../../cli/commands-command.js"
 import { provide } from "../../cli/context.js"
@@ -431,7 +432,7 @@ describe("CRM commands", () => {
     source.put("deal", exampleDeal("d1", { title: "Example website", organization: "c1", stage: "quote" }))
     await cli("sync")
     const ref = (await cli("deals", "list")).items.find(({ external_id }) => external_id === "d1")?.ref as string
-    expect((await cli("deals", "show", ref)).item.stage_history).toEqual([
+    expect(withoutLocal((await cli("deals", "show", ref)).item.stage_history)).toEqual([
       { from: null, to: "New", at: expect.any(String), exact: false },
       { from: "New", to: "Quote sent", at: expect.any(String), exact: false },
     ])

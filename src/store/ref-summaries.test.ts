@@ -1,7 +1,7 @@
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { CacheDatabase } from "./driver.js"
 import { openCache } from "./open.js"
 import { refSummariesOf } from "./sqlite/ref-summaries.js"
@@ -54,7 +54,11 @@ const SEED = [
 ]
 
 const live: (MessageStore | CacheDatabase)[] = []
+beforeEach(() => {
+  vi.stubEnv("TZ", "Europe/Madrid")
+})
 afterEach(async () => {
+  vi.unstubAllEnvs()
   for (const one of live.splice(0)) await one.close()
 })
 
@@ -111,7 +115,7 @@ describe("store.refs.summaries", () => {
     }
     expect(refs.map(row)).toEqual([
       ["chat", "Сайт + автоматизация", "MAX", iso, "max", "max", "available"],
-      ["message", "Ana Example · 2026-10-19 14:20", "Сайт + автоматизация", iso, "max", "max", "available"],
+      ["message", "Ana Example · 2026-10-19 16:20 +02:00", "Сайт + автоматизация", iso, "max", "max", "available"],
       ["contact", "Ana Example", "MAX", null, "max", "max", "available"],
       ["contact", "@kai", "MAX", null, "max", "max", "available"],
       ["email_thread", "Invoice", "owner@example.com", iso, "email", null, "available"],
@@ -174,7 +178,7 @@ describe("store.refs.summaries", () => {
     ])
     expect([...summaries.values()].map(({ ref, kind, title, state }) => [ref, kind, title, state])).toEqual([
       ["note:72", "note", "Old", "deleted"],
-      ["msg:max/34871122/63488582/11", "message", "Ana Example · 2026-10-19 14:20", "deleted"],
+      ["msg:max/34871122/63488582/11", "message", "Ana Example · 2026-10-19 16:20 +02:00", "deleted"],
       ["chat:max/34871122", "unknown", null, "unavailable"],
       ["doc:413", "unknown", null, "unavailable"],
       ["Note: plan", "unknown", null, "unavailable"],
@@ -224,7 +228,7 @@ describe("store.refs.summaries", () => {
       "chat:email/owner%40example.com/old-thread",
     ])
     expect([...summaries.values()].map(({ kind, title, state }) => [kind, title, state])).toEqual([
-      ["message", "Bob Sample · 2026-10-19 14:20", "available"],
+      ["message", "Bob Sample · 2026-10-19 16:20 +02:00", "available"],
       ["chat", "Old mail", "available"],
     ])
   })

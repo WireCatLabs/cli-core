@@ -5,10 +5,11 @@ import { captureStreams } from "@wirecat/cli-base"
 import { listEnvelopeSchema } from "@wirecat/cli-base/standards"
 import * as v from "valibot"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { withoutLocal } from "../../../test/local-times.fixture.js"
 import type { Message } from "../../domain/models.js"
 import { DEFAULT_TASK_CATEGORIES, withTaskCategory } from "../../domain/task-categories.js"
 import { ENTITIES, task, taskPair } from "../../entities/index.js"
-
+import { withLocalTimes } from "../../entities/local-times.js"
 import { sampleMeeting } from "../../meetings/testing/index.js"
 import { createTaskFromMeeting } from "../../services/meeting-tasks.js"
 import { openCache, openFile } from "../../store/open.js"
@@ -302,7 +303,7 @@ describe("tasks", () => {
       created: false,
     })
     const listed = json(await call("tasks", "list", "--json"))
-    expect(v.parse(listEnvelopeSchema(task), listed).items).toMatchObject([
+    expect(v.parse(listEnvelopeSchema(withLocalTimes(task)), listed).items).toMatchObject([
       { ref: `task:${added.id}`, chat: "chat:chat/500/7", source_message: PROMISE, kind: "promise" },
     ])
   })
@@ -450,7 +451,7 @@ describe("tasks", () => {
     await call("tasks", "add", PROMISE, "--type", "promise", "--category", "money", "--json")
     await call("tasks", "add", "msg:chat/500/7/2", "--type", "question", "--category", "money", "--json")
 
-    expect(json(await call("stats", "tasks", "show", "--json")).item).toEqual({
+    expect(withoutLocal(json(await call("stats", "tasks", "show", "--json")).item)).toEqual({
       open: 2,
       created: 2,
       closed: 0,
@@ -866,7 +867,7 @@ describe("tasks list dates", () => {
     expect([local.items.length, local.meta.timezone]).toEqual([1, "Pacific/Kiritimati"])
     expect((await listed("created_at:2026-11-14")).items).toEqual([])
     expect((await listed("created_at:today")).meta.timezone).toBe("Pacific/Kiritimati")
-    expect((await listed("created_at>2h")).meta.timezone).toBeUndefined()
+    expect((await listed("created_at>2h")).meta.timezone).toBe("Pacific/Kiritimati")
     expect((await listed('created_at>"2026-11-14 23:00"')).items).toHaveLength(1)
     expect((await listed('created_at>"2026-11-15T03:00"')).items).toEqual([])
   })
@@ -942,7 +943,7 @@ describe("tasks that may be one job", () => {
     database.close()
 
     const listed = json(await call("tasks", "duplicates", "list", "--json"))
-    for (const pair of listed.items) expect(v.safeParse(taskPair, pair).success).toBe(true)
+    for (const pair of listed.items) expect(v.safeParse(withLocalTimes(taskPair), pair).success).toBe(true)
 
     expect(listed.items).toMatchObject([
       {
@@ -963,7 +964,7 @@ describe("tasks that may be one job", () => {
 
     const merged = item(await call("tasks", "merge", again, "--into", invoice, "--json"))
     expect(merged).toMatchObject({ pair: { decision: "merged" }, linked: 1, task: { key: invoice } })
-    expect(v.safeParse(taskPair, merged.pair).success).toBe(true)
+    expect(v.safeParse(withLocalTimes(taskPair), merged.pair).success).toBe(true)
     expect(merged.pair).toHaveProperty("decided_at")
     expect(merged.task).toHaveProperty("created_at")
     const shown = item(await call("tasks", "show", again, "--json"))
@@ -972,7 +973,7 @@ describe("tasks that may be one job", () => {
     expect(json(await call("tasks", "duplicates", "list", "decision:unsure", "--json")).items).toEqual([])
 
     const unmerged = item(await call("tasks", "unmerge", again, "--json"))
-    expect(v.safeParse(taskPair, unmerged.pair).success).toBe(true)
+    expect(v.safeParse(withLocalTimes(taskPair), unmerged.pair).success).toBe(true)
     expect(unmerged).toMatchObject({ pair: { decision: "unmerged" }, task: { key: again, status: "open" } })
 
     expect(item(await call("tasks", "duplicates", "reject", again, invoice, "--json"))).toMatchObject({

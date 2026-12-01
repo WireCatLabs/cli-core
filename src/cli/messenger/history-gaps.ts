@@ -1,4 +1,5 @@
 import type { Missing, NextStep } from "@wirecat/cli-base/standards"
+import { shownDay } from "../../domain/moment.js"
 import type { AccountKey, MessageStore, StoredHistorySkip } from "../../store/store.js"
 import { nextStep } from "../steps.js"
 
@@ -7,7 +8,7 @@ const SHOWN = 5
 const reasonOf = (skip: StoredHistorySkip) =>
   skip.reason === "group_too_large"
     ? `a group of ${skip.members ?? "many"} people, not ${skip.unread ? "read" : "saved"}`
-    : `only from ${skip.keptFrom?.slice(0, 10) ?? "the window's start"}`
+    : `only from ${skip.keptFrom ? shownDay(skip.keptFrom) : "the window's start"}`
 
 const nameOf = (skip: StoredHistorySkip) => skip.title ?? skip.chatId
 

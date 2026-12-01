@@ -822,6 +822,17 @@ The file is the adapter kit's `Seed` (`src/kit/seed.ts`) without its test-only f
 - Timestamps are kept in UTC. Each write is the sync's own transaction, so a load that fails half-way leaves what it
   wrote; running it again finishes it.
 
+## Times in answers
+
+Times are stored in UTC, and a `--json` or `--jsonl` answer keeps each one so, ending in `Z`. Beside it is the same
+moment in the zone in use, under the same name with `_local` added (`timestamp_local:
+"2026-01-15T00:30:00.000+01:00"`), and `meta.timezone` names that zone: the one `--timezone` gives where the command
+takes it, else the computer's (WC-TIME-2). `renderAnswer` adds them; the shared entities, `answerEntity` and
+`entityFields` declare them, so `--json=ref,timestamp_local` picks one. Read the day from the `_local` field: a message
+sent at 00:30 in Madrid is 23:30 the day before in UTC. Text lines show the local time with its offset,
+`2026-01-15 00:30 +01:00`, drawn by `shownTime`, `shownDay` and `shownSpan`. A CLI that checks its own strict schema
+against an answer wraps it in `withLocalTimes`. Compact rows (`--compact`) show local times and name the zone once.
+
 ## The store schema a version speaks
 
 `package.json` carries `wirecat.store`: `speaks`, the newest store schema this version migrates a file to, and

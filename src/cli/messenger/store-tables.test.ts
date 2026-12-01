@@ -4,6 +4,7 @@ import { dirname, join } from "node:path"
 import { captureStreams } from "@wirecat/cli-base"
 import * as v from "valibot"
 import { describe, expect, it } from "vitest"
+import { withoutLocal } from "../../../test/local-times.fixture.js"
 import { ENTITIES } from "../../entities/index.js"
 import { MIGRATIONS, migrate } from "../../store/migrations.js"
 import { openCache } from "../../store/open.js"
@@ -132,8 +133,12 @@ describe("store info, about the file", () => {
     expect(body.item.journal_mode).toBe("wal")
     expect(body.item.pages).toMatchObject({ size: 4096, free: 0 })
     expect(body.item.migrations).toHaveLength(MIGRATIONS.length)
-    expect(body.item.migrations[0]).toEqual({ version: 1, min_compatible: 1, applied_at: "2026-10-01T00:00:00.000Z" })
-    expect(body.item.backup).toEqual({
+    expect(withoutLocal(body.item.migrations[0])).toEqual({
+      version: 1,
+      min_compatible: 1,
+      applied_at: "2026-10-01T00:00:00.000Z",
+    })
+    expect(withoutLocal(body.item.backup)).toEqual({
       at: "2026-10-18T02:16:29.000Z",
       file: "wirecat.db.zst",
       checked: "quick_check ok",

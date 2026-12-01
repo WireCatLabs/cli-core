@@ -3,6 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { captureStreams } from "@wirecat/cli-base"
 import { describe, expect, it, vi } from "vitest"
+import { withoutLocal } from "../../../test/local-times.fixture.js"
 import type { Message } from "../../domain/models.js"
 import { migrate } from "../../store/migrations.js"
 import { openSqlite } from "../../store/sqlite/open.js"
@@ -143,7 +144,7 @@ describe("stats messages responses and waiting", () => {
 
   it("counts chats whose newest message asks the owner, leaving out muted chats and channels", async () => {
     const call = await setup()
-    expect((await call("stats", "messages", "waiting", "--json")).json.item).toEqual({
+    expect(withoutLocal((await call("stats", "messages", "waiting", "--json")).json.item)).toEqual({
       chats: 2,
       messages: 3,
       oldest_at: "2026-10-08T07:30:00.000Z",

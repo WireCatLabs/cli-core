@@ -41,6 +41,7 @@ import {
 import { type ServerSystem, thisMachine } from "../../background/system.js"
 import { locationVariables } from "../../background/units.js"
 import { parseDuration } from "../../domain/duration.js"
+import { shownTime } from "../../domain/moment.js"
 import { HOLDER, type MailWaiting } from "../../mail/marks.js"
 import { type AppIdentity, readOnlyLockOf } from "../../ports/app.js"
 import { inside, realPathOf } from "../../sends/upload.js"
@@ -853,18 +854,16 @@ export const scheduleCommandFor = upkeepCommand(
                 `notify ${notify}`,
                 ...(deliverTo ? [`to ${deliverTo.join(", ")}`] : []),
                 last
-                  ? `last ${last.at.slice(0, 16).replace("T", " ")} exit ${last.exitCode}` +
+                  ? `last ${shownTime(last.at)} exit ${last.exitCode}` +
                     (last.failures
-                      ? ` — failing since ${(last.failingSince ?? last.at).slice(0, 16).replace("T", " ")}, ` +
+                      ? ` — failing since ${shownTime(last.failingSince ?? last.at)}, ` +
                         `${last.failures} in a row${last.reason ? `: ${last.reason}` : ""} — ${last.output}`
                       : "")
                   : "not run yet",
                 ...(spentTodayUsd
                   ? [`today ${usd(spentTodayUsd)}${maxCostPerDayUsd ? ` of ${usd(maxCostPerDayUsd)}` : ""}`]
                   : []),
-                ...(last?.skipped
-                  ? [`skipped ${last.skipped.at.slice(0, 16).replace("T", " ")}: ${last.skipped.why}`]
-                  : []),
+                ...(last?.skipped ? [`skipped ${shownTime(last.skipped.at)}: ${last.skipped.why}`] : []),
                 ...(last?.deliveries ?? [])
                   .filter((one) => !one.ok)
                   .map((one) => `not delivered to ${one.to}: ${one.reason}${one.error ? ` (${one.error})` : ""}`),

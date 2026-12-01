@@ -186,6 +186,7 @@ describe("mail review", () => {
       "sender_name",
       "text",
       "timestamp",
+      "timestamp_local",
       "untrusted",
     ])
     expect(threads(await box.json([]))).toEqual(["t-bill"])

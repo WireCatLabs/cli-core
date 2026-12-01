@@ -3,6 +3,7 @@ import { itemEnvelopeSchema, listEnvelopeSchema } from "@wirecat/cli-base/standa
 import { Command } from "commander"
 import * as v from "valibot"
 import { describe, expect, it } from "vitest"
+import { withoutLocal } from "../../test/local-times.fixture.js"
 import { ENTITIES } from "../entities/index.js"
 import { inRun } from "../runs/scope.js"
 import { outputFor } from "./context.js"
@@ -53,7 +54,7 @@ describe("the answer envelope", () => {
     inRun({ runId: "run-1", command: "chats list", startedAt: Date.now() }, () =>
       renderAnswer(list, output, listOf("chats list", { items: [chat], limit: 1, has_more: true, cursor: "c1" })),
     )
-    expect(streams.stdout.map((line) => JSON.parse(line))).toEqual([
+    expect(withoutLocal(streams.stdout.map((line) => JSON.parse(line)))).toEqual([
       { type: "item", data: chat },
       {
         type: "end",
