@@ -3,60 +3,30 @@ import { type BudgetStop, type RunBudget, runBudget } from "../background/budget
 import { TRACKER_KINDS, type TrackerKind } from "../domain/tracker.js"
 import type { MessageStore } from "../store/store.js"
 import type { AccountKey } from "../store/types.js"
+import {
+  BudgetSpent,
+  type Mode,
+  parsed,
+  passDue,
+  passedAt,
+  passName,
+  passRound,
+  type RoundRun,
+  stopping,
+  syncRound,
+} from "../sync/rounds.js"
 import type { TrackerCallContext, TrackerGap, TrackerSource } from "./source.js"
 import { syncTrackerTasks, type TrackerTaskChanges } from "./tasks.js"
 
 const DAY = 86_400_000
-/** An id pass that would mark more than this share of a kind deleted is held: a tracker that lost rights lists none. */
-const MOST_UNLISTED = 0.5
-const GUARDED_FROM = 10
 
-/**
- * `drop`: `--rescan` itself, which drops what is in progress; `full`: a rescan, asked now or by the run it goes on;
- * `allowed`: `--allow-deletions <count>`, how many an id pass the guard holds may still mark deleted.
- */
-interface Mode {
-  drop: boolean
-  full: boolean
-  allowed: number
-}
-
-/** Where a kind stands between runs: the cursor of its last finished round, and the round or id pass in progress. */
-interface TrackerCursor {
-  v: 1
-  /** The tracker's cursor after the last finished round; `null` before the first. */
-  token: string | null
-  /** A round that stopped before its last page: the next run goes on from `page` with the same `from`. */
-  round: { from: string | null; page: string | null } | null
-  /** When the last complete id pass started; 0 before the first. */
-  passAt: number
-}
-
-/** An id pass in progress: the ids read so far, and the page to go on from. */
-interface TrackerPass {
-  v: 1
-  started: number
-  page: string | null
-  ids: string[]
-  /** The sign-in said, during this pass, that it could not read the whole kind. */
-  unread?: true
-}
-
-const fresh = (): TrackerCursor => ({ v: 1, token: null, round: null, passAt: 0 })
-
-const parsed = <T extends { v: number }>(value: string | null | undefined): T | null => {
-  try {
-    const found = JSON.parse(value ?? "null") as T | null
-    return found?.v === 1 ? found : null
-  } catch {
-    return null
-  }
-}
-
-export const trackerCursorName = (kind: TrackerKind): string => `tracker:${kind}`
-const passName = (kind: TrackerKind) => `tracker:${kind}:pass`
+/** The sync state a kind's round is kept under; a scoped kind's is one per container. */
+export const trackerCursorName = (kind: TrackerKind, scope?: string): string =>
+  scope === undefined ? `tracker:${kind}` : `tracker:${kind}@${scope}`
 const GAPS = "tracker:gaps"
 const RESUME = "tracker:resume"
+/** The containers the last sync read, and those it read once and the owner took out of scope since. */
+const SCOPES = "tracker:scopes"
 /** The signed-in user's id: an account is one sign-in, so it never changes once read. */
 const SELF = "tracker:self"
 
@@ -75,6 +45,8 @@ export interface TrackerSyncOptions {
 
 export interface TrackerSyncResult {
   kind: TrackerKind
+  /** The container this round read, for a scoped kind (`TrackerSourceTraits.scoped`). */
+  scope?: string
   /** `full`: everything was listed; `changes`: only what changed since the cursor. */
   round: "full" | "changes"
   /** The cursor was dead, so the round became a full one. */
@@ -95,6 +67,18 @@ export interface TrackerSyncResult {
   error?: string
 }
 
+/**
+ * A scoped tracker's containers, as this sync left them. `read`: the ones it reads now. `refused`: read now, but the
+ * sign-in was refused some of a container this run (gone, or out of its reach), so no row of it was marked deleted.
+ * `removed`: read once and since taken out of scope by the owner; their rows are kept as they were, never marked
+ * deleted for it.
+ */
+export interface TrackerScopes {
+  read: string[]
+  refused: string[]
+  removed: string[]
+}
+
 export interface TrackerSyncReport {
   provider: string
   account: string
@@ -111,6 +95,8 @@ export interface TrackerSyncReport {
    * a sync between them finds no deletion.
    */
   deletions: { checked: string | null; due: string }
+  /** Present for a tracker read one container at a time. */
+  scopes?: TrackerScopes
   /**
    * The owner's tasks from issues assigned to the signed-in user, brought in line with the copy. Absent when the
    * tracker cannot name its user or the run was cancelled; `skipped` says why they were left as they were.
@@ -118,169 +104,36 @@ export interface TrackerSyncReport {
   tasks?: TrackerTaskChanges | { skipped: string }
 }
 
-/** Thrown by `TrackerCallContext.spend` when the budget is spent; the engine turns it into a `partial` stop. */
-class BudgetSpent extends Error {
-  constructor(readonly why: BudgetStop) {
-    super(`the run's budget is spent: ${why}`)
-  }
-}
-
-interface Run {
+interface Run extends RoundRun {
   source: TrackerSource
-  store: MessageStore
-  account: AccountKey
-  now: number
-  budget: RunBudget
-  signal?: AbortSignal
   context: TrackerCallContext
   report: TrackerSyncReport
 }
 
-/**
- * Reads one kind's changes from where it stood, page by page, saving each page and the cursor after it in one
- * transaction: a page is saved with its cursor or not at all, and each commit waits for the disk.
- */
-const syncChanges = async (run: Run, kind: TrackerKind, result: TrackerSyncResult, mode: Mode) => {
-  const { source, store, account, budget } = run
-  const name = trackerCursorName(kind)
-  let cursor = parsed<TrackerCursor>((await store.sync.syncState(account, name))?.value) ?? fresh()
-  let round = mode.drop
-    ? { from: null, page: null }
-    : (cursor.round ?? { from: mode.full ? null : cursor.token, page: null })
-  const moved = (patch: Partial<TrackerCursor>) => {
-    cursor = { ...cursor, ...patch }
-    return { [name]: JSON.stringify(cursor) }
-  }
-  const save = (patch: Partial<TrackerCursor>) => store.sync.setSyncState(account, name, moved(patch)[name] as string)
-  const pages = new Set<string>()
-  for (;;) {
-    result.round = round.from === null ? "full" : "changes"
-    const why = budget.take()
-    if (why) {
-      await save({ round })
-      return why
-    }
-    run.report.progress.requests += 1
-    const page = await source.changes(kind, round.from, round.page ?? undefined, run.context)
-    if (run.signal?.aborted) {
-      await save({ round })
-      return "cancelled" as const
-    }
-    if ("reset" in page) {
-      if (round.from === null)
-        throw new CliError("invalid_response", `${source.provider} refused a full list of ${kind}s`)
-      result.reset = true
-      round = { from: null, page: null }
-      pages.clear()
-      continue
-    }
-    const broken = !page.hasMore
-      ? undefined
-      : page.nextCursor === undefined
-        ? `${source.provider} said there are more ${kind}s but gave no cursor`
-        : pages.has(page.nextCursor)
-          ? `${source.provider} gave the same page of ${kind}s twice`
-          : undefined
-    // A cursor past a broken page would skip the rows the tracker failed to list.
-    let state: Record<string, string> | undefined
-    if (!broken) {
-      if (page.hasMore) {
-        pages.add(page.nextCursor as string)
-        round = { ...round, page: page.nextCursor as string }
-      }
-      state = moved(page.hasMore ? { round } : { token: page.cursor ?? null, round: null })
-    }
-    if (page.items.length) {
-      const changed = await store.tracker.save(account, kind, page.items, run.now, state)
-      result.saved += changed
-      run.report.progress.saved += changed
-    } else if (state) await store.sync.setSyncState(account, name, state[name] as string)
-    run.report.progress.steps += 1
-    if (broken) throw new CliError("invalid_response", broken)
-    if (!page.hasMore) return null
-  }
+/** One round: a kind, or a scoped kind in one container. `swept`: whether its id pass may mark rows deleted. */
+interface Unit {
+  kind: TrackerKind
+  scope?: string
+  key: string
+  swept: boolean
 }
 
-/**
- * Lists every id of the kind and marks deleted each stored row the list lacks. Archived rows are listed, so only a row
- * the tracker deleted outright goes. A pass that stops keeps its ids and goes on next run.
- */
-const passIds = async (run: Run, kind: TrackerKind, result: TrackerSyncResult, mode: Mode) => {
-  const { source, store, account, budget } = run
-  const name = passName(kind)
-  const pending = mode.drop ? null : parsed<TrackerPass>((await store.sync.syncState(account, name))?.value)
-  let pass = pending ?? {
-    v: 1,
-    started: run.now,
-    page: null,
-    ids: [],
-  }
-  for (;;) {
-    const why = budget.take()
-    if (why) {
-      await store.sync.setSyncState(account, name, JSON.stringify(pass))
-      result.pass = "partial"
-      return why
-    }
-    run.report.progress.requests += 1
-    const page = await source.ids(kind, pass.page ?? undefined, run.context)
-    if (run.signal?.aborted) {
-      await store.sync.setSyncState(account, name, JSON.stringify(pass))
-      result.pass = "partial"
-      return "cancelled" as const
-    }
-    pass = { ...pass, ids: [...pass.ids, ...page.items] }
-    if (run.report.gaps.some((gap) => gap.kind === kind)) pass = { ...pass, unread: true }
-    if (page.hasMore) {
-      // A pass that ended early would mark every unread row deleted.
-      if (page.nextCursor === undefined || page.nextCursor === pass.page)
-        throw new CliError("invalid_response", `${source.provider} gave no new page of ${kind} ids`)
-      pass = { ...pass, page: page.nextCursor }
-      await store.sync.setSyncState(account, name, JSON.stringify(pass))
-      continue
-    }
-    const cursorName = trackerCursorName(kind)
-    const cursor = parsed<TrackerCursor>((await store.sync.syncState(account, cursorName))?.value) ?? fresh()
-    // Apart, a crash between them would run a pass again whose marks are saved, or drop one without its `passAt`.
-    const state = { [name]: "null", [cursorName]: JSON.stringify({ ...cursor, passAt: pass.started }) }
-    const stored = await store.tracker.count(account, kind)
-    const unlisted = await store.tracker.removeUnlisted(account, kind, pass.ids, pass.started, run.now, {
-      dryRun: true,
-    })
-    const unread = pass.unread === true || run.report.gaps.some((gap) => gap.kind === kind)
-    const emptied = pass.ids.length === 0 && unlisted > 0
-    const many = emptied || (stored >= GUARDED_FROM && unlisted > stored * MOST_UNLISTED)
-    // What the sign-in could not read is not gone: no flag marks it deleted.
-    if (unlisted > 0 && (unread || (many && unlisted > mode.allowed))) {
-      result.pass = "held"
-      result.held = unread
-        ? `${source.provider} could not read all ${kind}s, so the ${unlisted} it did not list stay; nothing was ` +
-          "marked deleted. Check the sign-in's rights, then run sync again"
-        : `${source.provider} listed ${pass.ids.length} ${kind} ids, so ${unlisted} of the ${stored} stored would be ` +
-          `marked deleted; nothing was. Check the sign-in's rights, then run sync --allow-deletions ${unlisted} to ` +
-          "let them through"
-      await store.sync.applyDelta(account, { state })
-    } else {
-      result.unlisted += await store.tracker.removeUnlisted(account, kind, pass.ids, pass.started, run.now, { state })
-      result.pass = "complete"
-    }
-    return null
-  }
-}
+const unitKey = (kind: TrackerKind, scope?: string) => (scope === undefined ? kind : `${kind}@${scope}`)
 
-const stopping = async (step: () => Promise<BudgetStop | null>): Promise<BudgetStop | null> => {
-  try {
-    return await step()
-  } catch (error) {
-    if (error instanceof BudgetSpent) return error.why
-    throw error
-  }
+interface ScopeState {
+  v: 1
+  read: string[]
+  out: string[]
 }
 
 /**
  * Brings one tracker account's copy up to date: each kind's changes since its cursor, then, once a day, a pass over
  * every id that marks deleted what the tracker no longer has. A run that hits its budget stops where it is, saved,
  * and the next one goes on from there. A kind that fails is named and the others still sync.
+ *
+ * A tracker read one container at a time (`traits.scoped`, `scopes()`) has a round and an id pass per kind and
+ * container. A pass marks deleted only rows of its own container, and only after it listed that container in full
+ * with no refusal; a container the owner took out of scope is never swept, and its cursors start over when it is back.
  */
 export const syncTracker = async (
   source: TrackerSource,
@@ -302,34 +155,68 @@ export const syncTracker = async (
     deletions: { checked: null, due: new Date(now).toISOString() },
   }
   const said = new Set<string>()
+  // The rounds, and the containers, the sign-in refused something in this run: their passes mark nothing.
+  const refused = new Set<string>()
+  const refusedScopes = new Set<string>()
+  let current: Unit | undefined
+  const context: TrackerCallContext = {
+    spend: () => {
+      const why = budget.take()
+      if (why) throw new BudgetSpent(why)
+      report.progress.requests += 1
+    },
+    gap: (gap) => {
+      if (current) refused.add(current.key)
+      if (current?.scope !== undefined) refusedScopes.add(current.scope)
+      const key = `${gap.kind} ${gap.message}`
+      if (said.has(key)) return
+      said.add(key)
+      report.gaps.push(gap)
+    },
+  }
   const run: Run = {
+    provider: source.provider,
     source,
     store,
     account,
     now,
     budget,
     ...(options.signal ? { signal: options.signal } : {}),
+    progress: report.progress,
     report,
-    context: {
-      spend: () => {
-        const why = budget.take()
-        if (why) throw new BudgetSpent(why)
-        report.progress.requests += 1
-      },
-      gap: (gap) => {
-        const key = `${gap.kind} ${gap.message}`
-        if (said.has(key)) return
-        said.add(key)
-        report.gaps.push(gap)
-      },
-    },
+    context,
   }
   const kinds = TRACKER_KINDS.filter((one) => source.traits.kinds.includes(one))
+  const scopedKinds = new Set(source.traits.scoped ?? [])
+  if (scopedKinds.size > 0 && !source.scopes)
+    throw new CliError("invalid_response", `${source.provider} reads kinds one container at a time but names none`)
+  const scopes = scopedKinds.size > 0 && source.scopes ? await source.scopes(context) : undefined
+  const before = parsed<ScopeState>((await store.sync.syncState(account, SCOPES))?.value)
+  const left = scopes ? (before?.read ?? []).filter((one) => !scopes.includes(one)) : []
+  const out = scopes ? [...new Set([...(before?.out ?? []), ...left])].filter((one) => !scopes.includes(one)) : []
+  // A container back in scope is listed from nothing: its old cursor would skip what changed while it was out.
+  if (left.length > 0)
+    await store.sync.applyDelta(account, {
+      state: Object.fromEntries(
+        left.flatMap((scope) =>
+          [...scopedKinds].flatMap((kind) => [
+            [trackerCursorName(kind, scope), "null"],
+            [passName(trackerCursorName(kind, scope)), "null"],
+          ]),
+        ),
+      ),
+    })
+  const units: Unit[] = kinds.flatMap((kind) =>
+    scopes && scopedKinds.has(kind)
+      ? scopes.map((scope) => ({ kind, scope, key: unitKey(kind, scope), swept: true }))
+      : // A kind read across containers cannot tell a deleted row from one of a container taken out of scope.
+        [{ kind, key: unitKey(kind), swept: scopes === undefined }],
+  )
   // A budget smaller than the kinds would spend itself re-reading the finished ones: a run that stopped leaves the kinds
   // it finished, and the next one goes on with the rest.
   const resumed = options.rescan
     ? null
-    : parsed<{ v: 1; done: TrackerKind[]; rescan?: true }>((await store.sync.syncState(account, RESUME))?.value)
+    : parsed<{ v: 1; done: string[]; rescan?: true }>((await store.sync.syncState(account, RESUME))?.value)
   const done = new Set(resumed?.done ?? [])
   // A stopped rescan goes on as one: the kinds it had not reached still get their full list and their id pass.
   const mode: Mode = {
@@ -340,25 +227,59 @@ export const syncTracker = async (
   // The kinds this run skips keep the gaps the runs that read them recorded.
   if (resumed)
     for (const gap of await trackerGapsOf(store, account))
-      if (done.has(gap.kind)) {
+      if (done.has(gap.kind) || (gap.scope !== undefined && done.has(unitKey(gap.kind, gap.scope)))) {
         said.add(`${gap.kind} ${gap.message}`)
         report.gaps.push(gap)
       }
-  for (const kind of kinds.filter((one) => !done.has(one))) {
-    const result: TrackerSyncResult = { kind, round: "full", reset: false, state: "partial", saved: 0, unlisted: 0 }
+  for (const unit of units.filter((one) => !done.has(one.key))) {
+    const { kind, scope } = unit
+    const result: TrackerSyncResult = {
+      kind,
+      ...(scope === undefined ? {} : { scope }),
+      round: "full",
+      reset: false,
+      state: "partial",
+      saved: 0,
+      unlisted: 0,
+    }
     report.synced.push(result)
+    current = unit
+    const called = scope === undefined ? context : { ...context, scope }
+    const name = trackerCursorName(kind, scope)
     let stop: BudgetStop | null
     try {
-      stop = await stopping(() => syncChanges(run, kind, result, mode))
-      const cursor = parsed<TrackerCursor>((await store.sync.syncState(account, trackerCursorName(kind)))?.value)
-      const pending = parsed<TrackerPass>((await store.sync.syncState(account, passName(kind)))?.value)
-      const due = mode.full || pending !== null || now - (cursor?.passAt ?? 0) >= passEvery
-      if (!stop && due) stop = await stopping(() => passIds(run, kind, result, mode))
+      stop = await stopping(() =>
+        syncRound(
+          run,
+          name,
+          kind,
+          result,
+          mode,
+          (from, page) => source.changes(kind, from, page, called),
+          (items, state) => store.tracker.save(account, kind, items, run.now, state),
+        ),
+      )
+      if (!stop && unit.swept && (await passDue(run, name, mode, passEvery)))
+        stop = await stopping(() =>
+          passRound(run, name, kind, result, mode, {
+            list: (page) => source.ids(kind, page, called),
+            unread: () => (scope === undefined ? report.gaps.some((gap) => gap.kind === kind) : refused.has(unit.key)),
+            count: () => store.tracker.count(account, kind, scope),
+            sweep: (listed, started, { dryRun, state }) =>
+              store.tracker.removeUnlisted(account, kind, listed, started, run.now, {
+                ...(dryRun ? { dryRun } : {}),
+                ...(state ? { state } : {}),
+                ...(scope === undefined ? {} : { scope }),
+              }),
+          }),
+        )
     } catch (error) {
       result.error = error instanceof Error ? error.message : String(error)
       report.complete = false
       report.state = "partial"
       continue
+    } finally {
+      current = undefined
     }
     if (stop) {
       report.stopped = stop
@@ -367,21 +288,25 @@ export const syncTracker = async (
       break
     }
     result.state = "complete"
-    done.add(kind)
+    done.add(unit.key)
   }
+  if (scopes)
+    report.scopes = {
+      read: scopes,
+      refused: scopes.filter((scope) => refusedScopes.has(scope)),
+      removed: out,
+    }
   await store.sync.applyDelta(account, {
     state: {
       [RESUME]: report.stopped
         ? JSON.stringify({ v: 1, done: [...done], ...(mode.full ? { rescan: true } : {}) })
         : "null",
       [GAPS]: JSON.stringify(report.gaps),
+      ...(scopes ? { [SCOPES]: JSON.stringify({ v: 1, read: scopes, out } satisfies ScopeState) } : {}),
     },
   })
   const passes = await Promise.all(
-    kinds.map(
-      async (kind) =>
-        parsed<TrackerCursor>((await store.sync.syncState(account, trackerCursorName(kind)))?.value)?.passAt ?? 0,
-    ),
+    units.filter((unit) => unit.swept).map((unit) => passedAt(run, trackerCursorName(unit.kind, unit.scope))),
   )
   const checked = passes.reduce((least, one) => Math.min(least, one), passes[0] ?? 0)
   if (checked > 0)

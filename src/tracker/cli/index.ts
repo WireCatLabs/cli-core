@@ -158,6 +158,7 @@ const trackerSync = v.strictObject({
   synced: v.array(
     v.strictObject({
       kind: v.picklist(TRACKER_KINDS),
+      scope: v.optional(text),
       round: v.picklist(["full", "changes"]),
       reset: v.boolean(),
       state: v.picklist(["partial", "complete"]),
@@ -171,6 +172,7 @@ const trackerSync = v.strictObject({
   gaps: v.array(v.strictObject({ kind: v.picklist(TRACKER_KINDS), message: text, scope: v.optional(text) })),
   progress: v.strictObject({ requests: count, saved: count, steps: count }),
   deletions: v.strictObject({ checked: v.nullable(text), due: text }),
+  scopes: v.optional(v.strictObject({ read: v.array(text), refused: v.array(text), removed: v.array(text) })),
   tasks: v.optional(
     v.union([
       v.strictObject({ opened: count, closed: count, reopened: count, renamed: count }),

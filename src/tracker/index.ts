@@ -43,6 +43,7 @@ export type {
 } from "./source.js"
 export {
   syncTracker,
+  type TrackerScopes,
   type TrackerSyncOptions,
   type TrackerSyncReport,
   type TrackerSyncResult,

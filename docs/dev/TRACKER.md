@@ -41,6 +41,7 @@ A source that names `deleted` names it on every read: a save keeps a field a rea
 | `changes(kind, cursor, page?, context?)` | what changed since `cursor`, a page at a time; `cursor: null` lists everything. A tracker without a change feed reads by its modified time less an overlap and gives that time back as the last page's `cursor`. A dead cursor answers `{ reset: true }` |
 | `ids(kind, page?, context?)` | every id the tracker holds of the kind, archived ones too, a page at a time |
 | `self?(context?)` | the sign-in's own user id, which decides whose issues become the owner's tasks |
+| `traits.scoped`, `scopes?(context?)` | a tracker read one container at a time (GitHub, a repository per team): the kinds read per container, and the containers the owner chose, as team ids. A call of a scoped kind reads only `context.scope` |
 
 A tracker that takes writes has a `TrackerWriter` beside its source (`src/tracker/writer.ts`):
 
@@ -66,10 +67,22 @@ For each kind: the changes since the kind's cursor, page by page, each page save
 (`tracker:<kind>` in the account's sync state) in one transaction, so a page is saved with its cursor or not at all.
 Then, once `passEvery` (a day) has passed since the last complete one, an id pass that marks deleted each stored row
 the list lacks and that was not saved since the pass began; its marks, the end of the pass and the kind's `passAt` are
-one transaction too. A pass that stops keeps its ids and the page it reached. Each commit waits for the disk, so the
+one transaction too. A pass that stops keeps the page it reached and the ids of each page read, one sync-state value a page
+(`tracker:<kind>:pass:<n>`), so a page writes only its own ids. Each commit waits for the disk, so the
 sync commits once a page of changes or ids, once to end a kind's id pass and once at the end of the run
 ([sync-writes](https://github.com/WireCatLabs/cli-testing/tree/main/performance/tracker/sync-writes)).
 
+- **Containers.** A tracker whose source names `traits.scoped` and `scopes()` gets a round, a cursor
+  (`tracker:<kind>@<team>`) and an id pass per scoped kind and container. A pass marks deleted only rows of its own
+  container (a team itself, the states, labels, sprints and issues whose `team` it is, the comments of those issues),
+  and only when it listed the container in full with no gap: a container the sign-in was refused in (gone, or out of
+  the token's reach) keeps its rows and is named in `scopes.refused`. A container the owner took out of scope (`repos
+  remove`) is not read and never swept; it is named in `scopes.removed` and its rows stay as they were. When it is
+  chosen again its cursors start over, so it is listed in full. A kind read across containers (GitHub's users) gets
+  no id pass in such a tracker: it cannot tell a deleted row from one of a container taken out of scope. A tracker
+  without `scopes` (Linear) syncs as before, under the same state names. `--allow-deletions <count>` lets that many
+  through in each container's pass. Until the next store version gives the rows of a removed container a mark of their
+  own, they still show in reads and search, and an open issue of one assigned to the owner stays an open task.
 - **Budget.** The engine takes one request from `options.budget` before each call. A run that stops answers
   `state: "partial"` and `stopped`; the kinds it finished are skipped by the next run until every kind has had its
   round, so a budget smaller than the number of kinds still moves on.

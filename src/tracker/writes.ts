@@ -217,6 +217,9 @@ const changedPages = new WeakMap<TrackerWriteContext, Map<Named, Promise<Changed
 
 const changedPage = async (context: TrackerWriteContext, kind: Named): Promise<ChangedPage> => {
   if (!context.source) return undefined
+  const source = context.source()
+  // A scoped kind's cursor is one per container, and a call of it without one reads nothing.
+  if (source.traits.scoped?.includes(kind)) return undefined
   let token: string | null = null
   try {
     const kept = await context.store.sync.syncState(context.account, trackerCursorName(kind))
@@ -226,7 +229,7 @@ const changedPage = async (context: TrackerWriteContext, kind: Named): Promise<C
   }
   if (token === null) return undefined
   try {
-    const page = await context.source().changes(kind, token)
+    const page = await source.changes(kind, token)
     if ("reset" in page) return undefined
     return {
       items: (page.items as TrackerRecords[Named][]).filter((one) => one.deleted !== true),

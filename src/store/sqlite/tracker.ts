@@ -127,6 +127,7 @@ export interface TrackerStore {
    * After a complete list of the kind's ids: marks deleted every stored one the list lacks that has not been synced
    * since `before`, so a row saved while the list was read is never taken for a deleted one, and the comments of an
    * issue it marks. Answers how many of the kind. `state` is saved in the same transaction; a dry run writes nothing.
+   * `scope`: only the rows of that container (`TrackerSourceTraits.scoped`), the list being of it alone.
    */
   removeUnlisted(
     key: AccountKey,
@@ -134,7 +135,7 @@ export interface TrackerStore {
     listed: readonly string[],
     before: number,
     now: number,
-    options?: { dryRun?: boolean; state?: Record<string, string> },
+    options?: { dryRun?: boolean; state?: Record<string, string>; scope?: string },
   ): Promise<number>
   get<K extends TrackerKind>(key: AccountKey, kind: K, externalId: string): Promise<TrackerItem<K> | undefined>
   /** An issue by its readable key (`ENG-12`), in any letter case. */
@@ -150,8 +151,8 @@ export interface TrackerStore {
    * so a later row holding the words may be left out; `hasMore` is set while the page found any.
    */
   find(search: TrackerSearch): Promise<{ items: TrackerHit[]; hasMore: boolean; capped?: true }>
-  /** Live rows of the kind, archived ones included. */
-  count(key: AccountKey, kind: TrackerKind): Promise<number>
+  /** Live rows of the kind, archived ones included; with `scope`, of that container only. */
+  count(key: AccountKey, kind: TrackerKind, scope?: string): Promise<number>
   /** The tracker users among `users` whose e-mail, in any letter case, an identity linked to one person has. */
   people(key: AccountKey, users: readonly string[]): Promise<TrackerPerson[]>
   /**
@@ -177,6 +178,17 @@ export interface TrackerStore {
 }
 
 const MOST = 500
+
+/** The rows of one container: a team is its own, a comment its issue's, the rest their `team`'s (`parent_id`). */
+const inScope = (kind: TrackerKind) =>
+  kind === "team"
+    ? " AND external_id = ?"
+    : kind === "comment"
+      ? " AND parent_id IN (SELECT external_id FROM tracker_items WHERE account_id = ? AND kind = 'issue' AND parent_id = ?)"
+      : " AND parent_id = ?"
+
+const scopeParams = (kind: TrackerKind, accountId: number, scope: string) =>
+  kind === "comment" ? [accountId, scope] : [scope]
 /** How many rows the index may offer one search; each is read and its words checked. */
 const CANDIDATES = 2_000
 const PAGE = 200
@@ -436,7 +448,7 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
     listed: readonly string[],
     before: number,
     now: number,
-    { dryRun = false, state }: { dryRun?: boolean; state?: Record<string, string> } = {},
+    { dryRun = false, state, scope }: { dryRun?: boolean; state?: Record<string, string>; scope?: string } = {},
   ) => {
     const found = findAccountPk(context, key)
     if (found === undefined && (dryRun || !state)) return 0
@@ -450,9 +462,9 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
       for (const row of database
         .prepare(
           "SELECT id, external_id FROM tracker_items WHERE account_id = ? AND kind = ? AND deleted_at IS NULL " +
-            "AND synced_at < ?",
+            `AND synced_at < ?${scope === undefined ? "" : inScope(kind)}`,
         )
-        .all(accountId, kind, before)) {
+        .all(accountId, kind, before, ...(scope === undefined ? [] : scopeParams(kind, accountId, scope)))) {
         if (keep.has(String(row.external_id))) continue
         if (!dryRun) {
           mark.run(now, Number(row.id))
@@ -662,13 +674,16 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
     },
     list: async (key, kind, filter) => list(key, kind, filter),
     find: async (search) => find(search),
-    count: async (key, kind) => {
+    count: async (key, kind, scope) => {
       const accountId = findAccountPk(context, key)
       if (accountId === undefined) return 0
       return Number(
         database
-          .prepare("SELECT count(*) AS n FROM tracker_items WHERE account_id = ? AND kind = ? AND deleted_at IS NULL")
-          .get(accountId, kind)?.n ?? 0,
+          .prepare(
+            "SELECT count(*) AS n FROM tracker_items WHERE account_id = ? AND kind = ? AND deleted_at IS NULL" +
+              (scope === undefined ? "" : inScope(kind)),
+          )
+          .get(accountId, kind, ...(scope === undefined ? [] : scopeParams(kind, accountId, scope)))?.n ?? 0,
       )
     },
     people: async (key, users) => {

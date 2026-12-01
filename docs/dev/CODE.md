@@ -912,7 +912,13 @@ Today `syncChanges`, `passIds`, `Mode`, `BudgetSpent`, `stopping` and the cursor
 `syncTracker` becomes a caller of both with its kinds as names (`tracker:<kind>`, unchanged state names, so a store
 synced before reads the same), and its tests stay as they are. The tracker keeps its id list until its own store
 grows a `seen` mark; the shared `passRound` takes either. G2 (scoped tracker cursors, another builder) needs the same
-scope parameter; whoever lands first extracts, the other rebases (open question 8). The engine's own part for code
+scope parameter; whoever lands first extracts, the other rebases (open question 8).
+
+**Done in G2 (2026-12-01).** `src/sync/rounds.ts` holds `syncRound`, `passRound`, `passDue`, `passedAt`, `Mode`,
+`RoundCursor`, `BudgetSpent` and `stopping`, keyed by a state name; `syncTracker` calls them per kind, or per kind and
+container for a scoped tracker. `passRound` takes the pass's calls (`list`, `unread`, `count`, `sweep`), so a code
+pass gives a `sweep` over its `seen_at` mark. Without a mark, the tracker's pass keeps each page's ids under its own
+name (`<pass>:<n>`), which grows with the list, not its square. The engine's own part for code
 is the order of `(stream, scope)` pairs, the queue, the walks, the repository statuses and the after-page steps.
 
 ## The contract kit

@@ -3,6 +3,12 @@ import type { TrackerKind, TrackerRecords } from "../domain/tracker.js"
 export interface TrackerSourceTraits {
   /** What this tracker has, in `TRACKER_KINDS` order: one without labels leaves `label` out. */
   kinds: readonly TrackerKind[]
+  /**
+   * The kinds read one container at a time (`scopes()`): a GitHub repository's issues, labels and milestones. Each such
+   * row belongs to one container: a team is its own, a state, label, sprint or issue its `team`'s, a comment its
+   * issue's. A container left out of `scopes()` is out of scope, and its rows are never marked deleted by it.
+   */
+  scoped?: readonly TrackerKind[]
 }
 
 export interface TrackerPage<T> {
@@ -27,6 +33,7 @@ export interface TrackerIdPage {
 export interface TrackerGap {
   kind: TrackerKind
   message: string
+  /** What was refused; for a scoped kind, the container's team id, so a resumed sync keeps the gap with its round. */
   scope?: string
 }
 
@@ -36,6 +43,8 @@ export interface TrackerCallContext {
   spend(): void
   /** Says what the call could not read without failing it. */
   gap(gap: TrackerGap): void
+  /** The container a call of a `scoped` kind reads, and only it: a team's `externalId` from `scopes()`. */
+  scope?: string
 }
 
 /**
@@ -48,6 +57,11 @@ export interface TrackerSource {
   readonly traits: TrackerSourceTraits
   /** The sign-in's own user id, which `mine` filters read; absent, the tracker cannot say. */
   self?(context?: TrackerCallContext): Promise<string>
+  /**
+   * The containers the account reads now, as team ids: the repositories the owner chose. Required with
+   * `traits.scoped`; one gone from the list since the last sync is out of scope.
+   */
+  scopes?(context?: TrackerCallContext): Promise<string[]>
   /**
    * What changed since `cursor`, a page at a time; `cursor: null` lists everything. A tracker without a change feed
    * reads by its own modified time, with an overlap, and gives back as the last page's cursor the time the round's

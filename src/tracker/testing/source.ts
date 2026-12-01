@@ -17,6 +17,11 @@ export interface FakeTrackerSourceOptions {
   provider?: string
   /** The signed-in user's id, which `self()` answers; absent, the tracker cannot say. */
   self?: string
+  /**
+   * Read one team at a time, as GitHub reads one repository: these kinds list only the team the call names, and
+   * `scopes()` answers the chosen teams (all, until `choose`).
+   */
+  scoped?: readonly TrackerKind[]
 }
 
 export interface FakeTrackerSource extends TrackerSource, TrackerWriter {
@@ -36,6 +41,10 @@ export interface FakeTrackerSource extends TrackerSource, TrackerWriter {
   trash(kind: TrackerKind, externalId: string): void
   /** The same tracker, read from a computer whose clock is `ms` off. */
   skewed(ms: number): FakeTrackerSource
+  /** The teams the owner chose to read: what `scopes()` answers for a scoped tracker. */
+  choose(teams: readonly string[]): void
+  /** Refuses one team, as GitHub answers 404 for a repository the token no longer reaches: a gap and no rows. */
+  deny(team: string): void
 }
 
 /**
@@ -55,6 +64,28 @@ export const fakeTrackerSource = (options: FakeTrackerSourceOptions): FakeTracke
     return found
   }
   const self = options.self
+  const scoped = new Set(options.scoped ?? [])
+  let chosen: readonly string[] | undefined
+  const denied = new Set<string>()
+  const teamOf = (kind: TrackerKind, row: { externalId: string }): string | undefined => {
+    if (kind === "team") return row.externalId
+    if (kind === "comment") {
+      const issue = listOf("issue").find((one) => one.externalId === (row as TrackerRecords["comment"]).issue)
+      return issue?.team ?? undefined
+    }
+    return (row as { team?: string | null }).team ?? undefined
+  }
+  /** The rows a call reads: of its team alone for a scoped kind, none of a denied team, with a gap said. */
+  const readable = <K extends TrackerKind>(kind: K, context: TrackerCallContext | undefined): TrackerRecords[K][] => {
+    if (!scoped.has(kind)) return listOf(kind)
+    const scope = context?.scope
+    if (scope === undefined) throw new Error(`the fake tracker reads ${kind}s one team at a time`)
+    if (denied.has(scope)) {
+      context?.gap({ kind, message: `team ${scope} is not found`, scope })
+      return []
+    }
+    return listOf(kind).filter((one) => teamOf(kind, one) === scope)
+  }
   const sent: FakeTrackerSource["sent"] = []
   let lose = false
   const made = (write: TrackerWrite, id: string) => {
@@ -71,13 +102,17 @@ export const fakeTrackerSource = (options: FakeTrackerSourceOptions): FakeTracke
   }
   const make = (skew: number): FakeTrackerSource => ({
     provider: options.provider ?? "fake-tracker",
-    traits: { kinds: (Object.keys(rows) as TrackerKind[]).filter((kind) => listOf(kind).length > 0) },
+    traits: {
+      kinds: (Object.keys(rows) as TrackerKind[]).filter((kind) => listOf(kind).length > 0),
+      ...(scoped.size > 0 ? { scoped: [...scoped] } : {}),
+    },
     ...(self === undefined ? {} : { self: async () => self }),
+    ...(scoped.size > 0 ? { scopes: async () => [...(chosen ?? listOf("team").map((team) => team.externalId))] } : {}),
     async changes<K extends TrackerKind>(
       kind: K,
       cursor: string | null,
       page?: string,
-      _context?: TrackerCallContext,
+      context?: TrackerCallContext,
     ): Promise<TrackerChanges<TrackerRecords[K]>> {
       const since = cursor === null ? null : Date.parse(cursor)
       if (since !== null && Number.isNaN(since)) return { reset: true }
@@ -86,7 +121,7 @@ export const fakeTrackerSource = (options: FakeTrackerSourceOptions): FakeTracke
       const started = page === undefined ? clock() + skew : Number(startedText)
       if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(started))
         throw new CliError("validation_error", `not a page of the fake tracker: ${page}`)
-      const listed = listOf(kind)
+      const listed = readable(kind, context)
         .filter((one) => since === null || (one.updatedAt ?? 0) >= since - OVERLAP_MS)
         .sort((a, b) => (a.updatedAt ?? 0) - (b.updatedAt ?? 0) || a.externalId.localeCompare(b.externalId))
       const items = listed.slice(offset, offset + size).map((one) => ({ ...one }))
@@ -95,9 +130,9 @@ export const fakeTrackerSource = (options: FakeTrackerSourceOptions): FakeTracke
         ? { items, hasMore: true, nextCursor: `${next}@${started}` }
         : { items, hasMore: false, cursor: new Date(started).toISOString() }
     },
-    async ids(kind: TrackerKind, page?: string, _context?: TrackerCallContext): Promise<TrackerIdPage> {
+    async ids(kind: TrackerKind, page?: string, context?: TrackerCallContext): Promise<TrackerIdPage> {
       const offset = page === undefined ? 0 : Number(page)
-      const all = listOf(kind)
+      const all = readable(kind, context)
         .filter((one) => one.deleted !== true)
         .map((one) => one.externalId)
       const items = all.slice(offset, offset + size)
@@ -125,6 +160,12 @@ export const fakeTrackerSource = (options: FakeTrackerSourceOptions): FakeTracke
       list?.splice(at, 1)
     },
     skewed: (ms) => make(ms),
+    choose(teams) {
+      chosen = [...teams]
+    },
+    deny(team) {
+      denied.add(team)
+    },
     sent,
     loseNextAnswer() {
       lose = true
