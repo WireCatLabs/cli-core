@@ -36,6 +36,8 @@ export interface Projection {
   shares: Share[]
   /** `product:` refs of the product records its lines name by external id; empty when it names none. */
   products: Map<string, string>
+  /** The record's external id each relation in `related` named, by role and in order; `null` for a store ref. */
+  targets: Map<string, (string | null)[]>
 }
 
 export interface ProjectionTools {

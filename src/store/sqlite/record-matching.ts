@@ -1,4 +1,5 @@
 import { isEmailAddress } from "../../domain/addresses.js"
+import { profileUrlOf } from "../../domain/profile-url.js"
 import { isObject } from "../../domain/record-fields.js"
 import { type IdentityType, RECORD_TABLES } from "../../domain/record-types.js"
 import type { EnvelopeOptions, EnvelopeSource } from "../../domain/records.js"
@@ -8,7 +9,7 @@ import { fold } from "../normalize.js"
 import { crmIdentityId } from "./crm.js"
 import { insertProject } from "./knowledge.js"
 import type { StoreContext } from "./open.js"
-import { e164Of, personsByIdentifiers } from "./person-matcher.js"
+import { e164Of, PROFILE_URL, personsByIdentifiers } from "./person-matcher.js"
 import { identitySeparated } from "./person-separation.js"
 import { type Row, refusal } from "./record-projection.js"
 
@@ -20,6 +21,10 @@ export interface Identifiers {
   phones: string[]
   /** The source's own contact identity, `<account>/contact/<external id>` under its provider, as CRM sync writes it. */
   contact?: { provider: string; externalId: string }
+  /** User names at the source, `<account>/handle/<name>` under its provider: one account's, never another's. */
+  handles: { provider: string; externalId: string; username: string }[]
+  /** Profile pages as `profileUrlOf` reads them, under the provider `profile-url`. */
+  profiles: string[]
   /** An organization's, by the identity provider its scheme is kept under. */
   organization: { provider: string; value: string }[]
   /** A project's key, upper-cased. */
@@ -62,9 +67,19 @@ export const identifiersOf = (
   externalId: string,
   options: EnvelopeOptions = {},
 ): Identifiers => {
-  const found: Identifiers = { emails: [], phones: [], organization: [], ignored: [] }
+  const found: Identifiers = { emails: [], phones: [], handles: [], profiles: [], organization: [], ignored: [] }
   if (type === "person") {
     found.contact = { provider: source.provider, externalId: crmIdentityId(source, externalId) }
+    for (const handle of valuesOf(fields.handle)) {
+      const username = handle.trim().replace(/^@/, "").toLowerCase()
+      const id = crmIdentityId(source, username, "handle")
+      if (username && !found.handles.some((one) => one.externalId === id))
+        found.handles.push({ provider: source.provider, externalId: id, username })
+    }
+    for (const url of valuesOf(fields.profile_url)) {
+      const profile = profileUrlOf(url)
+      if (profile !== undefined && !found.profiles.includes(profile)) found.profiles.push(profile)
+    }
     for (const email of valuesOf(fields.email)) {
       const address = email.trim().toLowerCase()
       if (isEmailAddress(address) && !found.emails.includes(address)) found.emails.push(address)
@@ -138,6 +153,8 @@ const identitiesOf = (database: CacheDatabase, ids: Identifiers): number[] => {
     ...ids.emails.map((value): [string, string] => ["email", value]),
     ...ids.phones.map((value): [string, string] => ["phone", value]),
     ...(ids.contact ? [[ids.contact.provider, ids.contact.externalId] as [string, string]] : []),
+    ...ids.handles.map(({ provider, externalId }): [string, string] => [provider, externalId]),
+    ...ids.profiles.map((value): [string, string] => [PROFILE_URL, value]),
   ]
   return pairs.flatMap(([provider, value]) => {
     const row = database
@@ -168,7 +185,14 @@ const IMPORT = "import"
 /** The identity of `(provider, externalId)`, made when the store has none; never another person's. */
 export const importedIdentity = (
   { database, now }: StoreContext,
-  identity: { provider: string; externalId: string; name: string | null; email?: string; phone?: string },
+  identity: {
+    provider: string
+    externalId: string
+    name: string | null
+    email?: string | undefined
+    phone?: string | undefined
+    username?: string
+  },
 ): number => {
   const held = database
     .prepare("SELECT id FROM identities WHERE provider = ? AND external_id = ?")
@@ -178,8 +202,8 @@ export const importedIdentity = (
   return Number(
     database
       .prepare(
-        "INSERT INTO identities (provider, external_id, name, name_folded, email, phone, created_at, updated_at) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+        "INSERT INTO identities (provider, external_id, name, name_folded, email, phone, username, created_at, " +
+          "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
       )
       .get(
         identity.provider,
@@ -188,6 +212,7 @@ export const importedIdentity = (
         identity.name === null ? null : fold(identity.name),
         identity.email ?? null,
         identity.phone ?? null,
+        identity.username ?? null,
         at,
         at,
       )?.id,
@@ -243,6 +268,9 @@ export const addIdentifiers = (
         importedIdentity(context, { provider: "phone", externalId: value, name, phone: value }),
         source,
       )
+    for (const handle of ids.handles) linkToPerson(context, id, importedIdentity(context, { ...handle, name }), source)
+    for (const url of ids.profiles)
+      linkToPerson(context, id, importedIdentity(context, { provider: PROFILE_URL, externalId: url, name }), source)
   }
   if (type === "organization")
     for (const { provider, value } of ids.organization) {

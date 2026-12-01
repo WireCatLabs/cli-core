@@ -10,7 +10,7 @@ import {
 import type { SqlValue } from "../driver.js"
 import { fold } from "../normalize.js"
 import { eventWindow } from "./calendar-events.js"
-import { COUNTERPART_ROLE, linkKind } from "./link-kinds.js"
+import { EVENT_PERSON_ROLES_SQL, linkKind } from "./link-kinds.js"
 import { samePersons } from "./merged-persons.js"
 import type { StoreContext } from "./open.js"
 import { read } from "./transaction.js"
@@ -305,7 +305,7 @@ const filtersOf = (database: StoreContext["database"], filter: MeetingListFilter
             ON pp.entry_id = pc.id JOIN identity_links pl ON pl.identity_id = pp.identity_id
           WHERE pc.event_id = r.id AND pc.deleted_at IS NULL AND pp.resource = 0 AND pl.person_id IN (SELECT value FROM json_each(?)))
         OR EXISTS (SELECT 1 FROM links cl WHERE cl.from_type = 'event' AND cl.from_id = r.id AND cl.to_type = 'person'
-          AND cl.kind = ${linkKind("related-to")} AND cl.role = '${COUNTERPART_ROLE}'
+          AND cl.kind = ${linkKind("related-to")} AND cl.role IN (${EVENT_PERSON_ROLES_SQL})
           AND cl.to_id IN (SELECT value FROM json_each(?)))))
         OR ${inRowMeetings(
           "EXISTS (SELECT 1 FROM meeting_participants mp JOIN identity_links ml ON ml.identity_id = mp.identity_id " +
@@ -436,9 +436,10 @@ const hydrate = (database: StoreContext["database"], page: Page[]): MeetingRow[]
          LEFT JOIN persons pn ON pn.id = l.person_id
          WHERE mp.meeting_id IN (SELECT value FROM json_each(?))
        UNION ALL
-       SELECT 'event', cl.from_id, pe.name, NULL, 0, cl.to_id, pe.name, NULL FROM links cl JOIN persons pe ON pe.id = cl.to_id
+       SELECT 'event', cl.from_id, pe.name, NULL, cl.role = 'organizer', cl.to_id, pe.name, NULL FROM links cl
+         JOIN persons pe ON pe.id = cl.to_id
          WHERE cl.from_type = 'event' AND cl.from_id IN (SELECT value FROM json_each(?)) AND cl.to_type = 'person'
-           AND cl.kind = ${linkKind("related-to")} AND cl.role = '${COUNTERPART_ROLE}'`,
+           AND cl.kind = ${linkKind("related-to")} AND cl.role IN (${EVENT_PERSON_ROLES_SQL})`,
     )
     .all(ids(eventIds), ids(meetingIds), ids(eventIds))
   const documents = database

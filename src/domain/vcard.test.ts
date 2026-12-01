@@ -78,6 +78,7 @@ describe("envelopeOfVcard", () => {
           email: ["anna@example.com"],
           organization: "ООО Ромашка",
           title: "Главный бухгалтер",
+          position: "Главный бухгалтер",
         },
         relations: [{ role: "member-of", type: "organization", external_id: "org:ооо ромашка" }],
       },
@@ -101,6 +102,24 @@ describe("envelopeOfVcard", () => {
       ["person", "b"],
     ])
     expect(issues).toEqual([{ card: 2, message: "another card of the file is a: left out" }])
+  })
+
+  it("keeps NOTE on the person, and as a document about them under an import-only provider", () => {
+    const text =
+      "BEGIN:VCARD\nVERSION:3.0\nUID:c-1\nFN:Lena Ortiz\nNOTE:Met at the harbour fair\\nlikes sailing\nEND:VCARD"
+    const note = (provider: string) => cards(text, { provider }).envelope.records.filter((r) => r.type === "document")
+    expect(people(text)[0]?.fields).toMatchObject({ note: "Met at the harbour fair\nlikes sailing" })
+    expect(note("contacts")).toEqual([])
+    expect(note("import")).toEqual([
+      {
+        key: "note:c-1",
+        type: "document",
+        external_id: "note:c-1",
+        operation: "upsert",
+        fields: { title: "Lena Ortiz", text: "Met at the harbour fair\nlikes sailing" },
+        relations: [{ role: "about", type: "person", external_id: "c-1" }],
+      },
+    ])
   })
 
   it("tells a vCard file from a JSON envelope", () => {

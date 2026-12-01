@@ -137,6 +137,7 @@ export const recordWritesOver = (context: StoreContext) => {
     as: related.as,
     shares: related.shares,
     products: related.products,
+    targets: related.targets,
   })
 
   const isProposed = (type: unknown, id: number) => {

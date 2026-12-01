@@ -559,6 +559,12 @@
         },
         "position": {
           "description": "The job title, kept beside each member-of as its position: never the role"
+        },
+        "handle": {
+          "description": "User names at the source, one or a list: an exact one links the record within this account"
+        },
+        "profile_url": {
+          "description": "Profile pages, one or a list (a LinkedIn profile): read without www., query or a trailing /, an exact one links the record to the one person who has it"
         }
       },
       "additionalProperties": true
@@ -1150,31 +1156,37 @@
       "properties": {
         "kind": {
           "type": "string",
-          "enum": ["sms"],
-          "description": "sms: a text message of the phone"
+          "enum": ["sms", "chat", "email", "linkedin", "whatsapp", "facebook", "other"],
+          "description": "sms: a text message of the phone; any other: a message of that source"
         },
         "direction": {
           "type": "string",
           "enum": ["in", "out"],
-          "description": "in: the other side wrote it; out: the owner did"
+          "description": "in: someone else wrote it; out: the owner did"
         },
         "phone": {
-          "type": "string",
+          "type": ["string", "null"],
           "minLength": 1,
           "maxLength": 64,
-          "description": "The other side's number as the phone shows it: read to E.164 with the store's phone_countries"
+          "description": "An SMS's or a call's other side as the phone shows it: read to E.164 like a person's phone"
         },
         "name": {
           "type": ["string", "null"],
           "minLength": 1,
           "maxLength": 200,
-          "description": "The other side's name as the phone shows it"
+          "description": "The conversation's title; an SMS's other side as the phone shows it"
         },
         "thread": {
           "type": ["string", "null"],
           "minLength": 1,
           "maxLength": 512,
-          "description": "The phone's thread id; the number when left out"
+          "description": "The conversation's id, one chat per thread: required but for an SMS (its number then)"
+        },
+        "subject": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "An e-mail's or a message's subject: searched with its text"
         },
         "body": {
           "type": "string",
@@ -1191,7 +1203,7 @@
           "description": "An incoming message the owner opened"
         }
       },
-      "required": ["kind", "direction", "phone", "body", "sent_at"],
+      "required": ["kind", "direction", "body", "sent_at"],
       "additionalProperties": true
     },
     "fields-event": {
@@ -1199,39 +1211,84 @@
       "properties": {
         "kind": {
           "type": "string",
-          "enum": ["call"],
-          "description": "call: a phone call"
+          "enum": ["call", "meeting", "calendar", "other"],
+          "description": "call: a phone call; meeting, calendar, other: an entry of the account's calendar"
         },
         "direction": {
-          "type": "string",
-          "enum": ["in", "out", "missed"],
-          "description": "in, out, or missed: a call the owner did not take"
+          "type": ["string", "null"],
+          "enum": ["in", "out", "missed", null],
+          "description": "A call's: in, out, or missed: a call the owner did not take"
         },
         "phone": {
-          "type": "string",
+          "type": ["string", "null"],
           "minLength": 1,
           "maxLength": 64,
-          "description": "The other side's number as the phone shows it: read to E.164 with the store's phone_countries"
+          "description": "An SMS's or a call's other side as the phone shows it: read to E.164 like a person's phone"
         },
         "name": {
           "type": ["string", "null"],
           "minLength": 1,
           "maxLength": 200,
-          "description": "The other side's name as the phone shows it"
+          "description": "A call's other side as the phone shows it"
+        },
+        "title": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "A meeting's title: required but for a call"
         },
         "started_at": {
           "type": "string",
           "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2}(\\.[0-9]{1,9})?)?(Z|[+-][0-9]{2}:[0-9]{2})$",
-          "description": "When it rang"
+          "description": "When it starts; when a call rang"
+        },
+        "ended_at": {
+          "type": ["string", "null"],
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2}(\\.[0-9]{1,9})?)?(Z|[+-][0-9]{2}:[0-9]{2})$",
+          "description": "When it ends; else started_at plus duration"
         },
         "duration": {
           "type": ["integer", "null"],
           "minimum": 0,
           "maximum": 604800,
-          "description": "Seconds talked; 0 when missed"
+          "description": "Seconds; a call's talked, 0 missed"
+        },
+        "all_day": {
+          "type": ["boolean", "null"],
+          "description": "A whole day: the dates of started_at and ended_at are read"
+        },
+        "location": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "maxLength": 2000,
+          "description": "Where it is"
+        },
+        "description": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "maxLength": 20000,
+          "description": "What it is about"
+        },
+        "url": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "The source's page for it"
+        },
+        "calendar": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "The calendar it is in, one per name in the account; imported when left out"
+        },
+        "rrule": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "maxLength": 2000,
+          "description": "An RFC 5545 RRULE, kept in the record: the event is not repeated"
         }
       },
-      "required": ["kind", "direction", "phone", "started_at"],
+      "required": ["kind", "started_at"],
       "additionalProperties": true
     },
     "fields-document": {

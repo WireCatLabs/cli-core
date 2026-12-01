@@ -36,6 +36,7 @@ export const recordRelationsOver = ({ database }: StoreContext) => {
     ).all(recordId)
     const related = new Map<string, string[]>()
     const as = new Map<string, (string | null)[]>()
+    const targets = new Map<string, (string | null)[]>()
     const products = new Map<string, string>()
     const shares: Share[] = []
     const missing = new Set<string>()
@@ -60,11 +61,15 @@ export const recordRelationsOver = ({ database }: StoreContext) => {
       }
       related.set(role, [...(related.get(role) ?? []), ref])
       as.set(role, [...(as.get(role) ?? []), row.as_role == null ? null : String(row.as_role)])
+      targets.set(role, [
+        ...(targets.get(role) ?? []),
+        row.target_type === "ref" ? null : String(row.target_external_id),
+      ])
       if (spec.amount) shares.push({ invoice: ref, amount: row.amount == null ? null : String(row.amount) })
     }
     for (const [role, refs] of related)
       if (refs.length > 1 && !roleOf(type, role)?.many) refusal(`a record has one ${role}`, "record.relation-ambiguous")
-    return { related, as, shares, products, missing: [...missing] }
+    return { related, as, targets, shares, products, missing: [...missing] }
   }
 
   /** The relations as sent, without the references taken from fields: what a fingerprint was made of. */

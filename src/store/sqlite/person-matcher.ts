@@ -20,11 +20,19 @@ const PERSON_BY = {
     "WHERE i.provider = ? AND i.external_id = ?",
 }
 
-/** What a person is matched by: lower-cased addresses, E.164 numbers and a source's own contact identity. */
+/** The identity provider a person's profile page is kept under, as `email` keeps an address. */
+export const PROFILE_URL = "profile-url"
+
+/**
+ * What a person is matched by: lower-cased addresses, E.164 numbers, a source's own contact identity, its user names
+ * there and profile pages read by `profileUrlOf`.
+ */
 export interface PersonIdentifiers {
   emails: readonly string[]
   phones: readonly string[]
   contact?: { provider: string; externalId: string } | undefined
+  handles?: readonly { provider: string; externalId: string }[]
+  profiles?: readonly string[]
 }
 
 /**
@@ -39,5 +47,8 @@ export const personsByIdentifiers = (database: CacheDatabase, ids: PersonIdentif
   for (const email of ids.emails) add(database.prepare(PERSON_BY.email).all(email, email))
   for (const value of ids.phones) add(database.prepare(PERSON_BY.phone).all(value, ...spellingsOf(value)))
   if (ids.contact) add(database.prepare(PERSON_BY.contact).all(ids.contact.provider, ids.contact.externalId))
+  for (const handle of ids.handles ?? [])
+    add(database.prepare(PERSON_BY.contact).all(handle.provider, handle.externalId))
+  for (const url of ids.profiles ?? []) add(database.prepare(PERSON_BY.contact).all(PROFILE_URL, url))
   return [...found].sort((a, b) => a - b)
 }

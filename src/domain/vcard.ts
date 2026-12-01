@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
 import { e164Of, type PhoneCountry } from "./phones.js"
+import { isImportedProvider } from "./providers.js"
 import { WORD_BODY } from "./record-types.js"
 import type { EnvelopeRecord, RecordRelation, RecordsEnvelope } from "./records.js"
 
@@ -206,6 +207,7 @@ export const envelopeOfVcard = (
   const region = given?.toLowerCase() as PhoneCountry | undefined
   const { cards, issues } = cardsOf(text)
   const people: EnvelopeRecord[] = []
+  const notes: EnvelopeRecord[] = []
   const organizations = new Map<string, EnvelopeRecord>()
   const seen = new Set<string>()
   for (const [index, properties] of cards.entries()) {
@@ -253,6 +255,7 @@ export const envelopeOfVcard = (
     const organization = properties.find(({ name }) => name === "ORG")
     const organizationName = organization ? components(decoded(organization, report))[0] : undefined
     const title = values("TITLE")[0]
+    const note = values("NOTE").join("\n\n")
     const relations: RecordRelation[] = []
     if (organizationName) {
       const id = organizationId(organizationName)
@@ -278,17 +281,28 @@ export const envelopeOfVcard = (
         ...(emails.length ? { email: emails } : {}),
         ...(unread.length ? { phone_unread: unread } : {}),
         ...(organizationName ? { organization: organizationName } : {}),
-        ...(title === undefined ? {} : { title }),
+        ...(title === undefined ? {} : { title, position: title }),
+        ...(note ? { note } : {}),
       },
       ...(relations.length ? { relations } : {}),
     })
+    // A document is what text search reads, and only an import-only provider takes one.
+    if (note && isImportedProvider(provider))
+      notes.push({
+        key: `note:${externalId}`,
+        type: "document",
+        external_id: `note:${externalId}`,
+        operation: "upsert",
+        fields: { title: name ?? externalId, text: note },
+        relations: [{ role: "about", type: "person", external_id: externalId }],
+      })
   }
   return {
     envelope: {
       schema_version: 1,
       source: { provider, account, batch_id: batchId },
       ...(region === undefined ? {} : { options: { phone_region: region } }),
-      records: [...organizations.values(), ...people],
+      records: [...organizations.values(), ...people, ...notes],
     },
     issues,
   }

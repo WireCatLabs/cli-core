@@ -57,8 +57,8 @@ with its fields and relations, never projected. `task` is refused (`record.type`
 | `subscription` | proposed | re-proposed (a new price is added), else flagged | `supplier`, `customer`, `product`, `contract`, `project` | `prices` |
 | `wallet` | written; the opening balance stays in the record | in place | `holder` | — |
 | `transaction` | proposed | re-proposed (splits replaced), else flagged | `wallet` (required), `counterparty`, `payment`, `project` | `splits` |
-| `message` (kind `sms`) | written, an SMS of the account | in place, as an edit | `counterpart` | — |
-| `event` (kind `call`) | written, a call of the account | in place | `counterpart` | — |
+| `message` | written, a message of the account's chat (§ Messages and events) | in place, as an edit | `sender`, `recipients`*, an SMS's `counterpart` | — |
+| `event` | written, an entry of the account's calendar (§ Messages and events) | in place | `attendees`*, `organizer`, a call's `counterpart` | — |
 | `document` | written, a document of the account | in place; changed text is its next revision | `about`* | — |
 
 Each type's known `fields` keys are typed in the schema (`$defs/fields-<type>`); any other key is kept as sent. An
@@ -141,13 +141,13 @@ Every file, v1 files included. A name alone never matches.
 
 | Type | Strong identifiers |
 | --- | --- |
-| person | `fields.email` (one or a list), trimmed and lower-cased as every writer of an e-mail identity keeps them; `fields.phone` (one or a list), read to E.164 (below) and compared with `phone` identities and with the number a contact keeps (`identities.phone`, with or without `+`; a number kept in another spelling does not match); and the source's own contact identity `<account>/contact/<external id>` under its provider, the one CRM sync writes, a `/` or `%` in the account or id escaped |
+| person | `fields.email` (one or a list), trimmed and lower-cased as every writer of an e-mail identity keeps them; `fields.phone` (one or a list), read to E.164 (below) and compared with `phone` identities and with the number a contact keeps (`identities.phone`, with or without `+`; a number kept in another spelling does not match); `fields.profile_url` (one or a list), read as `https://` and the host without `www.` and the path, both lower case, with no query, fragment or trailing `/`, kept as a `profile-url` identity, so another account's record or a later import with the same page links to the same person; `fields.handle` (one or a list), a user name at the source without `@`, lower case, kept as `<account>/handle/<name>` under the source's provider, so it matches within its own account only; and the source's own contact identity `<account>/contact/<external id>` under its provider, the one CRM sync writes, a `/` or `%` in the account or id escaped |
 | organization | `fields.identifiers`: a list of `{scheme, value}` with scheme `email`, `domain`, `tax-id:<cc>` or `registration:<cc>`, stored as identities of the organization under the scheme, an e-mail under `org-email`, so a company's address is never a person's identity. An e-mail also matches the `email` identity mail findings or mentions gave a company. Any other item is kept as data |
 | project | `fields.key` |
 
 - The identifiers point at no entity: the import **makes** one, marked `createdEntity`, and gives it the record's
-  identifiers. A value that does not read as an e-mail or a phone is no identifier and stays in the fields, as v1
-  kept it. A free-mail domain is refused as an organization's domain (`record.identifier`).
+  identifiers. A value that does not read as an e-mail, a phone or an http(s) address with a host is no identifier and
+  stays in the fields, as v1 kept it. A free-mail domain is refused as an organization's domain (`record.identifier`).
 - They point at exactly one: the record **links** to it, and nothing is added to that entity.
 - They point at two or more: the record **waits**, listed under `unmatched` with the `candidates`. The owner says
   which one it is with `store.records.map`; an agent only reports it. Its `reason` is `record.ambiguous`.
@@ -283,8 +283,9 @@ turns a receipt's pointer into the sheet's line and column.
   read first, then people, then projects, then the rest in the order given. The same folder again is all `unchanged`.
 - **Places.** `placeOf(pointer)` gives the line from 1 (the header is 1) and the column; a folder's also gives the
   `file`, so a refusal reads `people.csv:14 email: …`.
-- SMS and calls have no table: they come from a phone's own export. A `document` has one (`metadata` excepted), and
-  its template's provider is `import`: it is import-only.
+- Every type has a table. A `message`, an `event` and a `document` (`metadata` excepted) are import-only: their
+  template's provider is `import`.
+- **Shortcuts.** A person sheet's `organization` column is its `member-of`: the organization record's external id.
 
 ## Documents: text search finds
 
@@ -309,6 +310,49 @@ organizations, deals and call events, by external id or by their store ref (`eve
 - **Search.** An import-only provider's accounts hold `documents` beside their own kinds, and stay listed under their
   own name: notes search, `search all` and meaning search read them, and `--source phone:office-pbx` reads only that
   account's documents (and, in `search all`, its SMS and calls). A hit names `phone:office-pbx` and kind `document`.
+
+## Messages and events
+
+A `message` or an `event` is a copy of what a messenger, a mail box or a calendar holds, so it is taken only under an
+import-only provider (`import`, `phone`; § Phone data). Its kind says what it is: a message is `sms` (§ Phone data),
+`chat`, `email`, `linkedin`, `whatsapp`, `facebook` or `other`; an event is `call` (§ Phone data), `meeting`,
+`calendar` or `other`. A field only one kind needs is refused on that kind alone (`record.invalid`): an SMS's and a
+call's `phone`, a call's `direction`, any other message's `thread`, any other event's `title`.
+
+```csv
+external_id,kind,direction,thread,subject,body,sent_at,sender,recipients
+m-1,linkedin,in,conv-42,Harbour project,Could we review the drawings?,2026-11-20T09:00:00Z,p-mira,p-tomas
+```
+
+```csv
+external_id,kind,title,started_at,duration,location,calendar,attendees,organizer
+ev-1,meeting,Quay design review,2026-11-27T10:00:00+01:00,3600,Harbour office,work,p-lena|p-ravi,p-lena
+```
+
+**People by their person records, never by name.** `sender` (one), `recipients` (many) and an event's `attendees`
+(many) and `organizer` (one) name person records of the account by external id, or a store person by ref
+(`person:12`). The person record carries the identifiers (`email`, `phone`, `handle`, `profile_url`) and is matched or
+made as § Matching says; a message or an event whose person has no entity yet **waits**. A message has no identifier
+columns of its own: an export that names people by address or profile page sends one person row per address or page.
+
+**Messages → chats.** One chat per `thread` in the account, membership `imported`, the title `fields.name`, else its
+members' names, else the thread. Each person a message names is the person record's own contact identity
+(`<account>/contact/<external id>` under the provider, `<account>/person/<id>` for a store ref), linked to the person
+(`method: import`, so an owner's remap moves it) and seen by the account. Its members are every sender and recipient
+the thread's messages named; it is a `group` once more than one person is in it, a `dialog` before. `direction: in`
+gives the message its sender as author; `out` is the owner's (`outgoing`, no sender), so an outgoing message's
+`sender` is never a member. `subject` is the text's first line, so search finds its words. Written through the
+messenger path as an SMS is (`messages.source` `import:<provider>`), so `search messages`, `search all` and the person's
+context read it as that person's message. A change of `thread` is refused (`record.moved`); a deleted record's message
+is a tombstone.
+
+**Events → calendar entries.** One calendar per `fields.calendar` in the account (`imported` when left out), made on
+its first event, never synced. The entry's title is `title`, its time `started_at` to `ended_at`, or plus `duration`
+seconds; `all_day` reads the dates of `started_at` and `ended_at` (the end the first day after, as calendars write it;
+the next day when left out). `location`, `description` and `url` are the entry's. `rrule` stays in the record: the
+event is not repeated. Each attendee and the organizer get a `related-to` link from the event (role `attendee`,
+`organizer`; one who is both is the organizer), read by `events list person:` and by the person's context. A change of
+calendar, or of a call into a meeting, is refused (`record.moved`); a deleted record's entry is cancelled.
 
 ## Phone data: SMS, calls, contacts
 
@@ -388,7 +432,11 @@ imports it in one call, its receipt with the converter's `vcard` issues beside t
   `phone_countries`), which the envelope also carries as `options.phone_region`; without it, it stays in
   `fields.phone_unread`, is no identifier, and is reported in `issues`.
 - `ORG` is one `organization` record per name in the file (`external_id` `org:<folded name>`), and the person is
-  `member-of` it; `TITLE` is kept in `fields.title`, and is the relation's `as` when it reads as a word (`cto`).
+  `member-of` it; `TITLE` is the person's `fields.position` (and kept in `fields.title`), and is the relation's `as`
+  when it reads as a word (`cto`).
+- `NOTE` is kept in `fields.note`. Under an import-only provider (`import`, `phone`) it is also a `document` about the
+  person (`external_id` `note:<card id>`, titled with the name), so notes search and `search all` find its words.
+- The file goes into a phone's account (`phone:pixel`) or an import's (`import:contacts`) alike.
   Each account gets its own organization for an `ORG` name: a name never matches across accounts or entities.
 - `external_id` is the card's `UID` (hashed when it is longer than 512 characters), else a hash of its name, numbers
   and addresses: a card without UID whose numbers change is a new record. `REV` is not a `revision`: a source that never sends one could not change it later.

@@ -82,8 +82,6 @@ export interface RecordTypeSpec {
    * never land in a messenger's chat or a calendar's account.
    */
   importOnly?: boolean
-  /** A phone's own export carries it, never a hand-made sheet: no template and no CSV. */
-  sheet?: false
   /** How many bytes its `fields` may take as JSON, when more than every type's 64 KiB: a document's text. */
   fieldsBytes?: number
   /** The type's `fields`: known keys typed, any other key kept as sent. */
@@ -119,14 +117,13 @@ const lineItem = objectOf({
 
 export const SMS_DIRECTIONS = ["in", "out"] as const
 export const CALL_DIRECTIONS = ["in", "out", "missed"] as const
+export const MESSAGE_KINDS = ["sms", "chat", "email", "linkedin", "whatsapp", "facebook", "other"] as const
+export const EVENT_KINDS = ["call", "meeting", "calendar", "other"] as const
 
-const phoneFields = {
-  phone: text("The other side's number as the phone shows it: read to E.164 with the store's phone_countries", 64),
-  name: text("The other side's name as the phone shows it", 200),
-}
+const phone = text("An SMS's or a call's other side as the phone shows it: read to E.164 like a person's phone", 64)
 
 /** The person record of the number: matched by phone or made, as a person record is. */
-const COUNTERPART = { counterpart: { targets: ["person"], linked: true } } as const
+const counterpart = { targets: ["person"], linked: true } as const
 
 const linesIn = (table: string, parent: string) =>
   ({ table, parent, references: { product: "product" }, refs: { product_ref: "product" } }) as const
@@ -204,6 +201,11 @@ export const RECORD_TYPES = {
       email: keptList("E-mail addresses, one or a list: an exact one links the record to the one person who has it"),
       phone: keptList("Phone numbers, one or a list: an exact one, read to E.164, links like an e-mail"),
       position: kept("The job title, kept beside each member-of as its position: never the role"),
+      handle: kept("User names at the source, one or a list: an exact one links the record within this account"),
+      profile_url: kept(
+        "Profile pages, one or a list (a LinkedIn profile): read without www., query or a trailing /, an exact one " +
+          "links the record to the one person who has it",
+      ),
     }),
     roles: { "member-of": { targets: ORGANIZATION, relationship: "member-of", kept: true } },
   },
@@ -446,20 +448,25 @@ export const RECORD_TYPES = {
     update: "in-place",
     tombstone: true,
     importOnly: true,
-    sheet: false,
     fields: objectOf(
       {
-        kind: enumOf(["sms"], "sms: a text message of the phone"),
-        direction: enumOf(SMS_DIRECTIONS, "in: the other side wrote it; out: the owner did"),
-        ...phoneFields,
-        thread: text("The phone's thread id; the number when left out", 512),
+        kind: enumOf(MESSAGE_KINDS, "sms: a text message of the phone; any other: a message of that source"),
+        direction: enumOf(SMS_DIRECTIONS, "in: someone else wrote it; out: the owner did"),
+        phone,
+        name: text("The conversation's title; an SMS's other side as the phone shows it", 200),
+        thread: text("The conversation's id, one chat per thread: required but for an SMS (its number then)", 512),
+        subject: text("An e-mail's or a message's subject: searched with its text", 500),
         body: { type: "string", maxLength: 20_000, description: "The text" },
         sent_at: instant("When it was sent"),
         read: { type: "boolean", description: "An incoming message the owner opened" },
       },
-      { required: ["kind", "direction", "phone", "body", "sent_at"] },
+      { required: ["kind", "direction", "body", "sent_at"] },
     ),
-    roles: COUNTERPART,
+    roles: {
+      counterpart,
+      sender: { targets: ["person"], linked: true },
+      recipients: { targets: ["person"], many: true, linked: true },
+    },
   },
   event: {
     table: "events",
@@ -467,18 +474,30 @@ export const RECORD_TYPES = {
     update: "in-place",
     tombstone: true,
     importOnly: true,
-    sheet: false,
     fields: objectOf(
       {
-        kind: enumOf(["call"], "call: a phone call"),
-        direction: enumOf(CALL_DIRECTIONS, "in, out, or missed: a call the owner did not take"),
-        ...phoneFields,
-        started_at: instant("When it rang"),
-        duration: { type: "integer", minimum: 0, maximum: 604_800, description: "Seconds talked; 0 when missed" },
+        kind: enumOf(EVENT_KINDS, "call: a phone call; meeting, calendar, other: an entry of the account's calendar"),
+        direction: enumOf(CALL_DIRECTIONS, "A call's: in, out, or missed: a call the owner did not take"),
+        phone,
+        name: text("A call's other side as the phone shows it", 200),
+        title: text("A meeting's title: required but for a call", 500),
+        started_at: instant("When it starts; when a call rang"),
+        ended_at: instant("When it ends; else started_at plus duration"),
+        duration: { type: "integer", minimum: 0, maximum: 604_800, description: "Seconds; a call's talked, 0 missed" },
+        all_day: { type: "boolean", description: "A whole day: the dates of started_at and ended_at are read" },
+        location: text("Where it is", 2000),
+        description: text("What it is about", 20_000),
+        url: text("The source's page for it", 4096),
+        calendar: text("The calendar it is in, one per name in the account; imported when left out", 200),
+        rrule: text("An RFC 5545 RRULE, kept in the record: the event is not repeated", 2000),
       },
-      { required: ["kind", "direction", "phone", "started_at"] },
+      { required: ["kind", "started_at"] },
     ),
-    roles: COUNTERPART,
+    roles: {
+      counterpart,
+      attendees: { targets: ["person"], many: true, linked: true },
+      organizer: { targets: ["person"], linked: true },
+    },
   },
   document: {
     table: "documents",

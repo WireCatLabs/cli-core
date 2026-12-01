@@ -13,8 +13,9 @@ const source = { provider: "sheet", account: "rentals", batch_id: "b1" }
 
 describe("templates", () => {
   it("has a template for every type a sheet can carry, and each one is an envelope the store accepts", () => {
-    expect(TABLE_RECORD_TYPES).not.toContain("message")
-    expect(JSON.parse(recordTemplate("document", "json")).source.provider).toBe("import")
+    expect(TABLE_RECORD_TYPES).toEqual(expect.arrayContaining(["message", "event", "person"]))
+    for (const type of ["document", "message", "event"])
+      expect(JSON.parse(recordTemplate(type, "json")).source.provider).toBe("import")
     for (const type of TABLE_RECORD_TYPES) {
       const json = JSON.parse(recordTemplate(type, "json", { source }))
       expect(envelopeErrors(json, "rentals"), type).toEqual([])
@@ -80,6 +81,23 @@ describe("reading a sheet", () => {
     const csv = "external_id,direction,amount,date,wallet\nT-1,out,5.00,2026-11-01,W-1\n"
     const { envelope } = envelopeOfCsv(csv, { type: "transaction", source })
     expect(envelope.records[0]?.relations).toEqual([{ role: "wallet", type: "wallet", external_id: "W-1" }])
+  })
+
+  it("reads a message's sender and its recipients split on |, and a person's organization as its member-of", () => {
+    const messages =
+      "external_id,kind,direction,thread,body,sent_at,sender,recipients\n" +
+      "M-1,linkedin,in,conv-7,Hi,2026-11-01T09:00:00Z,P-1,P-2 | P-3\n"
+    const [message] = envelopeOfCsv(messages, { type: "message", source }).envelope.records
+    expect(message?.fields).toMatchObject({ kind: "linkedin", thread: "conv-7" })
+    expect(message?.relations).toEqual([
+      { role: "sender", type: "person", external_id: "P-1" },
+      { role: "recipients", type: "person", external_id: "P-2" },
+      { role: "recipients", type: "person", external_id: "P-3" },
+    ])
+    const people = "external_id,name,profile_url,organization\nP-1,Mira Kovac,https://linkedin.com/in/mira,O-1\n"
+    const [person] = envelopeOfCsv(people, { type: "person", source }).envelope.records
+    expect(person?.relations).toEqual([{ role: "member-of", type: "organization", external_id: "O-1" }])
+    expect(recordColumns("event").map((c) => c.name)).toEqual(expect.arrayContaining(["attendees", "organizer"]))
   })
 
   it("refuses a column the type does not have and a party without its type, naming the line and column", () => {

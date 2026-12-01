@@ -12,12 +12,10 @@ import {
 } from "./records.js"
 
 /**
- * The types a table can carry: an SMS and a call come from a phone's own export, never from a hand-made sheet.
+ * The types a table can carry: every registered one.
  * @experimental
  */
-export const TABLE_RECORD_TYPES = Object.keys(RECORD_TYPES).filter(
-  (type) => (RECORD_TYPES[type as keyof typeof RECORD_TYPES] as RecordTypeSpec).sheet !== false,
-) as readonly string[]
+export const TABLE_RECORD_TYPES = Object.keys(RECORD_TYPES) as readonly string[]
 
 /** @experimental */
 export type ColumnShape = "text" | "decimal" | "day" | "instant" | "currency" | "integer" | "boolean" | "list"
@@ -35,6 +33,8 @@ export interface TableColumn {
   targets?: readonly string[]
   /** Several values in the cell, split by `|`. */
   many?: boolean
+  /** The role a shortcut column fills: a person's `organization` is its `member-of`. */
+  role?: string
 }
 
 /**
@@ -104,6 +104,9 @@ const fieldColumn = (name: string, schema: FieldSchema, required: boolean, kind:
   }
 }
 
+/** Columns a sheet names more plainly than the role it fills. */
+const SHORTCUTS: Record<string, Record<string, string>> = { person: { organization: "member-of" } }
+
 const roleColumn = (name: string, role: RecordRoleSpec): TableColumn => ({
   name,
   kind: "role",
@@ -123,7 +126,7 @@ const roleColumn = (name: string, role: RecordRoleSpec): TableColumn => ({
  */
 export const recordColumns = (type: string): TableColumn[] => {
   const spec = specOf(type)
-  if (!spec || spec.sheet === false) return []
+  if (!spec) return []
   const fields = spec.fields.properties ?? {}
   const required = spec.fields.required ?? []
   const lists = Object.entries(fields).filter(([, schema]) => !flat(schema))
@@ -132,9 +135,11 @@ export const recordColumns = (type: string): TableColumn[] => {
     ...Object.entries(fields)
       .filter(([, schema]) => flat(schema))
       .map(([name, schema]) => fieldColumn(name, schema, required.includes(name), "field")),
-    ...Object.entries(spec.roles)
-      .filter(([, role]) => !role.linked)
-      .map(([name, role]) => roleColumn(name, role)),
+    ...Object.entries(spec.roles).map(([name, role]) => roleColumn(name, role)),
+    ...Object.entries(SHORTCUTS[type] ?? {}).map(([name, role]) => ({
+      ...roleColumn(name, spec.roles[role] as RecordRoleSpec),
+      role,
+    })),
     ...lists.flatMap(([list, schema]) => {
       const item = schema.items ?? {}
       const own = item.required ?? []
@@ -212,7 +217,7 @@ export const recordTemplate = (
         external_id: `${type}-1`,
         operation: "upsert",
         fields,
-        relations: columns.filter((c) => c.kind === "role").map(exampleRef),
+        relations: columns.filter((c) => c.kind === "role" && !c.role).map(exampleRef),
       },
     ],
   }
@@ -317,7 +322,7 @@ const relationsOf = (column: TableColumn, raw: string): RecordRelation[] | Inges
     const at = value.indexOf(":")
     const named = at > 0 ? value.slice(0, at) : ""
     if (targets.length === 1 && !targets.includes(named)) {
-      out.push({ role: column.name, type: targets[0] as string, external_id: value })
+      out.push({ role: column.role ?? column.name, type: targets[0] as string, external_id: value })
       continue
     }
     if (!targets.includes(named) || at === value.length - 1)
@@ -326,7 +331,7 @@ const relationsOf = (column: TableColumn, raw: string): RecordRelation[] | Inges
         code: "record.invalid",
         message: `${column.name} takes <type>:<external id>, the type one of ${targets.join(", ")}: not ${value}`,
       }
-    out.push({ role: column.name, type: named, external_id: value.slice(at + 1) })
+    out.push({ role: column.role ?? column.name, type: named, external_id: value.slice(at + 1) })
   }
   return out
 }
@@ -429,7 +434,8 @@ export const envelopeOfRows = (
           errors.push({ ...relations, pointer: pointerOf("records", index, "relations"), key: record.key, place: at })
           return
         }
-        record.relations = [...(record.relations ?? []).filter((r) => r.role !== name), ...relations]
+        const role = column.role ?? name
+        record.relations = [...(record.relations ?? []).filter((r) => r.role !== role), ...relations]
         places.set(pointerOf("records", index, "relations"), at)
       } else {
         const [of = "", key = ""] = name.split(".")
