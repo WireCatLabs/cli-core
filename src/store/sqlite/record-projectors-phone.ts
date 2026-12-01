@@ -74,6 +74,13 @@ const needed = <T>(fields: Row, name: string): T =>
 
 const isSms = (fields: Row) => fields.kind === "sms"
 
+/** A role of another kind would be dropped unseen: an SMS's sender is its number, a chat has no counterpart. */
+const rolesOfKind = (projection: Projection, allowed: readonly string[]) => {
+  for (const role of projection.related.keys())
+    if (!allowed.includes(role))
+      refusal(`${role} is no role of a ${String(projection.fields.kind)}`, "record.invalid", "relations")
+}
+
 const threadOf = (projection: Projection) =>
   isSms(projection.fields)
     ? (given<string>(projection.fields, "thread") ?? numberOf(projection, needed<string>(projection.fields, "phone")))
@@ -178,6 +185,7 @@ const saveMessage = (projection: Projection, tools: ProjectionTools, revive = fa
       "fields",
       "thread",
     ])
+  rolesOfKind(projection, isSms(fields) ? ["counterpart"] : ["sender", "recipients"])
   const sender = isSms(fields) ? smsSide(projection, tools, chatId) : threadSide(projection, tools, chatId, incoming)
   const chatKey = chatPkFor(context, account.pk, chatId)
   const read = given<boolean>(fields, "read")
@@ -358,7 +366,9 @@ const saveEntry = (projection: Projection, tools: ProjectionTools): string => {
 
 const saveEvent = (projection: Projection, tools: ProjectionTools): string => {
   importOnly(projection.source, "event")
-  return projection.fields.kind === "call" ? saveCall(projection, tools) : saveEntry(projection, tools)
+  const call = projection.fields.kind === "call"
+  rolesOfKind(projection, call ? ["counterpart"] : ["attendees", "organizer"])
+  return call ? saveCall(projection, tools) : saveEntry(projection, tools)
 }
 
 /** A changed calendar, or a call turned meeting, would leave the entry stored behind: it stays where it is. */

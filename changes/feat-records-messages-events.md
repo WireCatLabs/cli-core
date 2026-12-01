@@ -8,8 +8,8 @@
   `calendar` or `other` lands in the account's calendar named by `fields.calendar` (`imported` when left out). It
   links to its `attendees` and its `organizer`, so `events list person:` lists it. `phone` is required only for an SMS
   or a call. Import-only providers stay the rule: a message under `telegram` is still refused.
-- **A person record is matched by `profile_url` and `handle` too.** A profile page is read without `www.`, query,
-  fragment or a trailing `/` and kept as a `profile-url` identity, so another account's record with the same page
+- **A person record is matched by `profile_url` and `handle` too.** A profile page is read without `www.`, a tracking
+  query key, the fragment or a trailing `/` and kept as a `profile-url` identity, so another account's record with the same page
   links to the same person. A handle is a user name at the source, matched within its own account. A name never
   matches.
 - **Messages and events have tables and templates** (`recordTemplate("message", "csv")`), and a person sheet takes an

@@ -40,6 +40,5 @@ export const COUNTERPART_ROLE = "counterpart"
 /** The roles of an imported event's `related-to` links to its people: a call's other end, a meeting's people. */
 export const EVENT_PERSON_ROLES = [COUNTERPART_ROLE, "attendee", "organizer"] as const
 
-/** `EVENT_PERSON_ROLES` as an SQL list. */
 export const EVENT_PERSON_ROLES_SQL = EVENT_PERSON_ROLES.map((role) => `'${role}'`).join(", ")
 export { REPORTER_SQL } from "./link-source.js"

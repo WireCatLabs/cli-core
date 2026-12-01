@@ -141,7 +141,7 @@ Every file, v1 files included. A name alone never matches.
 
 | Type | Strong identifiers |
 | --- | --- |
-| person | `fields.email` (one or a list), trimmed and lower-cased as every writer of an e-mail identity keeps them; `fields.phone` (one or a list), read to E.164 (below) and compared with `phone` identities and with the number a contact keeps (`identities.phone`, with or without `+`; a number kept in another spelling does not match); `fields.profile_url` (one or a list), read as `https://` and the host without `www.` and the path, both lower case, with no query, fragment or trailing `/`, kept as a `profile-url` identity, so another account's record or a later import with the same page links to the same person; `fields.handle` (one or a list), a user name at the source without `@`, lower case, kept as `<account>/handle/<name>` under the source's provider, so it matches within its own account only; and the source's own contact identity `<account>/contact/<external id>` under its provider, the one CRM sync writes, a `/` or `%` in the account or id escaped |
+| person | `fields.email` (one or a list), trimmed and lower-cased as every writer of an e-mail identity keeps them; `fields.phone` (one or a list), read to E.164 (below) and compared with `phone` identities and with the number a contact keeps (`identities.phone`, with or without `+`; a number kept in another spelling does not match); `fields.profile_url` (one or a list), read as `https://` and the host without `www.` and the path, both lower case, with no fragment, tracking query key (`utm_*`, `trk`, `fbclid`, …) or trailing `/` and the other query keys sorted (a bare site is no identifier), kept as a `profile-url` identity, so another account's record or a later import with the same page links to the same person; `fields.handle` (one or a list), a user name at the source without `@`, lower case, kept as `<account>/handle/<name>` under the source's provider, so it matches within its own account only; and the source's own contact identity `<account>/contact/<external id>` under its provider, the one CRM sync writes, a `/` or `%` in the account or id escaped |
 | organization | `fields.identifiers`: a list of `{scheme, value}` with scheme `email`, `domain`, `tax-id:<cc>` or `registration:<cc>`, stored as identities of the organization under the scheme, an e-mail under `org-email`, so a company's address is never a person's identity. An e-mail also matches the `email` identity mail findings or mentions gave a company. Any other item is kept as data |
 | project | `fields.key` |
 
@@ -334,12 +334,17 @@ ev-1,meeting,Quay design review,2026-11-27T10:00:00+01:00,3600,Harbour office,wo
 (`person:12`). The person record carries the identifiers (`email`, `phone`, `handle`, `profile_url`) and is matched or
 made as § Matching says; a message or an event whose person has no entity yet **waits**. A message has no identifier
 columns of its own: an export that names people by address or profile page sends one person row per address or page.
+As § Matching says, a record's identifiers are added only to a person the import made: a person row matched by its
+e-mail does not give that person its `handle` or `profile_url`. A role of another kind (a chat's `counterpart`, an
+SMS's `sender`, a meeting's `counterpart`, a call's `attendees`) is refused (`record.invalid`), never dropped.
 
 **Messages → chats.** One chat per `thread` in the account, membership `imported`, the title `fields.name`, else its
 members' names, else the thread. Each person a message names is the person record's own contact identity
 (`<account>/contact/<external id>` under the provider, `<account>/person/<id>` for a store ref), linked to the person
 (`method: import`, so an owner's remap moves it) and seen by the account. Its members are every sender and recipient
-the thread's messages named; it is a `group` once more than one person is in it, a `dialog` before. `direction: in`
+the thread's messages named, and they only grow: a recipient a changed or deleted message no longer names stays a
+member. It is a `group` once more than one person is in it, a `dialog` before. The owner is no recipient: a source
+whose export lists the owner among the recipients leaves them out, or the owner becomes a member of their own chat. `direction: in`
 gives the message its sender as author; `out` is the owner's (`outgoing`, no sender), so an outgoing message's
 `sender` is never a member. `subject` is the text's first line, so search finds its words. Written through the
 messenger path as an SMS is (`messages.source` `import:<provider>`), so `search messages`, `search all` and the person's
@@ -434,10 +439,11 @@ imports it in one call, its receipt with the converter's `vcard` issues beside t
 - `ORG` is one `organization` record per name in the file (`external_id` `org:<folded name>`), and the person is
   `member-of` it; `TITLE` is the person's `fields.position` (and kept in `fields.title`), and is the relation's `as`
   when it reads as a word (`cto`).
+  Each account gets its own organization for an `ORG` name: a name never matches across accounts or entities.
 - `NOTE` is kept in `fields.note`. Under an import-only provider (`import`, `phone`) it is also a `document` about the
   person (`external_id` `note:<card id>`, titled with the name), so notes search and `search all` find its words.
+  Known limit: a card that loses its `NOTE` leaves that document as it was.
 - The file goes into a phone's account (`phone:pixel`) or an import's (`import:contacts`) alike.
-  Each account gets its own organization for an `ORG` name: a name never matches across accounts or entities.
 - `external_id` is the card's `UID` (hashed when it is longer than 512 characters), else a hash of its name, numbers
   and addresses: a card without UID whose numbers change is a new record. `REV` is not a `revision`: a source that never sends one could not change it later.
 - `PHOTO`, `LOGO`, `SOUND`, `KEY` are skipped.

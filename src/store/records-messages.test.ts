@@ -121,6 +121,51 @@ it("imports a LinkedIn conversation as one group chat whose people are found by 
   expect(again).toMatchObject({ created: 0, updated: 0, unchanged: 5, errors: [] })
 })
 
+it("keeps two people whose pages differ only in the query apart, and matches a handle within its account only", async () => {
+  const { store } = await recordsFixture(handles)
+  const people = [
+    upsert("person", "f-1", { name: "Ana Silva", profile_url: "https://facebook.com/profile.php?id=1001" }),
+    upsert("person", "f-2", { name: "Ana Silva", profile_url: "https://facebook.com/profile.php?id=2002" }),
+    upsert("person", "h-1", { name: "Dev Patel", handle: "@DevP" }),
+  ]
+  expect(await take(store, into(people), { account: LINKEDIN.account })).toMatchObject({ created: 3, errors: [] })
+  const entity = async (account: string, externalId: string) =>
+    (await store.records.get({ ...LINKEDIN, account, type: "person", externalId }))?.entity
+  expect(await entity("linkedin", "f-1")).not.toBe(await entity("linkedin", "f-2"))
+  const handle = [upsert("person", "h-9", { name: "D. Patel", handle: "devp" })]
+  await take(store, into(handle), { account: LINKEDIN.account })
+  await take(store, into(handle, { provider: "import", account: "crm" }), { account: "crm" })
+  expect(await entity("linkedin", "h-9")).toBe(await entity("linkedin", "h-1"))
+  expect(await entity("crm", "h-9")).not.toBe(await entity("linkedin", "h-1"))
+})
+
+it("refuses a role of another kind instead of dropping it", async () => {
+  const { store } = await recordsFixture(handles)
+  const receipt = await take(
+    store,
+    into([
+      upsert("person", "p-1", { name: "Lena Ortiz", email: "lena@acme-test.org" }),
+      upsert(
+        "message",
+        "x-1",
+        { kind: "chat", direction: "in", thread: "t-1", body: "hi", sent_at: "2026-11-01T09:00:00Z" },
+        { relations: [{ role: "counterpart", type: "person", external_id: "p-1" }] },
+      ),
+      upsert(
+        "event",
+        "x-2",
+        { kind: "meeting", title: "Review", started_at: "2026-11-01T09:00:00Z" },
+        { relations: [{ role: "counterpart", type: "person", external_id: "p-1" }] },
+      ),
+    ]),
+    { account: LINKEDIN.account },
+  )
+  expect(receipt.errors.map(({ key, message }) => [key, message])).toEqual([
+    ["message-x-1", "counterpart is no role of a chat"],
+    ["event-x-2", "counterpart is no role of a meeting"],
+  ])
+})
+
 it("lands a meeting with two attendees in the account's calendar, listed under each person", async () => {
   const { store, sql } = await recordsFixture(handles)
   const receipt = await take(

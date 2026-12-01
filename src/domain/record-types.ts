@@ -120,7 +120,7 @@ export const CALL_DIRECTIONS = ["in", "out", "missed"] as const
 export const MESSAGE_KINDS = ["sms", "chat", "email", "linkedin", "whatsapp", "facebook", "other"] as const
 export const EVENT_KINDS = ["call", "meeting", "calendar", "other"] as const
 
-const phone = text("An SMS's or a call's other side as the phone shows it: read to E.164 like a person's phone", 64)
+const phone = text("An SMS's or a call's number: read to E.164 as a person's is", 64)
 
 /** The person record of the number: matched by phone or made, as a person record is. */
 const counterpart = { targets: ["person"], linked: true } as const

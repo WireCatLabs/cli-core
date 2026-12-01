@@ -1168,7 +1168,7 @@
           "type": ["string", "null"],
           "minLength": 1,
           "maxLength": 64,
-          "description": "An SMS's or a call's other side as the phone shows it: read to E.164 like a person's phone"
+          "description": "An SMS's or a call's number: read to E.164 as a person's is"
         },
         "name": {
           "type": ["string", "null"],
@@ -1223,7 +1223,7 @@
           "type": ["string", "null"],
           "minLength": 1,
           "maxLength": 64,
-          "description": "An SMS's or a call's other side as the phone shows it: read to E.164 like a person's phone"
+          "description": "An SMS's or a call's number: read to E.164 as a person's is"
         },
         "name": {
           "type": ["string", "null"],
