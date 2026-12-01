@@ -36,6 +36,7 @@ import {
   type CodeQueueFilter,
   countLive,
   failQueued,
+  markGone,
   markListed,
   nextQueued,
   saveQueuedFiles,
@@ -209,6 +210,15 @@ export interface CodeStore {
     started: number,
     now: number,
     options?: { dryRun?: boolean; kind?: CodeComment["kind"]; state?: Record<string, string> },
+  ): Promise<number>
+  /** Rows the source confirmed gone one by one, each marked deleted (a repository `inaccessible`) at once. */
+  markGone(
+    key: AccountKey,
+    stream: CodeStream,
+    repository: string | null,
+    ids: readonly string[],
+    now: number,
+    options?: { kind?: CodeComment["kind"] },
   ): Promise<number>
   /** The ids of up to `limit` live rows the pass that began at `started` has not listed yet. */
   unlisted(
@@ -467,6 +477,8 @@ export const codeStoreOver = (context: StoreContext): CodeStore => {
           for (const [name, value] of Object.entries(state)) writeState(context, account.id, name, value)
         return swept
       }),
+    markGone: async (key, stream, repository, ids, now, options = {}) =>
+      writing(key, (account) => markGone(database, account.id, stream, repository, ids, now, options.kind)),
     unlisted: async (key, stream, repository, started, options) =>
       reading(key, (accountId) => unlistedIds(database, accountId, stream, repository, started, options), []),
     count: async (key, stream, repository, options = {}) =>
@@ -572,7 +584,8 @@ export const codeStoreOver = (context: StoreContext): CodeStore => {
             filesStatus: String(row.files_status) as CodeChangeParts["filesStatus"],
             revisions: database
               .prepare(
-                "SELECT revision_external_id, position FROM code_change_revisions WHERE change_id = ? ORDER BY position",
+                "SELECT revision_external_id, position FROM code_change_revisions WHERE change_id = ? " +
+                  "ORDER BY position",
               )
               .all(id)
               .map((one) => ({ revision: String(one.revision_external_id), position: Number(one.position) })),

@@ -1,14 +1,15 @@
 # Code
 
 **Status: the tables (store version 83, G4-1), the port and source kit, `store.code` and `syncCode` with its contract
-are built (G4-3); reads, search and mentions are design.** Each part's implementation notes below say what was built
-and where it departs from this page: [G4-1](#implementation-notes-g4-1), [port and kit](#implementation-notes-port-and-kit),
-[store writer](#implementation-notes-store-writer-and-reads), [sync engine](#implementation-notes-sync-engine). It settles the provider-neutral code domain
-that a code-host CLI (github-cli first, then GitLab, Gerrit, Mercurial, Subversion, Perforce) writes an adapter for:
-the tables, the indexes, search, the port, the sync engine, the contract kit and the commit graph. It answers gap
-items G4, G14 and the cli-core part of G5 of the
-[GitHub CLI plan](https://github.com/WireCatLabs/cli-private/blob/main/plans/2026-12-01-github-cli/plan.md) (sections
-5.1–5.4, 6.2, 7 and 10). The [owner's ruling NEED-2953](https://github.com/WireCatLabs/cli-private/blob/main/plans/2026-12-01-github-cli/plan.md#13-owners-decisions)
+are built (G4-3); reads, search and mentions are design.** Each part's implementation notes below say what was built and
+where it departs from this page: [G4-1](#implementation-notes-g4-1), [port and kit](#implementation-notes-port-and-kit),
+[store writer](#implementation-notes-store-writer-and-reads), [sync engine](#implementation-notes-sync-engine). It
+settles the provider-neutral code domain that a code-host CLI (github-cli first, then GitLab, Gerrit, Mercurial,
+Subversion, Perforce) writes an adapter for: the tables, the indexes, search, the port, the sync engine, the contract
+kit and the commit graph. It answers gap items G4, G14 and the cli-core part of G5 of the [GitHub CLI
+plan](https://github.com/WireCatLabs/cli-private/blob/main/plans/2026-12-01-github-cli/plan.md) (sections 5.1–5.4, 6.2,
+7 and 10). The [owner's ruling
+NEED-2953](https://github.com/WireCatLabs/cli-private/blob/main/plans/2026-12-01-github-cli/plan.md#13-owners-decisions)
 is fixed: code is its own domain, never tracker kinds.
 
 Code references are `path:line` at cli-core `5c8c0fdf7` (3.8.1), always with the symbol's name, since lines move;
@@ -1329,8 +1330,8 @@ beside the source kit, `@experimental`), and the fake's sync faults `review`, `g
   source revision is not stored is skipped, and a cursor round never lists it again.
 - **Walks start where a head is new.** A ref saved with a head the store lacks queues a walk in the same transaction,
   once per head, not every round: a tag older than the floor costs one request, once. A walk ends on its last page or
-  on a page with no new revision; a first page with nothing on it, or a 404, makes every edge to its start a boundary,
-  and the 404 gives the task up at once.
+  on a page with no new revision; a first page without its start (the source keeps it below the floor), or a 404,
+  makes every edge to that start a boundary, and the 404 gives the task up at once.
 - **The backfill is done** when no walk waits and no edge above the floor is open; an edge whose parent has a given-up
   walk does not count, so a lost parent never holds the backfill. `--since-time` lower than the stored floor clears the
   boundaries and the done mark; a higher one keeps the stored floor. Without `--since-time` a first sync reaches 90
@@ -1341,7 +1342,7 @@ beside the source kit, `@experimental`), and the fake's sync faults `review`, `g
   `code:graph:<repository>` keeps when the last check ran), by painting both heads newest first by generation, as git
   paints `old..new`. What the old head reaches and no live ref does is marked `unreachable_at`; a head that appears
   or moves clears the marks on what it reaches. A walk past its bound, or an open edge, marks nothing and leaves
-  `forced` `NULL`.
+  `forced` `NULL`; such a move is not checked again.
 - **A repository is never marked deleted.** A repositories pass marks an unlisted one `inaccessible`; a save or a pass
   that lists it again makes it `active` again, except one the owner took out of scope. A name lookup prefers the active
   row. The first pull request marked an unlisted repository deleted; that is changed here.
@@ -1349,11 +1350,13 @@ beside the source kit, `@experimental`), and the fake's sync faults `review`, `g
   cursor, its tasks wait, its passes are held, its round does not end. Its next repositories pass makes it
   `inaccessible`.
 - **Passes** run on `passRound`: each ids page marks its rows seen, and the sweep marks what the pass did not see.
-  `passRound` still keeps each page's ids in the sync state, as the tracker's pass does. A source without
-  `stablePaging` has the unlisted rows confirmed with `exists`, at most 50, each from the budget; more holds the pass. A
-  source without `exists` sweeps them unconfirmed. Commit and release comments share one weekly pass.
-- **A change that answers 404** is not confirmed in the same run: its task notes the 404, and the task's next read is
-  the `exists` call, so a run of one request still gets there. Gone: marked deleted, its tasks dropped. Still listed:
+  `passRound` still keeps each page's ids in the sync state, as the tracker's pass does, and now keeps the last page
+  too (`listed`), so a pass whose end stopped goes on without listing again. A source without `stablePaging` has the
+  unlisted rows confirmed with `exists`, at most 50, each from the budget and saved as it is answered (`markGone`);
+  more holds the pass. Refs are never confirmed. A source without `exists` sweeps them unconfirmed. Commit and release
+  comments share one weekly pass.
+- **A change that answers 404** is not confirmed by the same read: its task notes the 404 and waits for the next run,
+  whose read of the task is the `exists` call, so a run of one request still gets there. Gone: marked deleted, its tasks dropped. Still listed:
   an attempt.
 - **A run of one request finishes.** A stream whose changes were read and whose pass stopped goes on next run with the
   pass alone (`rounded` in `code:resume`), else each run would spend its one request reading the changes again.

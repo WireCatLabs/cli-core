@@ -41,6 +41,8 @@ interface RoundPass {
   ids?: string[]
   /** The sign-in said, during this pass, that it could not read everything the pass lists. */
   unread?: true
+  /** Every page is listed and kept; what is left is the end of the pass. */
+  listed?: true
 }
 
 export const freshCursor = (): RoundCursor => ({ v: 1, token: null, round: null, passAt: 0 })
@@ -210,31 +212,35 @@ export const passRound = async (
   let pass: RoundPass = pending ?? { v: 1, started: run.now, page: null, pages: 0 }
   const pageName = (n: number) => `${name}:${n}`
   for (;;) {
-    const why = budget.take()
-    if (why) {
-      await store.sync.setSyncState(account, name, JSON.stringify(pass))
-      result.pass = "partial"
-      return why
-    }
-    run.progress.requests += 1
-    const page = await calls.list(pass.page ?? undefined)
-    if (run.signal?.aborted) {
-      await store.sync.setSyncState(account, name, JSON.stringify(pass))
-      result.pass = "partial"
-      return "cancelled"
-    }
-    if (calls.unread()) pass = { ...pass, unread: true }
-    const n = pass.pages ?? 0
-    if (page.hasMore) {
+    if (!pass.listed) {
+      const why = budget.take()
+      if (why) {
+        await store.sync.setSyncState(account, name, JSON.stringify(pass))
+        result.pass = "partial"
+        return why
+      }
+      run.progress.requests += 1
+      const page = await calls.list(pass.page ?? undefined)
+      if (run.signal?.aborted) {
+        await store.sync.setSyncState(account, name, JSON.stringify(pass))
+        result.pass = "partial"
+        return "cancelled"
+      }
+      if (calls.unread()) pass = { ...pass, unread: true }
+      const n = pass.pages ?? 0
       // A pass that ended early would mark every unread row deleted.
-      if (page.nextCursor === undefined || page.nextCursor === pass.page)
+      if (page.hasMore && (page.nextCursor === undefined || page.nextCursor === pass.page))
         throw new CliError("invalid_response", `${run.provider} gave no new page of ${label} ids`)
-      pass = { ...pass, page: page.nextCursor, pages: n + 1 }
+      // The last page is kept too, so a pass whose end stops (a source confirming rows one by one) lists nothing again.
+      pass = page.hasMore
+        ? { ...pass, page: page.nextCursor as string, pages: n + 1 }
+        : { ...pass, pages: n + 1, listed: true }
       await store.sync.applyDelta(account, {
         state: { [pageName(n)]: JSON.stringify(page.items), [name]: JSON.stringify(pass) },
       })
-      continue
+      if (page.hasMore) continue
     }
+    const n = pass.pages ?? 0
     const listed = [...(pass.ids ?? [])]
     const done: Record<string, string> = {}
     for (let at = 0; at < n; at++) {
@@ -242,7 +248,6 @@ export const passRound = async (
       for (const id of (JSON.parse(kept ?? "[]") as string[] | null) ?? []) listed.push(id)
       done[pageName(at)] = "null"
     }
-    for (const id of page.items) listed.push(id)
     const cursor = await cursorOf(run, cursorName)
     // Apart, a crash between them would run a pass again whose marks are saved, or drop one without its `passAt`.
     const state = { ...done, [name]: "null", [cursorName]: JSON.stringify({ ...cursor, passAt: pass.started }) }

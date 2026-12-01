@@ -427,11 +427,33 @@ export const unlistedIds = (
   const lost = stream === "repositories" ? " AND status = 'active'" : ""
   return database
     .prepare(
-      `SELECT external_id FROM ${CODE_TABLES[stream]} WHERE ${scopeWhere(stream, kind)} AND deleted_at IS NULL${lost} ` +
-        "AND seen_at < ? ORDER BY id LIMIT ?",
+      `SELECT external_id FROM ${CODE_TABLES[stream]} WHERE ${scopeWhere(stream, kind)} ` +
+        `AND deleted_at IS NULL${lost} AND seen_at < ? ORDER BY id LIMIT ?`,
     )
     .all(scope, ...(kind === undefined ? [] : [kind]), started, limit)
     .map((row) => String(row.external_id))
+}
+
+/** Rows the source confirmed gone one by one: deleted, a repository `inaccessible`. */
+export const markGone = (
+  database: CacheDatabase,
+  accountId: number,
+  stream: CodeStream,
+  repository: string | null,
+  ids: readonly string[],
+  now: number,
+  kind?: string,
+): number => {
+  passed(stream, kind)
+  const scope = scoped(database, accountId, stream, repository)
+  if (scope === undefined) return 0
+  const set =
+    stream === "repositories" ? "status = 'inaccessible', status_changed_at = ?1, updated_at = ?1" : "deleted_at = ?1"
+  const where = `${scopeWhere(stream, kind)} AND deleted_at IS NULL AND external_id = ?`
+  const statement = database.prepare(`UPDATE ${CODE_TABLES[stream]} SET ${set} WHERE ${where}`)
+  let gone = 0
+  for (const id of ids) gone += Number(statement.run(now, scope, ...(kind === undefined ? [] : [kind]), id).changes)
+  return gone
 }
 
 /** Live rows of a stream in one repository (the account's, for repositories): the guard against a short list. */

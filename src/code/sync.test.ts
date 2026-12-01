@@ -1,11 +1,12 @@
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { CliError } from "@wirecat/cli-base"
 import { afterEach, describe, expect, it } from "vitest"
-import { runBudget } from "../background/budget.js"
 import type { CodeRevision } from "../domain/code.js"
 import type { MessageStore } from "../store/message-store.js"
 import { openStore } from "../store/store.js"
+import type { CodeSource } from "./source.js"
 import { syncCode } from "./sync.js"
 import { type CodeSyncFixture, codeSyncContract, exampleCodeRows, fakeCodeSource } from "./testing/index.js"
 
@@ -73,8 +74,8 @@ const fixture = async (): Promise<CodeSyncFixture> => {
         }
       },
       deleteRef: () => {
-        fake.deleteRef("repo-1", "tag:v1.0")
-        return { repository: "repo-1", ref: "tag:v1.0" }
+        fake.deleteRef("repo-1", "branch:main")
+        return { repository: "repo-1", ref: "branch:main" }
       },
       lateMerge: () => {
         fake.forcePush("repo-1", "branch:main", "c-late", [
@@ -131,15 +132,23 @@ describe("syncCode's commit graph", () => {
     }
   })
 
-  it("keeps generations unwritten while a backfill runs, so no graph walk prunes", async () => {
+  it("reads a change again after a 404 it is still listed for, one step a run, with no failed stream", async () => {
     const store = await opened()
-    const source = fakeCodeSource({ repositories: exampleCodeRows() })
-    const report = await syncCode(source, store, account, { now: NOW, since: day(2, 0), budget: budgetOf(12) })
-    expect(report.complete).toBe(false)
-    const head = await store.code.revision(account, "repo-1", "c-agent")
-    if (head) expect(head.generation).toBeNull()
-    expect((await store.code.repository(account, "repo-1"))?.backfillDoneAt).toBeNull()
+    const fake = fakeCodeSource({ repositories: exampleCodeRows() })
+    let refused = 0
+    const source: CodeSource = {
+      ...fake,
+      part: (scope, change, part, page, context) => {
+        if (change === "pr-2" && refused++ === 0) throw new CliError("not_found", "the change answered 404")
+        return fake.part(scope, change, part, page, context)
+      },
+    }
+    for (let run = 0; run < 3; run += 1) {
+      const report = await syncCode(source, store, account, { now: NOW + run * 60_000, since: day(2, 0) })
+      expect(report.synced.filter((one) => one.error)).toEqual([])
+    }
+    const parts = await store.code.changeParts(account, "repo-1", "pr-2")
+    expect(parts?.readAt).not.toBeNull()
+    expect((await store.code.change(account, "repo-1", "pr-2"))?.deletedAt).toBeNull()
   })
 })
-
-const budgetOf = (requests: number) => runBudget({ requests })

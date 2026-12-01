@@ -84,7 +84,10 @@ export const saveWalkPage = (
   const stored = database.prepare("SELECT 1 FROM code_revisions WHERE repository_id = ? AND external_id = ?")
   const fresh = revisions.filter((one) => !stored.get(task.repositoryId, one.externalId)).length
   const changed = saveCodeRecords(database, account, "revisions", queued.repository, revisions, now)
-  if (revisions.length === 0 && task.first) markBoundary(database, task.repositoryId, queued.externalId, now)
+  // A first page without the start means the source keeps it below the floor, whatever its own time says: without the
+  // mark the closing step would queue the same walk again and again.
+  if (task.first && !revisions.some((one) => one.externalId === queued.externalId))
+    markBoundary(database, task.repositoryId, queued.externalId, now)
   if (next === undefined || fresh === 0) dropQueued(database, account.id, queued.id)
   else
     database
@@ -217,7 +220,11 @@ const writeGenerations = (database: CacheDatabase, repositoryId: number): number
     const inside = list.flatMap((edge) => (edge.parent !== null && own.has(edge.parent) ? [edge.parent] : []))
     waiting.set(id, inside.length)
     if (inside.length === 0) ready.push(id)
-    for (const parent of inside) dependents.set(parent, [...(dependents.get(parent) ?? []), id])
+    for (const parent of inside) {
+      const list = dependents.get(parent)
+      if (list) list.push(id)
+      else dependents.set(parent, [id])
+    }
   }
   for (let id = ready.pop(); id !== undefined; id = ready.pop()) {
     value.set(id, generationOf(own.get(id) as number, parentsOf.get(id) ?? []))
@@ -368,6 +375,7 @@ const checkHeads = (database: CacheDatabase, repositoryId: number, since: number
     )
     .all(repositoryId, since)
   const generation = database.prepare("SELECT generation FROM code_revisions WHERE id = ?")
+  const liveHeads = database.prepare(LIVE_HEADS)
   const mark = database.prepare("UPDATE code_revisions SET unreachable_at = ? WHERE id = ? AND unreachable_at IS NULL")
   for (const row of moved) {
     if (row.fresh === null) continue
@@ -376,10 +384,7 @@ const checkHeads = (database: CacheDatabase, repositoryId: number, since: number
     const live = answer.forced
       ? reached(
           database,
-          database
-            .prepare(LIVE_HEADS)
-            .all(repositoryId)
-            .map((one) => Number(one.revision_id)),
+          liveHeads.all(repositoryId).map((one) => Number(one.revision_id)),
           answer.found.reduce((least, id) => Math.min(least, Number(generation.get(id)?.generation)), Infinity),
         )
       : undefined
@@ -431,9 +436,9 @@ export const removeChange = (
 const DAY = 86_400_000
 
 /**
- * Queues a reviews read for changes whose reviews may have moved without their `updatedAt`, which a review need not move: open ones and
- * those merged or closed in the last 7 days, read longer than `every` ago, the longest-unread first, at most `limit`.
- * Answers how many were due and how many were queued.
+ * Queues a reviews read for changes whose reviews may have moved, since a review need not move a change's `updatedAt`:
+ * open ones and those merged or closed in the last 7 days, read longer than `every` ago, the longest-unread first, at
+ * least 20 and `share` of those due. Answers how many were due and how many were queued.
  */
 export const queueReviews = (
   database: CacheDatabase,

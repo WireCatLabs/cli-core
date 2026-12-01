@@ -8,6 +8,7 @@
   unlisted repository becomes `inaccessible`. Once a repository's backfill is done, `store.code.finishRound` writes
   generations (corrected commit dates) and marks a force-push's dropped revisions unreachable. New `store.code` methods:
   `saveWalk`, `walkGone`, `floor`, `finishRound`, `removeChange`, `queueReviews`, `rescanQueue`, `queueCounts`,
-  `unlisted`, `ref`, `changeParts`. `@wirecat/cli-core/testing` adds `codeSyncContract`, and `fakeCodeSource` adds the
+  `unlisted`, `markGone`, `ref`, `changeParts`. An id pass of the shared rounds keeps its last page, so a pass whose
+  end stopped goes on without listing again. `@wirecat/cli-core/testing` adds `codeSyncContract`, and `fakeCodeSource` adds the
   faults `review`, `gc`, `removeDuring`, `forcePush` and `deleteRef`. All `@experimental`
   ([CODE.md](../docs/dev/CODE.md#implementation-notes-sync-engine)).

@@ -34,7 +34,7 @@ export interface CodeSyncFaults {
    * Force-pushes a ref so `dropped` is reached by no live ref; `reach` then points another ref at them.
    */
   forcePush?(): ForcePush | Promise<ForcePush>
-  /** Deletes a ref on the host. */
+  /** Deletes a ref whose head no other ref reaches. */
   deleteRef?(): { repository: string; ref: string } | Promise<{ repository: string; ref: string }>
   /** Pushes a branch committed before the last sync and merged after it, and names its revisions. */
   lateMerge?(): { repository: string; revisions: string[] } | Promise<{ repository: string; revisions: string[] }>
@@ -206,6 +206,24 @@ export const codeSyncContract = (make: () => CodeSyncFixture | Promise<CodeSyncF
       },
     },
     {
+      name: "after deletions on the host, runs of one request each still finish and mark them deleted",
+      async run() {
+        const fixture = await make()
+        if (!fixture.faults?.removeChange || !fixture.faults.deleteRef) return
+        await sync(fixture, fixture.now)
+        const [target] = await changesOf(fixture.source)
+        assert.ok(target, "the fixture's host holds a change")
+        await fixture.faults.removeChange(target)
+        const { repository, ref } = await fixture.faults.deleteRef()
+        await stepped(fixture, fixture.now + DAY + MINUTE, 500)
+        assert.ok(
+          (await fixture.store.code.change(fixture.account, target.repository, target.change))?.deletedAt,
+          `${target.change}: a change the host lost is marked deleted`,
+        )
+        assert.ok((await fixture.store.code.ref(fixture.account, repository, ref))?.deletedAt, `${ref}: marked deleted`)
+      },
+    },
+    {
       name: "changes are read before any walk, and files only after every other task",
       async run() {
         const fixture = await make()
@@ -220,6 +238,11 @@ export const codeSyncContract = (make: () => CodeSyncFixture | Promise<CodeSyncF
           const read = await Promise.all(
             changes.map(({ repository, change }) => store.code.changeParts(account, repository, change)),
           )
+          for (const [at, one] of stored.entries()) {
+            const repository = revisions[at]?.repository as string
+            if (one && !(await store.code.repository(account, repository))?.backfillDoneAt)
+              assert.equal(one.generation, null, `${repository}: no generation is written while its backfill runs`)
+          }
           if (stored.some((one) => one !== undefined))
             assert.ok(
               read.every((one) => one?.readAt),

@@ -65,7 +65,10 @@ export interface CodeSource {
   /** The registry name: `github`. */
   readonly provider: string
   readonly traits: CodeSourceTraits
-  /** The repositories the account reads now; `{ repository: null }` alone for `repositories`. */
+  /**
+   * The repositories the account reads now; `{ repository: null }` alone for `repositories`. Called outside the run's
+   * budget, so it answers from what the CLI keeps (the repositories the owner added), with no request.
+   */
   scopes(stream: CodeStream, context?: CodeCallContext): Promise<CodeScope[]>
   /**
    * What changed since `cursor`, a page at a time, as `TrackerSource.changes`: every stream but `revisions`. A source

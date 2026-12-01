@@ -35,7 +35,7 @@ const PASS_EVERY: Partial<Record<CodeStream, number>> = {
 }
 const REVIEWS_EVERY = 6 * HOUR
 const ROUND_EVERY = HOUR
-/** The floor of a first sync without `--since-time`: never the root unless asked (plan 7). */
+/** The floor of a first sync without `--since-time`: a whole history is read only when asked for. */
 const BACKFILL = 90 * DAY
 /** Rows an unstable pass finds unlisted that are confirmed one by one; more holds the pass. */
 const MAX_CONFIRMED = 50
@@ -89,7 +89,7 @@ export interface CodeSyncResult extends RoundResult {
   error?: string
 }
 
-/** One repository's state after the run (WC-LIFE-14), with the queue's length as `remaining`. */
+/** One repository's state after the run, with the queue's length as `remaining`. */
 export interface CodeRepositoryProgress {
   repository: string
   status: string
@@ -241,7 +241,9 @@ export const syncCode = async (
       count: () => each((kind) => store.code.count(account, stream, repository, kind)),
       sweep: async (_listed, started, { dryRun, state }) => {
         if (dryRun) {
-          if (!source.traits.stablePaging && source.exists && !refusedHere()) held = !(await confirm(started))
+          // Refs are never confirmed: a ref marked deleted by mistake is listed again by the next refs round.
+          if (stream !== "refs" && !source.traits.stablePaging && source.exists && !refusedHere())
+            held = !(await confirm(started))
           return each((kind) =>
             store.code.sweepUnlisted(account, stream, repository, started, now, { ...kind, dryRun }),
           )
@@ -269,8 +271,11 @@ export const syncCode = async (
           const why = budget.take()
           if (why) throw new BudgetSpent(why)
           report.progress.requests += 1
+          const only = kind === undefined ? {} : { kind }
+          // Each answer is saved at once, so a run stopped mid-confirmation does not ask the same row again.
           if (await exists(stream, scope, id, context))
-            await store.code.markListed(account, stream, repository, [id], now, kind === undefined ? {} : { kind })
+            await store.code.markListed(account, stream, repository, [id], now, only)
+          else await store.code.markGone(account, stream, repository, [id], now, only)
         }
       }
       return true
@@ -321,6 +326,7 @@ export const syncCode = async (
         stop = await stopping(() => passRound(run, name, LABEL[stream], result, guard, passCalls(stream, repository)))
       }
     } catch (error) {
+      rounded.delete(key)
       result.error = message(error)
       report.complete = false
       report.state = "partial"
@@ -333,9 +339,10 @@ export const syncCode = async (
     return null
   }
 
+  /** Tasks this run read and that failed or wait on a refused repository: read again next run, not now. */
+  const skip: number[] = []
   /** Reads queued tasks up to `upTo`, oldest first across every repository, each page saved with the task. */
   const drain = async (upTo: CodeTask): Promise<BudgetStop | null> => {
-    const skip: number[] = []
     let last = ""
     for (;;) {
       const queued = await store.code.nextQueued(account, { upTo, skip })
@@ -383,6 +390,7 @@ export const syncCode = async (
     } else if (queued.error?.startsWith(GONE) && source.exists) {
       if (await source.exists("changes", scope, queued.externalId, context)) {
         await store.code.failQueued(account, queued.id, "the change answered 404 but is still listed", now)
+        skip.push(queued.id)
         return
       }
       await store.code.removeChange(account, queued.repository, queued.externalId, now)
