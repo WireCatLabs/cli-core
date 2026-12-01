@@ -165,10 +165,10 @@ export const saveCodeRecords = <S extends CodeStream>(
       changed += Number(
         database
           .prepare(
-            "UPDATE code_repositories SET status = 'active', status_changed_at = ?1, updated_at = ?1 " +
-              "WHERE id = ?2 AND status = 'inaccessible'",
+            "UPDATE code_repositories SET status = 'active', status_changed_at = ?, updated_at = ? " +
+              "WHERE id = ? AND status = 'inaccessible'",
           )
-          .run(now, saved.id).changes,
+          .run(now, now, saved.id).changes,
       )
     }
 

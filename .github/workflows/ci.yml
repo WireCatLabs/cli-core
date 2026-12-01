@@ -99,6 +99,9 @@ jobs:
       - name: Check CRM changes and the digest's reads on the minimum supported Node
         run: |
           T=$(mktemp -d) && HOME=$T MESSAGING_STORE=$T/store WIRECAT_STATE_DIR=$T/state TMPDIR=$T node scripts/node22-crm-changes.mjs "$T/crm.db"
+      - name: Check the code store's sync on the minimum supported Node
+        run: |
+          T=$(mktemp -d) && HOME=$T MESSAGING_STORE=$T/store WIRECAT_STATE_DIR=$T/state TMPDIR=$T node scripts/node22-code.mjs "$T/code.db"
 
   version:
     if: github.event_name == 'pull_request' || github.event_name == 'merge_group'

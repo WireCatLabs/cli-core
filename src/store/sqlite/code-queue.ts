@@ -38,8 +38,8 @@ export interface CodeQueued {
 export const NEXT_QUEUED =
   "SELECT q.id, q.task, q.external_id, q.part, q.page, q.attempts, q.error, r.external_id AS repository " +
   "FROM code_sync_queue q JOIN code_repositories r ON r.id = q.repository_id " +
-  "WHERE q.account_id = ?1 AND q.given_up_at IS NULL AND q.priority <= ?2 " +
-  "AND q.id NOT IN (SELECT value FROM json_each(?3)) AND r.status = 'active' AND r.deleted_at IS NULL " +
+  "WHERE q.account_id = ? AND q.given_up_at IS NULL AND q.priority <= ? " +
+  "AND q.id NOT IN (SELECT value FROM json_each(?)) AND r.status = 'active' AND r.deleted_at IS NULL " +
   "ORDER BY q.priority, q.order_at DESC, q.id LIMIT 1"
 
 /** Which tasks the drain may take: up to a task's priority, and none of those this run already failed on. */
@@ -406,8 +406,8 @@ export const sweepUnlisted = (
   if (stream === "repositories")
     return Number(
       database
-        .prepare(`UPDATE ${table} SET status = 'inaccessible', status_changed_at = ?1, updated_at = ?1 WHERE ${where}`)
-        .run(now, ...params).changes,
+        .prepare(`UPDATE ${table} SET status = 'inaccessible', status_changed_at = ?, updated_at = ? WHERE ${where}`)
+        .run(now, now, ...params).changes,
     )
   return Number(database.prepare(`UPDATE ${table} SET deleted_at = ? WHERE ${where}`).run(now, ...params).changes)
 }
@@ -447,12 +447,15 @@ export const markGone = (
   passed(stream, kind)
   const scope = scoped(database, accountId, stream, repository)
   if (scope === undefined) return 0
-  const set =
-    stream === "repositories" ? "status = 'inaccessible', status_changed_at = ?1, updated_at = ?1" : "deleted_at = ?1"
+  const [set, stamps] =
+    stream === "repositories"
+      ? ["status = 'inaccessible', status_changed_at = ?, updated_at = ?", [now, now]]
+      : ["deleted_at = ?", [now]]
   const where = `${scopeWhere(stream, kind)} AND deleted_at IS NULL AND external_id = ?`
   const statement = database.prepare(`UPDATE ${CODE_TABLES[stream]} SET ${set} WHERE ${where}`)
   let gone = 0
-  for (const id of ids) gone += Number(statement.run(now, scope, ...(kind === undefined ? [] : [kind]), id).changes)
+  for (const id of ids)
+    gone += Number(statement.run(...stamps, scope, ...(kind === undefined ? [] : [kind]), id).changes)
   return gone
 }
 

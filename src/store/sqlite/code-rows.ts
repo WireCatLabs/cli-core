@@ -58,8 +58,8 @@ export const upsertRow = (
   const id = Number(found?.id)
   for (const [column, value] of stamps)
     database
-      .prepare(`UPDATE ${table} SET ${column} = max(coalesce(${column}, ?1), ?1) WHERE rowid = ?2`)
-      .run(sqlValue(value), id)
+      .prepare(`UPDATE ${table} SET ${column} = max(coalesce(${column}, ?), ?) WHERE rowid = ?`)
+      .run(sqlValue(value), sqlValue(value), id)
   return { id, changed: false }
 }
 

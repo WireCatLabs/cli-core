@@ -127,8 +127,8 @@ export const walkGone = (
 /** Edges whose parent is not stored, not a boundary and not behind a given-up walk, from revisions above the floor. */
 const OPEN_EDGES =
   "FROM code_revision_parents p JOIN code_revisions c ON c.id = p.revision_id " +
-  "WHERE p.repository_id = ?1 AND p.parent_id IS NULL AND p.boundary_at IS NULL AND c.committed_at >= ?2 " +
-  "AND NOT EXISTS (SELECT 1 FROM code_sync_queue q WHERE q.repository_id = ?1 AND q.task = 'walk' " +
+  "WHERE p.repository_id = ? AND p.parent_id IS NULL AND p.boundary_at IS NULL AND c.committed_at >= ? " +
+  "AND NOT EXISTS (SELECT 1 FROM code_sync_queue q WHERE q.repository_id = ? AND q.task = 'walk' " +
   "AND q.external_id = p.parent_external_id AND q.given_up_at IS NOT NULL)"
 
 const waitingWalks = (database: CacheDatabase, repositoryId: number) =>
@@ -166,7 +166,7 @@ export const finishCodeRound = (
   if (waitingWalks(database, scope.id) > 0) return end
   const parents = database
     .prepare(`SELECT DISTINCT p.parent_external_id AS parent ${OPEN_EDGES}`)
-    .all(scope.id, scope.from)
+    .all(scope.id, scope.from, scope.id)
     .map((row) => String(row.parent))
   for (const parent of parents) queueTask(database, accountId, scope.id, { task: "walk", externalId: parent }, now)
   end.queued = waitingWalks(database, scope.id)
@@ -462,16 +462,16 @@ export const queueReviews = (
 ) => {
   const due =
     "FROM code_changes c JOIN code_repositories r ON r.id = c.repository_id " +
-    "WHERE c.account_id = ?1 AND c.deleted_at IS NULL AND r.status = 'active' AND r.deleted_at IS NULL " +
-    "AND c.reviews_read_at IS NOT NULL AND c.reviews_read_at < ?2 " +
-    "AND (c.status = 'open' OR coalesce(c.merged_at, c.closed_at) >= ?3) " +
+    "WHERE c.account_id = ? AND c.deleted_at IS NULL AND r.status = 'active' AND r.deleted_at IS NULL " +
+    "AND c.reviews_read_at IS NOT NULL AND c.reviews_read_at < ? " +
+    "AND (c.status = 'open' OR coalesce(c.merged_at, c.closed_at) >= ?) " +
     "AND NOT EXISTS (SELECT 1 FROM code_sync_queue q WHERE q.repository_id = c.repository_id " +
     "AND q.task IN ('change', 'reviews') AND q.external_id = c.external_id)"
   const params = [accountId, now - every, now - 7 * DAY]
   const count = Number(database.prepare(`SELECT count(*) AS n ${due}`).get(...params)?.n)
   const limit = Math.max(20, Math.ceil(count * share))
   const rows = database
-    .prepare(`SELECT c.repository_id, c.external_id ${due} ORDER BY c.reviews_read_at, c.id LIMIT ?4`)
+    .prepare(`SELECT c.repository_id, c.external_id ${due} ORDER BY c.reviews_read_at, c.id LIMIT ?`)
     .all(...params, limit)
   for (const row of rows)
     queueTask(
