@@ -35,7 +35,12 @@ const PASS_EVERY: Partial<Record<CodeStream, number>> = {
 }
 const REVIEWS_EVERY = 6 * HOUR
 const ROUND_EVERY = HOUR
-/** The floor of a first sync without `--since-time`: a whole history is read only when asked for. */
+/**
+ * Without `--since-time` a first sync reads `FIRST_FLOOR` back, so it answers soon; each later run whose backfill is
+ * done lowers the floor by `FLOOR_STEP` until it reaches `BACKFILL`. A whole history is read only when asked for.
+ */
+const FIRST_FLOOR = 30 * DAY
+const FLOOR_STEP = 30 * DAY
 const BACKFILL = 90 * DAY
 /** Rows an unstable pass finds unlisted that are confirmed one by one; more holds the pass. */
 const MAX_CONFIRMED = 50
@@ -216,10 +221,17 @@ export const syncCode = async (
     return listed
   }
   const floors = new Map<string, number>()
+  /** A floor lower than the stored one re-opens the walks, as a lower `--since-time` does; a higher one keeps it. */
+  const steppedFloor = async (repository: string) => {
+    const found = await store.code.repository(account, repository)
+    if (!found || found.backfillFrom === null) return now - FIRST_FLOOR
+    if (found.backfillDoneAt === null) return found.backfillFrom
+    return Math.max(now - BACKFILL, found.backfillFrom - FLOOR_STEP)
+  }
   const floorOf = async (repository: string) => {
     const known = floors.get(repository)
     if (known !== undefined) return known
-    const floor = await store.code.floor(account, repository, options.since ?? now - BACKFILL)
+    const floor = await store.code.floor(account, repository, options.since ?? (await steppedFloor(repository)))
     floors.set(repository, floor)
     return floor
   }

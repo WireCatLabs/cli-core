@@ -1335,10 +1335,17 @@ beside the source kit, `@experimental`), and the fake's sync faults `review`, `g
 - **The backfill is done** when no walk waits and no edge above the floor is open; an edge whose parent has a given-up
   walk does not count, so a lost parent never holds the backfill. `--since-time` lower than the stored floor clears the
   boundaries and the done mark, and walks again from every live head the store lacks; a higher one keeps the stored
-  floor. Without `--since-time` a first sync reaches 90
-  days back (a default taken in night mode, `BACKFILL` in `sync.ts`).
+  floor. Without `--since-time` a first sync reaches 30 days back (`FIRST_FLOOR` in `sync.ts`), so it answers soon;
+  each later run whose backfill is done lowers the stored floor by 30 days (`FLOOR_STEP`) through that same path, until
+  it reaches 90 days back (`BACKFILL`; owner's ruling NEED-2963, 2026-12-01). The step is taken when a run first reads
+  the floor, so one run reads one step; a run whose backfill is not done keeps its floor. A store already at 90 days or
+  lower keeps it. `--since-time` replaces the steps. A ref head below the floor is walked again at each step, one
+  request each.
 - **Generations** are written by `finishRound` once the backfill is done, parents first, then raised upwards where an
-  older round arrived below stored rows. A source with `traits.graph: false` gets none.
+  older round arrived below stored rows; a new row is raised too when its stored parent was. A lowered floor clears the
+  done mark, so the rows a deeper step stores keep a `NULL` generation (no pruning) and force-pushes are not checked
+  until that step is done. Then every head that moved since the last check is checked, also one that moved while the
+  step ran (before, the new done mark hid it). A source with `traits.graph: false` gets none.
 - **Force-pushes** are checked once per moved head after the backfill is done (the sync state
   `code:graph:<repository>` keeps when the last check ran), by painting both heads newest first by generation, as git
   paints `old..new`. What the old head reaches and no live ref does is marked `unreachable_at`; a head that appears

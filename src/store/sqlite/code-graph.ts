@@ -179,7 +179,8 @@ export const finishCodeRound = (
   end.backfillDone = true
   if (!graph) return end
   end.generations = writeGenerations(database, scope.id)
-  Object.assign(end, checkHeads(database, scope.id, Math.max(doneAt, checkedSince ?? doneAt), now))
+  // After a lower floor the done mark is new, but heads that moved since the last check still wait for theirs.
+  Object.assign(end, checkHeads(database, scope.id, checkedSince ?? doneAt, now))
   return end
 }
 
@@ -254,14 +255,15 @@ const writeGenerations = (database: CacheDatabase, repositoryId: number): number
   const children = database.prepare("SELECT revision_id FROM code_revision_parents WHERE parent_id = ?")
   const stored = database.prepare("SELECT committed_at, generation FROM code_revisions WHERE id = ?")
   const rising = [...own.keys()].flatMap((id) => children.all(id).map((row) => Number(row.revision_id)))
-  for (let id = rising.pop(); id !== undefined; id = rising.pop()) {
-    if (own.has(id)) continue
+  // A new row counts too: its value came from a stored parent this loop may raise. Raises are capped for a cycle.
+  for (let id = rising.pop(), raises = 0; id !== undefined && raises < GRAPH_WALK_CAP; id = rising.pop()) {
     const row = stored.get(id)
     if (!row || row.generation === null) continue
     const needed = generationOf(Number(row.committed_at), edges(id))
     if (needed <= Number(row.generation)) continue
     write.run(needed, id)
-    written += 1
+    raises += 1
+    if (!own.has(id)) written += 1
     for (const child of children.all(id)) rising.push(Number(child.revision_id))
   }
   return written
