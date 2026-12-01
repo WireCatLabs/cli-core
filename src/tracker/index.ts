@@ -57,6 +57,7 @@ export {
   syncTrackerTasks,
   TRACKER_ISSUE_TASK,
   type TrackerTaskChanges,
+  trackerIssueNamed,
   trackerIssueSource,
   trackerIssueTask,
   trackerIssueTitle,
