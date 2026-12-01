@@ -5,6 +5,30 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.8.3 — 01.12.2026
+
+### Fixed
+
+- **Skill and parity checks read past a command word or option that holds a digit.** A skill line naming a missing
+  command after a word such as `projects-v2` passed the skill check, and a page's `--option` after `projects-v2` or
+  `1-day` was checked against the parent command, because both checks stopped at the first word with a digit. A
+  command word may now hold digits and start with one; a bare number is still read as an argument. The page check
+  also reads an option such as `--sha256` whole instead of as `--sha`.
+- **Every messenger command that only reads the store opens it read-only.** `tasks list|related|categories|status|review`,
+  `tags list`, `conversations list|status`, `mentions list`, `stats messages waiting|responses`, `store status`,
+  `searches list|history` and the other commands marked as local reads opened it writable, so on a store behind this
+  build each one migrated it first: on a version 81 store that built version 82's six indexes inside a read, also as a
+  `commands --serve` request. `withStore` and `withServices` now default to a read-only open for a command marked as a
+  local read; an explicit `readOnly` still wins. `store migrate`, a sync or a writable close does the upkeep.
+  `stats contacts|messages evidence` stays writable: its ranking builds temporary tables, which a read-only
+  connection refuses.
+- **`config show` reads the store's settings read-only, and `store check` no longer switches the store's journal
+  mode.** Both changed the file of a store they only looked at.
+- **`bin/release` no longer turns an addition into a minor from a stale checkout.** It took the version level from
+  whatever cli-base `node_modules` held; a worktree still on cli-base 1.0.0, where "Added" was a minor, published
+  3.7.0 and 3.8.0 with only additions and fixes. `scripts/next-version.mjs` now stops when the installed cli-base
+  differs from the pin and asks for `pnpm install`. `bin/release --minor` raises the minor on purpose.
+
 ## 3.8.2 — 01.12.2026
 
 ### Added
