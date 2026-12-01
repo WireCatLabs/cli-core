@@ -5,6 +5,27 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.8.11 — 01.12.2026
+
+### Changed — experimental
+
+- **A first code sync reads 30 days back, and later syncs extend it to 90.** Without `--since-time`, the first sync of
+  a repository walks commits from the last 30 days, so it finishes sooner. Each later sync whose history is complete
+  reads 30 days further back, until it holds 90 days. `--since-time` still sets the floor itself
+  ([CODE.md](docs/dev/CODE.md#implementation-notes-sync-engine)).
+
+### Fixed
+
+- **`import` is tg only in the parity list, no longer planned.** tg's `tg <profile> import <result.json>` merged in
+  WireCatLabs/tg-cli#952.
+- **A force-push made while a lower floor was being read is still found.** Once that deeper history was complete, the
+  sync checked only the heads that moved after it; it now checks every head moved since the last check. A revision
+  stored with that deeper history also gets a generation above a parent whose own was raised, so the force-push check
+  does not stop early on it.
+- **Code sync works on Node 22.16 again.** On Node before 22.23, every code sync failed with `column index out of
+  range`: the code store bound numbered `?N` parameters, which that Node's SQLite cannot bind from a list. The code
+  store now uses plain `?`, and the minimum-Node CI job runs a code sync.
+
 ## 3.8.10 — 01.12.2026
 
 ### Added
