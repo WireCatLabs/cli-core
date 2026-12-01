@@ -8,7 +8,10 @@ export type Values = Record<string, SqlValue | boolean | undefined>
 const sqlValue = (value: SqlValue | boolean): SqlValue => (typeof value === "boolean" ? Number(value) : value)
 
 const BOOKKEEPING = ["created_at", "updated_at", "seen_at", "read_at"]
-/** Stamps of when a read last saw the row: they move on every read, and a row read as it was stored is not changed. */
+/**
+ * Stamps of when a read last saw the row: they move on every read, never back (a part resumed from an earlier round
+ * must not undo a later pass's mark), and a row read as it was stored is not changed.
+ */
 const STAMPS = ["seen_at", "read_at"]
 
 /**
@@ -38,7 +41,8 @@ export const upsertRow = (
   const set = [
     ...compared.map(([column]) => `${column} = excluded.${column}`),
     ...(revive ? ["deleted_at = NULL"] : []),
-    ...given.filter(([column]) => BOOKKEEPING.slice(1).includes(column)).map(([c]) => `${c} = excluded.${c}`),
+    ...given.filter(([column]) => column === "updated_at").map(([c]) => `${c} = excluded.${c}`),
+    ...stamps.map(([c]) => `${c} = max(coalesce(${c}, excluded.${c}), excluded.${c})`),
   ]
   const sql =
     `INSERT INTO ${table} (${inserted.map(([column]) => column).join(", ")}) ` +
@@ -52,10 +56,10 @@ export const upsertRow = (
     .prepare(`SELECT rowid AS id FROM ${table} WHERE ${where}`)
     .get(...key.map((column) => sqlValue(values[column] as SqlValue | boolean)))
   const id = Number(found?.id)
-  if (stamps.length > 0)
+  for (const [column, value] of stamps)
     database
-      .prepare(`UPDATE ${table} SET ${stamps.map(([column]) => `${column} = ?`).join(", ")} WHERE rowid = ?`)
-      .run(...stamps.map(([, value]) => sqlValue(value)), id)
+      .prepare(`UPDATE ${table} SET ${column} = max(coalesce(${column}, ?1), ?1) WHERE rowid = ?2`)
+      .run(sqlValue(value), id)
   return { id, changed: false }
 }
 

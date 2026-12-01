@@ -1299,7 +1299,7 @@ G4-3 is split in two pull requests, as this file's order allows: `store.code`'s 
 - **`savePart` takes the queued task**, not a change and a part: the task names both, and its page. The store reads
   the task again and refuses a copy from before a reset (`code.queue`). The part's rows are written at the time its
   first page was read (`part_started_at`); the last page removes the older rows, so a stop between pages keeps the old
-  list plus what was read. A refused part (`items` absent) is noted on the task (`error = 'refused <part>'`), and
+  list plus what was read. A refused part (`items` absent) is noted on the task (`error = 'part refused: <part>'`), and
   the task's end then leaves `read_at` and `reviews_read_at` alone. A page that saves clears the task's attempts.
 - **Relations** spell their target as above; a comment as a source is `<kind>/<id>`. A relation whose source is not
   stored is skipped, and one the owner or a rule made is never rewritten by a sync. A comment's `review_id` is filled

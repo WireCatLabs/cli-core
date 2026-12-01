@@ -285,20 +285,49 @@ describe("store.code savePart", () => {
     const { store, sql } = await opened()
     await saveAll(store, fakeCodeSource({ repositories: exampleCodeRows() }))
     const readAll = async (refused?: string) => {
+      let failed = false
       for (let queued = await store.code.nextQueued(account); queued?.task === "change"; ) {
-        const items = queued.part === refused ? undefined : []
-        await store.code.savePart(account, queued, items, {}, NOW + 50)
+        if (refused && queued.part === "revisions" && !failed) {
+          failed = true
+          await store.code.failQueued(account, queued.id, "the host timed out", NOW)
+        } else await store.code.savePart(account, queued, queued.part === refused ? undefined : [], {}, NOW + 50)
         queued = await store.code.nextQueued(account)
       }
     }
     await store.code.queue(account, "repo-1", { task: "change", externalId: "pr-3" }, NOW)
-    await readAll("comments")
+    await readAll("files")
     expect(sql("SELECT read_at FROM code_changes WHERE external_id = 'pr-3'")).toEqual([{ read_at: null }])
     await store.code.queue(account, "repo-1", { task: "change", externalId: "pr-3" }, NOW)
     await readAll()
     expect(sql("SELECT read_at, reviews_read_at FROM code_changes WHERE external_id = 'pr-3'")).toEqual([
       { read_at: NOW + 50, reviews_read_at: NOW + 50 },
     ])
+  })
+
+  it("starts a stopped files read over, and refuses a page of a task that moved on", async () => {
+    const { store, sql } = await opened()
+    await saveAll(store, fakeCodeSource({ repositories: exampleCodeRows() }))
+    const filesTask = async () => {
+      for (let queued = await store.code.nextQueued(account); queued; queued = await store.code.nextQueued(account)) {
+        if (queued.task === "files" && queued.externalId === "c-agent") return queued
+        await store.code.dropQueued(account, queued.id)
+      }
+      throw new Error("c-agent's files task waits")
+    }
+    const first = await filesTask()
+    await store.code.saveFiles(account, first, [{ path: "a.md", status: "added" }], { next: "2" }, NOW)
+    await expect(store.code.saveFiles(account, first, [{ path: "a.md", status: "added" }], {}, NOW)).rejects.toThrow(
+      /moved on/,
+    )
+    await store.code.dropQueued(account, (await filesTask()).id)
+    await store.code.queue(account, "repo-1", { task: "files", externalId: "c-agent" }, NOW)
+    await store.code.saveFiles(account, await filesTask(), [{ path: "b.md", status: "added" }], {}, NOW)
+    expect(
+      sql(
+        "SELECT f.position, f.path FROM code_revision_files f JOIN code_revisions v ON v.id = f.revision_id " +
+          "WHERE v.external_id = 'c-agent'",
+      ),
+    ).toEqual([{ position: 0, path: "b.md" }])
   })
 
   it("saves a revision's files page by page, and leaves files already read when the task comes again", async () => {
@@ -379,6 +408,56 @@ describe("store.code passes and lookups", () => {
     await store.code.sweepUnlisted(other, "repositories", null, started, started)
     expect(await store.code.count(other, "repositories", null)).toBe(0)
     expect(await store.code.count(account, "repositories", null)).toBe(2)
+  })
+
+  it("never moves a comment's seen time back when a part read in an earlier round resumes", async () => {
+    const { store, sql } = await opened()
+    const source = fakeCodeSource({ repositories: exampleCodeRows() })
+    await saveAll(store, source)
+    const [line] = await listAll(source, "comments", "repo-1")
+    const task = await store.code.nextQueued(account)
+    if (!task) throw new Error("a task waits")
+    await store.code.markListed(account, "comments", "repo-1", ["comment-1"], NOW + 5000, { kind: "line" })
+    await store.code.savePart(account, { ...task, part: "files" }, undefined, {}, NOW)
+    await store.code.savePart(account, { ...task, part: "revisions" }, undefined, {}, NOW)
+    await store.code.savePart(account, { ...task, part: "reviews" }, undefined, {}, NOW)
+    await store.code.savePart(account, { ...task, part: "comments" }, [line as CodeRecords["comments"]], {}, NOW)
+    expect(sql("SELECT seen_at FROM code_comments WHERE external_id = 'comment-1'")).toEqual([{ seen_at: NOW + 5000 }])
+  })
+
+  it("skips the queue of a repository that is not active, and keeps a relation the owner made", async () => {
+    const { store, sql, path } = await opened()
+    await saveAll(store, fakeCodeSource({ repositories: exampleCodeRows() }))
+    await store.code.setStatus(account, "repo-1", "inaccessible", NOW)
+    const seen = new Set<string>()
+    for (let queued = await store.code.nextQueued(account); queued; queued = await store.code.nextQueued(account)) {
+      seen.add(queued.repository)
+      await store.code.dropQueued(account, queued.id)
+    }
+    expect([...seen]).toEqual(["repo-2"])
+
+    const database = new DatabaseSync(path)
+    database.prepare("UPDATE code_relations SET method = 'manual', confidence = 0.5 WHERE kind = 'reverts'").run()
+    database.close()
+    await saveAll(store, fakeCodeSource({ repositories: exampleCodeRows() }))
+    expect(sql("SELECT method, confidence FROM code_relations WHERE kind = 'reverts'")).toEqual([
+      { method: "manual", confidence: 0.5 },
+    ])
+  })
+
+  it("answers the live repository of a name a deleted one had, and refuses two live ones", async () => {
+    const { store } = await opened()
+    await saveAll(store, fakeCodeSource({ repositories: exampleCodeRows() }))
+    const [app] = exampleCodeRows().map((one) => one.repository)
+    const again = { ...(app as CodeRecords["repositories"]), externalId: "repo-3" }
+    await store.code.save(account, "repositories", null, [again], NOW)
+    await expect(store.code.repository(account, "acme/app")).rejects.toThrow(/names 2 repositories/)
+    await store.code.markListed(account, "repositories", null, ["repo-2", "repo-3"], NOW + 1)
+    await store.code.sweepUnlisted(account, "repositories", null, NOW + 1, NOW + 1)
+    expect((await store.code.repository(account, "acme/app"))?.record.externalId).toBe("repo-3")
+    await expect(store.code.markListed(account, "changes", "repo-2", [], NOW, { kind: "line" })).rejects.toThrow(
+      /only it/,
+    )
   })
 
   it("finds a repository by id, full name or a name alone, a revision by prefix, and a change by number", async () => {

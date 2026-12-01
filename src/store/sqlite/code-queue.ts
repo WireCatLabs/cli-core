@@ -49,7 +49,8 @@ export const nextQueued = (database: CacheDatabase, accountId: number): CodeQueu
 export const failQueued = (database: CacheDatabase, accountId: number, id: number, error: string, now: number) =>
   database
     .prepare(
-      "UPDATE code_sync_queue SET attempts = attempts + 1, error = ?, " +
+      "UPDATE code_sync_queue SET attempts = attempts + 1, " +
+        "error = CASE WHEN error LIKE 'part refused: %' THEN error ELSE ? END, " +
         "given_up_at = CASE WHEN attempts + 1 >= ? THEN ? END WHERE id = ? AND account_id = ?",
     )
     .run(error, MAX_ATTEMPTS, now, id, accountId)
@@ -142,10 +143,10 @@ export const saveQueuedPart = <P extends CodePart>(
   // A refused part is noted on the task, so its end does not stamp the change as read in full.
   database
     .prepare(
-      "UPDATE code_sync_queue SET attempts = 0, error = CASE WHEN ? THEN ? WHEN error LIKE 'refused %' THEN error END " +
+      "UPDATE code_sync_queue SET attempts = 0, error = CASE WHEN ? THEN ? WHEN error LIKE 'part refused: %' THEN error END " +
         "WHERE id = ? AND account_id = ?",
     )
-    .run(Number(items === undefined), `refused ${part}`, queued.id, accountId)
+    .run(Number(items === undefined), `part refused: ${part}`, queued.id, accountId)
   if (next !== undefined) {
     database
       .prepare("UPDATE code_sync_queue SET page = ?, part_started_at = ? WHERE id = ? AND account_id = ?")
@@ -162,7 +163,7 @@ export const saveQueuedPart = <P extends CodePart>(
       .run(following, queued.id, accountId)
     return changed
   }
-  const refused = taskOf(database, accountId, queued.id).error?.startsWith("refused ") ?? false
+  const refused = taskOf(database, accountId, queued.id).error?.startsWith("part refused: ") ?? false
   dropQueued(database, accountId, queued.id)
   if (!refused)
     database
@@ -254,7 +255,12 @@ export const saveQueuedFiles = (
     dropQueued(database, accountId, queued.id)
     return 0
   }
-  if (taskOf(database, accountId, queued.id).page === null) {
+  const task = taskOf(database, accountId, queued.id)
+  if (task.page !== (queued.page ?? null))
+    throw new CliError("validation_error", "the task moved on since it was read; read it again", {
+      reason: "code.queue",
+    })
+  if (task.page === null) {
     // Files a clone or an earlier read already gave stay; rows a stopped read left are read again from the start.
     if (revision.files_status !== "none") {
       dropQueued(database, accountId, queued.id)
@@ -314,8 +320,8 @@ const PASSED: readonly CodeStream[] = ["repositories", "refs", "changes", "comme
 const passed = (stream: CodeStream, kind: string | undefined) => {
   if (!PASSED.includes(stream))
     throw new CliError("validation_error", `${stream} have no deletion pass`, { reason: "code.queue" })
-  if (stream === "comments" && kind === undefined)
-    throw new CliError("validation_error", "a comments pass lists one kind at a time; name it", {
+  if ((stream === "comments") !== (kind !== undefined))
+    throw new CliError("validation_error", "a comments pass, and only it, lists one kind at a time", {
       reason: "code.queue",
     })
 }
