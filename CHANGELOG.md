@@ -5,6 +5,28 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.8.9 — 01.12.2026
+
+### Added
+
+- **A sheet names a message's or an event's people by e-mail, phone, profile page or handle.** A `sender`,
+  `recipients`, `attendees`, `organizer` or `counterpart` cell takes `email:<address>` or a bare address (`Name
+  <address>` keeps the name), `phone:<+number>` or a bare `+`/`00` number, `url:<page>` or a bare `http(s)://` page, or
+  `handle:<name>`. The sheet (CSV, JSON rows or a folder) then carries a person record keyed by the normalised
+  identifier (`email:zorvia@acme-test.org`), matched or made as a person row with that identifier is, so a
+  `messages.csv` of addresses imports with no `people.csv`, a re-import is `unchanged`, and a later people sheet with
+  the same e-mail links to the same person. A plain word stays a record key, as before.
+- **A person an import made with no name takes the first name a later matched record gives.**
+- **Store version 85: `tracker_items.out_of_scope_at`.** The rows of a container the owner took out of scope (gthb's
+  `repos remove`) leave tracker lists, search, `issuesByUrl` and meaning, and the owner's tasks from its issues close;
+  they are kept, not marked deleted, and come back when it is chosen again. `get` and `issueByKey` still answer them,
+  with `outOfScopeAt`. Additive: `minCompatible` stays 79.
+
+### Fixed
+
+- **`records templates show message|event --format json` imports as it is**: one `email` message or `meeting` event
+  with the person records it names, not every kind's fields at once.
+
 ## 3.8.8 — 01.12.2026
 
 ### Added
