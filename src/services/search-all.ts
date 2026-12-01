@@ -33,7 +33,7 @@ import { excerpt } from "./excerpt.js"
 import type { FoundMessage, SearchFound, SearchQuery } from "./messages.js"
 import { MAX_SEARCH_OFFSET, searchStore } from "./messages-archive-search.js"
 import { filterPks, type MeaningLane, type MeaningSkipped, nearEligible } from "./messages-discovery.js"
-import type { SearchCoverage } from "./messages-search.js"
+import type { SearchCoverage, SearchReads } from "./messages-search.js"
 import { importAccounts, notesScopeOf, searchNotes } from "./notes-search.js"
 import { BUSINESS_WORDS_ONLY, searchBusiness } from "./search-all-business.js"
 import { type MeetingAccountCoverage, type MeetingSearchItem, meetingLane } from "./search-all-meetings.js"
@@ -501,6 +501,7 @@ export const searchAll = async (
   let messageAccounts: AccountKey[] | undefined
   const meetingAccountsRead = new Set<number>()
   let meetings: MeetingAccountCoverage[] | undefined
+  const reads: SearchReads = new Map()
 
   /** A lane's hits; `inside` reads one person's private chat alone, from the archive, and tells the answer nothing. */
   const messagesOf = async (kind: "messages" | "mail", inside?: PersonChat) => {
@@ -529,6 +530,7 @@ export const searchAll = async (
       ...(inside ? { followUps: false as const } : {}),
       ...(request.timezone === undefined ? {} : { timezone: request.timezone }),
       ...(request.signal === undefined ? {} : { signal: request.signal }),
+      reads,
     }
     // Messages go the way `search messages` goes, server included, so `search all` finds whatever it finds.
     const found =

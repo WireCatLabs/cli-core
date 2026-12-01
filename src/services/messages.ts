@@ -30,7 +30,7 @@ import { searchStore, statsStore, topUp } from "./messages-archive-search.js"
 import type { MeaningSkipped, RerankSkipped } from "./messages-discovery.js"
 import { meaningLane } from "./messages-meaning.js"
 import { rerankLane } from "./messages-rerank.js"
-import type { MessageStats, QueryMetadata, SearchCoverage, StatsGrouping } from "./messages-search.js"
+import type { MessageStats, QueryMetadata, SearchCoverage, SearchReads, StatsGrouping } from "./messages-search.js"
 import type { PictureHit } from "./pictures.js"
 import { type SearchAllFound, type SearchAllRequest, searchAll } from "./search-all.js"
 import type { SearchKind } from "./search-kind.js"
@@ -116,6 +116,8 @@ export interface SearchQuery {
   context?: number
   /** The saved search this run came from (`--saved`), by id: its row counts the run too. */
   saved?: string
+  /** Shared by the searches one `search all` runs, so each reads the index state and a named chat once. */
+  reads?: SearchReads
 }
 
 export type FoundMessage = StoredHit & {

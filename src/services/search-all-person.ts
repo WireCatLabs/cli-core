@@ -25,6 +25,22 @@ const RELATIONS = new Set(
   ).split(" "),
 )
 
+/**
+ * Ordinary words a contact saved as a place or a business holds: "shop" in a question is not "Small appliance shop".
+ * A person's name part is rarely one of them.
+ */
+const ORDINARY = new Set(
+  (
+    "shop store market mall outlet cafe coffee restaurant bakery kitchen pizza sushi food delivery service services " +
+    "repair salon beauty clinic dental hospital pharmacy bank taxi hotel hostel school academy office studio agency " +
+    "center centre company group team club support appliance appliances electronics furniture hardware auto garage " +
+    "laundry cleaning travel tours rental realty insurance fitness small home house official online news channel " +
+    "магазин кафе кофе ресторан пекарня пицца суши еда доставка сервис ремонт салон красоты клиника стоматология " +
+    "больница аптека банк такси отель школа офис студия агентство центр компания группа клуб поддержка техника " +
+    "мебель автосервис гараж химчистка уборка туры аренда недвижимость страхование фитнес дом новости канал"
+  ).split(" "),
+)
+
 const PLAIN = /^[\p{L}\p{N}\s,.?!'’-]+$/u
 const parts = (text: string): string[] => normalize(text).match(/[\p{L}\p{N}]+/gu) ?? []
 
@@ -38,7 +54,8 @@ const nameWords = (text: string): string[] =>
               [...word].length >= LEAST_LETTERS &&
               !/^\p{N}+$/u.test(word) &&
               !STOP_WORDS.has(word) &&
-              !RELATIONS.has(word),
+              !RELATIONS.has(word) &&
+              !ORDINARY.has(word),
           ),
         ),
       ]

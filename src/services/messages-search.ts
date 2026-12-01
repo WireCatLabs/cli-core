@@ -121,6 +121,19 @@ export interface Prepared {
   skipped?: SkippedSource[]
   selectedChat?: { account: AccountKey; chatId: string }
 }
+/**
+ * What every step of one search would read again — the index state, the stemmers, each chat it names — read once for
+ * the whole search. Only within one search: between searches upkeep moves the index on.
+ */
+export type SearchReads = Map<string, Promise<unknown>>
+
+const readOnce = <T>(reads: SearchReads | undefined, key: string, read: () => Promise<T>): Promise<T> => {
+  if (!reads) return read()
+  const held = (reads.get(key) as Promise<T> | undefined) ?? read()
+  reads.set(key, held)
+  return held
+}
+
 export const prepareLucene = async (
   store: MessageStore,
   account: AccountKey,
@@ -226,8 +239,11 @@ export const prepareLucene = async (
       mailField.span,
       `${mailField.field}: is a mail field — wcat search mail reads it`,
     )
-  const globalChat =
-    request.chat === undefined ? undefined : await chatAmong(messenger, chatLookup, scopeAccounts, request.chat)
+  const chatIn = (reference: string) =>
+    readOnce(request.reads, `chat:${JSON.stringify(scopeAccounts)}:${reference}`, () =>
+      chatAmong(messenger, chatLookup, scopeAccounts, reference),
+    )
+  const globalChat = request.chat === undefined ? undefined : await chatIn(request.chat)
   const resolve = async (node: QueryNode): Promise<ResolvedNode> => {
     if (node.kind === "boolean")
       return {
@@ -237,8 +253,7 @@ export const prepareLucene = async (
     if (isPresence(node)) return node
     if (node.field === "chat" && node.operator === "wildcard")
       return anyOf(node, await chatsMatchingIn(chatLookup, scopeAccounts, node.value), (chat) => ({ chat }))
-    if (node.field === "chat")
-      return { ...node, resolution: { chat: await chatAmong(messenger, chatLookup, scopeAccounts, node.value) } }
+    if (node.field === "chat") return { ...node, resolution: { chat: await chatIn(node.value) } }
     const person = PERSON_FIELDS.has(node.field) && !(node.field === "from" && node.value.toLowerCase() === "me")
     if (person && node.operator === "wildcard")
       return anyOf(node, await sendersMatching(store, scopeAccounts, node.field, node.value), (sender) => ({ sender }))
@@ -260,15 +275,18 @@ export const prepareLucene = async (
       ? []
       : lone.operator === "wildcard"
         ? await chatsMatchingIn(chatLookup, scopeAccounts, lone.value)
-        : [await chatAmong(messenger, chatLookup, scopeAccounts, lone.value)]
+        : [await chatIn(lone.value)]
   const selectedChat = globalChat ?? (loneChats.length === 1 ? loneChats[0] : undefined)
   if (leaves.some(({ field }) => field === "topic") && !selectedChat)
     searchError("query.topic-scope", { start: 0, end: 0 }, "name one chat with chat:, required")
-  const wordsReady = (await store.searchIndex.searchIndexState())?.ready === true
+  const wordsReady =
+    (await readOnce(request.reads, "words", () => store.searchIndex.searchIndexState()))?.ready === true
   if (hasText(ast.root) && !wordsReady) await indexNotReady(store, messenger.app?.command)
-  const stems = await store.searchIndex.stemsState()
+  const stems = await readOnce(request.reads, "stems", () => store.searchIndex.stemsState())
   const stemsReady = stems?.ready === true
-  const { stemmer, unstemmed } = hasStems(ast.root) ? await searchStemming(store, messenger.app?.command, root) : {}
+  const { stemmer, unstemmed } = hasStems(ast.root)
+    ? await searchStemming(store, messenger.app?.command, root, request.reads)
+    : {}
   const execution: QueryExecution = {
     root,
     accounts: scopeAccounts,
@@ -304,11 +322,12 @@ export const searchStemming = async (
   store: MessageStore,
   command?: string,
   root?: QueryNode,
+  reads?: SearchReads,
 ): Promise<{ stemmer?: Stemmer; unstemmed?: QueryStemming }> => {
-  const stems = await store.searchIndex.stemsState()
+  const stems = await readOnce(reads, "stems", () => store.searchIndex.stemsState())
   // Ready means the setting is one this build knows, so `null` cannot reach here.
   if (stems?.ready) {
-    const choices = (await store.searchIndex.stemmers()) ?? DEFAULT_STEMMERS
+    const choices = (await readOnce(reads, "stemmers", () => store.searchIndex.stemmers())) ?? DEFAULT_STEMMERS
     const stemmer = createStemmer(choices)
     const deep = root
       ? walkQuery(root)

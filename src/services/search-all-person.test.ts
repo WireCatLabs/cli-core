@@ -47,16 +47,22 @@ const seeded = async () => {
     { id: "800", name: "Shen Xinyi" },
     { id: "801", name: "Sister Li" },
     { id: "802", name: "Shenzhen Yueju Boutique Hotel" },
+    { id: "803", name: "Small appliance shop" },
+    { id: "804", name: "Xinran" },
   ])
   await store.chats.saveChats(account, [
     chat("d800", "dialog", "Shen Xinyi"),
     chat("d801", "dialog", "Sister Li"),
     chat("d802", "dialog", "Shenzhen Yueju Boutique Hotel"),
+    chat("d803", "dialog", "Small appliance shop"),
+    chat("d804", "dialog", "Xinran"),
     chat("g1", "group", "Coffee lovers"),
   ])
   await store.roster.saveMembers(account, "d800", ["500", "800"])
   await store.roster.saveMembers(account, "d801", ["500", "801"])
   await store.roster.saveMembers(account, "d802", ["500", "802"])
+  await store.roster.saveMembers(account, "d803", ["500", "803"])
+  await store.roster.saveMembers(account, "d804", ["500", "804"])
   await store.roster.saveMembers(account, "g1", ["500", "800", "801"])
   await store.messages.saveMessages(
     account,
@@ -128,6 +134,43 @@ describe("search all's person chat on top", () => {
     expect(await names("what day is the cuping at Shen Xinyi's cafe")).toEqual(["Shen Xinyi"])
     expect(await names("when does my sister arrive?")).toEqual([])
     expect(await names("when do we check in at Shenzhen?")).toEqual([])
+  })
+
+  it("never reads an ordinary word as a name part, while a lowercase name still is one", async () => {
+    const store = await seeded()
+    const names = async (text: string) => (await peopleNamed(store, [account], text)).map(({ name }) => name)
+    expect(await names("when is the coffee cupping at Boss Shen's shop?")).toEqual(["Shen Xinyi"])
+    expect(await names("what day is xinran comming home")).toEqual(["Xinran"])
+  })
+
+  it("reads the index state and the person's chat once for the whole search", async () => {
+    const store = await seeded()
+    const { searchIndex, chats } = store
+    const calls = { words: 0, stems: 0, chats: 0 }
+    const counted = {
+      ...store,
+      searchIndex: {
+        ...searchIndex,
+        searchIndexState: () => {
+          calls.words += 1
+          return searchIndex.searchIndexState()
+        },
+        stemsState: () => {
+          calls.stems += 1
+          return searchIndex.stemsState()
+        },
+      },
+      chats: {
+        ...chats,
+        chats: (...args: Parameters<typeof chats.chats>) => {
+          calls.chats += 1
+          return chats.chats(...args)
+        },
+      },
+    } as MessageStore
+    await refs(counted, "when is the coffee cupping at Boss Shen's shop?")
+    // One for the coverage of every chat, one to find the person's chat: each step asked again before.
+    expect(calls).toEqual({ words: 1, stems: 1, chats: 2 })
   })
 
   it("adds nothing for a query with a field, which says where to look", async () => {
