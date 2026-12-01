@@ -402,8 +402,8 @@ export const API = {
   service: "GitHub",
   limits: {
     effects: ["read"],
-    leftOutPaths: ["contents", "git/blobs", "git/trees", "tarball", "zipball", "gists"],
-    removedFields: ["patch", "diff_hunk", "config.secret"],
+    leftOutPaths: ["contents", "readme", "git/blobs", "git/trees", "tarball", "zipball", "gists"],
+    removedFields: ["patch", "diff_hunk", "content", "secret"],
   },
 }
 ```
@@ -419,7 +419,8 @@ export const API = {
   wherever an object has it, a dotted one (`config.secret`) only under that parent. It covers the CLI and MCP, every
   output format and `--all`, and runs before `--json=<fields>`, `--full` and the large-answer file, so no flag brings
   a field back. The answer's `missing` names each field it removed, with no value; a field the answer did not hold is
-  not named. `serviceApiWriter` returns the result without them too. `withoutFields(value, fields)` is the same
+  not named. A CLI's `failure` and `failedAnswer` get the answer without them, so a refusal cannot quote one.
+  `serviceApiWriter` returns the result without them too, with no `missing`. `withoutFields(value, fields)` is the same
   removal for a CLI's own commands.
 - `serviceApiCall`, a source's reads from code, applies no limits: what a source keeps is its own mapping's choice.
 

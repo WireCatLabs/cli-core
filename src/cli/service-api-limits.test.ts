@@ -4,11 +4,12 @@ import { join } from "node:path"
 import { PassThrough } from "node:stream"
 import { captureStreams } from "@wirecat/cli-base"
 import { type FakeCall, fakeApi, type ManifestOperation } from "@wirecat/cli-base/codegen"
+import { Command } from "commander"
 import { describe, expect, it } from "vitest"
 import { appMcpCommand } from "./app-mcp-command.js"
 import { commandPermissions } from "./permission-keys.js"
 import { run } from "./program.js"
-import { type ServiceApiLimits, serviceApiPermissions } from "./service-api.js"
+import { type ServiceApiLimits, serviceApiPermissions, serviceApiWriter, withoutFields } from "./service-api.js"
 import type { ServiceApiManifest } from "./service-api-manifest.js"
 import { settingsFor } from "./settings.js"
 import { serviceApiCommand } from "./shared-command-exports.js"
@@ -89,12 +90,14 @@ const answers = {
   "commits-get": () => ({ body: COMMIT }),
   "pulls-files-list": (call: FakeCall) =>
     call.query.page === "3" ? { body: [] } : { body: [{ filename: `p${call.query.page ?? 1}.ts`, patch: PATCH }] },
+  "issues-create": () => ({ body: { number: 1, patch: PATCH } }),
+  "gists-list": () => ({ status: 403, body: { message: "no", patch: PATCH } }),
   "hooks-get": () => ({
     body: { id: 1, config: { url: "https://hooks.test/in", secret: "hook-secret" }, last_response: { secret: "kept" } },
   }),
 }
 
-const fixture = () => {
+const fixture = (given: ServiceApiLimits = limits) => {
   const root = mkdtempSync(join(tmpdir(), "service-api-limits-"))
   const env = {
     HUB_CONFIG_DIR: join(root, "config"),
@@ -110,22 +113,38 @@ const fixture = () => {
     auth: { header: "authorization", value: `Bearer ${TOKEN}` },
     answers,
   })
-  const api = { manifest, limits }
+  const api = { manifest, limits: given }
+  const quoted: unknown[] = []
   const configuration = settingsFor(app, { permissions: commandPermissions(serviceApiPermissions(api)) })
+  const options = {
+    ...api,
+    app,
+    configuration,
+    service: "Hub",
+    fetch: () => fake.fetch,
+    token: () => TOKEN,
+    schemas: async () => ({}),
+    definitions: async () => ({}),
+    failure: (_status: number, answer: unknown) => {
+      quoted.push(answer)
+      return undefined
+    },
+  }
+  let written: unknown
+  const writer = new Command("write").action(async function (this: Command) {
+    written = await serviceApiWriter(options)(this, "issues-create", {
+      path: { owner: "o", repo: "r" },
+      headers: {},
+      query: {},
+      fields: {},
+    })
+  })
   const definition = {
     app,
     configuration,
     commands: () => [
-      serviceApiCommand({
-        ...api,
-        app,
-        configuration,
-        service: "Hub",
-        fetch: () => fake.fetch,
-        token: () => TOKEN,
-        schemas: async () => ({}),
-        definitions: async () => ({}),
-      }),
+      serviceApiCommand(options),
+      writer,
       appMcpCommand(app, configuration, { name: "Hub", untrusted: ["code"], permissionExample: "api=deny" }),
     ],
   }
@@ -168,7 +187,7 @@ const fixture = () => {
     }
     return { text }
   }
-  return { cli, serve, fake }
+  return { cli, serve, fake, quoted, written: () => written }
 }
 
 const commit = ["work", "api", "commits-get", "--owner", "o", "--repo", "r", "--ref", "main"]
@@ -218,10 +237,16 @@ describe("the api group's declared limits", () => {
 
   it("**prints no removed field to a person, nor when asked for it by name or whole**", async () => {
     const { cli } = fixture()
-    for (const flags of [[], ["--json=files"], ["--full", "--json"], ["--jsonl"]]) {
+    for (const flags of [
+      [],
+      ["--json=files"],
+      ["--json=patch"],
+      ["--json=files.patch"],
+      ["--full", "--json"],
+      ["--jsonl"],
+    ]) {
       const { code, out } = await cli(...commit, ...flags)
       expect(code).toBe(0)
-      expect(out).toContain("a.ts")
       expect(out).not.toContain(PATCH)
     }
   })
@@ -262,5 +287,24 @@ describe("the api group's declared limits", () => {
     expect(answer.item.files).toEqual([{ filename: "a.ts" }, { filename: "b.ts" }])
     expect(answer.missing).toEqual([{ field: "patch", why: "hub removes it from every api answer" }])
     expect(text(2)).not.toContain(PATCH)
+  })
+
+  it("**gives a write's result and a refusal's answer without the fields**", async () => {
+    const opened = fixture({ removedFields: ["patch"] })
+    expect((await opened.cli("work", "write")).code).toBe(0)
+    expect(opened.written()).toMatchObject({ result: { number: 1 } })
+    expect(JSON.stringify(opened.written())).not.toContain(PATCH)
+    expect((await opened.cli("work", "api", "gists-list", "--json")).code).not.toBe(0)
+    expect(opened.quoted).toEqual([{ message: "no" }])
+  })
+
+  it("**matches a field by its path, not a key that holds a dot**, and walks a list at the top", () => {
+    expect(
+      withoutFields([{ config: [{ secret: "s", url: "u" }], "config.secret": "kept" }], ["config.secret"]),
+    ).toEqual({
+      value: [{ config: [{ url: "u" }], "config.secret": "kept" }],
+      removed: ["config.secret"],
+    })
+    expect(withoutFields({ a: 1 }, ["secret"])).toEqual({ value: { a: 1 }, removed: [] })
   })
 })

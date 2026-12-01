@@ -387,11 +387,18 @@ const serviceApiCore = (options: ServiceApiOptions) => {
       "configuration_error",
       `bodyPermissions name ${unnamed.map(({ key }) => key).join(", ")}, which the manifest does not: the keys come from \`permissions\``,
     )
+  // A CLI's refusal may quote the answer, so it gets the answer as it may be printed.
+  const removed = options.limits?.removedFields ?? []
+  const { failure, failedAnswer } = options
   const exchange = httpApiExchange({
     service: options.service,
     fetch: options.fetch,
-    ...(options.failure ? { failure: options.failure } : {}),
-    ...(options.failedAnswer ? { failedAnswer: options.failedAnswer } : {}),
+    ...(failure
+      ? { failure: (status, answer, operation) => failure(status, withoutFields(answer, removed).value, operation) }
+      : {}),
+    ...(failedAnswer
+      ? { failedAnswer: (answer, operation) => failedAnswer(withoutFields(answer, removed).value, operation) }
+      : {}),
   })
 
   const operationOf = (name: string): ManifestOperation => {
@@ -505,11 +512,11 @@ const serviceApiCore = (options: ServiceApiOptions) => {
   }
 
   /** The answer as it may be printed, and a `missing` entry for each field the limits removed from it. */
-  const shown = (answer: unknown): { value: unknown; missing: Missing[] } => {
-    const { value, removed } = withoutFields(answer, options.limits?.removedFields ?? [])
+  const printable = (answer: unknown): { value: unknown; missing: Missing[] } => {
+    const { value, removed: gone } = withoutFields(answer, removed)
     return {
       value,
-      missing: removed.map((field) => ({ field, why: `${app.command} removes it from every api answer` })),
+      missing: gone.map((field) => ({ field, why: `${app.command} removes it from every api answer` })),
     }
   }
 
@@ -522,7 +529,7 @@ const serviceApiCore = (options: ServiceApiOptions) => {
     operationOf,
     readsFreely,
     refuseBeforeBody,
-    shown,
+    printable,
     signed,
     write,
   }
@@ -530,7 +537,7 @@ const serviceApiCore = (options: ServiceApiOptions) => {
 
 export const serviceApiCommand = (options: ServiceApiOptions): Command => {
   const { app, configuration, manifest } = options
-  const { operations, baseUrlOf, exchange, operationOf, readsFreely, refuseBeforeBody, shown, signed, write } =
+  const { operations, baseUrlOf, exchange, operationOf, readsFreely, refuseBeforeBody, printable, signed, write } =
     serviceApiCore(options)
   const send = async (command: Command, operation: ManifestOperation, request: HttpApiRequest) =>
     (await exchange(command, operation, request)).answer
@@ -586,7 +593,7 @@ export const serviceApiCommand = (options: ServiceApiOptions): Command => {
         } else call = step.next.input
       }
     })
-    const { value, missing } = shown(items)
+    const { value, missing } = printable(items)
     renderAnswer(
       command,
       outputFor(command),
@@ -634,7 +641,7 @@ export const serviceApiCommand = (options: ServiceApiOptions): Command => {
       const answer = read
         ? await baseContext(command, configuration.resolveSettings).run(() => send(command, operation, request))
         : await write(command, operation, extra, request)
-      const { value, missing } = shown(answer)
+      const { value, missing } = printable(answer)
       renderAnswer(command, outputFor(command), itemOf(value, { missing }))
     },
   })
@@ -729,7 +736,7 @@ const writerBody = (
  * can be asked. A read that no key guards goes through `serviceApiCall`.
  */
 export const serviceApiWriter = (options: ServiceApiOptions): ServiceApiWrite => {
-  const { baseUrlOf, operationOf, shown, signed, write } = serviceApiCore(options)
+  const { baseUrlOf, operationOf, printable, signed, write } = serviceApiCore(options)
   return async (command, name, input, { confirmed } = {}) => {
     const operation = operationOf(name)
     // The api group offers only declared parameters; code must not reach further, as WordPress's `_method` turns a
@@ -774,6 +781,6 @@ export const serviceApiWriter = (options: ServiceApiOptions): ServiceApiWrite =>
       httpApiRequest(operation, writerBody(operation, input, schemas), baseUrlOf(command)),
     )
     const written = await write(command, operation, extra, request, confirmed)
-    return { ...written, result: shown(written.result).value }
+    return { ...written, result: printable(written.result).value }
   }
 }
