@@ -5,6 +5,39 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.8.2 — 01.12.2026
+
+### Added
+
+- **A CLI declares what its `api` group offers and which answer fields it never shows.** `limits` beside the
+  manifest keeps only some effects (`["read"]`), leaves out operations whose path holds a word (`contents`,
+  `git/blobs`), and removes named fields from every answer at any depth (`patch`, `config.secret`) in the CLI and in
+  MCP, in every output format and on every page of `--all`; `missing` names each field removed, never its value. See
+  [Limits of the generated api group](docs/REFERENCE.md#limits-of-the-generated-api-group).
+- **`tracker:` is a kind of reference.** `tracker:<provider>/<account>/<kind>/<id>`, the ref `search all` and
+  `issues search` print for an issue, a project or a comment, now parses (`parseReference`, `REF_KINDS`), is
+  summarised by `store.refs.summaries`, belongs to its account for group locks, and opens with `issues show` from the
+  seeded `linear` and `github` entries (`opens`)
+  ([TRACKER.md](docs/dev/TRACKER.md#commands)).
+- **`github` is a seeded provider.** gthb's entry (command `gthb`, alias `gthb`, kinds tracker and documents,
+  `globalItemIds`), known before gthb has written one, as `linear` is.
+- **The documents commands mount without `folders add|remove`.** `documentLibrary` and `documentLibraryCommands` take
+  `sourceFolders: true` for a CLI whose own command chooses the folders (gthb's `repos add`); it keeps the choice with
+  `documentProfile(…).saveFolders`, and `words.text.addFolder` names that command in hints
+  ([DOCUMENTS.md](docs/dev/DOCUMENTS.md)). The contract kit's fixture takes `sourceFolders` too.
+
+### Fixed
+
+- **A tracker ref printed by `search all` opens the issue.** `issues show`, `issues assign`, `issues update` and
+  `issues comments create` take the `tracker:` ref as well as a key or an id; a comment's ref names its issue, and a
+  folded hit's ref from another sign-in works for a provider with `globalItemIds`. Before, they answered "no issue … in
+  the copy". This fixes linear-cli once it takes this release. A key is matched whole in any letter case, so
+  GitHub-shaped keys (`owner/repo#12`) work beside Linear's `ENG-12`.
+- **A saved level for a command whose name holds a digit is taken.** `permissions.api.projects-v2.list` or
+  `permissions.api.reports.1-day` was refused as naming no command, so the CLI stopped with a configuration error and
+  `mcp serve` exited before an agent could connect. A command path key may now hold digits, and a word past the first
+  may start with one, as commands generated from GitHub's REST API do.
+
 ## 3.8.1 — 30.11.2026
 
 ### Added
