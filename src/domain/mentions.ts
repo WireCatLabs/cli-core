@@ -4,7 +4,7 @@ import { googleDocumentId, trimUrl } from "./google-documents.js"
 import { DEFAULT_PHONE_COUNTRIES, nationalPhone, type PhoneOptions, typedPhone } from "./phones.js"
 import { findPlaces } from "./places.js"
 
-export const MENTION_KINDS = ["phone", "email", "url", "document", "person-name", "place"] as const
+export const MENTION_KINDS = ["phone", "email", "url", "document", "person-name", "place", "tracker-key"] as const
 export type MentionKind = (typeof MENTION_KINDS)[number]
 
 /** Who decides, and for a name whether every undecided place of it in the same chat follows. */
@@ -21,6 +21,7 @@ export const MENTION_VERSIONS: Record<MentionKind, number> = {
   document: 1,
   "person-name": 4,
   place: 2,
+  "tracker-key": 1,
 }
 
 // Paths of t.me that are not a chat or a person: invites, stickers, proxies, the instant view.
@@ -47,6 +48,22 @@ export const telegramTarget = (url: string): { username: string } | { chatId: st
   if (!/^[a-z][a-z0-9_]{3,31}$/i.test(first) || TELEGRAM_SERVICE_PATHS.has(first.toLowerCase())) return undefined
   return { username: first }
 }
+
+// `ENG-214`: a team key of letters and digits, a hyphen, the issue's number; a branch's `ada/eng-214-fix` too. After a
+// dot or inside a version (`a.ENG-2`, `ENG-2.1`) it is part of something else.
+const TRACKER_KEY = /(?<![\p{L}\p{N}_.@-])([A-Za-z][A-Za-z0-9]{0,9})-([1-9]\d{0,8})(?![\p{L}\p{N}_]|[-.]\p{N})/gu
+
+/**
+ * Words shaped like an issue key, with the team key in upper case. Only a store knows which are keys: `UTF-8` and
+ * `ISO-8601` have this shape too, so a caller keeps the ones whose team a tracker account holds.
+ */
+export const trackerKeyCandidates = (text: string) =>
+  [...text.matchAll(TRACKER_KEY)].map((match) => ({
+    start: match.index,
+    end: match.index + match[0].length,
+    team: String(match[1]).toUpperCase(),
+    value: match[0].toLowerCase(),
+  }))
 
 /** One value found in a text, before it is stored. */
 export interface FoundMention {
@@ -189,17 +206,23 @@ const phones = (text: string, urlSpans: FoundMention[], countries: readonly stri
   return found
 }
 
-/** Every phone, e-mail address, link, Google document and address in the text, in the order they are written. */
-export const findMentions = (text: string, { phoneCountries = DEFAULT_PHONE_COUNTRIES }: PhoneOptions = {}) => {
+/** The e-mail addresses, links and Google documents in the text: what a text read for no phone or place holds. */
+export const findLinks = (text: string): FoundMention[] => {
   const mail = emails(text)
   const links = urls(text).filter((url) => !mail.some((one) => url.start < one.end && url.end > one.start))
+  return [...mail, ...links].sort((a, b) => a.start - b.start || a.end - b.end)
+}
+
+/** Every phone, e-mail address, link, Google document and address in the text, in the order they are written. */
+export const findMentions = (text: string, { phoneCountries = DEFAULT_PHONE_COUNTRIES }: PhoneOptions = {}) => {
+  const linked = findLinks(text)
   const places = findPlaces(text)
-    .filter((place) => ![...mail, ...links].some((one) => place.start < one.end && place.end > one.start))
+    .filter((place) => !linked.some((one) => place.start < one.end && place.end > one.start))
     .map((place): FoundMention => ({ kind: "place", ...place, domain: null }))
-  const numbers = phones(text, [...links, ...mail], phoneCountries).filter(
+  const numbers = phones(text, linked, phoneCountries).filter(
     (phone) => !places.some((place) => phone.start < place.end && phone.end > place.start),
   )
-  return [...mail, ...links, ...numbers, ...places].sort((a, b) => a.start - b.start || a.end - b.end)
+  return [...linked, ...numbers, ...places].sort((a, b) => a.start - b.start || a.end - b.end)
 }
 
 // A mail link with a query or a long opaque token is mostly a one-off tracking redirect: hundreds of thousands per

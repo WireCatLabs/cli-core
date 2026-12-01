@@ -313,6 +313,7 @@ export const syncTracker = async (
     report.deletions = { checked: new Date(checked).toISOString(), due: new Date(checked + passEvery).toISOString() }
   if (source.self && source.traits.kinds.includes("issue") && report.stopped !== "cancelled")
     report.tasks = await ownTasks(run, source.self.bind(source))
+  if (source.traits.kinds.includes("team") && report.stopped !== "cancelled") await store.mentions.readNewTrackerKeys()
   return report
 }
 

@@ -6,6 +6,7 @@ export {
   type TrackerIssue,
   type TrackerKind,
   type TrackerLabel,
+  type TrackerLink,
   type TrackerProject,
   type TrackerRecords,
   type TrackerState,

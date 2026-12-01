@@ -130,7 +130,7 @@ const UNTRUSTED: Record<TrackerKind, string[]> = {
   label: ["name"],
   project: ["name", "description", "status"],
   sprint: ["name", "description"],
-  issue: ["title", "description", "state_name", "labels_names"],
+  issue: ["title", "description", "state_name", "labels_names", "links.*"],
   comment: ["body"],
 }
 

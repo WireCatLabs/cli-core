@@ -84,6 +84,20 @@ export interface TrackerSprint extends TrackerRecord {
   completedAt?: number | null
 }
 
+/**
+ * A link the tracker keeps on an issue: a pull request, a commit, a document (Linear's attachments). All of it is the
+ * provider's text, written by anyone who can edit the issue or name the linked thing.
+ */
+export interface TrackerLink {
+  url: string
+  /** As the provider shows it: a pull request's own title. */
+  title?: string | null
+  /** Where the link came from, in the provider's words (`github`); `null` for a plain URL. */
+  source?: string | null
+  /** The provider's other fields about the link, as it sent them; not searched. */
+  metadata?: Record<string, unknown> | null
+}
+
 export interface TrackerIssue extends TrackerRecord {
   title: string
   /** The readable key people say: `ENG-12`. */
@@ -106,6 +120,8 @@ export interface TrackerIssue extends TrackerRecord {
   completedAt?: number | null
   canceledAt?: number | null
   url?: string | null
+  /** A list given replaces the stored one; an empty list clears it. */
+  links?: TrackerLink[]
 }
 
 export interface TrackerComment extends TrackerRecord {

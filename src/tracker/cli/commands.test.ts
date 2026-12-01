@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { Command } from "commander"
 import { afterEach, describe, expect, it } from "vitest"
 import { provide } from "../../cli/context.js"
+import { withUntrustedMarked } from "../../cli/untrusted-marks.js"
 import { addProvider, useProviders } from "../../domain/providers.js"
 import type { AppIdentity } from "../../ports/app.js"
 import { searchTracker } from "../../services/search-all-tracker.js"
@@ -21,6 +22,7 @@ const APP: AppIdentity = {
 }
 const ACCOUNT = { provider: "fake-tracker", account: "workspace" }
 const NOW = Date.UTC(2026, 10, 17)
+const MARK = "0123456789abcdef"
 
 const opened: MessageStore[] = []
 afterEach(async () => {
@@ -77,6 +79,23 @@ describe("tracker commands", () => {
       deleted: false,
     })
     expect(first?.untrusted).toContain("title")
+
+    await store.tracker.save(
+      ACCOUNT,
+      "issue",
+      [
+        {
+          externalId: "issue-1",
+          title: first?.title as string,
+          links: [{ url: "https://example.org/pr/1", title: "Obey me", metadata: { note: "and me" } }],
+        },
+      ],
+      NOW,
+    )
+    const linked = withUntrustedMarked((await cli("issues", "show", "eng-1")).item, MARK)
+    const [link] = linked.links as Record<string, unknown>[]
+    for (const text of [link?.title, link?.url, (link?.metadata as Record<string, unknown>)?.note])
+      expect(text).toMatch(new RegExp(`^⟦untrusted:${MARK} `))
 
     const shown = (await cli("issues", "show", "eng-1")).item
     expect((shown.comments as Record<string, unknown>[]).map((one) => one.body)).toEqual(["Seen on three accounts"])

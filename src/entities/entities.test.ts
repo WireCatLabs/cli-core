@@ -567,7 +567,7 @@ const samples: Record<EntityName, unknown> = {
   },
   mention_domain: { domain: "example.com", links: 1, chats: 1, first_at: at, last_at: at },
   mention_decision: { kind: "phone", value: "+79000000001", status: "dismissed", target: null, mentions: 1 },
-  mention_rebuild: { messages: 1, attachments: 0, documents: 0, notes: 0, emails: 0, mentions: 1 },
+  mention_rebuild: { messages: 1, attachments: 0, documents: 0, notes: 0, emails: 0, tracker_items: 0, mentions: 1 },
   place: { id: 1, address: "12 Fictional Example Street", mentions: 1 },
   person: { ref: "person:1", name: "Synthetic" },
   linked_person: {

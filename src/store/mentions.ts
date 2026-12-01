@@ -12,6 +12,7 @@ import {
   mentionOfAccount,
   mentionOwner,
   mentionsState,
+  readNewTrackerKeys,
   rebuildMentions,
   rejectMention,
   type StoredMention,
@@ -51,6 +52,11 @@ export interface MentionsStore extends AccountMentions {
     kinds?: readonly MentionKind[]
     onBatch?: (done: number, total: number) => void
   }): Promise<MentionsRebuild>
+  /**
+   * Reads every text again for issue keys when a tracker account holds a team key no read looked for yet; a tracker's
+   * sync runs it after its pages. `undefined` when no team key is new.
+   */
+  readNewTrackerKeys(): Promise<MentionsRebuild | undefined>
   mentionsState(): Promise<MentionsState>
   /** Confirmed addresses, every account's, most mentioned first. */
   places(window: { limit?: number; offset: number }): Promise<{ items: StoredPlace[]; hasMore: boolean }>
@@ -90,6 +96,7 @@ export const accountMentionsOver = (context: StoreContext): AccountMentions => {
 export const mentionsStoreOver = (context: StoreContext, keyed: AccountMentions): MentionsStore => ({
   ...keyed,
   rebuildMentions: async (options = {}) => rebuildMentions(context.database, { now: context.now(), ...options }),
+  readNewTrackerKeys: async () => readNewTrackerKeys(context.database, context.now()),
   mentionsState: async () => mentionsState(context.database),
   places: async (window) => listPlaces(context.database, window),
 })

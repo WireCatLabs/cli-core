@@ -7,12 +7,14 @@ import type { CacheDatabase, SqlValue } from "../driver.js"
 import { linkOrPropose } from "./identity-proposals.js"
 import { mentionText } from "./lucene-fields.js"
 import {
+  isReadFor,
   knownPeople,
   participants,
   SOURCE_TYPES,
   SOURCES,
   type SourceType,
   sourceOf,
+  TEAM_KEYS,
   telegramLink,
   writer,
 } from "./mention-drain.js"
@@ -96,11 +98,48 @@ export interface MentionsRebuild {
   documents: number
   notes: number
   emails: number
+  /** Issues and comments of a tracker. */
+  trackerItems: number
   mentions: number
 }
 
 const REBUILD_BATCH = 1000
 const REBUILT_AT = "mentionsRebuiltAt"
+const TRACKER_KEY_TEAMS = "trackerKeyTeams"
+
+/** Every team key a tracker account holds, as `<scope>:<key>`, sorted: a key read in one scope is new in another. */
+const teamKeys = (database: CacheDatabase): string[] => {
+  const keys = database.prepare(TEAM_KEYS)
+  const all = database
+    .prepare("SELECT id, scope FROM accounts")
+    .all()
+    .flatMap((row) => keys.all(Number(row.id)).map((one) => `${String(row.scope)}:${String(one.key)}`))
+  return [...new Set(all)].sort()
+}
+
+const setting = (database: CacheDatabase, key: string, value: unknown, now: number) =>
+  database
+    .prepare(
+      "INSERT INTO store_settings (key, value, at) VALUES (?, ?, ?) " +
+        "ON CONFLICT (key) DO UPDATE SET value = excluded.value, at = excluded.at",
+    )
+    .run(key, JSON.stringify(value), now)
+
+/** Team keys some read for issue keys already looked for; a team deleted and synced again is not read twice. */
+const readTeamKeys = (database: CacheDatabase): string[] => {
+  const row = database.prepare("SELECT value FROM store_settings WHERE key = ?").get(TRACKER_KEY_TEAMS)
+  return row ? (JSON.parse(String(row.value)) as string[]) : []
+}
+
+/**
+ * Reads every text again for issue keys alone when a tracker account holds a team key no read has looked for: a text
+ * read before its team was synced left its keys unwritten. Once per new team key; `undefined` when none is new.
+ */
+export const readNewTrackerKeys = (database: CacheDatabase, now: number): MentionsRebuild | undefined => {
+  const read = new Set(readTeamKeys(database))
+  if (teamKeys(database).every((key) => read.has(key))) return undefined
+  return rebuildMentions(database, { now, kinds: ["tracker-key"] })
+}
 
 /**
  * Finds the mentions of every stored message and attachment text again, in short write transactions. Decisions
@@ -115,10 +154,19 @@ export const rebuildMentions = (
     onBatch,
   }: { now: number; kinds?: readonly MentionKind[]; onBatch?: (done: number, total: number) => void },
 ): MentionsRebuild => {
-  const total = SOURCE_TYPES.reduce((sum, type) => sum + Number(database.prepare(SOURCES[type].count).get()?.n), 0)
-  const read: Record<SourceType, number> = { message: 0, attachment: 0, document: 0, note: 0, email: 0 }
+  const teams = !kinds || kinds.includes("tracker-key") ? teamKeys(database) : undefined
+  const types = SOURCE_TYPES.filter((type) => !kinds || kinds.some((kind) => isReadFor(type, kind)))
+  const total = types.reduce((sum, type) => sum + Number(database.prepare(SOURCES[type].count).get()?.n), 0)
+  const read: Record<SourceType, number> = {
+    message: 0,
+    attachment: 0,
+    document: 0,
+    note: 0,
+    email: 0,
+    tracker_item: 0,
+  }
   let mentions = 0
-  for (const type of SOURCE_TYPES) {
+  for (const type of types) {
     const batch = database.prepare(SOURCES[type].page)
     let after = 0
     for (;;) {
@@ -140,20 +188,15 @@ export const rebuildMentions = (
       )
     }
   }
-  if (!kinds) {
-    database
-      .prepare(
-        "INSERT INTO store_settings (key, value, at) VALUES (?, ?, ?) " +
-          "ON CONFLICT (key) DO UPDATE SET value = excluded.value, at = excluded.at",
-      )
-      .run(REBUILT_AT, JSON.stringify(new Date(now).toISOString()), now)
-  }
+  if (!kinds) setting(database, REBUILT_AT, new Date(now).toISOString(), now)
+  if (teams) setting(database, TRACKER_KEY_TEAMS, [...new Set([...readTeamKeys(database), ...teams])].sort(), now)
   return {
     messages: read.message,
     attachments: read.attachment,
     documents: read.document,
     notes: read.note,
     emails: read.email,
+    trackerItems: read.tracker_item,
     mentions,
   }
 }

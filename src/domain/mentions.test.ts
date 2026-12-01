@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest"
-import { findMentions, type MentionKind, oneTrackedLinkPerSite, telegramTarget } from "./mentions.js"
+import {
+  findMentions,
+  type MentionKind,
+  oneTrackedLinkPerSite,
+  telegramTarget,
+  trackerKeyCandidates,
+} from "./mentions.js"
 
 const values = (text: string, kind: MentionKind) =>
   findMentions(text)
@@ -175,5 +181,17 @@ describe("tracking links in mail", () => {
       "93 https://example.org/price",
       "119 https://shop.example.net",
     ])
+  })
+})
+
+describe("words shaped like an issue key", () => {
+  it.each([
+    ["ENG-214 is done", ["eng-214"]],
+    ["see eng-12.", ["eng-12"]],
+    ["branch ada/eng-12-fix-login", ["eng-12"]],
+    ["#OPS-3 and (A1-2)", ["ops-3", "a1-2"]],
+    ["v2.ENG-3, ENG-2.1, 1A-2, ENG-0, ENG-12a", []],
+  ])("%s", (text, values) => {
+    expect(trackerKeyCandidates(text).map((one) => one.value)).toEqual(values)
   })
 })

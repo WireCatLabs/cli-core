@@ -43,5 +43,6 @@ export const mentionRebuild = v.strictObject({
   documents: count,
   notes: count,
   emails: count,
+  tracker_items: count,
   mentions: count,
 })

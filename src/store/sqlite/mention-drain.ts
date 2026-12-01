@@ -1,14 +1,16 @@
 import {
+  findLinks,
   findMentions,
   MENTION_KINDS,
   MENTION_VERSIONS,
   type MentionKind,
   oneTrackedLinkPerSite,
   telegramTarget,
+  trackerKeyCandidates,
 } from "../../domain/mentions.js"
 import { findNames, findUnknownNames, type KnownPerson, nameIndex } from "../../domain/person-names.js"
 import { createStemmer } from "../../search/stem.js"
-import type { CacheDatabase } from "../driver.js"
+import type { CacheDatabase, CacheStatement } from "../driver.js"
 import { mentionField, mentionText } from "./lucene-fields.js"
 import { currentPerson } from "./merged-persons.js"
 import { storePhoneCountries } from "./phone-countries.js"
@@ -74,8 +76,68 @@ const originalOf = (database: CacheDatabase) => {
       return id === undefined ? undefined : { status: "linked", target_type: "place", target_id: id, author: "rules" }
     },
   }
-  return (kind: MentionKind, value: string): Decision | undefined =>
-    (dismissed.get(kind, value) ?? byKind[kind]?.(value)) as Decision | undefined
+  return (kind: MentionKind, value: string, issue?: () => number | undefined): Decision | undefined => {
+    const decided = dismissed.get(kind, value) as Decision | undefined
+    if (decided || kind !== "tracker-key") return decided ?? (byKind[kind]?.(value) as Decision | undefined)
+    const id = issue?.()
+    return id === undefined
+      ? undefined
+      : { status: "linked", target_type: "tracker_item", target_id: id, author: METHOD }
+  }
+}
+
+const SCOPE_OF: Partial<Record<SourceType, string>> = {
+  message:
+    "SELECT coalesce(c.scope, a.scope) AS scope FROM messages m JOIN chats c ON c.id = m.chat_id " +
+    "JOIN accounts a ON a.id = m.account_id WHERE m.id = ?",
+  attachment:
+    "SELECT coalesce(c.scope, a.scope) AS scope FROM attachments t JOIN messages m ON m.id = t.attachable_id " +
+    "JOIN chats c ON c.id = m.chat_id JOIN accounts a ON a.id = m.account_id " +
+    "WHERE t.id = ? AND t.attachable_type = 'message'",
+  document: "SELECT a.scope FROM documents d JOIN accounts a ON a.id = d.account_id WHERE d.id = ?",
+  email: "SELECT a.scope FROM emails e JOIN accounts a ON a.id = e.account_id WHERE e.id = ?",
+  tracker_item: "SELECT a.scope FROM tracker_items t JOIN accounts a ON a.id = t.account_id WHERE t.id = ?",
+}
+
+export const TEAM_KEYS =
+  "SELECT DISTINCT key_folded AS key FROM tracker_items " +
+  "WHERE account_id = ? AND kind = 'team' AND deleted_at IS NULL AND key_folded IS NOT NULL"
+
+/** `kind = 'issue'` is written out, or SQLite cannot use the partial index on `key_folded`. */
+export const ISSUE_OF_KEY =
+  "SELECT id FROM tracker_items WHERE account_id = ? AND kind = 'issue' AND key_folded = ? AND deleted_at IS NULL"
+
+/**
+ * Issue keys as tracker accounts hold them: a key is written only when a team of an account of the text's scope has
+ * its team key, and links to the one live issue with it in those accounts; two issues, in two accounts, link neither
+ * (WC-DATA-6). A text with no scope, a note, is read against every tracker account. Read when first asked: a store
+ * with no tracker pays nothing.
+ */
+export const trackerKeys = (database: CacheDatabase) => {
+  let accounts: { id: number; scope: string; teams: Set<string> }[] | undefined
+  const teams = database.prepare(TEAM_KEYS)
+  const issue = database.prepare(ISSUE_OF_KEY)
+  const holding = (scope: string | null, team: string) => {
+    accounts ??= database
+      .prepare(
+        "SELECT a.id, a.scope FROM accounts a WHERE EXISTS " +
+          "(SELECT 1 FROM tracker_items t WHERE t.account_id = a.id AND t.kind = 'team')",
+      )
+      .all()
+      .map((row) => ({
+        id: Number(row.id),
+        scope: String(row.scope),
+        teams: new Set(teams.all(Number(row.id)).map((one) => String(one.key))),
+      }))
+    return accounts.filter((one) => (scope === null || one.scope === scope) && one.teams.has(team))
+  }
+  return {
+    known: (scope: string | null, team: string) => holding(scope, team).length > 0,
+    issue: (scope: string | null, team: string, key: string): number | undefined => {
+      const ids = holding(scope, team).flatMap((one) => issue.all(one.id, key).map((row) => Number(row.id)))
+      return ids.length === 1 ? ids[0] : undefined
+    },
+  }
 }
 
 /**
@@ -132,7 +194,12 @@ export const participants = (database: CacheDatabase) => {
   }
 }
 
-/** Where mentions are read from: a message's own text, its files and voice notes, documents, notes and mail. */
+// An issue's links follow its text, one per line, so a pull request's URL finds the issue by the `url` index.
+const TRACKER_TEXT =
+  "CASE kind WHEN 'comment' THEN body ELSE title || char(10) || coalesce(body, '') || coalesce((SELECT char(10) || " +
+  "group_concat(json_extract(l.value, '$.url'), char(10)) FROM json_each(data, '$.links') l), '') END"
+
+/** Where mentions are read from: a message's own text, its files and voice notes, documents, notes, mail and tracker items. */
 export const SOURCES = {
   message: {
     count: "SELECT count(*) AS n FROM messages WHERE deleted_at IS NULL",
@@ -174,20 +241,55 @@ export const SOURCES = {
       "AND coalesce(body_text, '') <> '' ORDER BY id LIMIT ?",
     one: "SELECT body_text AS text, 'text' AS field, NULL AS chat_id FROM emails WHERE id = ? AND deleted_at IS NULL",
   },
+  // An issue's title and description, a comment's body. A deleted item keeps its mentions, as it may come back from
+  // the trash with no new text; a reader skips deleted items.
+  tracker_item: {
+    count: "SELECT count(*) AS n FROM tracker_items WHERE kind IN ('issue', 'comment')",
+    page:
+      `SELECT id, ${TRACKER_TEXT} AS text, 'text' AS field, NULL AS chat_id FROM tracker_items ` +
+      "WHERE id > ? AND kind IN ('issue', 'comment') ORDER BY id LIMIT ?",
+    one: `SELECT ${TRACKER_TEXT} AS text, 'text' AS field, NULL AS chat_id FROM tracker_items WHERE id = ? AND kind IN ('issue', 'comment')`,
+  },
 } as const
 export type SourceType = keyof typeof SOURCES
 export const SOURCE_TYPES = Object.keys(SOURCES) as SourceType[]
+
+/**
+ * The kinds a source is read for, when not every kind: on a tracker's texts a phone, an address or a name would be
+ * found in version numbers and in every signature (CODE.md, Mentions). Code texts add `code-ref` and `revision` here
+ * once the code tables hold what they name.
+ */
+const KINDS_READ_BY_SOURCE: Partial<Record<SourceType, readonly MentionKind[]>> = {
+  tracker_item: ["tracker-key", "url"],
+}
+
+const LINK_KINDS: readonly MentionKind[] = ["tracker-key", "url", "document"]
+
+export const isReadFor = (type: SourceType, kind: MentionKind) => KINDS_READ_BY_SOURCE[type]?.includes(kind) ?? true
 
 type Source = { text: string; field: string; chat: number }
 
 export const writer = (database: CacheDatabase, now: number, kinds: readonly MentionKind[] | undefined) => {
   // Only the kinds this build finds: a later build's kinds stay when this one reads the text again.
   const scope = kinds ?? MENTION_KINDS
-  const only = ` AND kind IN (${scope.map(() => "?").join(", ")})`
-  const existing = database.prepare(
-    "SELECT kind, value, start_offset, status, target_type, target_id, author, created_at FROM mentions " +
-      `WHERE source_type = ? AND source_id = ?${only}`,
-  )
+  // A source read for some kinds only keeps the rest, which a later build may read it for.
+  const readFor = (type: SourceType) => scope.filter((kind) => isReadFor(type, kind))
+  const only = (type: SourceType) =>
+    ` AND kind IN (${readFor(type)
+      .map(() => "?")
+      .join(", ")})`
+  const statements = new Map<SourceType, { existing: CacheStatement; remove: CacheStatement }>()
+  const of = (type: SourceType) => {
+    const made = statements.get(type) ?? {
+      existing: database.prepare(
+        "SELECT kind, value, start_offset, status, target_type, target_id, author, created_at FROM mentions " +
+          `WHERE source_type = ? AND source_id = ?${only(type)}`,
+      ),
+      remove: database.prepare(`DELETE FROM mentions WHERE source_type = ? AND source_id = ?${only(type)}`),
+    }
+    statements.set(type, made)
+    return made
+  }
   // A decision on a number written without `+` was keyed on its old value; once `phone_countries` reads it as
   // +34…, its identity moves to the new value with it.
   const rekey = database.prepare(
@@ -198,7 +300,6 @@ export const writer = (database: CacheDatabase, now: number, kinds: readonly Men
   const rekeyPlace = database.prepare(
     "UPDATE places SET folded = ? WHERE id = ? AND folded = ? AND NOT EXISTS (SELECT 1 FROM places WHERE folded = ?)",
   )
-  const remove = database.prepare(`DELETE FROM mentions WHERE source_type = ? AND source_id = ?${only}`)
   const insert = database.prepare(
     "INSERT OR IGNORE INTO mentions (kind, source_type, source_id, source_field, start_offset, end_offset, value, " +
       "domain, method, version, confidence, status, target_type, target_id, author, created_at, updated_at) " +
@@ -206,27 +307,58 @@ export const writer = (database: CacheDatabase, now: number, kinds: readonly Men
   )
   const original = originalOf(database)
   const phoneCountries = storePhoneCountries(database)
-  const names = !kinds || kinds.includes("person-name") ? nameIndex(knownPeople(database), createStemmer()) : undefined
+  // Built when a text that is read for names comes: a tracker's save reads none.
+  let index: ReturnType<typeof nameIndex> | undefined
+  const names = () => (index ??= nameIndex(knownPeople(database), createStemmer()))
   const chatPeople = participants(database)
-  const found = (source: Source) => {
-    const ruled = findMentions(source.text, { phoneCountries }).map((one) => ({
+  const keys = trackerKeys(database)
+  const scopes = Object.fromEntries(
+    Object.entries(SCOPE_OF).map(([type, sql]) => [type, database.prepare(sql)]),
+  ) as Partial<Record<SourceType, CacheStatement>>
+  const found = (type: SourceType, pk: number, source: Source, read: readonly MentionKind[]) => {
+    // What a key must not overlap depends on the source, not on this read: a relink that read only keys would
+    // otherwise keep a key inside an address that a full read drops.
+    const all = MENTION_KINDS.some((kind) => isReadFor(type, kind) && !LINK_KINDS.includes(kind))
+    const ruled = (all ? findMentions(source.text, { phoneCountries }) : findLinks(source.text)).map((one) => ({
       ...one,
       decision: undefined as Decision | undefined,
+      issue: undefined as (() => number | undefined) | undefined,
     }))
-    const known = names ? knownNames(source, names) : []
+    const candidates = read.includes("tracker-key") ? trackerKeyCandidates(source.text) : []
+    let scope: string | null | undefined
+    const scopeOf = () => {
+      if (scope === undefined) {
+        const value = scopes[type]?.get(pk)?.scope
+        scope = value == null ? null : String(value)
+      }
+      return scope
+    }
+    const issueKeys = candidates
+      .filter(({ start, end }) => !ruled.some((one) => start < one.end && end > one.start))
+      .filter(({ team }) => keys.known(scopeOf(), team))
+      .map(({ team, ...one }) => ({
+        ...one,
+        kind: "tracker-key" as const,
+        domain: null,
+        confidence: 0.9,
+        decision: undefined as Decision | undefined,
+        issue: () => keys.issue(scopeOf(), team, one.value.toUpperCase()),
+      }))
+    if (!read.includes("person-name")) return [...ruled, ...issueKeys]
+    const known = knownNames(source, names())
     // Known names first: the table keeps one name per place, and an unknown one must not take a known one's place.
-    const unknown = names
-      ? findUnknownNames(source.text, names.stem, [...ruled, ...known]).map(({ people: _, ...one }) => ({
-          ...one,
-          kind: "person-name" as const,
-          domain: null,
-          // A name is decided where it is written: a dismissed «Вера» elsewhere says nothing about this one.
-          decision: { status: "found", target_type: null, target_id: null, author: null } as Decision,
-        }))
-      : []
-    return [...ruled, ...known, ...unknown]
+    const unknown = findUnknownNames(source.text, names().stem, [...ruled, ...issueKeys, ...known]).map(
+      ({ people: _, ...one }) => ({
+        ...one,
+        kind: "person-name" as const,
+        domain: null,
+        // A name is decided where it is written: a dismissed «Вера» elsewhere says nothing about this one.
+        decision: { status: "found", target_type: null, target_id: null, author: null } as Decision,
+      }),
+    )
+    return [...ruled, ...issueKeys, ...known, ...unknown]
   }
-  const knownNames = (source: Source, index: NonNullable<typeof names>) =>
+  const knownNames = (source: Source, index: ReturnType<typeof nameIndex>) =>
     findNames(source.text, index).map(({ people, ...one }) => {
       // One person can be a row per messenger until merged, so a name often fits several: the one who wrote
       // in this chat settles it, if only one did.
@@ -243,7 +375,8 @@ export const writer = (database: CacheDatabase, now: number, kinds: readonly Men
       }
     })
   return (type: SourceType, pk: number, source: Source | null): number => {
-    const rows = existing.all(type, pk, ...scope)
+    const read = readFor(type)
+    const rows = of(type).existing.all(type, pk, ...read)
     const decided = rows.filter((row) => row.status !== "found" && row.author !== METHOD)
     const kept = new Map<string, (typeof decided)[number]>(decided.map((row) => [`${row.kind}\u0000${row.value}`, row]))
     const keptHere = new Map<string, (typeof decided)[number]>(
@@ -251,12 +384,12 @@ export const writer = (database: CacheDatabase, now: number, kinds: readonly Men
     )
     // A row found again keeps when it was first found, so a rebuild does not make it new for `mentions list --new`.
     const firstFound = new Map(rows.map((row) => [`${row.kind}\u0000${row.start_offset}`, Number(row.created_at)]))
-    remove.run(type, pk, ...scope)
+    of(type).remove.run(type, pk, ...read)
     if (source === null) return 0
     let written = 0
-    const all = found(source)
+    const all = found(type, pk, source, read)
     for (const one of type === "email" ? oneTrackedLinkPerSite(all) : all) {
-      if (kinds && !kinds.includes(one.kind)) continue
+      if (!read.includes(one.kind)) continue
       const here = `${one.kind}\u0000${one.start}`
       const moved =
         (one.kind === "phone" || one.kind === "place") && !kept.has(`${one.kind}\u0000${one.value}`)
@@ -267,7 +400,10 @@ export const writer = (database: CacheDatabase, now: number, kinds: readonly Men
       if (moved?.target_type === "place")
         rekeyPlace.run(one.value, Number(moved.target_id), String(moved.value), one.value)
       const decision =
-        kept.get(`${one.kind}\u0000${one.value}`) ?? moved ?? one.decision ?? original(one.kind, one.value)
+        kept.get(`${one.kind}\u0000${one.value}`) ??
+        moved ??
+        one.decision ??
+        original(one.kind, one.value, "issue" in one ? one.issue : undefined)
       written += Number(
         insert.run(
           one.kind,
@@ -313,4 +449,33 @@ export const drainMentions = (database: CacheDatabase, now: number, limit = DRAI
     dequeue.run(type, pk)
   }
   return queued.length
+}
+
+/**
+ * Finds the mentions of tracker items a save wrote, inside its transaction. They have no queue of their own yet;
+ * CODE.md's code mention queue, filled by triggers, takes them over with the code texts.
+ */
+export const writeTrackerItemMentions = (database: CacheDatabase, now: number, ids: readonly number[]): void => {
+  if (ids.length === 0) return
+  const write = writer(database, now, undefined)
+  const read = database.prepare(SOURCES.tracker_item.one)
+  for (const id of ids) write("tracker_item", id, sourceOf(read.get(id)))
+}
+
+/**
+ * Reads again, for issue keys alone, the texts that wrote these keys: an issue synced after them links them, and a
+ * second issue with the key in another account unlinks them.
+ */
+export const relinkTrackerKeys = (database: CacheDatabase, now: number, keys: readonly string[]): void => {
+  if (keys.length === 0) return
+  const write = writer(database, now, ["tracker-key"])
+  const read = Object.fromEntries(SOURCE_TYPES.map((type) => [type, database.prepare(SOURCES[type].one)]))
+  const texts = database.prepare(
+    "SELECT DISTINCT source_type, source_id FROM mentions WHERE kind = 'tracker-key' AND value = ?",
+  )
+  for (const key of new Set(keys.map((one) => one.toLowerCase())))
+    for (const row of texts.all(key)) {
+      const type = SOURCE_TYPES.find((one) => one === row.source_type)
+      if (type) write(type, Number(row.source_id), sourceOf(read[type]?.get(Number(row.source_id))))
+    }
 }

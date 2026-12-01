@@ -1,3 +1,5 @@
+import { trimUrl } from "../../domain/google-documents.js"
+import { normalizedValue } from "../../domain/mentions.js"
 import {
   type StateType,
   type TrackerKind,
@@ -23,6 +25,7 @@ import { fold, normalize } from "../normalize.js"
 import type { AccountKey } from "../types.js"
 import { accountPk, findAccountPk } from "./accounts.js"
 import { excerptOf } from "./crm-files.js"
+import { relinkTrackerKeys, writeTrackerItemMentions } from "./mention-drain.js"
 import type { StoreContext } from "./open.js"
 import { respelledWords } from "./respelled-query.js"
 import { writeState } from "./sync.js"
@@ -140,6 +143,14 @@ export interface TrackerStore {
   get<K extends TrackerKind>(key: AccountKey, kind: K, externalId: string): Promise<TrackerItem<K> | undefined>
   /** An issue by its readable key (`ENG-12`), in any letter case. */
   issueByKey(key: AccountKey, issueKey: string): Promise<TrackerItem<"issue"> | undefined>
+  /**
+   * Live issues whose links or text hold the URL (a pull request's, a commit's), compared as `url` mentions store it:
+   * tracking parameters and the fragment dropped. Absent `accounts`: every tracker account's.
+   */
+  issuesByUrl(
+    url: string,
+    accounts?: readonly AccountKey[],
+  ): Promise<{ account: AccountKey; item: TrackerItem<"issue"> }[]>
   /** Live rows of a kind, newest change first; deleted ones never. */
   list<K extends TrackerKind>(
     key: AccountKey,
@@ -230,6 +241,18 @@ export const resetTrackerItemWords = (database: CacheDatabase): number => {
 const keyOf = (data: unknown): string | undefined =>
   data == null ? undefined : (JSON.parse(String(data)) as { key?: string }).key
 
+const linksOf = (data: unknown): string =>
+  data == null ? "" : JSON.stringify((JSON.parse(String(data)) as { links?: unknown }).links ?? null)
+
+/**
+ * Issues whose links or text hold a URL, by the `url` mentions their save wrote: `mentions (kind, value)` gives the
+ * rows, so no tracker row is read but the ones found.
+ */
+export const ISSUES_BY_URL =
+  "SELECT DISTINCT t.id FROM mentions mn JOIN tracker_items t ON t.id = mn.source_id " +
+  "WHERE mn.kind = 'url' AND mn.value = ? AND mn.source_type = 'tracker_item' AND t.kind = 'issue' " +
+  "AND t.deleted_at IS NULL ORDER BY t.id"
+
 const ISSUE_FIELDS = { assignee: "assignee", project: "project", state: "state", sprint: "sprint" } as const
 
 /**
@@ -309,6 +332,8 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
       const chunked = isChunkedTrackerKind(kind)
       const chunk = trackerChunkWriter(database)
       const released: string[] = []
+      const texts: number[] = []
+      const keys: string[] = []
       const comments = database.prepare(
         "SELECT id, title, body, coalesce(source_updated_at, synced_at) AS at FROM tracker_items " +
           "WHERE account_id = ? AND kind = 'comment' AND parent_id = ? AND deleted_at IS NULL",
@@ -359,6 +384,17 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
         )
         const gone = saved?.deleted_at != null
         if (!before || before.data !== data || (before.deleted_at != null) !== gone) changed += 1
+        if (
+          (kind === "issue" || kind === "comment") &&
+          (before?.title !== title || (before?.body ?? null) !== body || linksOf(before?.data) !== linksOf(data))
+        )
+          texts.push(Number(saved?.id))
+        // A key whose issue appears, goes or is renamed may now name one issue, or none.
+        if (
+          kind === "issue" &&
+          (keyOf(before?.data) !== (merged as TrackerRecords["issue"]).key || (before?.deleted_at != null) !== gone)
+        )
+          for (const one of [keyOf(before?.data), (merged as TrackerRecords["issue"]).key]) if (one) keys.push(one)
         if (gone) {
           if (before?.deleted_at == null) {
             if (chunked) dropTrackerChunks(database, [Number(saved?.id)])
@@ -411,6 +447,8 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
         for (const hash of freed?.released ?? []) released.push(hash)
       }
       dropUnusedVectors(database, released)
+      writeTrackerItemMentions(database, now, texts)
+      relinkTrackerKeys(database, now, keys)
       saveStates(accountId, state)
       return changed
     })
@@ -419,10 +457,10 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
    * Linear moves no `updatedAt` when an issue leaves the trash, so the id pass listing a deleted row again is the
    * only sign it is back. A comment stays deleted while its issue is: Linear lists a trashed issue's comments.
    */
-  const restoreListed = (accountId: number, kind: TrackerKind, listed: readonly string[]) => {
+  const restoreListed = (accountId: number, kind: TrackerKind, listed: readonly string[], now: number) => {
     const found = database
       .prepare(
-        "SELECT t.id, t.external_id, t.deleted_at FROM tracker_items t WHERE t.account_id = ? AND t.kind = ? " +
+        "SELECT t.id, t.external_id, t.deleted_at, t.key_folded FROM tracker_items t WHERE t.account_id = ? AND t.kind = ? " +
           "AND t.deleted_at IS NOT NULL AND t.external_id IN (SELECT value FROM json_each(?)) " +
           "AND (t.kind <> 'comment' OR NOT EXISTS (SELECT 1 FROM tracker_items i WHERE i.account_id = t.account_id " +
           "AND i.kind = 'issue' AND i.external_id = t.parent_id AND i.deleted_at IS NOT NULL))",
@@ -440,6 +478,11 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
       restore.run(Number(row.id))
       if (kind === "issue") comments.run(accountId, String(row.external_id), Number(row.deleted_at))
     }
+    relinkTrackerKeys(
+      database,
+      now,
+      found.flatMap((row) => (row.key_folded ? [String(row.key_folded)] : [])),
+    )
   }
 
   const removeUnlisted = (
@@ -459,9 +502,10 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
       let removed = 0
       const marked: number[] = []
       const issues: string[] = []
+      const keys: string[] = []
       for (const row of database
         .prepare(
-          "SELECT id, external_id FROM tracker_items WHERE account_id = ? AND kind = ? AND deleted_at IS NULL " +
+          "SELECT id, external_id, key_folded FROM tracker_items WHERE account_id = ? AND kind = ? AND deleted_at IS NULL " +
             `AND synced_at < ?${scope === undefined ? "" : inScope(kind)}`,
         )
         .all(accountId, kind, before, ...(scope === undefined ? [] : scopeParams(kind, accountId, scope)))) {
@@ -470,13 +514,15 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
           mark.run(now, Number(row.id))
           marked.push(Number(row.id))
           if (kind === "issue") issues.push(String(row.external_id))
+          if (kind === "issue" && row.key_folded) keys.push(String(row.key_folded))
         }
         removed += 1
       }
       if (isChunkedTrackerKind(kind)) dropTrackerChunks(database, marked)
       deleteComments(database, accountId, issues, now)
       if (!dryRun) {
-        restoreListed(accountId, kind, listed)
+        relinkTrackerKeys(database, now, keys)
+        restoreListed(accountId, kind, listed, now)
         saveStates(accountId, state)
       }
       return removed
@@ -671,6 +717,23 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
       if (accountId === undefined) return undefined
       const row = database.prepare(`SELECT ${COLUMNS} ${ISSUE_BY_KEY}`).get(accountId, issueKey)
       return row ? itemOf<"issue">(row) : undefined
+    },
+    issuesByUrl: async (url, accounts) => {
+      const allowed = accounts && new Set(accountIdsOf(accounts).map(({ id }) => id))
+      const item = database.prepare(
+        `SELECT ${COLUMNS}, t.account_id, a.provider, a.external_id AS account FROM tracker_items t ` +
+          "JOIN accounts a ON a.id = t.account_id WHERE t.id = ?",
+      )
+      return database
+        .prepare(ISSUES_BY_URL)
+        .all(normalizedValue(trimUrl(url.trim())))
+        .flatMap(({ id }) => {
+          const row = item.get(Number(id))
+          if (!row || (allowed && !allowed.has(Number(row.account_id)))) return []
+          return [
+            { account: { provider: String(row.provider), account: String(row.account) }, item: itemOf<"issue">(row) },
+          ]
+        })
     },
     list: async (key, kind, filter) => list(key, kind, filter),
     find: async (search) => find(search),

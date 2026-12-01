@@ -113,7 +113,7 @@ A save merges: a field the read left out keeps its stored value, so a partial se
 
 ## `store.tracker`
 
-`save`, `removeUnlisted`, `get`, `issueByKey` (`ENG-12`, any case, read from the index on `key_folded`, a `VIRTUAL`
+`save`, `removeUnlisted`, `get`, `issuesByUrl` (below), `issueByKey` (`ENG-12`, any case, read from the index on `key_folded`, a `VIRTUAL`
 column SQLite computes from the issue's `key`, so no write sets it; store version 84), `list` with issue filters (team, project, assignee
 or none, sprint or none, state, state types through the state rows, label, archived), `find` over titles, descriptions
 and comment bodies, `count`, and `people`: the tracker users whose e-mail an identity linked to a person has, joined
@@ -129,6 +129,22 @@ of each candidate decide. At most 2,000 candidates are read: rows holding all th
 reading stops once the page is full; with `anyWord` all of them are read and ranked by how many words they hold
 first. When the index offered more, the answer has `capped: true`, and `hasMore` is set while the page found any.
 Spelling is not corrected.
+
+An issue's `links` are what the tracker keeps on it: pull requests, commits, documents (Linear's attachments), each
+`{ url, title?, source?, metadata? }`. A list given replaces the stored one and an empty list clears it; a read that
+leaves the field out keeps it. The title and the metadata are the provider's text, written by whoever named the
+linked thing, so `issues show` and `issues list` name `links` in `untrusted`. No manifest rule maps it: an adapter
+fills it, or a manifest's `hooks.after.issue`. `issuesByUrl(url, accounts?)` answers the live issues whose links or
+text hold a URL (a pull request's: Q5 of the GitHub CLI plan), compared as a `url` mention stores it (tracking
+parameters and the fragment dropped), from the `url` mentions their save wrote: `mentions (kind, value)` gives them,
+so it reads no tracker row but the ones found. A store version is not needed for it. Rows saved before this build
+have no such mentions until `mentions rebuild url` or their next change.
+
+Issues and comments are mention sources (`tracker_item`, [MENTIONS.md](MENTIONS.md)) for `tracker-key` and `url`
+only (an issue's text is its title, its description and its links' URLs, one a line): `save` finds them for the items whose title or text changed, in its transaction, and an issue saved with a new
+key links the texts that named it before it was synced. A key in any stored text (`ENG-214` in a work chat) links to
+its issue through `key_folded` when a tracker account of the text's scope holds its team; the sync reads every text
+again once when a team key is new. An account's purge drops its items' mentions and unlinks the keys that named them.
 
 Issues, projects and comments are searched by meaning too. Their chunks (`chunks.chunkable_type = 'tracker_item'`,
 `chunkable_id` = `tracker_items.id`, `src/store/sqlite/tracker-chunks.ts`) are cut as a note's are: title and

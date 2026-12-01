@@ -149,6 +149,16 @@ export const purgeAccount = (context: StoreContext, accountKey: number): void =>
   orm.run(sql`DELETE FROM crm_fields WHERE account_id = ${accountKey}`)
   orm.run(sql`DELETE FROM crm_files WHERE account_id = ${accountKey}`)
   purgeCodeCopies(database, accountKey)
+  const trackerItemsOf = sql`(SELECT id FROM tracker_items WHERE account_id = ${accountKey})`
+  orm.run(sql`DELETE FROM mentions WHERE source_type = 'tracker_item' AND source_id IN ${trackerItemsOf}`)
+  // A key that named one of its issues names nothing stored now; `mentions rebuild` links it again if it comes back.
+  orm.run(
+    sql`UPDATE mentions SET status = 'found', target_type = NULL, target_id = NULL, author = NULL WHERE target_type = 'tracker_item' AND target_id IN ${trackerItemsOf}`,
+  )
+  // Texts saved while the account is gone hold its keys unwritten: an account synced again reads them all once more.
+  orm.run(
+    sql`DELETE FROM store_settings WHERE key = 'trackerKeyTeams' AND EXISTS (SELECT 1 FROM tracker_items WHERE account_id = ${accountKey} AND kind = 'team')`,
+  )
   orm.run(sql`DELETE FROM tracker_items WHERE account_id = ${accountKey}`)
   const postsOf = sql`(SELECT id FROM content_posts WHERE account_id = ${accountKey})`
   orm.run(sql`DELETE FROM content_post_revisions WHERE post_id IN ${postsOf}`)

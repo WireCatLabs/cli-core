@@ -121,6 +121,7 @@ describe("mentions", () => {
       documents: 0,
       notes: 0,
       emails: 0,
+      tracker_items: 0,
       mentions: 3,
     })
     expect((await chat("mentions", "list", "--json")).stderr).not.toContain("mentions rebuild")

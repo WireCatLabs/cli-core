@@ -13,14 +13,14 @@ That column comes from the provider; the `mentions` table comes from our rules.
 
 | file | what |
 | --- | --- |
-| `src/domain/mentions.ts` | the rules for `phone`, `email`, `url`, `document`; `MENTION_KINDS`, `MENTION_VERSIONS`, `siteOf` |
+| `src/domain/mentions.ts` | the rules for `phone`, `email`, `url`, `document`, the shape of a `tracker-key`; `MENTION_KINDS`, `MENTION_VERSIONS`, `siteOf` |
 | `src/domain/phones.ts` | `phone_countries`: the country plans, reading a national number (`nationalPhone`) |
 | `scripts/phone-plans.ts` | writes the country table from libphonenumber-js (a dev dependency only) |
 | `src/domain/person-names.ts` | `person-name`: the name index, Latin → Cyrillic, matching by stem or written form; unknown names (`findUnknownNames`) |
 | `src/domain/first-names.ts` | the first names an unknown name is checked against, and those that are also words |
 | `src/domain/places.ts` | `place`: street addresses by their grammar (`findPlaces`) |
 | `src/store/sqlite/phone-countries.ts` | the setting in `store_settings`, and `valueMatch` for `phone:` and `value:` |
-| `src/store/sqlite/mention-drain.ts` | the writer and the queue drain |
+| `src/store/sqlite/mention-drain.ts` | the writer, the queue drain, the kinds each source is read for (`KINDS_READ_BY_SOURCE`), issue keys (`trackerKeys`) and a tracker save's own pass (`writeTrackerItemMentions`, `relinkTrackerKeys`) |
 | `src/store/sqlite/mentions.ts` | `rebuildMentions`, list, show, confirm, reject, `newMentions`; `MENTION_QUERY` |
 | `src/cli/messenger/mention-points.ts` | where `mentions list --new` stopped, per profile |
 | `src/store/sqlite/lucene.ts` | the search fields `phone:` `email:` `domain:` `mentions:`; `url:` and `link:` in `mention-links.ts` |
@@ -31,11 +31,14 @@ That column comes from the provider; the `mentions` table comes from our rules.
 ## Tables
 
 - `mentions` — one row per kind per place: `(source_type, source_id, source_field, start_offset, kind)` is unique.
-  `source_type` is `message`, `attachment`, `document`, `note` or `email`; `source_field` is `text`, `file_text`, `contact` (a shared contact card's phone) or
+  `source_type` is `message`, `attachment`, `document`, `note`, `email` or `tracker_item` (an issue's title,
+  description and links' URLs, one a line; a comment's body); `source_field` is `text`, `file_text`, `contact` (a shared contact card's phone) or
   `transcript`. Offsets are
   UTF-16, as JavaScript counts them. The written spelling is not copied; it is read back from the source.
 - `mention_pending` — texts written or edited since their mentions were found. Triggers on `messages` and
   `attachments` fill it; JavaScript empties it.
+- `store_settings.trackerKeyTeams` — the team keys the last read for `tracker-key` knew; a team key not in it makes
+  a tracker's sync read every text again for that kind (below).
 - `store_settings.mentionsRebuiltAt` — when a full rebuild last ran. `mentions list` says so while it is null:
   messages stored before mentions existed are not read yet.
 - `identities` with `provider` `phone` or `email` — made only when a number or an address gets an owner.
@@ -62,7 +65,11 @@ adds; older builds keep reading the store.
      original (below), else `found`.
 4. A deleted message, attachment, document, note or email row takes its mentions and its queue entry with it (a
    trigger); a soft delete of a document, note or email queues it, and the writer finds nothing to keep.
-5. `mentions rebuild [kind]` runs the same writer over every message and attachment text, 1,000 per short write
+5. A tracker's issues and comments have no queue: `store.tracker.save` runs the writer on the ones whose title or
+   text changed, in its own transaction. A deleted item keeps its mentions, since it can come back from the trash
+   with no new text; a reader skips deleted items. CODE.md's code mention queue, filled by triggers, takes this over.
+6. `mentions rebuild [kind]` runs the same writer over every message, attachment, document, note, email and tracker
+   text, 1,000 per short write
    transaction, with progress. With a kind it redoes that kind only and leaves the queue and `mentionsRebuiltAt`
    alone.
 
@@ -91,6 +98,7 @@ rebuild; they are derived again, so a better rule can change them.
 | `document` | a Google Docs, Sheets or Drive link inside a `url`; the value is the file id | 0.95 |
 | `phone` | own rules over libphonenumber's numbering plans (`src/domain/phone-plans.generated.ts`, 47 countries): `+`/`00` is international; otherwise read in `phone_countries` (store-wide, default `ru`), grouped or named any valid number, bare only a mobile; dropped as a date, an IP, a sum or an order, invoice, tax or bank number. What fits no country is the digits alone | 0.9 / 0.7 / 0.5 |
 | `person-name` | see below | known: 0.9 full name, 0.6 one word; unknown: 0.5 with a second name, 0.4 alone |
+| `tracker-key` | `ENG-214`: up to ten letters and digits starting with a letter, a hyphen, a number; not inside a path, an address, a link or a version (`/ENG-2`, `ENG-2.1`). Written only when a tracker account of the text's scope (`coalesce(chats.scope, accounts.scope)`; a note has none and is read against every account) holds a team with that key, so `UTF-8` and `ISO-8601` make no row. The value is lower case (`eng-214`), as `normalizedValue` folds a typed one. It links by rule to the one live issue with the key in those accounts, read by `key_folded`; two such issues link neither (WC-DATA-6). An issue saved later, or whose key changes, reads again the texts that wrote its key; a team saved later makes the next sync read every text again for this kind, once (`readNewTrackerKeys`) | 0.9 |
 | `place` | a street word (ул., проспект, calle, C/, avda., rue, via, rua, ul., Straße, -straat, Street, Ave, Rd…) next to a capitalized name and a house number, before or after it. The span runs on, over the same line and the next lines of a signature when they hold a postcode or a country: flat (`кв.`, `3º B`, `piso`, `Flat`), postcode (GB, US, RU, NL, PL, PT, five digits), city, region and country, and back over `190000, г. …,` before a Russian street. The value is the street and house, then `, <city>` when the span or the part before a Russian street names one (not a region or a country), lower case with the street word in full; `places.address` keeps the whole span. A value with no city links by rule to the one confirmed place on its street; a place confirmed with a street-only key takes the city when `mentions rebuild place` reads its address again (`place-key.ts`, `rekeyPlace`) | 0.7 with a postcode, 0.5 without |
 
 `MENTION_VERSIONS` holds a version per kind. Bump it when a kind's rule changes, so the rows say which rule found
@@ -166,6 +174,18 @@ per sync and names nothing; its mentions show up on the next `--new`.
 - Measurements on real stores go to [cli-testing](https://github.com/WireCatLabs/cli-testing) as totals only.
 
 ## Known limits
+
+- A tracker's texts are read for `tracker-key` and `url` only (`KINDS_READ_BY_SOURCE`): a phone, an address or a name there
+  would be a version number or a signature. `code-ref` and `revision` join them when the code tables exist.
+- `mentions list` and `show` do not list a tracker's texts yet, and no search field reads `tracker-key` values.
+- A tracker's texts have no queue yet: `store.tracker.save` reads a text when it sees it change. An issue an older
+  build (store versions 79–83) edited is read again only by `mentions rebuild` or its next change. CODE.md's code
+  mention queue, filled by triggers whichever build writes, replaces this.
+- A team key new to a scope makes the tracker's sync read every text again for `tracker-key` once, inline: on a large
+  store the first sync after the upgrade takes longer, and its count is not in the sync's report.
+- An issue's links become `url` mentions found by rule; the provider's own statement that an issue links a pull
+  request (its `source`) is kept in the issue's `links`, and `code_relations` is the home for such facts once it
+  exists.
 
 - Notes, documents and mail are read (store version 16) and listed by `store.sourceMentions` (mail only of the
   accounts the caller names), but memo has no `mentions` command yet; `mentions list` shows message sources only.

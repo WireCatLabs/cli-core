@@ -125,6 +125,7 @@ describe("mentions", () => {
       documents: 0,
       notes: 0,
       emails: 0,
+      trackerItems: 0,
       mentions: 2,
     })
     const items = (await reopened.mentions.mentions(OWNER, undefined, { offset: 0 })).items
