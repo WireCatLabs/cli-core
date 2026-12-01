@@ -10,6 +10,7 @@ import {
   type RecordRelation,
   type RecordsEnvelope,
 } from "./records.js"
+import { withIdentifiedPeople } from "./records-people.js"
 
 /**
  * The types a table can carry: every registered one.
@@ -114,7 +115,9 @@ const roleColumn = (name: string, role: RecordRoleSpec): TableColumn => ({
   shape: "text",
   description:
     role.targets.length === 1
-      ? `The ${role.targets[0]}'s external id`
+      ? role.linked
+        ? `The ${role.targets[0]}'s external id, or an e-mail, +phone, profile page, phone:, url: or handle:`
+        : `The ${role.targets[0]}'s external id`
       : `<type>:<external id>, the type one of ${role.targets.join(", ")}`,
   targets: role.targets,
   ...(role.many ? { many: true } : {}),
@@ -183,7 +186,8 @@ const exampleRef = (column: TableColumn) => ({
 
 /**
  * A file to fill for a type. CSV is the header row alone, with a byte-order mark so Excel reads it as UTF-8; JSON is
- * an envelope of one example record that names every field and role.
+ * an envelope of one example record that names every field and role; a message's and an event's is one kind's
+ * record and the people it names.
  * @experimental
  */
 export const recordTemplate = (
@@ -210,7 +214,7 @@ export const recordTemplate = (
       account: source?.account ?? "main",
       batch_id: source?.batch_id ?? "first-import",
     },
-    records: [
+    records: KIND_EXAMPLES[type] ?? [
       {
         key: `${type}-1`,
         type,
@@ -222,6 +226,61 @@ export const recordTemplate = (
     ],
   }
   return `${JSON.stringify(envelope, null, 2)}\n`
+}
+
+const examplePerson = (id: string, name: string): EnvelopeRecord => ({
+  key: id,
+  type: "person",
+  external_id: id,
+  operation: "upsert",
+  fields: { name },
+})
+
+const personRole = (role: string, id: string): RecordRelation => ({ role, type: "person", external_id: id })
+
+/**
+ * A message's and an event's fields and roles differ by kind (an SMS has a phone, an e-mail a thread), so their
+ * template is one kind's record and the people it names, which imports as it is.
+ */
+const KIND_EXAMPLES: Record<string, EnvelopeRecord[]> = {
+  message: [
+    examplePerson("person-1", "The sender's name"),
+    examplePerson("person-2", "A recipient's name"),
+    {
+      key: "message-1",
+      type: "message",
+      external_id: "message-1",
+      operation: "upsert",
+      fields: {
+        kind: "email",
+        direction: "in",
+        thread: "thread-1",
+        subject: "The subject",
+        body: "The text",
+        sent_at: "2026-01-31T09:00:00Z",
+      },
+      relations: [personRole("sender", "person-1"), personRole("recipients", "person-2")],
+    },
+  ],
+  event: [
+    examplePerson("person-1", "The organizer's name"),
+    examplePerson("person-2", "An attendee's name"),
+    {
+      key: "event-1",
+      type: "event",
+      external_id: "event-1",
+      operation: "upsert",
+      fields: {
+        kind: "meeting",
+        title: "The meeting's title",
+        started_at: "2026-01-31T09:00:00Z",
+        ended_at: "2026-01-31T10:00:00Z",
+        location: "Where it is",
+        description: "What it is about",
+      },
+      relations: [personRole("organizer", "person-1"), personRole("attendees", "person-2")],
+    },
+  ],
 }
 
 /** RFC 4180 rows; a separator inside quotes, a doubled quote and a line break inside quotes are part of the cell. */
@@ -346,23 +405,63 @@ export const envelopeOfCsv = (
   { type, source, options }: { type: string; source: EnvelopeSource; options?: EnvelopeOptions },
 ): TableEnvelope => {
   if (recordColumns(type).length === 0) throw new TableError([unknownType(type)])
+  const { header, rows } = sheetOf(text)
+  return envelopeOfRows(header, rows, { type, source, ...(options ? { options } : {}) })
+}
+
+/** A CSV text's header and rows, the separator read from the header. */
+export const sheetOf = (text: string): { header: string[]; rows: { cells: string[]; line: number }[] } => {
   const body = text.startsWith(BOM) ? text.slice(1) : text
   const separator = csvSeparator(body.slice(0, body.search(/\r?\n|$/)))
   const [head, ...rows] = csvRows(body, separator)
   if (!head) throw new TableError([{ pointer: "", code: "envelope.invalid", message: "the file has no header row" }])
-  return envelopeOfRows(
-    head.cells.map((name) => name.trim()),
-    rows,
-    { type, source, ...(options ? { options } : {}) },
-  )
+  return { header: head.cells.map((name) => name.trim()), rows }
 }
 
 /**
  * Reads the rows of a table of one type, each its cells in the header's order and its line, as an envelope; what
- * `envelopeOfCsv` does once the text is split.
+ * `envelopeOfCsv` does once the text is split. A person a role cell names by an identifier comes first, as a person
+ * record of its own (`withPeople`).
  * @experimental
  */
 export const envelopeOfRows = (
+  header: readonly string[],
+  rows: readonly { cells: readonly string[]; line: number }[],
+  read: { type: string; source: EnvelopeSource; options?: EnvelopeOptions },
+): TableEnvelope => withPeople(tableOfRows(header, rows, read), read.options)
+
+/**
+ * Prepends a person record for each person the role cells name by an identifier (`withIdentifiedPeople`); its place
+ * is the cell that named it first. A prefixed value that is no identifier refuses the sheet at its cell.
+ */
+export const withPeople = (table: TableEnvelope, options?: EnvelopeOptions): TableEnvelope => {
+  const { records, namedBy, refusals } = withIdentifiedPeople(table.envelope.records, options)
+  const cellOf = (index: number, role: string): TablePlace | undefined => {
+    const place = table.placeOf(pointerOf("records", index))
+    return place && { ...place, column: role }
+  }
+  if (refusals.length > 0)
+    throw new TableError(
+      refusals.map(({ index, role, ...error }) => {
+        const place = cellOf(index, role)
+        return place ? { ...error, place } : error
+      }),
+    )
+  const made = namedBy.length
+  return {
+    envelope: { ...table.envelope, records },
+    placeOf(pointer) {
+      const at = /^\/records\/(\d+)(.*)$/.exec(pointer)
+      if (!at) return table.placeOf(pointer)
+      const index = Number(at[1])
+      const by = namedBy[index]
+      return by ? cellOf(by.index, by.role) : table.placeOf(`/records/${index - made}${at[2]}`)
+    },
+  }
+}
+
+/** `envelopeOfRows` without the people its role cells name by identifier: a folder adds them once, over every file. */
+export const tableOfRows = (
   header: readonly string[],
   rows: readonly { cells: readonly string[]; line: number }[],
   { type, source, options }: { type: string; source: EnvelopeSource; options?: EnvelopeOptions },

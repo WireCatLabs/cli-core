@@ -2,13 +2,15 @@ import { RECORD_TYPES } from "./record-types.js"
 import type { EnvelopeOptions, EnvelopeRecord, EnvelopeSource, IngestError, RecordsEnvelope } from "./records.js"
 import { RECORDS_SCHEMA_VERSION } from "./records.js"
 import {
-  envelopeOfCsv,
   envelopeOfRows,
   recordColumns,
+  sheetOf,
   TABLE_RECORD_TYPES,
   type TableEnvelope,
   TableError,
   type TablePlace,
+  tableOfRows,
+  withPeople,
 } from "./records-table.js"
 
 /**
@@ -92,8 +94,13 @@ export const envelopeOfJsonRows = (
   text: string,
   { type, source, options }: { type: string; source: EnvelopeSource; options?: EnvelopeOptions },
 ): TableEnvelope => {
+  if (recordColumns(type).length === 0) return envelopeOfRows([], [], { type, source })
+  const { header, rows } = jsonRowsOf(text, type)
+  return envelopeOfRows(header, rows, { type, source, ...(options ? { options } : {}) })
+}
+
+const jsonRowsOf = (text: string, type: string): { header: string[]; rows: { cells: string[]; line: number }[] } => {
   const columns = new Set(recordColumns(type).map(({ name }) => name))
-  if (columns.size === 0) return envelopeOfRows([], [], { type, source })
   let rows: unknown
   try {
     rows = JSON.parse(text.replace(/^﻿/, ""))
@@ -125,14 +132,13 @@ export const envelopeOfJsonRows = (
     }
   })
   if (errors.length > 0) throw new TableError(errors)
-  return envelopeOfRows(
+  return {
     header,
-    (rows as Record<string, unknown>[]).map((row, index) => ({
+    rows: (rows as Record<string, unknown>[]).map((row, index) => ({
       cells: header.map((key) => cellOf(row[key]) ?? ""),
       line: index + 1,
     })),
-    { type, source, ...(options ? { options } : {}) },
-  )
+  }
 }
 
 const withFile = (errors: readonly Placed[], file: string): Placed[] =>
@@ -178,10 +184,8 @@ export const envelopeOfFolder = (
   const records: EnvelopeRecord[] = []
   for (const { file, type } of ordered) {
     try {
-      const read = (extensionOf(file.name) === "json" ? envelopeOfJsonRows : envelopeOfCsv)(file.text, {
-        type,
-        source,
-      })
+      const { header, rows } = extensionOf(file.name) === "json" ? jsonRowsOf(file.text, type) : sheetOf(file.text)
+      const read = tableOfRows(header, rows, { type, source })
       parts.push({ name: file.name, read, offset: records.length })
       for (const record of read.envelope.records) records.push(record)
     } catch (error) {
@@ -196,16 +200,19 @@ export const envelopeOfFolder = (
     ...(options ? { options } : {}),
     records,
   }
-  return {
-    envelope,
-    placeOf(pointer) {
-      const at = /^\/records\/(\d+)(.*)$/.exec(pointer)
-      if (!at) return undefined
-      const index = Number(at[1])
-      const part = parts.findLast(({ offset }) => offset <= index)
-      if (!part) return undefined
-      const place = part.read.placeOf(`/records/${index - part.offset}${at[2]}`)
-      return place ? { ...place, file: part.name } : undefined
+  return withPeople(
+    {
+      envelope,
+      placeOf(pointer) {
+        const at = /^\/records\/(\d+)(.*)$/.exec(pointer)
+        if (!at) return undefined
+        const index = Number(at[1])
+        const part = parts.findLast(({ offset }) => offset <= index)
+        if (!part) return undefined
+        const place = part.read.placeOf(`/records/${index - part.offset}${at[2]}`)
+        return place ? { ...place, file: part.name } : undefined
+      },
     },
-  }
+    options,
+  )
 }

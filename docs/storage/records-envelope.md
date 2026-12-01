@@ -261,6 +261,21 @@ turns a receipt's pointer into the sheet's line and column.
   list of items (`lines.description`, `lines.amount`). A column the type lacks is refused, naming it.
 - **Roles.** A role with one target type takes the target's external id (`wallet` = `W-1`); a role with several takes
   `<type>:<external id>` (`counterparty` = `organization:C-1`). A role that takes many splits on `|`.
+- **People by identifier.** A message's `sender`, `recipients` and `counterpart` and an event's `attendees`,
+  `organizer` and `counterpart` may name a person by an identifier instead of a person record: `email:<address>` or a
+  bare address (`Name <address>` gives the name), `phone:<number>` or a bare number starting with `+` or `00`,
+  `url:<page>` or a bare `http(s)://` page, `handle:<name>` (this account's user name). The sheet then holds a person
+  record keyed by the normalised identifier (`email:zorvia@acme-test.org`, `phone:+34600000001`,
+  `url:https://linkedin.com/in/zorvia-quell`, `handle:zorvia`) whose one field is that identifier, put before the
+  records, so it is matched or made as § Matching says: one person with that identifier links, none makes one,
+  several leave it unmatched with the candidates. Never by name: the name is only kept. The same identifier again, in
+  this sheet or a later one, is the same record, so a re-import is `unchanged`, and a later `people.csv` row with that
+  e-mail links to the same person. A national number is read only behind `phone:` with `options.phone_region`; a bare
+  one stays a record key. A plain word stays a record key, as does a value that a person row of the same import has as
+  its external id, and a person row keyed `email:…` wins over the one the cell would make. A prefixed value that is no
+  identifier (`email:nobody`) is refused at its cell. A JSON envelope's relations are not read this way: it sends its
+  person records, as an `.ics` import does. Limit: a cell's person record replaces the fields of an earlier import's
+  record of the same external id (its identifiers stay, as they are only ever added).
 - **Lists.** A row that repeats an earlier row's `external_id` adds one item to the record's list, as an invoice
   exported a line a row does; its other cells may stay empty.
 - **What Excel writes.** The separator is read from the header (`;`, `,` or a tab); a byte-order mark is skipped;
@@ -284,7 +299,8 @@ turns a receipt's pointer into the sheet's line and column.
 - **Places.** `placeOf(pointer)` gives the line from 1 (the header is 1) and the column; a folder's also gives the
   `file`, so a refusal reads `people.csv:14 email: …`.
 - Every type has a table. A `message`, an `event` and a `document` (`metadata` excepted) are import-only: their
-  template's provider is `import`.
+  template's provider is `import`. A message's and an event's JSON template is one kind's record (an `email`, a
+  `meeting`) with the person records it names, so it imports as it is.
 - **Shortcuts.** A person sheet's `organization` column is its `member-of`: the organization record's external id.
 
 ## Documents: text search finds
@@ -329,13 +345,20 @@ external_id,kind,title,started_at,duration,location,calendar,attendees,organizer
 ev-1,meeting,Quay design review,2026-11-27T10:00:00+01:00,3600,Harbour office,work,p-lena|p-ravi,p-lena
 ```
 
+```csv
+external_id,kind,direction,thread,subject,body,sent_at,sender,recipients
+m-2,email,in,t-7,Quay drawings,See you Friday,2026-11-20T09:00:00Z,Zorvia Quell <zorvia@acme-test.org>,https://linkedin.com/in/brannoc-hale|email:ilse@acme-test.org
+```
+
 **People by their person records, never by name.** `sender` (one), `recipients` (many) and an event's `attendees`
 (many) and `organizer` (one) name person records of the account by external id, or a store person by ref
 (`person:12`). The person record carries the identifiers (`email`, `phone`, `handle`, `profile_url`) and is matched or
-made as § Matching says; a message or an event whose person has no entity yet **waits**. A message has no identifier
-columns of its own: an export that names people by address or profile page sends one person row per address or page.
-As § Matching says, a record's identifiers are added only to a person the import made: a person row matched by its
-e-mail does not give that person its `handle` or `profile_url`. A role of another kind (a chat's `counterpart`, an
+made as § Matching says; a message or an event whose person has no entity yet **waits**. In a sheet a cell may name
+the person by an identifier instead (`zorvia@acme-test.org`, `url:…`, `phone:+…`; § Spreadsheets, people by
+identifier): the sheet then carries that person record itself, so a `messages.csv` of addresses needs no
+`people.csv`. As § Matching says, a record's identifiers are added only to a person the import made: a person row
+matched by its e-mail does not give that person its `handle` or `profile_url`; a person the import made with no name
+takes the first name a later matched record gives. A role of another kind (a chat's `counterpart`, an
 SMS's `sender`, a meeting's `counterpart`, a call's `attendees`) is refused (`record.invalid`), never dropped.
 
 **Messages → chats.** One chat per `thread` in the account, membership `imported`, the title `fields.name`, else its
