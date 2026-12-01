@@ -80,6 +80,7 @@ describe("a folder of tables", () => {
           ]),
         },
         { name: "orgs.json", text: JSON.stringify([{ external_id: "C-7", name: "Varo Studio" }]) },
+        { name: "projects.json", text: "[]" },
       ],
       { source: SOURCE },
     )
@@ -121,6 +122,7 @@ describe("a folder of tables", () => {
         { name: "people.csv", text: "external_id,name\r\nP-1,Marta Quilez\r\n" },
         { name: "receipts.csv", text: "external_id\r\nR-1\r\n" },
         { name: "contacts.vcf", text: "BEGIN:VCARD" },
+        { name: ".DS_Store", text: "" },
       ]),
     ).toEqual([
       { line: 1, file: "receipts.csv" },

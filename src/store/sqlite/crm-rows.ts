@@ -7,7 +7,6 @@ import { currencyOf, minorUnits, scaleOf } from "../../domain/money.js"
 import { fold } from "../normalize.js"
 import type { AccountKey } from "../types.js"
 import { findAccountPk } from "./accounts.js"
-import { crmAccountPrefix, crmIdentityId } from "./crm-ids.js"
 import { authorActor } from "./memories.js"
 import type { StoreContext } from "./open.js"
 
@@ -53,8 +52,6 @@ const moneyOf = (item: CrmItem) => {
 /** Who writes a CRM's copies: the sync, not an agent, so `author.kind` is `rule`. */
 export const SOURCE = "crm"
 
-export { crmAccountPrefix, crmIdentityId } from "./crm-ids.js"
-
 /** A deal or lead given to another CRM user, as the sync saw it. */
 export const OWNER_CHANGE_RECORD = "crm.owner-change"
 
@@ -63,6 +60,22 @@ export const OWNER_CHANGE_RECORD = "crm.owner-change"
  * its custom values. Not `person`: a records import's `person` without an entity is matched into people.
  */
 export const PERSON_RECORD = "crm.person"
+
+/**
+ * A contact's identity id: identities are unique per provider, and two portals of one CRM both have a contact 5.
+ * `contact:` references percent-encode it, so the `/` stays one part.
+ */
+export const crmIdentityId = (key: AccountKey, externalId: string, type: "contact" | "user" = "contact"): string =>
+  `${idPart(key.account)}/${type}/${idPart(externalId)}`
+
+/**
+ * A `/` inside an account or an id would let `a` + `b/contact/c` and `a/contact/b` + `c` name one contact, so it is
+ * escaped, with the `%` that escapes it; an id with neither, every CRM's so far, is written as before.
+ */
+const idPart = (value: string) => value.replaceAll("%", "%25").replaceAll("/", "%2F")
+
+/** What every contact identity of the account starts with. */
+export const crmAccountPrefix = (key: AccountKey) => `${idPart(key.account)}/`
 
 /** The stored copy's `deal:<id>` or `lead:<id>`, deleted or not. */
 export const crmRefOf = (context: StoreContext, key: AccountKey, kind: DealKind, externalId: string): string | null => {

@@ -278,7 +278,8 @@ turns a receipt's pointer into the sheet's line and column.
   (`tableTypeOfFile`): the type or its plural (`deals.csv`, `invoice.csv`), and `people`, `persons`, `contacts` for a
   person, `companies`, `organizations`, `orgs` for an organization, `meetings` and `events` for an event, `notes` for
   a document. A `.csv` is a sheet, a `.json` JSON rows. A name that names no table, another extension or a file that
-  cannot be read refuses the whole folder before anything is written, each refusal naming its file. Organizations are
+  cannot be read refuses the whole folder before anything is written, each refusal naming its file; a hidden
+  file (`.DS_Store`) is skipped. Organizations are
   read first, then people, then projects, then the rest in the order given. The same folder again is all `unchanged`.
 - **Places.** `placeOf(pointer)` gives the line from 1 (the header is 1) and the column; a folder's also gives the
   `file`, so a refusal reads `people.csv:14 email: …`.

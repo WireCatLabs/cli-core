@@ -104,7 +104,7 @@ export const envelopeOfJsonRows = (
     throw new TableError([
       refused("JSON rows are an array of objects, one a row; an envelope (an object with records) is imported alone"),
     ])
-  const header: string[] = []
+  const header: string[] = rows.length === 0 ? ["external_id"] : []
   const errors: Placed[] = []
   rows.forEach((row, index) => {
     if (row === null || typeof row !== "object" || Array.isArray(row)) {
@@ -153,7 +153,8 @@ export const envelopeOfFolder = (
   if (files.length === 0) throw new TableError([refused("the folder holds no table: give .csv or .json files")])
   const errors: Placed[] = []
   const typed: { file: TableFile; type: string }[] = []
-  for (const file of files) {
+  // A system's hidden files (.DS_Store) sit in any folder a person exported.
+  for (const file of files.filter(({ name }) => !(name.split(/[\\/]/).pop() ?? name).startsWith("."))) {
     const type = tableTypeOfFile(file.name)
     const extension = extensionOf(file.name)
     if (extension !== "csv" && extension !== "json")

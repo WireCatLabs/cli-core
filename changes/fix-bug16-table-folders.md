@@ -13,7 +13,7 @@
 - **A person's e-mails and phones in a sheet split on `|`.** `marta@acme-test.org|mq@acme-test.org` was one value that
   read as no address, so the person was linked by neither. One value stays a value, so a sheet read before keeps its
   fingerprints.
-- **People an import or a CRM made are their account's people.** `people.people(provider, { account })` read
-  only identities an account had seen in a chat or mail, and an import's contacts are never seen that way, so a search
-  of people by account (wcat `search people`) found none of them. It now also reads the contacts the account made,
-  `<account>/contact/<id>` under its provider.
+- **People a records import made are its account's people.** `people.people(provider, { account })` read only
+  identities an account had seen in a chat or mail, and an import's people are never seen that way, so a search of
+  people by account (wcat `search people`) found none of them. It now also reads the contacts of the account's live
+  person records, so imports made before this version are found too, and a deleted record's person is not.

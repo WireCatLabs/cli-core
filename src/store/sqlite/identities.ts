@@ -6,7 +6,6 @@ import type { PeopleLookup } from "../../resolve.js"
 import type { CacheDatabase } from "../driver.js"
 import { fold } from "../normalize.js"
 import type { AccountKey, PersonFacts } from "../types.js"
-import { crmAccountPrefix } from "./crm-ids.js"
 import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, or, sql } from "./drizzle/core.js"
 import { folded } from "./folded.js"
 import { holdingText } from "./note-index.js"
@@ -300,6 +299,8 @@ export const seenIdentity = (
   return saved
 }
 
+const ESCAPED = (column: string) => `replace(replace(${column}, '%', '%25'), '/', '%2F')`
+
 export const people = (
   { orm, database }: StoreContext,
   provider: Provider,
@@ -313,19 +314,18 @@ export const people = (
       .from(accountIdentities)
       .innerJoin(accounts, eq(accounts.id, accountIdentities.accountId))
       .where(and(eq(accounts.provider, provider), inArray(accounts.externalId, within)))
-  // An import's or a CRM's contacts are never recorded as seen: the account made them, under its own id prefix.
-  const madeBy =
+  // A records import never records its people as seen: they are its live person records' contact identities, whose
+  // ids `crmIdentityId` writes as `<account>/contact/<external id>`, `%` and `/` escaped.
+  const imported =
     within &&
-    or(
-      ...within.map((one) => {
-        const prefix = crmAccountPrefix({ provider, account: one })
-        return sql`substr(${identities.externalId}, 1, ${prefix.length}) = ${prefix}`
-      }),
-    )
+    sql`${identities.externalId} IN (SELECT ${sql.raw(ESCAPED("a.external_id"))} || '/contact/' || ${sql.raw(ESCAPED("r.external_id"))}
+      FROM records r JOIN accounts a ON a.id = r.account_id WHERE a.provider = ${provider}
+        AND a.external_id IN (SELECT value FROM json_each(${JSON.stringify(within)}))
+        AND r.type = 'person' AND r.deleted_at IS NULL)`
   const everyone: Contact[] = orm
     .select({ id: identities.externalId, name: identities.name, username: identities.username })
     .from(identities)
-    .where(and(eq(identities.provider, provider), seenBy ? or(inArray(identities.id, seenBy), madeBy) : undefined))
+    .where(and(eq(identities.provider, provider), seenBy ? or(inArray(identities.id, seenBy), imported) : undefined))
     .all()
     .map((row) => ({ ...row, description: null, lastMessagedAt: null }))
   if (account !== undefined) {
