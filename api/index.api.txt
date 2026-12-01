@@ -2951,6 +2951,9 @@ TokenSessionOptions · interface · }>;
 TokenSessionOptions · interface · site?: {
 TokenSessionOptions · interface · example: string;
 TokenSessionOptions · interface · };
+TokenSessionOptions · interface · owner?: {
+TokenSessionOptions · interface · example: string;
+TokenSessionOptions · interface · };
 TokenSessionOptions · interface · login?: {
 TokenSessionOptions · interface · page?: (site: string | undefined) => string;
 TokenSessionOptions · interface · };
@@ -4803,6 +4806,9 @@ sharedStoreCommand · const · command: string;
 sharedStoreCommand · const · version?: string;
 sharedStoreCommand · const · }) => Command;
 signInSteps · const · export declare const signInSteps: ({ diagnostic, json, answers, input, lines, }: SignInStepsOptions) => SignInSteps;
+signedInOwner · const · export declare const signedInOwner: (app: AppIdentity, resolveSettings: TokenSessionOptions["resolveSettings"]) => ((command: Command) => {
+signedInOwner · const · owner: string;
+signedInOwner · const · });
 signedInSite · const · export declare const signedInSite: (app: AppIdentity, resolveSettings: TokenSessionOptions["resolveSettings"]) => ((command: Command) => {
 signedInSite · const · site: string;
 signedInSite · const · });
