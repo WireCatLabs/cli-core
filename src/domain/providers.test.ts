@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest"
 import {
   addProvider,
+  documentAccountProviders,
   holdsKind,
+  isImportedProvider,
   isKind,
   KINDS,
   kindIn,
@@ -9,6 +11,7 @@ import {
   kindsIn,
   PROVIDERS,
   providerEntryOf,
+  providerLabel,
   providerNamed,
   useProviders,
 } from "./providers.js"
@@ -42,6 +45,7 @@ describe("the provider registry", () => {
     expect(kindsIn("phone")).toEqual(["messages", "events", "documents"])
     expect(kindIn("phone")).toBe("messages")
     expect(kindsIn("import")).toEqual(["documents", "messages", "events"])
+    expect(kindsIn("linkedin")).toEqual(["messages", "documents"])
     expect(holdsKind("phone", "events")).toBe(true)
     expect(kindsIn("telegram")).toEqual(["messages"])
     expect(holdsKind("telegram", "events")).toBe(false)
@@ -55,6 +59,19 @@ describe("the provider registry", () => {
       /first of its kinds/,
     )
     expect(() => providerEntryOf({ name: "box", kinds: [] })).toThrow(/kind is one of/)
+  })
+
+  it("keeps LinkedIn's snapshot like an import: messages written by records, documents under its own key", () => {
+    expect(isImportedProvider("linkedin")).toBe(true)
+    expect(documentAccountProviders()).not.toContain("linkedin")
+    expect(providerLabel("linkedin")).toBe("LinkedIn")
+    try {
+      addProvider({ name: "linkedin", kind: "messages", aliases: ["lnkd"], command: "lnkd" })
+      expect(isImportedProvider("linkedin")).toBe(true)
+      expect(providerNamed("lnkd")?.name).toBe("linkedin")
+    } finally {
+      useProviders([])
+    }
   })
 
   it("joins an older one-kind entry to a provider that holds more, and still refuses one that disagrees", () => {

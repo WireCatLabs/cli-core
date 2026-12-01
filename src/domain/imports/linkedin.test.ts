@@ -193,6 +193,20 @@ describe("envelopeOfLinkedin, edge cases", () => {
     expect(directions(files)).toEqual([["in", ["sender"]]])
   })
 
+  it("keeps two byte-identical message rows as two messages, with the same ids on every read", () => {
+    const row =
+      "c-7,Vera Holm,https://linkedin.com/in/vera-holm,Ann Lee,https://linkedin.com/in/ann-lee,2026-11-21 08:00:00 UTC,ok,\n"
+    const files = [{ name: "messages.csv", text: `${MESSAGES}\n${row}${row}` }]
+    const ids = () =>
+      envelopeOfLinkedin(files, SOURCE)
+        .envelope.records.filter(({ type }) => type === "message")
+        .map(({ external_id }) => external_id)
+    const first = ids()
+    expect(first).toHaveLength(2)
+    expect(new Set(first).size).toBe(2)
+    expect(ids()).toEqual(first)
+  })
+
   it("cuts a table too large for a document, counting the bytes its JSON takes", () => {
     const row = '"Комментарий, с ""кавычками""",ещё\n'
     const text = `Date,Message\n${row.repeat(Math.ceil(1_100_000 / row.length))}`

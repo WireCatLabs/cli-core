@@ -12,61 +12,91 @@ afterEach(async () => {
 
 const ME = { provider: "telegram", account: "100" }
 
-const found = async (store: TestStore, text: string) => {
+const found = async (store: TestStore, text: string, source?: string) => {
   await store.searchIndex.upkeep()
-  return (await searchAll(store, ME, { text, limit: 10, exact: true })).items.map(({ kind, account }) => [
-    kind,
-    account,
-  ])
+  const options = { text, limit: 10, exact: true, ...(source === undefined ? {} : { source }) }
+  return (await searchAll(store, ME, options)).items.map(({ kind, account }) => [kind, account])
 }
 
 const names = async (store: TestStore, query: string) =>
   (await store.people.list({ limit: 10, query })).items.map(({ name }) => name)
 
-it("imports a LinkedIn archive zip into an import account, found by search, the same zip again unchanged", async () => {
+it.each([
+  { provider: "import", account: "linkedin" },
+  { provider: "linkedin", account: "urn:li:person:Ab3dE-fg" },
+])(
+  "imports a LinkedIn archive zip into a $provider account, found by search, the same zip again unchanged",
+  async ({ provider, account }) => {
+    const { store, sql } = await recordsFixture(handles)
+    const folder = exportFolder("linkedin")
+    const zip = [
+      { name: "linkedin.zip", bytes: zipSync(Object.fromEntries(folder.map((f) => [f.name, f.bytes as Uint8Array]))) },
+    ]
+    const options = { provider, account, batchId: "li-1" }
+
+    const receipt = await ingestLinkedin(store, zip, options)
+    expect(receipt).toMatchObject({ created: 14, refused: 0, waiting: [], unmatched: [], errors: [], notices: [] })
+    expect(receipt.relationships).toMatchObject({ added: 2 })
+    expect(receipt.export).toHaveLength(5)
+
+    expect(await names(store, "Kovac")).toEqual(["Mira Kovac"])
+    expect(await names(store, "Oskar")).toEqual(["Oskar Lund"])
+    expect(await names(store, "Noor")).toEqual([])
+    const mira = await store.records.get({
+      provider,
+      account,
+      type: "person",
+      externalId: "https://linkedin.com/in/mira-kovac-acme",
+    })
+    expect(await store.people.personOf({ provider: "email", id: "mira@acme-test.org" })).toMatchObject({
+      uid: mira?.entity?.slice("person:".length),
+    })
+
+    expect(
+      sql()
+        .prepare(
+          "SELECT c.external_id, c.kind, count(m.identity_id) AS members FROM chats c JOIN accounts a ON a.id = c.account_id " +
+            "LEFT JOIN chat_members m ON m.chat_id = c.id WHERE a.provider = ? AND a.external_id = ? GROUP BY c.id ORDER BY c.external_id",
+        )
+        .all(provider, account),
+    ).toEqual([
+      { external_id: "2-YWJj", kind: "dialog", members: 1 },
+      { external_id: "2-Z3Jw", kind: "group", members: 2 },
+      { external_id: "2-c3Bu", kind: "dialog", members: 0 },
+      { external_id: "invitation:https://linkedin.com/in/lena-ortiz-acme", kind: "dialog", members: 1 },
+    ])
+    expect(await found(store, "breakwater drawings")).toEqual([["message", account]])
+    expect(await found(store, "marina conference")).toEqual([["message", account]])
+    expect(await found(store, "lighthouse")).toEqual([["document", account]])
+    expect(await found(store, "breakwater drawings", `${provider}:${account}`)).toEqual([["message", account]])
+    expect(await found(store, "lighthouse", `${provider}:${account}`)).toEqual([["document", account]])
+
+    expect(await ingestLinkedin(store, zip, options)).toMatchObject({
+      created: 0,
+      updated: 0,
+      unchanged: 14,
+      errors: [],
+    })
+  },
+)
+
+it("keeps two byte-identical LinkedIn message rows as two messages of the chat, unchanged on the next sync", async () => {
   const { store, sql } = await recordsFixture(handles)
-  const folder = exportFolder("linkedin")
-  const zip = [
-    { name: "linkedin.zip", bytes: zipSync(Object.fromEntries(folder.map((f) => [f.name, f.bytes as Uint8Array]))) },
-  ]
-  const options = { provider: "import", account: "linkedin", batchId: "li-1" }
-
-  const receipt = await ingestLinkedin(store, zip, options)
-  expect(receipt).toMatchObject({ created: 14, refused: 0, waiting: [], unmatched: [], errors: [], notices: [] })
-  expect(receipt.relationships).toMatchObject({ added: 2 })
-  expect(receipt.export).toHaveLength(5)
-
-  expect(await names(store, "Kovac")).toEqual(["Mira Kovac"])
-  expect(await names(store, "Oskar")).toEqual(["Oskar Lund"])
-  expect(await names(store, "Noor")).toEqual([])
-  const mira = await store.records.get({
-    provider: "import",
-    account: "linkedin",
-    type: "person",
-    externalId: "https://linkedin.com/in/mira-kovac-acme",
+  const row =
+    "c-7,Vera Holm,https://linkedin.com/in/vera-holm,Ann Lee,https://linkedin.com/in/ann-lee,2026-11-21 08:00:00 UTC,ok\n"
+  const header = "CONVERSATION ID,FROM,SENDER PROFILE URL,TO,RECIPIENT PROFILE URLS,DATE,CONTENT\n"
+  const files = [{ name: "messages.csv", text: `${header}${row}${row}` }]
+  const options = { provider: "linkedin", account: "urn:li:person:Ab3dE-fg", batchId: "li-1" }
+  expect(await ingestLinkedin(store, files, options)).toMatchObject({ created: 4, errors: [] })
+  expect(await ingestLinkedin(store, files, { ...options, batchId: "li-2" })).toMatchObject({
+    created: 0,
+    unchanged: 4,
+    errors: [],
   })
-  expect(await store.people.personOf({ provider: "email", id: "mira@acme-test.org" })).toMatchObject({
-    uid: mira?.entity?.slice("person:".length),
-  })
-
-  expect(
-    sql()
-      .prepare(
-        "SELECT c.external_id, c.kind, count(m.identity_id) AS members FROM chats c JOIN accounts a ON a.id = c.account_id " +
-          "LEFT JOIN chat_members m ON m.chat_id = c.id WHERE a.external_id = 'linkedin' GROUP BY c.id ORDER BY c.external_id",
-      )
-      .all(),
-  ).toEqual([
-    { external_id: "2-YWJj", kind: "dialog", members: 1 },
-    { external_id: "2-Z3Jw", kind: "group", members: 2 },
-    { external_id: "2-c3Bu", kind: "dialog", members: 0 },
-    { external_id: "invitation:https://linkedin.com/in/lena-ortiz-acme", kind: "dialog", members: 1 },
-  ])
-  expect(await found(store, "breakwater drawings")).toEqual([["message", "linkedin"]])
-  expect(await found(store, "marina conference")).toEqual([["message", "linkedin"]])
-  expect(await found(store, "lighthouse")).toEqual([["document", "linkedin"]])
-
-  expect(await ingestLinkedin(store, zip, options)).toMatchObject({ created: 0, updated: 0, unchanged: 14, errors: [] })
+  const held = sql()
+    .prepare("SELECT count(*) AS n FROM messages m JOIN chats c ON c.id = m.chat_id WHERE c.external_id = 'c-7'")
+    .get()
+  expect(held).toEqual({ n: 2 })
 })
 
 it("imports the connections export after 2026-12-20, names and profile pages only", async () => {
