@@ -58,18 +58,19 @@ carries `account_id`, so one profile's deletion pass and purge never touch anoth
 + user + resource owner). **Child lists do not**: `code_ref_heads`, `code_revision_parents`, `code_revision_files`,
 `code_change_files` and `code_change_revisions` have no `account_id`, `external_id` or `deleted_at`. They have no
 identity at the provider, they reach the account through their parent, and the account purge deletes them through it
-([The store](#the-store)). A child list is the parent's current list as last read **in full**: replaced whole in the
-parent's save when the read gave the list, kept as it was when the read left it out. An empty list (`[]`) clears it;
-an absent one (`undefined`, as a read the sign-in could not make) never does. Replacing a child list is the store's
-existing practice for lists without their own identity (`email_recipients` in `src/store/sqlite/emails.ts:615`,
-`chat_members` in `src/store/sqlite/chats.ts:337`). This departs from plan 4 and 5.1, which put `account_id` and
-`deleted_at` on every row ([Review answers](#review-answers)).
+([The store](#the-store)). A child list is the parent's current list as last read **in full**. A list read in one
+response (a revision's parents and files) is replaced whole in the parent's save. A list read over several pages (a
+change's files and revisions) is kept until the read is complete: each page upserts its rows with the part's start
+time in `read_at`, and the last page removes the rows with an older `read_at`, so a stop between pages leaves the
+old list plus what was read, never less than before. An empty list (`[]`) clears it; an absent one (`undefined`, as
+a read the sign-in could not make) never does. Replacing a child list is the store's existing practice for lists
+without their own identity (`email_recipients` in `src/store/sqlite/emails.ts:615`, `chat_members` in
+`src/store/sqlite/chats.ts:337`). This departs from plan 4 and 5.1, which put `account_id` and `deleted_at` on every
+row ([Review answers](#review-answers)).
 
-`provider` is on the repository only: every other row reaches it through `repository_id`. The four child lists that
-are read most (`code_revision_parents`, `code_revision_files`, `code_change_files`, `code_change_revisions`) are
-`WITHOUT ROWID` tables keyed by their parent and position: a secondary index then carries the parent's id, so the
-path index covers Q1 and Q19, and the review's write test measured 162 µs per revision against 232 µs, and 137 MB
-against 152 MB per million file rows (before `VACUUM`).
+`provider` is on the repository only: every other row reaches it through `repository_id`. Every table is an ordinary
+rowid table, modelled in Drizzle (`src/store/sqlite/schema.ts`) as the others are; only the word and trigram indexes
+are hand-written SQL, as the tracker's are.
 
 ### Repositories, identities, refs
 
@@ -99,6 +100,7 @@ CREATE TABLE code_repositories (
   status TEXT NOT NULL DEFAULT 'active',  -- active, inaccessible, out-of-scope
   status_changed_at INTEGER,
   backfill_from INTEGER,                  -- the oldest commit time the revisions walk reaches (--since-time)
+  backfill_done_at INTEGER,               -- when no parent above backfill_from was left to read; then generations
   clone_head_external_id TEXT,            -- the linked clone's newest revision, as last read (plan 6.4)
   metadata TEXT CHECK (metadata IS NULL OR json_valid(metadata)), -- topics, the clone's path, provider extras
   seen_at INTEGER NOT NULL,
@@ -204,6 +206,7 @@ CREATE TABLE code_revisions (
   agent_model TEXT,
   agent_evidence TEXT CHECK (agent_evidence IS NULL OR json_valid(agent_evidence)),
   unreachable_at INTEGER,                 -- no live ref reaches it (force-push, a deleted branch, hg evolve)
+  files_queued INTEGER NOT NULL DEFAULT 0, -- 1: its file stats wait in code_sync_queue (no clone)
   url TEXT,
   metadata TEXT CHECK (metadata IS NULL OR json_valid(metadata)), -- trailers, signature state
   seen_at INTEGER NOT NULL,
@@ -225,9 +228,10 @@ CREATE TABLE code_revision_parents (
   parent_external_id TEXT NOT NULL,
   parent_id INTEGER REFERENCES code_revisions(id),             -- null until the parent is stored
   PRIMARY KEY (revision_id, position)
-) WITHOUT ROWID;
+);
 CREATE INDEX code_revision_parents_by_parent ON code_revision_parents (parent_id);
 CREATE INDEX code_revision_parents_by_sha ON code_revision_parents (repository_id, parent_external_id);
+CREATE INDEX code_revision_parents_unresolved ON code_revision_parents (repository_id) WHERE parent_id IS NULL;
 
 CREATE TABLE code_revision_files (
   revision_id INTEGER NOT NULL REFERENCES code_revisions(id),
@@ -241,14 +245,14 @@ CREATE TABLE code_revision_files (
   committed_at INTEGER NOT NULL,          -- copied from the revision
   author_identity_id INTEGER REFERENCES code_identities(id), -- copied from the revision
   PRIMARY KEY (revision_id, position)
-) WITHOUT ROWID;
+);
 CREATE INDEX code_revision_files_by_path
-  ON code_revision_files (repository_id, path, committed_at DESC, author_identity_id);
+  ON code_revision_files (repository_id, path, committed_at DESC, author_identity_id, revision_id);
 CREATE INDEX code_revision_files_by_author ON code_revision_files (author_identity_id);
 ```
 
-- `committed_at` and `author_identity_id` are copied onto each file row so Q1, Q7, Q14 and Q19 are answered from the
-  path index alone: in a `WITHOUT ROWID` table the index also holds `revision_id`, so it covers the query. A git
+- `committed_at` and `author_identity_id` are copied onto each file row, and `revision_id` ends the path index, so
+  Q1, Q7, Q14 and Q19 are answered from the path index alone (a covering index). A git
   revision never changes, but a Subversion revision property (`svn:date`, `svn:author`, `svn:log`) and Perforce's
   `p4 change -f` can edit one after the fact (hedge), so a save that changes a revision's time or author rewrites its
   file rows' copies in the same transaction; an identity merge (open question 4) does the same.
@@ -274,7 +278,7 @@ CREATE TABLE code_changes (
   normalized_text TEXT NOT NULL,
   status TEXT NOT NULL,                   -- open, closed, merged
   draft INTEGER NOT NULL DEFAULT 0,
-  merge_method TEXT,                      -- merge, squash, rebase; null: not merged or not known
+  merge_method TEXT,                      -- merge, squash, rebase: inferred (below), never read; null: not known yet
   review_decision TEXT,                   -- approved, changes-requested, review-required; null: none given
   author_identity_id INTEGER REFERENCES code_identities(id),
   source_ref TEXT,                        -- the branch it comes from
@@ -296,7 +300,8 @@ CREATE TABLE code_changes (
   files_status TEXT NOT NULL DEFAULT 'none',     -- none, complete, truncated (GitHub: 3,000 files)
   revisions_count INTEGER,
   revisions_status TEXT NOT NULL DEFAULT 'none', -- none, complete, truncated (GitHub: 250 commits)
-  read_at INTEGER,                        -- when its files, revisions, reviews and comments were last read in full
+  read_at INTEGER,                        -- when its files and revisions were last read in full
+  reviews_read_at INTEGER,                -- when its reviews and comments were last read in full
   agent TEXT,
   agent_model TEXT,
   agent_evidence TEXT CHECK (agent_evidence IS NULL OR json_valid(agent_evidence)),
@@ -319,27 +324,29 @@ CREATE INDEX code_changes_by_merge_revision ON code_changes (repository_id, merg
 
 CREATE TABLE code_change_files (
   change_id INTEGER NOT NULL REFERENCES code_changes(id),
+  path TEXT NOT NULL,
   position INTEGER NOT NULL,
   repository_id INTEGER NOT NULL REFERENCES code_repositories(id),
-  path TEXT NOT NULL,
   old_path TEXT,
   status TEXT NOT NULL,
   additions INTEGER,
   deletions INTEGER,
-  PRIMARY KEY (change_id, position)
-) WITHOUT ROWID;
+  read_at INTEGER NOT NULL,               -- the start of the part read that last listed it
+  PRIMARY KEY (change_id, path)
+);
 CREATE INDEX code_change_files_by_path ON code_change_files (repository_id, path);
 
 CREATE TABLE code_change_revisions (
   change_id INTEGER NOT NULL REFERENCES code_changes(id),
+  revision_external_id TEXT NOT NULL,     -- the revision as the change holds it
   position INTEGER NOT NULL,              -- the change's order of its revisions
   repository_id INTEGER NOT NULL REFERENCES code_repositories(id),
-  revision_external_id TEXT NOT NULL,     -- the revision as the change holds it
   revision_id INTEGER REFERENCES code_revisions(id),
   landed_external_id TEXT,                -- the revision that carries it on the target (see below)
   landed_by TEXT,                         -- merge, squash, rebase-match
-  PRIMARY KEY (change_id, position)
-) WITHOUT ROWID;
+  read_at INTEGER NOT NULL,
+  PRIMARY KEY (change_id, revision_external_id)
+);
 CREATE INDEX code_change_revisions_by_sha ON code_change_revisions (repository_id, revision_external_id);
 CREATE INDEX code_change_revisions_by_landed ON code_change_revisions (repository_id, landed_external_id)
   WHERE landed_external_id IS NOT NULL;
@@ -376,11 +383,18 @@ says per revision what carries it on the target:
 - **merge**: the revision itself, `landed_by = 'merge'`.
 - **squash**: every revision of the change lands as the one squash commit, `landed_by = 'squash'`.
 - **rebase**: GitHub names only the tip. The other rebased revisions get new shas, and in the review's synthetic test
-  44 of 43,777 mid-series rebased revisions were reachable from their change by the sha routes (0.1%). After the
-  change and its target's revisions are stored, a rule walks first parents back from the merge revision
-  `revisions_count` steps and pairs each with the change's own revision of the same title and author identity,
-  `landed_by = 'rebase-match'`: 99.9% found and none paired wrongly in the same test. Two candidates with one title
-  pair neither (WC-DATA-6).
+  44 of 43,777 mid-series rebased revisions were reachable from their change by the sha routes (0.1%). A rule walks
+  first parents back from the merge revision `revisions_count` steps and pairs each with the change's own revision of
+  the same title and author identity, `landed_by = 'rebase-match'`. Two candidates with one title pair neither
+  (WC-DATA-6). Measured on synthetic data: 100% found with distinct titles, 80.6% when 30% of titles are generic
+  ("fix", "wip"), and no wrong pair in either.
+
+**The merge method is inferred**, since GitHub's pull request object does not seem to carry it (hedge: the reviews
+found `PullRequestMergeMethod` only as a mutation input and in auto-merge settings). Once the merge revision and its
+parents are stored: two or more parents → `merge`; one parent and `revisions_count = 1` → `merge` too (squash and
+rebase of one revision are the same thing, and the merge revision is the landed one); one parent and more revisions →
+the first-parent match above, `rebase` when it pairs at least one revision, else `squash`. Until then `merge_method`
+is `NULL` and only `merge_revision_external_id` routes a sha to the change.
 
 A sha from `git log` or `blame` (Q8, Q9) finds its change through any of `code_change_revisions_by_sha`,
 `code_change_revisions_by_landed` and `code_changes_by_merge_revision`, in that order. The `*_external_id` columns
@@ -520,30 +534,36 @@ CREATE INDEX code_relations_unresolved ON code_relations (account_id, to_type, t
 
 ```sql
 CREATE TABLE code_sync_queue (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,   -- the drain order: oldest first, every repository alike
   account_id INTEGER NOT NULL REFERENCES accounts(id),
   repository_id INTEGER NOT NULL REFERENCES code_repositories(id),
-  record_type TEXT NOT NULL,              -- code_change, code_revision (a parent still to walk from)
-  external_id TEXT NOT NULL,
-  reason TEXT NOT NULL,                   -- changed, open-sweep, recent-close, unresolved-parent, head
-  part TEXT,                              -- files, revisions, reviews, comments: the part being read
+  task TEXT NOT NULL,                     -- change, reviews, walk, files
+  external_id TEXT NOT NULL,              -- the change, the revision to walk from, the revision whose files to read
+  priority INTEGER NOT NULL,              -- 0 change, 1 reviews, 2 walk, 3 files: lower first
+  part TEXT,                              -- the part being read: files, revisions, reviews, comments
   page TEXT,                              -- the page of that part to go on from
+  part_started_at INTEGER,                -- when the part's first page was read: older rows go at its end
+  attempts INTEGER NOT NULL DEFAULT 0,    -- failed reads; at 3 the task is given up
+  given_up_at INTEGER,                    -- skipped by the drain and named in status until --rescan
+  error TEXT,
   queued_at INTEGER NOT NULL,
-  attempts INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY (account_id, repository_id, record_type, external_id)
-) WITHOUT ROWID;
-CREATE INDEX code_sync_queue_by_repository ON code_sync_queue (repository_id, queued_at);
+  UNIQUE (account_id, repository_id, task, external_id)
+);
+CREATE INDEX code_sync_queue_next ON code_sync_queue (account_id, priority, id) WHERE given_up_at IS NULL;
+CREATE INDEX code_sync_queue_by_repository ON code_sync_queue (repository_id);
 
 CREATE TABLE code_mention_pending (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,   -- the drain order: oldest first, every source type alike
   source_type TEXT NOT NULL,              -- code_change, code_review, code_comment, code_revision, code_release, tracker_item
   source_id INTEGER NOT NULL,
-  PRIMARY KEY (source_type, source_id)
-) WITHOUT ROWID;
+  UNIQUE (source_type, source_id)
+);
 ```
 
-`code_sync_queue` holds what the sync must still read in full, one row per change or walk start, so a budget stop
-loses nothing and no list is rewritten as one JSON value (see [syncCode](#synccodesource-store-account-options)).
-`code_mention_pending` is the code texts' own mention queue, filled by triggers on the code tables and on
-`tracker_items` ([Mentions](#mentions)).
+`code_sync_queue` holds what the sync must still read, one row per task, so a budget stop loses nothing and no list
+is rewritten as one JSON value (see [syncCode](#synccodesource-store-account-options)). `code_mention_pending` is the
+code texts' own mention queue, filled by triggers on the code tables and on `tracker_items` ([Mentions](#mentions)),
+drained by `id`, so a backlog of commit messages does not hold back a tracker issue queued after it began.
 
 ## Indexes and the questions they serve
 
@@ -563,7 +583,7 @@ this domain and need no code index.
 | Q10 | agent changes reverted within 7 days | `code_changes_by_agent` → `code_relations_by_target` kind `reverts` |
 | Q11 | review latency and cycle time | `code_changes_by_merged`; the times are columns of the row |
 | Q12 | open changes waiting for my review | `code_relations_by_target` (`to_type = 'code_identity'`, kind `review-requested`; me and my teams) → changes by id, `status = 'open'` |
-| Q13 | what went into a release | `UNIQUE (repository_id, tag_name)` → the release's revisions (graph walk, or `code_relations` with `from_type`, `from_id`, `kind`) → the three sha routes → `closes` |
+| Q13 | what went into a release | `UNIQUE (repository_id, tag_name)` → `code_relations` with `from_type`, `from_id`, `kind = 'contains'` (written once per release, [The commit graph](#the-commit-graph)) → the three sha routes → `closes` |
 | Q14 | hot files | `code_revisions_by_time` → file rows by their key; `code_comments_by_repository` (time) for review comments; `title_folded` for `fix:` |
 | Q15 | what a repository is | `code_repositories_by_name`; the README is a document |
 | Q16 | why an issue was closed | tracker rows; the closing change by `code_relations_by_target` (`to_type = 'tracker_item'`) |
@@ -591,8 +611,17 @@ matches are refused with both as `candidates`; a prefix shorter than 7 character
 (Subversion, Perforce) matches exactly, never as a prefix.
 
 **Word hits join by id.** A word index's hits join their table by `id IN (SELECT rowid FROM code_comment_words WHERE
-…)`, never by a plain join the planner may turn around to scan the table first (Q17: 15.2 ms to 2.4 ms in the
-review's test).
+…)`, never by a plain join the planner may turn around to scan the table first. A filter on an indexed column beside
+it is written with a unary `+` so the planner cannot pick that column's index over the hits:
+
+```sql
+SELECT c.id FROM code_comments c
+WHERE c.id IN (SELECT rowid FROM code_comment_words WHERE code_comment_words MATCH :words)
+  AND +c.commentable_type = 'code_change' AND c.deleted_at IS NULL
+```
+
+Without the `+`, SQLite used `code_comments_by_parent (commentable_type=?)` and read every change comment (Q17:
+4.6 ms against 1.5 ms in the second review's test; 15.2 ms with a plain join in the first).
 
 ### The index contract tests
 
@@ -718,8 +747,14 @@ export interface CodeSource {
   changes<S extends CodeStream>(
     stream: S, scope: CodeScope, cursor: string | null, page?: string, context?: CodeCallContext,
   ): Promise<CodeChanges<CodeRecords[S]>>
-  /** Revisions reachable from `from` (a head or a parent), newest first, a page at a time, parents and files inline. */
-  walk(scope: CodeScope, from: string, page?: string, context?: CodeCallContext): Promise<CodePage<CodeRevision>>
+  /**
+   * Revisions reachable from `from` (a head or a parent) committed at or after `since`, newest first, a page at a
+   * time, with their parents and no files (GitHub: `commits?sha=<from>&since=<since>`).
+   */
+  walk(scope: CodeScope, from: string, since: number, page?: string, context?: CodeCallContext):
+    Promise<CodePage<CodeRevision>>
+  /** One revision's files, without contents: one request a revision on GitHub (`commits/<sha>`). */
+  files(scope: CodeScope, revision: string, page?: string, context?: CodeCallContext): Promise<CodePage<CodeFile>>
   /** One part of one change, read in full, a page at a time. */
   part(scope: CodeScope, change: string, part: CodePart, page?: string, context?: CodeCallContext):
     Promise<CodePage<CodePartRecord>>
@@ -743,9 +778,11 @@ calls on the context:
 
 Records are in the domain's field names, one type per stream (`CodeRecords`). A change from `changes` is its card
 only: files, revisions, reviews and comments come from `part`, so a list page never costs more than one request. A
-revision from `walk` carries its `parents` and `files` inline. `relations` carries only what the provider states and
-the streams above do not (a review request, a release's contained revisions past the stored history); relations by
-rule are derived at save.
+revision from `walk` carries its `parents` and no files: on GitHub a revision's files cost one request each (plan
+6.4), so a page of 100 with files would be 101 requests. Files come from the linked clone (`git log --numstat`, no
+request) or, without one, from `files` through the queue, newest first, after everything else, within the budget.
+`relations` carries only what the provider states and the streams above do not (a review request, a release's
+contained revisions past the stored history); relations by rule are derived at save.
 
 **The watermark stays in the source** for every stream with `changes`, as `TrackerSource.changes` documents it
 (`src/tracker/source.ts:51-56`): a source without a change feed reads by modified time less an overlap and gives
@@ -762,33 +799,51 @@ harmless.
 
 - **Cursors** in the account's sync state, named `code:<stream>:<repository external id>` (`code:repositories` for
   the account), the shape of `TrackerCursor` (`src/tracker/sync.ts:25`) for streams read by `changes`.
-- **Changes, then their parts.** A page of `changes` saves the cards and puts each change it holds into
-  `code_sync_queue` (reason `changed`), in the page's transaction. Every round also queues each open change
-  (`open-sweep`, since a review need not move a pull request's `updatedAt`: RISK-2349) and each change merged or
-  closed within the last 7 days (`recent-close`, for a review or comment after the merge), unless it was read in full
-  since its own last change (`read_at`). The queue is then drained change by change: each `part` page is saved with
-  the queue row's `part` and `page` moved on, and the last page of the last part deletes the row and sets `read_at`,
-  in that page's transaction. A budget stop inside a change leaves it queued where it was; the next run goes on there.
-  A part read in full replaces that child list, and marks deleted the change's reviews and comments of that part the
-  full list lacks: the deletion pass of one change, with no repository-wide pass for reviews and comments.
-- **Revisions walk from heads.** After `refs`, every ref whose current head is not stored queues a walk (`head`). A
-  walk saves page by page and stops a branch of its walk only at a revision already stored; then every stored
-  revision of the repository with a parent not stored and committed at or after `backfill_from` queues a walk from that
-  parent (`unresolved-parent`, through `code_revision_parents_by_sha`). The round ends when no such parent is left. So
-  "stop at the first known sha" never loses the history behind it: a merge M whose first parent K is stored still
-  queues its second parent F2, and F2's walk reaches F1. A parent older than `backfill_from` stays unresolved and is
-  the stored history's boundary. With a linked clone, `git log` over the same heads fills the same pages for free
-  (plan 6.4).
+- **Changes, then their parts.** A page of `changes` saves the cards and queues a `change` task for each change it
+  holds, in the page's transaction: files, revisions, reviews and comments. The drain takes the oldest task of the
+  lowest priority across all the account's repositories (`code_sync_queue_next`), so no repository waits behind
+  another's backlog. Each `part` page is saved with the task's `part` and `page` moved on; the last page of the last
+  part deletes the task and sets `read_at` and `reviews_read_at`. A budget stop inside a change leaves it where it was.
+- **Re-queuing.** A change that changed again while its task waits gets its task reset to the first part (its earlier
+  pages may be stale); any other re-queue of a waiting task keeps its place.
+- **Reviews on a clock.** A review need not move a pull request's `updatedAt` (RISK-2349), so "read since its last
+  change" says nothing about reviews. Every round queues a `reviews` task (reviews and comments only) for each open
+  change and each change merged or closed in the last 7 days whose `reviews_read_at` is older than `reviewsEvery`
+  (6 hours by default), whatever its `updatedAt`.
+- **A part read over pages** keeps the old list until its last page ([Tables](#tables)): the task keeps
+  `part_started_at`, each page writes `read_at` (child lists) or `seen_at` (reviews, comments) at that time, and the
+  last page removes the child rows, or marks deleted the reviews and comments, that are older. That is the deletion
+  pass of one change; reviews and change comments get no repository-wide pass.
+- **Failures and give-up.** A task whose read fails counts an attempt; at 3 it is given up: `given_up_at` and the
+  error are set, the drain skips it, `status` names it as a gap, and `--rescan` clears it. A change that answers 404
+  while its repository reads is confirmed with `exists`; when gone it is marked deleted and its tasks are dropped. A
+  walk from a parent the provider no longer has (404) is given up at once, and that parent stays unresolved: a
+  boundary of the stored history, like one older than `backfill_from`.
+- **Revisions walk from heads, down to a floor.** After `refs`, every ref whose current head is not stored queues a
+  `walk` task. A walk reads `walk(scope, head, backfill_from)` page by page and saves each; it ends when a page holds
+  only revisions already stored, or at the floor. The listing is date-ordered, not by graph, so one walk may stop
+  early or skip a side branch; the closing step catches both: when no walk task is left, every stored revision with a
+  parent not stored (`code_revision_parents_unresolved`) committed at or after `backfill_from` queues a walk from that
+  parent. A merge M whose first parent K is stored still queues its second parent F2, and F2's walk reaches F1. When
+  none is left, the repository's `backfill_done_at` is set. The first sync of a repository reads from its heads down
+  to `backfill_from` (the CLI's `--since-time` or count, plan 7), never to the root unless asked. With a linked clone,
+  `git log --numstat` over the same heads fills the same rows with files, for free (plan 6.4).
+- **File stats without a clone.** Each revision saved without files queues a `files` task (priority last) and sets
+  `files_queued`; the drain reads them newest first after every other task, within the budget, so a backfill of
+  100,000 commits reaches its newest files first and the rest over later runs.
 - **Budget, partial, next**: one request from `options.budget` (`runBudget`, `src/background/budget.ts:53`) before
   each call, and `context.spend()` inside a call that pages; a stop answers `partial` with `stopped`, and
   `code:resume` keeps the `(stream, scope)` pairs done, as `tracker:resume` (`src/tracker/sync.ts:59`). Since a list
   page is one request and a change's part is saved per page, every request's result is saved before the next is
   asked: no page costs more than the smallest budget. A GitHub pacer's reserve (G8) stops the run through the same
   budget.
-- **Deletion passes**: per `(stream, scope)`, on each stream's own `passEvery`: daily for `repositories`, `refs`,
-  `changes` and `releases`; weekly for commit comments; none for revisions (below) and for reviews and change comments
-  (their change's full read is the pass). A pass is held as `passIds` holds one (`src/tracker/sync.ts:208`: more than
-  half of ten or more, an empty list, or a gap during the pass; `--allow-deletions` lets a count through). Its state is
+- **Deletion passes**: per `(stream, scope)`, on each stream's own `passEvery`: daily for `repositories`, `changes`
+  and `releases`; weekly for commit comments; every refs round for `refs`; none for revisions (below) and for reviews
+  and change comments (their change's full read is the pass). A pass is held as `passIds` holds one
+  (`src/tracker/sync.ts:208`: more than half of ten or more, an empty list, or a gap during the pass;
+  `--allow-deletions` lets a count through), **except for refs**: a busy repository deletes dozens of merged branches a
+  day, and a ref marked deleted by mistake loses nothing (its head history stays, and the next refs round lists it
+  again), so refs are never held and never confirmed one by one. Its state is
   not a list of ids: each ids page sets `seen_at` on the rows it names, and the end of the pass marks deleted the
   scope's live rows with `seen_at` before the pass began; the state is only `{ started, page }`. Today `passIds`
   rewrites every id read so far as one JSON value per page (`src/tracker/sync.ts:232-239`), which grows with the
@@ -800,17 +855,20 @@ harmless.
   board is the tracker's business.
 - **Force-pushes and deleted refs.** Revisions never leave GitHub's object store (it still serves a force-pushed or
   squashed branch's commits), so revisions get no id pass. When a ref's head moves to a revision that does not descend
-  from the old head, the old head row gets `forced = 1`; when a ref is deleted, its head row ends. Either way the
-  revisions reachable from the old head and from no live ref get `unreachable_at`: a walk down from the old head that
-  stops at each revision an ancestry check finds under a live head. A later head that reaches such a revision clears
-  its `unreachable_at` in the same walk. When the stored history ends before the answer is known, `forced` stays
-  `NULL` and nothing is marked.
+  from the old head, the old head row gets `forced = 1`; when a ref is deleted, its head row ends. Then two bounded
+  walks: one down from the old head, stopping where it meets what the new head reaches (the commits the push dropped),
+  at most 1,000 revisions; one down from every other live head, only through revisions at or above the lowest
+  generation among those candidates, which clears the candidates it reaches. What is left gets `unreachable_at`. A
+  later walk that saves or reaches such a revision under a live head clears it. Before the repository's backfill is
+  done (no generations), when a walk hits its bound, or when the stored history ends first, `forced` stays `NULL` and
+  nothing is marked: force-pushes are found only on a complete graph.
 - **Gaps and failures**: as the tracker's, per `(stream, scope)` and part: one that fails is named and the others go
   on.
 - **After each page**, in its transaction: identities upserted, unresolved parents, relations, ref heads and comment
-  parents filled, revert and agent rules run, chunks cut. **At the end of a revisions round**: generations computed
-  once ([The commit graph](#the-commit-graph)) and the rebase-match rule run for changes merged by rebase since the
-  last round. None of it makes a request.
+  parents filled, revert and agent rules run, sha mentions resolved ([Mentions](#mentions)), chunks cut. **At the end
+  of a revisions round that left the backfill done**: generations computed ([The commit graph](#the-commit-graph)),
+  the merge method inferred and the rebase-match rule run for changes merged since the last round, and the revisions
+  of new releases written. A budget-stopped round does none of these. None of it makes a request.
 - **Status per scope** (WC-LIFE-14): `syncCode`'s report gives each `(stream, scope)` its progress in `progressOf`'s
   shape (`{ job, profile, done, total, remaining, state, updated_at, cursor_age_ms }`, cli-base lifecycle.md), the
   queue's length per repository as `remaining`, and the repository's `status`.
@@ -838,7 +896,9 @@ is the order of `(stream, scope)` pairs, the queue, the walks, the repository st
 
 - **`fakeCodeSource(rows, options)`**: an in-memory code host read the way a REST host is, as `fakeTrackerSource`
   (`src/tracker/testing/source.ts:46`): changes by updated time from the cursor less an overlap, pages by offset
-  (`stablePaging` off) or keyset, `walk` from a head newest first, `touch`, `remove`, `removeDuring(page)` (a row
+  (`stablePaging` off) or keyset, `walk` from a head newest first by commit date with its `since`, `files` per
+  revision, `review(change)` (a review that moves no `updatedAt`), `gc(revision)` (a parent that answers 404),
+  `touch`, `remove`, `removeDuring(page)` (a row
   deleted between two pages), `forcePush(ref, head)`, `deleteRef`, `cap(record, part)`, `deny(scope)` (404s a
   repository), `denyPart(part)` (403s one part), `skewed(ms)`. `exampleCodeRows()` gives two repositories with a merge,
   a squash merge, a rebase merge, a branch committed before the cursor and merged after it, a merge whose first parent
@@ -852,7 +912,10 @@ is the order of `(stream, scope)` pairs, the queue, the walks, the repository st
   reaches every revision behind a head; a spent budget ends a call that pages inside.
 - **`codeSyncContract(make)`**: over the fake and a fresh store: a second sync saves 0; a run stopped by a budget of
   one request goes on and finishes; a run stopped inside a change's part goes on there; the late-merged branch and the
-  second-parent branch are stored; a review given after the merge is stored; a row removed mid-pass is not marked
+  second-parent branch are stored; a first sync stops at `backfill_from`; a review that moved no `updatedAt` is stored
+  within `reviewsEvery`; a stop between two pages of a change's files keeps the old list; a parent answering 404 is
+  given up and the round ends; a change deleted while queued drops its tasks; one repository's backlog does not hold
+  back another's; files come after every other task; a review given after the merge is stored; a row removed mid-pass is not marked
   deleted while it exists, and a removed row is marked deleted only inside its repository; a denied part keeps the
   stored list; a denied repository marks nothing; a force-push sets `forced` and `unreachable_at`, and a ref that later
   reaches those revisions clears it; the store holds no forbidden field.
@@ -860,11 +923,12 @@ is the order of `(stream, scope)` pairs, the queue, the walks, the repository st
   refuses (WC-TEST-19), and github-cli runs both contracts over its adapter on that fake. cli-core has no REST
   manifest for code, so no manifest fake (open question 9).
 
-**`cli-dev ready`** checks the contracts of the one category `docs/dev/DESIGN.md` names (cli-base
-`src/dev/ready.ts:43-61`, read in `contractsRow`, `:205-213`); `tracker` names only `trackerSourceContract`. Adding
-the code contracts to that row would fail linear-cli. cli-base's change: `ready` adds the contracts of every kind the
-CLI's provider entry holds (`code` → `codeSourceContract`, `codeSyncContract`), on top of the category's. It is a
-cli-base pull request in the slicing below.
+**`cli-dev ready`** checks the contracts of the one category `docs/dev/DESIGN.md` names: `designCategory` reads the
+`**Category:**` line (cli-base `src/dev/ready.ts:69-72`), and `contractsRow` looks it up in `CATEGORY_CONTRACTS`
+(`:43-61`, `:205-213`); `tracker` names only `trackerSourceContract`. Adding the code contracts to that row would fail
+linear-cli. The mechanism is a cli-base change being written in parallel (a night agent's branch, no pull request yet
+on 2026-12-01): `ready` adds the contracts of every kind the CLI's provider entry holds (`code` →
+`codeSourceContract`, `codeSyncContract`) to the category's. This page depends on it and does not specify it.
 
 ## Identities and people
 
@@ -912,8 +976,8 @@ Two new kinds in `MENTION_KINDS` (`src/domain/mentions.ts:7`), each with a versi
 link rule for the existing `url` kind and a third kind, `tracker-key`:
 
 - **Code texts have their own queue and their own kinds.** Triggers on the code tables and on `tracker_items` fill
-  `code_mention_pending`; `store.code.save` and `store.tracker.save` drain it in their own transactions, at most 500
-  texts each, and `sync` drains the rest after its pages. It never joins `mention_pending`: `drainMentions` reads that
+  `code_mention_pending`; `store.code.save` and `store.tracker.save` drain it oldest first (by `id`) in their own
+  transactions, at most 500 texts each, and `sync` drains the rest after its pages. It never joins `mention_pending`: `drainMentions` reads that
   queue `ORDER BY source_type` (`src/store/sqlite/mention-drain.ts:303`) inside every store write, and a backlog of
   100,000 `code_*` texts would sort before `message` and hold back every messenger's mentions. It also keeps an older
   build, which drops a pending row of a type it does not know unread (`mention-drain.ts:311-313`), away from code
@@ -929,22 +993,30 @@ link rule for the existing `url` kind and a third kind, `tracker-key`:
   repository (a change's body, a comment). The value is `<host>/<full path>#<n>` or `!<n>`, lower case. It links by
   rule to what that number names: on GitHub issues and pull requests share one sequence, so `#n` is a change or a
   tracker issue; on GitLab `#n` is an issue and `!n` a merge request. The rule per host lives with the provider entry.
-- **`revision`**: 7 to 40 hex characters with at least one digit and one letter, as a word on its own, in a text of
-  any source. It is written only when it is a unique prefix of a stored revision in some account of the same scope
-  (`work` or `personal`) as the text's account, within the text's repository first when the text has one; a hex
-  word that names no stored revision leaves no row. A sha in a Telegram message of a work chat links to the work
-  account's revision (plan slice 5). A later sync of the revision does not reread old texts; `mentions rebuild
-  revision` does. Numeric ids are not found in prose.
+- **`revision`**: 7 to 40 hex characters with at least one digit and one letter, as a word on its own.
+  - **In a code text or a tracker item** it is always written, as `found` with no target when no stored revision
+    matches yet: changes and their comments are read before the revisions they name, so a rule that waited for the
+    revision would never link them. Each revisions page, in its transaction, links the unlinked candidates that are a
+    prefix of a revision it saved: `kind = 'revision' AND value >= substr(:sha, 1, 7) AND value <= :sha AND
+    target_id IS NULL`, a range on the existing `mentions (kind, value)` index, then `:sha LIKE value || '%'`. A
+    candidate that two revisions match stays unlinked (WC-DATA-6).
+  - **In a message, mail or note** it is written only when it is already a unique prefix of a stored revision in an
+    account of the same scope (`work` or `personal`) as the text's account; a hex word there that names nothing
+    leaves no row. A sha in a Telegram message of a work chat links to the work account's revision (plan slice 5);
+    one sent before the revision was synced links after `mentions rebuild revision`.
+  - Numeric ids (Subversion, Perforce) are not found in prose.
 - **`tracker-key`**: `ABC-123`, written only when `ABC` is the key of a team some tracker account of the same scope
   holds, so `UTF-8` and `ISO-8601` never make a row; resolved through `issueByKey` (`src/store/sqlite/tracker.ts:652`)
   over synced issues only, never by an API call. Two issues with one key in two accounts link to neither (WC-DATA-6).
   A team synced after the texts were read queues `mentions rebuild tracker-key` once (a `store_settings` mark per team
   key).
 - **`issueByKey` scans the table today**: it reads `upper(json_extract(data, '$.key'))` with no index. Mentions call
-  it once per candidate, and the index contract bans a full scan of `tracker_items`, so G5 adds a `key_folded` column
-  to `tracker_items` with an index `(account_id, key_folded) WHERE kind = 'issue'`, filled by `save` (a column is
-  searchable data, WC-DATA-5; an expression index over JSON hides it). The table is the tracker's and G3's builder is
-  in it, so the change is agreed with them (open question 5).
+  it once per candidate, and the index contract bans a full scan of `tracker_items`, so G5 adds a column
+  `key_folded TEXT GENERATED ALWAYS AS (upper(json_extract(data, '$.key'))) VIRTUAL` with an index
+  `(account_id, key_folded) WHERE kind = 'issue'`, and `issueByKey` reads it. A generated column is filled by SQLite
+  itself, so rows an older build writes have it too, and the migration needs no backfill (SQLite allows `ADD COLUMN`
+  of a `VIRTUAL` generated column; hedge, checked when G5 is built). The table is the tracker's and G3's builder is in
+  it, so the change is agreed with them (open question 5).
 
 `mentions:ENG-214` in any code query and in the tracker lane reads `mentions (kind, value)`, Q6.
 
@@ -961,49 +1033,69 @@ for topological levels (v1). Those need the history down to the root, and a sync
 reaches it: each older page would raise every newer revision's level. git itself refuses its commit-graph on a
 shallow history for this reason (the docs say so).
 
-- **Computed once per round, oldest first.** During a revisions round new rows keep `generation` `NULL`; at the
-  round's end one pass reads the repository's `NULL` rows with their stored parents, orders them parents first in
-  memory and writes each value once. Propagating at every newest-first page instead rewrote 90% of a 150,000-revision
-  repository in the review's test (560,868 updates).
-- **A revision's own time is capped at when it was first seen** (`min(committed_at, created_at)`): a commit dated in
-  the future (a wrong clock) would otherwise raise every revision after it. The rule's shape is unchanged, so the
-  invariant holds.
+- **Computed once the backfill is done, oldest first.** While a repository's backfill runs (`backfill_done_at` is
+  `NULL`), every revision's `generation` stays `NULL`, which means "no pruning". When a round finishes it, one pass
+  reads the repository's `NULL` rows with their stored parents, orders them parents first in memory and writes each
+  value once (150,378 writes for a 150,000-revision repository in the second review's test). After that, each finished
+  round computes only its new rows, which sit above the stored ones. Computing at every run's end instead rewrote
+  429,843 more rows at 20,000 revisions a run and 1,524,309 at 3,000, for the same values; propagating at every page
+  rewrote 560,868 (first review). The cost of waiting: during the backfill, graph walks do not prune and stop at their
+  cap.
+- **No cap on future dates.** A commit dated in the future raises every value after it. Capping its time at when it
+  was first seen does nothing in a backfill, where every revision is first seen at the backfill's time (137,090 of
+  137,144 rows of the second review's test were more than a day older than that), so the cap is dropped. A raised
+  value costs pruning only, never a wrong answer.
 - **The invariant, over stored edges only**: if revision A reaches revision B through stored parent edges, then
-  `generation(A) > generation(B)`. A revision whose parents are not stored (the boundary) takes its own capped time,
-  as git takes a root's.
+  `generation(A) > generation(B)`. A revision whose parents are not stored (the boundary) takes its own time, as git
+  takes a root's.
 - **An older round arrives** below a boundary: the old boundary revisions are recomputed from their new parents, and
   the walk goes down only through revisions whose value rose. Values only rise, and only where a parent is dated after
   its child, so with sane clocks the walk stops at once.
-- **Not computed yet** (`NULL`): treated as infinite, so a walk never prunes on it, as git treats a commit outside its
-  graph.
+- **Not computed yet** (`NULL`): never prunes, on either side. A `NULL` on a revision met in the walk means it is not
+  pruned, as git treats a commit outside its graph; a `NULL` on A means nothing is pruned at all. Without the second
+  rule `generation >= NULL` is never true and every walk stops at once: 20 of 20 true ancestors read as "not an
+  ancestor" in the second review's test.
 
 **Ancestry** ("does B contain A", the base of "where did the fix land"), over row ids, never shas:
 
 ```sql
-WITH RECURSIVE walk(id, depth) AS (
-  SELECT :b, 0
+WITH RECURSIVE walk(id) AS (
+  SELECT :b
   UNION
-  SELECT p.parent_id, w.depth + 1 FROM code_revision_parents p
+  SELECT p.parent_id FROM code_revision_parents p
   JOIN walk w ON p.revision_id = w.id
   JOIN code_revisions r ON r.id = p.parent_id
-  WHERE w.depth < :cap AND (r.generation IS NULL OR r.generation >= :generation_of_a)
+  WHERE :generation_of_a IS NULL OR r.generation IS NULL OR r.generation >= :generation_of_a
+  LIMIT :cap
 )
 SELECT
   EXISTS (SELECT 1 FROM walk WHERE id = :a) AS found,
   (SELECT count(*) FROM walk) AS visited,
-  (SELECT max(depth) FROM walk) >= :cap AS capped,
   (SELECT json_group_array(DISTINCT p.revision_id) FROM walk w
      JOIN code_revision_parents p ON p.revision_id = w.id WHERE p.parent_id IS NULL) AS boundary;
 ```
 
-Each step reads the parent edges by their key and the parent by its id; `UNION` visits a merge's common history
-once. The walk does not stop when it finds A (an `EXISTS` over a recursive CTE still runs it to the end, as the review
-measured), so its cost is every revision between A and B plus the side branches no older than A: the review measured
-543 revisions and 1.1 ms for a week apart, 16,426 and 44 ms for a year, at most 73,268 and 82 ms. The default cap is
-100,000 steps; a capped walk answers `capped` rather than "not an ancestor". **Every graph answer says where the stored
-history ends**: `boundary` lists the revisions with an unstored parent that the walk met, and with any of them "A is
-not an ancestor of B" is only "not within the stored history". The reverse edge index
-(`code_revision_parents_by_parent`) serves the walk down (force-pushes, containment).
+The CTE's rows are revision ids only, so `UNION` keeps each once and a merge's common history is visited once. An
+earlier draft carried a depth column; the row was then (revision, path length) and the walk exploded with merges
+(3,000 first-parent steps: 4,508 rows and 51 ms without depth, 5,228,446 rows and 32 s with it, second review). The
+cap is a `LIMIT` on the recursive part, which SQLite applies to the rows the CTE yields (100,000 by default);
+`visited = :cap` means capped, answered as `capped` rather than "not an ancestor". The walk does not stop when it finds
+A (an `EXISTS` over a recursive CTE still runs it to the end, as the first review measured), so its cost is every
+revision between A and B plus the side branches no older than A: 543 revisions and 1.1 ms for a week apart, 16,426
+and 44 ms for a year, at most 73,268 and 82 ms (first review). **Every graph answer says where the stored history
+ends**: `boundary` lists the revisions with an unstored parent that the walk met, and with any of them "A is not an
+ancestor of B" is only "not within the stored history". The reverse edge index (`code_revision_parents_by_parent`)
+serves the walk down (force-pushes).
+
+**A release's revisions** (Q13) are written once, as `contains` relations, when the release is saved and both its tag
+and the previous release's tag are in a done backfill; otherwise from the provider's compare (`listed`, `truncated`
+past its cap). "Revisions the tag reaches that the previous tag does not" is git's `prev..tag`. A walk from the tag
+down to the root would read the whole history for every release (about 152,000 rows and 221 ms for the newest release
+of the review's monorepo, growing with each). So it is a walk in TypeScript, as git paints `prev..tag`: both tags start
+a frontier, the highest generation is taken next and marks its parents with its side, a revision reached from the
+previous tag is not the release's, and the walk ends when every frontier revision is the previous tag's. It reads the
+release's revisions plus the history between them and the previous tag's line, bounded at 100,000; a bounded walk
+writes `truncated`. Each release is walked once, so the cost is paid at sync, not at every Q13.
 
 **Later (slice 7)**, on these tables, each with its own contract test: merge-base and ahead/behind of two refs; the
 refs and releases that contain a revision; revisions on a ref not yet released; `range:a..b` and `contains:`; files
@@ -1043,36 +1135,46 @@ row of the account in any `code_*` table and none of another account's.
 
 ## Migration and slices
 
-**One additive migration**, forward only (WC-STORE-7): the tables, indexes and word indexes above, and no change to
-an existing table except new values in open-ended text columns (`chunks.chunkable_type`, `mentions.source_type`).
-`minCompatible` stays where it is: an older build ignores tables it does not know, the chunk reads checked
-(`note-search.ts`, `calendar-forget.ts`, `document-pictures.ts`) filter on `chunkable_type`, and code texts never
-enter the shared mention queue. A hedge: not every vector read was checked; the schema PR's upgrade test opens a
-store with code chunks in the previous release. The `tracker_items.key_folded` column is its own migration in G5,
-agreed with the tracker's builders.
+**One additive migration**, forward only (WC-STORE-7): the tables, indexes and word indexes above, and new values in
+open-ended text columns (`chunks.chunkable_type`, `mentions.source_type`). It changes one existing table's behaviour,
+not its columns: triggers on `tracker_items` queue changed issue and comment texts in `code_mention_pending`, and they
+fire whichever build writes the row. `minCompatible` stays where it is: an older build ignores tables it does not know,
+the chunk reads checked (`note-search.ts`, `calendar-forget.ts`, `document-pictures.ts`) filter on `chunkable_type`,
+and code texts never enter the shared mention queue. A hedge: not every vector read was checked; the schema PR's
+upgrade test opens a store with code chunks in the previous release. The `tracker_items.key_folded` generated column
+is G5's own migration, agreed with the tracker's builders.
 
-**Pull requests**, in order, each reviewed with `strict-review` before merge, one owner for G4 in cli-core:
+**Schema tooling.** Every code table is a Drizzle table in `src/store/sqlite/schema.ts`, generated and checked as the
+others are (`pnpm schema:check`, `src/store/sqlite/schema.test.ts`); only the word and trigram indexes and the
+triggers are hand-written SQL, as the tracker's (`schema.ts:18-22` says which kinds Drizzle does not model). No code
+table is `WITHOUT ROWID`, so `store recover` reads them as it reads every rowid table (`sourceTables` skips `wr = 1`
+tables, `src/store/recover.ts:183-192`).
 
-0. **The migration number**: a pull request of its own that takes the next number in
-   [COORDINATION.md](COORDINATION.md#store-migrations), merged before the migration is written (83 is next on
-   2026-12-01): the runner skips every version at or below the file's, so two branches with one number leave one
-   unapplied.
-1. **Schema**: the migration, `scripts/schema/code.mjs` (beside `tracker.mjs`), the rendered `schema.md`, `save`,
-   `savePart`, the queue, the deletion pass, `setStatus`, the lookups, **the account purge**, the upgrade test and a
-   changelog fragment (WC-STORE-9); the seeded store and the index contract tests for the lookups.
-2. **The extraction**: `src/sync/rounds.ts` from `syncTracker`, its tests unchanged (or after G2, if it lands first).
-3. **Port, engine, kit**: `CodeSource`, `syncCode` with the queue, walks and per-scope status, `fakeCodeSource`,
-   `codeSourceContract`, `codeSyncContract`.
-4. **Reads and graph**: query fields, `context`, `stats`, the rebase rule, generations, the ancestry walk and every
-   Q's contract test.
-5. **Search**: word indexes in use, chunks, `find`/`nearest`, the `code` lane, `KINDS`, the `code:` ref kind with an
-   `opens` command per type (after G3), `oneHitPerItem` moved.
-6. **Agents and mentions (G5)**: `src/code/agents.ts`, the code mention queue, `code-ref`, `revision`, `tracker-key`,
-   the `url` link rule, the `key_folded` column.
-7. **cli-base**: `cli-dev ready` adds the contracts of the provider's kinds.
+**Pull requests**, in order, each reviewed with `strict-review` before merge. They are numbered by the plan's gap
+items, so G4 (with G14, the graph tables) and G5 stay apart, as in the plan's gap list:
 
-github-cli's slice 2 starts after G4 and G5 have merged, as the plan says (PRs 1–6); the cli-base change must be
-released before github-cli's first `cli-dev ready`.
+- **G4-0, the migration number**: a pull request of its own that takes the next number in
+  [COORDINATION.md](COORDINATION.md#store-migrations), merged before the migration is written (83 is next on
+  2026-12-01): the runner skips every version at or below the file's, so two branches with one number leave one
+  unapplied.
+- **G4-1, schema**: the migration (G14's graph tables included), `scripts/schema/code.mjs` (beside `tracker.mjs`), the
+  rendered `schema.md`, `save`, `savePart`, the queue, the deletion pass, `setStatus`, the lookups, **the account
+  purge**, the upgrade test and a changelog fragment (WC-STORE-9); the seeded store and the index contract tests for
+  the lookups.
+- **G4-2, the extraction**: `src/sync/rounds.ts` from `syncTracker`, its tests unchanged (or after G2, if it lands
+  first).
+- **G4-3, port, engine, kit**: `CodeSource`, `syncCode` with the queue, walks and per-scope status, `fakeCodeSource`,
+  `codeSourceContract`, `codeSyncContract`.
+- **G4-4, reads and graph**: query fields, `context`, `stats`, the merge method and rebase rule, generations, the
+  ancestry walk, release revisions and every Q's contract test.
+- **G4-5, search**: word indexes in use, chunks, `find`/`nearest`, the `code` lane, `KINDS`, the `code:` ref kind with
+  an `opens` command per type (after G3), `oneHitPerItem` moved; `src/code/agents.ts`.
+- **G5-1, mentions**: the code mention queue, `code-ref`, `revision` with its unresolved candidates, `tracker-key`,
+  the `url` link rule, and its own migration for `key_folded` (a second migration number, taken as G4-0's is).
+- **cli-base**: the `cli-dev ready` change, from the parallel branch named above.
+
+github-cli's slice 2 starts after G4 and G5 have merged, as the plan says; the cli-base change must be released before
+github-cli's first `cli-dev ready`.
 
 ## Other providers
 
@@ -1108,8 +1210,8 @@ again, and each provider's CLI checks them before it is built.
 
 Each with the answer this page assumes.
 
-1. **The commit graph's generation**: corrected commit dates, computed once per round and capped at the first-seen
-   time, instead of the plan's topological levels.
+1. **The commit graph's generation**: corrected commit dates, computed once the backfill is done, with no cap on
+   future dates, instead of the plan's topological levels.
 2. **GitHub's external id**: REST id with `node_id` beside it. To check against GitHub's docs on global node ids
    before the schema PR. The search fold key carries the host either way.
 3. **Comments' parents**: change, revision, release, with `kind` in the key and the ref, and a review linked by
@@ -1128,11 +1230,17 @@ Each with the answer this page assumes.
 11. **Refs**: `code:<provider>/<account>/<type>/<repository>/<id>`, a comment's kind in its type; checked against G3's
     final shape for `tracker:` so the two read alike.
 12. **Hit kind names** in `search all`: G1's vocabulary review may rename them.
-13. **Child lists without `account_id`**, replaced whole when read in full, kept when absent, deleted through their
-    parent in a purge.
+13. **Child lists without `account_id`**, replaced whole when read in full (multi-page ones kept until the last page),
+    kept when absent, deleted through their parent in a purge.
 14. **Rebase matching** by first-parent walk, title and author: a rule with WC-DATA-6's ambiguity guard; a provider
     that names each landed sha later replaces it.
 15. **Subversion across branches**: whether `contains:` should read `svn:mergeinfo` later, or stay per branch.
+16. **Defaults taken without the owner** (night mode, each a constant, reversible): `reviewsEvery` 6 hours, 3
+    attempts before a task is given up, 1,000 revisions for a force-push walk, 100,000 rows for a graph walk and a
+    release walk, refs passes never held.
+17. **Graph answers during a backfill** do not prune, so a long backfill makes `contains:` and force-push detection
+    unavailable until it is done. Assumed acceptable for v1; a partial computation is the alternative if the owner's
+    repositories never finish a backfill.
 
 ## Review answers
 
@@ -1150,3 +1258,24 @@ checked at `5c8c0fdf7` before the change. Not done as asked, and why:
 - **A15 with a third index.** Not added: the time-first route over the existing indexes answers narrow windows (B9's
   0.6 ms), and the biggest table keeps one path index.
 - **A28, A29** are notes, taken in the text (child-list practice cited; code mentions queued by triggers).
+
+A re-review at `87b6feeb4` (C1–C19) was applied the same way. What was cut for simplicity, and what was not done as
+asked:
+
+- **`WITHOUT ROWID` is dropped (C16).** Its gain was modest and partly `VACUUM`; keeping it would need hand-written
+  SQL outside Drizzle and a change to `store recover`. `revision_id` at the end of the path index gives the covering
+  read it was for.
+- **No staging table for multi-page parts (C8)**: the old rows stay until the last page, marked by `read_at`; a
+  reader may see the old and the new list together for a while, never fewer rows.
+- **No first-seen cap on generations (C11)**: dropped, as measured it did nothing.
+- **Generations only after a done backfill (C10)**, instead of per run or per page: the fewest writes; the cost is
+  no pruning until then (open question 17).
+- **`key_folded` as a generated column (C14)**: no trigger, no backfill, nothing an older build can leave empty.
+- **Q13 is stored, not walked at read (C18)**: the review asked for the v1 SQL. A recursive SQL set difference has no
+  bound short of the root; the bounded form is git's two-sided paint, which needs a priority order SQL cannot keep, so
+  it is TypeScript run once per release, and Q13 reads the stored relations by index. The SQL of the read is the
+  route in the Q table.
+- **The `revision` mention keeps two rules (C12)**: candidates are written in code texts only, where they are few and
+  near their revisions; in messages they still need a stored revision first, so prose hex words make no rows.
+- **Refs get no guard (C17)**, rather than another threshold: a wrong mark costs nothing.
+
