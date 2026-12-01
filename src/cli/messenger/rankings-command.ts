@@ -139,18 +139,21 @@ export const rankingEvidenceCommand = (messenger: Messenger, target: RankingTarg
       const limit = options.limit ?? Math.min(context.settings.limit, 100)
       const found = await context.withServices<
         AdminEvidenceFound | RankedEvidence | Awaited<ReturnType<RetentionService["evidence"]>>
-      >((services) =>
-        (isRetentionSelection(options.selection)
-          ? services.retention
-          : isAdminSelection(options.selection)
-            ? services.adminStatistics
-            : services.rankings
-        ).evidence(target, reference, options.selection, {
-          component: options.component,
-          limit,
-          ...(options.cursor ? { cursor: options.cursor } : {}),
-          signal: environmentOf(this).commandSignal ?? environmentOf(this).signal,
-        }),
+      >(
+        (services) =>
+          (isRetentionSelection(options.selection)
+            ? services.retention
+            : isAdminSelection(options.selection)
+              ? services.adminStatistics
+              : services.rankings
+          ).evidence(target, reference, options.selection, {
+            component: options.component,
+            limit,
+            ...(options.cursor ? { cursor: options.cursor } : {}),
+            signal: environmentOf(this).commandSignal ?? environmentOf(this).signal,
+          }),
+        // The ranking builds TEMP tables, which a query-only connection refuses; they never reach the file.
+        { readOnly: false },
       )
       const body = evidenceAnswer(
         `stats ${target} evidence`,

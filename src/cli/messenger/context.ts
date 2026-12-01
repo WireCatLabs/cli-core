@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs"
 import { CliError } from "@wirecat/cli-base"
+import { metaOf } from "@wirecat/cli-base/commands"
 import type { Command } from "commander"
 import { servingProfiles } from "../../background/lock.js"
 import type {
@@ -398,7 +399,7 @@ export interface MessengerContext extends BaseContext {
   ) => Promise<T>
   /**
    * The shared use cases, over a connection and a store each opened only if a service asks for it. `readOnly` opens
-   * the store query-only when its file exists, for a search, which never writes.
+   * the store query-only when its file exists; it defaults to whether the command is annotated as a local read.
    */
   withServices: <T>(
     work: (services: Services, connect?: ReadConnection) => Promise<T>,
@@ -787,6 +788,9 @@ export const messengerContext = (
     guardFor(app, base.settings, warn, base.env, terminalAsker(command))
   // The MCP server's open models, so a command it runs does not load a second copy.
   const { embedders } = environmentOf<BaseEnvironment & { embedders?: WarmEmbedders }>(command)
+  // A writable open migrates an older store first, and a v82 index build takes seconds inside a read (cli-core #3519).
+  const effects = metaOf(command).effects
+  const localRead = effects?.local === "read" && effects.remote === "none"
 
   return {
     ...base,
@@ -810,7 +814,7 @@ export const messengerContext = (
         },
         { unbounded: options.listen === true },
       ),
-    withStore: (work, { name, readOnly = false } = {}) =>
+    withStore: (work, { name, readOnly = localRead } = {}) =>
       base.run(
         async () => {
           const account = accountFor()
@@ -828,7 +832,7 @@ export const messengerContext = (
         },
         name === undefined ? {} : { name },
       ),
-    withServices: (work, { name, readOnly = false } = {}) =>
+    withServices: (work, { name, readOnly = localRead } = {}) =>
       base.run(
         async (events) => {
           let held: ReturnType<typeof connected> | undefined

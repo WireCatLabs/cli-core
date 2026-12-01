@@ -30,6 +30,7 @@ import {
   DEFAULT_FIRST_PASS_PER_CHAT,
   DEFAULT_OWNER_LANGUAGES,
   firstPassPerChatOf,
+  openSqlite,
   openStore,
   parseCrmSetting,
   parseCrmSettingValue,
@@ -443,7 +444,7 @@ export const storeSettings = async (env: NodeJS.ProcessEnv) => {
   let crm: ReturnType<typeof crmSettingsOf> = []
   if (existsSync(path)) {
     try {
-      const database = await openCache(path)
+      const { database } = await openSqlite(path, { readOnly: true })
       try {
         const table = database.prepare("SELECT 1 FROM sqlite_master WHERE name = 'store_settings'").get()
         saved = table ? savedStemmers(database) : undefined

@@ -28,7 +28,7 @@ import type { CacheDatabase } from "../../store/driver.js"
 import { QUICK_HEALTH_CHECKS, storeHealth } from "../../store/health.js"
 import { type DamageMark, readDamageMark, readHealthMark, readJournalMark, recordDeepCheck } from "../../store/marks.js"
 import { migrate } from "../../store/migrations.js"
-import { openCache } from "../../store/open.js"
+import { openCache, openFile } from "../../store/open.js"
 import { storePath } from "../../store/path.js"
 import { deleteCopy, type RepairReport, repairStore } from "../../store/repair.js"
 import {
@@ -92,9 +92,10 @@ const pendingIfKnown = (database: CacheDatabase): number | null =>
 const bytesOf = (path: string) => (existsSync(path) ? statSync(path).size : 0)
 
 /** Opens the file as it is. Migrating here would change what the caller asked to look at. */
-const reading = async <T>(path: string, read: (database: CacheDatabase) => T): Promise<T> => {
-  const database = await openCache(path)
+const reading = async <T>(path: string, read: (database: CacheDatabase) => T, { asIs = false } = {}): Promise<T> => {
+  const database = asIs ? await openFile(path) : await openCache(path)
   try {
+    if (asIs) database.exec("PRAGMA busy_timeout = 5000")
     return read(database)
   } finally {
     database.close()
@@ -398,8 +399,12 @@ const checkCommand = (owner: StoreOwner): Command =>
       }
     })
 
+// No journal-mode switch, so a check leaves the file as it is. FTS5's integrity check is an INSERT, which a query-only
+// open refuses.
+const readingAsIs = <T>(path: string, read: (database: CacheDatabase) => T) => reading(path, read, { asIs: true })
+
 const inspect = (path: string, command: string) =>
-  reading(path, (database) => {
+  readingAsIs(path, (database) => {
     const schema = schemaOf(database)
     const integrity = database
       .prepare("PRAGMA quick_check(20)")
