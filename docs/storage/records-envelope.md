@@ -362,14 +362,15 @@ calendar, or of a call into a meeting, is refused (`record.moved`); a deleted re
 ## Native exports
 
 A service's own export file, read as an envelope with no column mapping. Each reader is a pure function in
-`src/domain/imports/` that takes text or the files of a folder or zip (`ExportFile`: `{ name, text }` or
-`{ name, bytes }`; a `.zip` is opened with `fflate`, only its text files inflated, and one that cannot be read is an
-issue) and gives `{ envelope, issues }`. Nothing is dropped quietly: every
-row or file left out or read otherwise than it says is an `ImportIssue` (`{ file, line?, message }`, the line from 1).
-`detectExport(files)` names the kind by file names and shape only (`linkedin`, `google-contacts`, `vcard`), never by
-sending content anywhere; `undefined` when none fits. `ingestLinkedin` and `ingestGoogleContacts` convert and import in
-one call, their receipt with the reader's issues under `export`. Both are meant for an import account
-(`--account import:linkedin`): messages and documents are taken only under an import-only provider.
+`src/domain/imports/` (the `.ics` reader beside the calendar's own in `src/calendar/`) that takes text or the files of a
+folder or zip (`ExportFile`: `{ name, text }` or `{ name, bytes }`; a `.zip` is opened with `fflate`, only its text
+files inflated, and one that cannot be read is an issue) and gives `{ envelope, issues }`. Nothing is dropped quietly:
+every row or file left out or read otherwise than it says is an `ImportIssue` (`{ file, line?, message }`, the line from
+1). `detectExport(files)` names the kind by file names and shape only (`linkedin`, `google-contacts`, `vcard`, `ics`,
+`whatsapp`), never by sending content anywhere; `undefined` when none fits. `ingestLinkedin`, `ingestGoogleContacts`,
+`ingestIcs` and `ingestWhatsapp` convert and import in one call, their receipt with the reader's issues under `export`.
+All are meant for an import account (`--account import:linkedin`): messages and documents are taken only under an
+import-only provider.
 
 ### LinkedIn archive
 
@@ -427,6 +428,73 @@ card; `file` names the file in the issues.
   the photo and every title after the first.
 - People are found by name in a people search; by address or number through their identities
   (`people.personOf({ provider: "email", id })`): a people search matches names, not addresses.
+
+### iCalendar `.ics`
+
+`envelopeOfIcs(input, { provider, account, batchId })`. A file per calendar, as Google Takeout's calendar zip holds
+them, or one file. It reads the VEVENTs through the calendar commands' own reader (`readIcs`).
+
+- One `event` of kind `calendar` per VEVENT. `external_id` is the `UID`; a changed occurrence of a repeating event
+  (`RECURRENCE-ID`) is its own event, `<UID>/<the occurrence's start, ISO>`, with `recurrence_of` and `original_start`.
+  A UID longer than 512 characters is hashed.
+- `SUMMARY` → `title` (`(no title)` when there is none), `DTSTART` and `DTEND` or `DURATION` → `started_at` and
+  `ended_at`, `VALUE=DATE` → `all_day` with the end date exclusive, as calendars write it. `LOCATION`, `DESCRIPTION` and
+  `URL` as they are, folded lines joined and `\,` `\;` `\n` undone. `X-WR-CALNAME` → `calendar` (one calendar per name
+  in the account; `imported` without it).
+- **Zones.** A `TZID` is read as an IANA zone, a Windows name (`W. Europe Standard Time`), the `X-LIC-LOCATION` of the
+  file's `VTIMEZONE`, an IANA name the TZID ends with (`/vendor.org/20261101_1/Europe/Lisbon`), or a whole-hour fixed
+  offset when that `VTIMEZONE` has no daylight time. The zone is kept in `time_zone`. A `VTIMEZONE`'s rules are never
+  evaluated: an event whose zone none of these names is left out, as an issue (Outlook's "Customized Time Zone" is one).
+  A time with no zone (floating) is marked `floating: true` and read in the calendar's `X-WR-TIMEZONE`, else as UTC with
+  an issue.
+- `RRULE` → `rrule`, the value only; the event is not repeated. With `RDATE` or `EXDATE` the lines are also kept in
+  `recurrence`.
+- `ORGANIZER` and each `ATTENDEE` with an e-mail address (`mailto:` or bare) → one `person` per address in the file
+  (`external_id` `email:<address>`, `CN` as the name), matched by the e-mail as § Matching says, and the event's
+  `organizer` and `attendees`. One without an e-mail address (a room, `urn:`) is an issue. The first 99 attendees are
+  kept.
+- **Lost:** a cancelled event (`STATUS:CANCELLED`) is left out as an issue, not sent as a `delete`: a delete of a record
+  the account never held is refused, and Google writes many. An event imported earlier and cancelled later stays; delete
+  its record to drop it. Reminders (`VALARM`), attendees' answers, `TRANSP` and attachments are not kept. A VTODO,
+  VJOURNAL or other component, and an event the file cuts off, are issues. An event whose UID another file already gave
+  is left out as an issue: two calendars of one Takeout share an event the owner was invited to, and an event never
+  moves calendar (`record.moved`).
+
+### WhatsApp chat export
+
+`envelopeOfWhatsapp(input, { provider, account, batchId, me?, dateOrder?, timeZone?, region? })`, also returning the
+`timeZone` it read the times in. Input is WhatsApp's "Export chat" `.txt` (`WhatsApp Chat with Lena.txt`) or the zip
+that holds `_chat.txt` and the media. Files that are not `.txt` are not read, counted in one issue.
+
+- **Lines.** iOS `[20/11/2026, 9:01:00 PM] Name: text` and Android `20/11/26, 21:01 - Name: text`, with `/`, `.` or `-`
+  between the date's parts, two- or four-digit years (a four-digit year first is year, month, day), 24-hour or 12-hour
+  times (a narrow no-break space before `AM`/`PM` too), and the direction marks WhatsApp puts at the start of a line or
+  around a number. A line that does not start a message continues the one before.
+- **Day or month first** is read from the file: a first number above 12 means day first, a second above 12 month first.
+  A file that cannot tell is refused, with an issue naming `dateOrder: "dmy" | "mdy"`; a `dateOrder` the file
+  contradicts, or a file with both, is refused too. Never guessed.
+- **Time zone.** The export names none: times are read in `timeZone` (the machine's when left out), which the result
+  states. A time a clock change skips or repeats is read at the zone's first offset, as an issue.
+- One `thread` per file: `whatsapp:` and a hash of the file's own name, without its folder (for `_chat.txt`, the zip or
+  folder that holds it), and its first message's time as written, so it can never meet an SMS dialog keyed by a number.
+  The chat's name, when the file's name holds it (`WhatsApp Chat with Lena`, `WhatsApp Chat - Harbour crew`), is each
+  message's `name`.
+- One `person` per sender, keyed by the name as written (`whatsapp:<name>`) within the account, with the name as its
+  `handle` (matched within the account only). A sender written as a number (`+34 612 34 56 78`) also gets that `phone`,
+  read with `region` when it has no `+`, as § Matching says.
+- `message` of kind `whatsapp`. The sender named `me` writes `out` messages (no sender); without `me` every message is
+  `in`, the owner's too, and an issue says so. `recipients` are the other senders of the file, the owner never among
+  them, at most 99. `external_id` is a hash of the thread, the time as written, the sender, the index among identical
+  messages of that minute, and the text: the same file again is `unchanged`, and read in another zone keeps its ids,
+  updated in place, never duplicated.
+- A message keeps its text as written; `<Media omitted>` and `image omitted` set `media_omitted`, `<attached: x.jpg>`
+  and `x.jpg (file attached)` set `attachment` to the file's name. A text longer than 20 000 characters is cut, as an
+  issue.
+- **Lost:** notices without a sender (the encryption notice in every export, someone joined or changed the subject) are
+  issues, not messages. iOS writes its notices with a sender and a left-to-right mark first: such a line with no link
+  and no file is read as a notice, so a real message written that way is lost with it; an Android notice with `: ` in it
+  reads as a message from the words before it. Reactions, replies' quotes, edits and deletions are not in the export. A
+  `.txt` holds no message ids, so a later export with an edited message is a new message beside the old one.
 
 ## Phone data: SMS, calls, contacts
 

@@ -74,7 +74,7 @@ export {
   type TextSpan,
   validateFormattedText,
 } from "./domain/formatting.js"
-export { detectExport, type ExportKind } from "./domain/imports/detect.js"
+export { detectExport, type ExportKind, isIcs } from "./domain/imports/detect.js"
 export type { ExportFile, ImportIssue } from "./domain/imports/files.js"
 export {
   envelopeOfGoogleContacts,
@@ -82,6 +82,7 @@ export {
   isGoogleContactsCsv,
 } from "./domain/imports/google-contacts.js"
 export { envelopeOfLinkedin, isLinkedinArchive, type LinkedinOptions } from "./domain/imports/linkedin.js"
+export { type DateOrder, envelopeOfWhatsapp, isWhatsappChat, type WhatsappOptions } from "./domain/imports/whatsapp.js"
 export {
   DEFAULT_LINK_CONFIG,
   type DeepLinkTarget,

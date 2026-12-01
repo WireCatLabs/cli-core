@@ -39,6 +39,7 @@ export {
   syncWithFeeds,
 } from "./feeds.js"
 export { type IcsEvent, type IcsOverride, type IcsRead, type IcsSkip, readIcs, writeIcs } from "./ics.js"
+export { envelopeOfIcs, type IcsEnvelopeOptions } from "./ics-envelope.js"
 export {
   accountsMeta,
   EVENT_TYPES,

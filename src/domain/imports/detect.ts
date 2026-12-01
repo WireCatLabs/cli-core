@@ -1,10 +1,17 @@
 import { isVcard } from "../vcard.js"
-import { type ExportFile, textOfFile, unpacked } from "./files.js"
+import { type ExportFile, hasExtension, textOfFile, unpacked } from "./files.js"
 import { isGoogleContactsCsv } from "./google-contacts.js"
 import { isLinkedinArchive } from "./linkedin.js"
+import { isWhatsappChat } from "./whatsapp.js"
 
 /** @experimental */
-export type ExportKind = "linkedin" | "google-contacts" | "vcard"
+export type ExportKind = "linkedin" | "google-contacts" | "vcard" | "ics" | "whatsapp"
+
+/** Whether a text is an iCalendar file. @experimental */
+export const isIcs = (text: string): boolean => /^\uFEFF?\s*BEGIN:VCALENDAR\b/i.test(text)
+
+const some = (files: ExportFile[], extension: string, test: (text: string) => boolean) =>
+  files.some((file) => hasExtension(file.name, extension) && test(textOfFile(file)))
 
 const single = (files: ExportFile[], test: (text: string) => boolean) => {
   const [file] = files
@@ -16,6 +23,8 @@ const KINDS: { kind: ExportKind; test: (files: ExportFile[]) => boolean }[] = [
   { kind: "linkedin", test: isLinkedinArchive },
   { kind: "google-contacts", test: (files) => single(files, isGoogleContactsCsv) },
   { kind: "vcard", test: (files) => single(files, isVcard) },
+  { kind: "whatsapp", test: (files) => single(files, isWhatsappChat) || some(files, "txt", isWhatsappChat) },
+  { kind: "ics", test: (files) => single(files, isIcs) || some(files, "ics", isIcs) },
 ]
 
 /**

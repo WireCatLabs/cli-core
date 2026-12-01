@@ -1,5 +1,6 @@
 import { unzipSync } from "fflate"
 import { csvRows } from "../records-table.js"
+import { hashed } from "../vcard.js"
 
 /**
  * One file of an export: a path inside the folder or archive (`Connections.csv`, `Basic_LinkedInDataExport/x.csv`)
@@ -17,6 +18,28 @@ export interface ImportIssue {
   file: string
   line?: number
   message: string
+}
+
+export const linesOf = (text: string): string[] => text.replace(/^\uFEFF/, "").split(/\r\n|\r|\n/)
+
+/** An external id as written when it fits the store's 512 characters, else its hash: two long ids never become one. */
+export const boundedId = (prefix: string, id: string) => (id.length <= 512 ? id : hashed(prefix, [id]))
+
+export const hasExtension = (name: string, extension: string) => name.toLowerCase().endsWith(`.${extension}`)
+
+export const clipped = (value: string, max: number, what: string, report: (message: string) => void) => {
+  if (value.length <= max) return value
+  report(`${what} is ${value.length} characters long: cut to ${max}`)
+  return value.slice(0, max)
+}
+
+export const isTimeZone = (zone: string) => {
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: zone })
+    return true
+  } catch {
+    return false
+  }
 }
 
 export const baseName = (name: string) => name.split(/[\\/]/).pop() ?? name
@@ -97,4 +120,26 @@ export const tableOf = (text: string, isHeader: (cells: string[]) => boolean): T
       return ""
     },
   }
+}
+
+/**
+ * The text of each file `keep` takes, a zip's entries named `<zip>/<entry>`; the files it leaves are listed by name.
+ */
+export const textsOf = (
+  input: string | readonly ExportFile[],
+  fallback: string,
+  keep: (name: string) => boolean,
+): { files: { name: string; text: string }[]; others: string[]; issues: ImportIssue[] } => {
+  if (typeof input === "string") return { files: [{ name: fallback, text: input }], others: [], issues: [] }
+  const files: { name: string; text: string }[] = []
+  const others: string[] = []
+  const issues: ImportIssue[] = []
+  for (const given of input)
+    for (const entry of unpacked([given], issues)) {
+      const name = entry === given ? given.name : `${given.name}/${entry.name}`
+      if (entry.text !== undefined || (entry.bytes !== undefined && keep(entry.name)))
+        files.push({ name, text: textOfFile(entry) })
+      else others.push(name)
+    }
+  return { files, others, issues }
 }

@@ -1,7 +1,9 @@
 import { createInterface } from "node:readline"
+import { envelopeOfIcs, type IcsEnvelopeOptions } from "../calendar/index.js"
 import type { ExportFile, ImportIssue } from "../domain/imports/files.js"
 import { envelopeOfGoogleContacts, type GoogleContactsOptions } from "../domain/imports/google-contacts.js"
 import { envelopeOfLinkedin, type LinkedinOptions } from "../domain/imports/linkedin.js"
+import { envelopeOfWhatsapp, type WhatsappOptions } from "../domain/imports/whatsapp.js"
 import {
   type EnvelopeOptions,
   type EnvelopeRecord,
@@ -236,4 +238,46 @@ export const ingestGoogleContacts = async (
     ...(file === undefined ? {} : { file }),
   })
   return { ...(await ingest(store, envelope, options)), export: issues }
+}
+
+export interface IngestIcsOptions extends IngestOptions, Omit<IcsEnvelopeOptions, "account"> {}
+
+/**
+ * `.ics` calendars (one or several files, or a zip of them) through `envelopeOfIcs`, then `ingest`: the receipt, and
+ * what the converter left out or read differently (a cancelled event, a time with no zone read as UTC).
+ */
+export const ingestIcs = async (
+  store: Pick<MessageStore, "records">,
+  input: string | readonly ExportFile[],
+  { provider, batchId, ...options }: IngestIcsOptions,
+): Promise<IngestReceipt & { export: ImportIssue[] }> => {
+  const { envelope, issues } = envelopeOfIcs(input, { provider, account: options.account, batchId })
+  return { ...(await ingest(store, envelope, options)), export: issues }
+}
+
+export interface IngestWhatsappOptions extends IngestOptions, Omit<WhatsappOptions, "account"> {}
+
+/**
+ * WhatsApp chat exports through `envelopeOfWhatsapp`, then `ingest`: the receipt, what the converter left out (notices,
+ * a file whose day and month order it cannot tell) and the zone it read the times in.
+ */
+export const ingestWhatsapp = async (
+  store: Pick<MessageStore, "records">,
+  input: string | readonly ExportFile[],
+  { provider, batchId, me, dateOrder, timeZone, region, ...options }: IngestWhatsappOptions,
+): Promise<IngestReceipt & { export: ImportIssue[]; timeZone: string }> => {
+  const {
+    envelope,
+    issues,
+    timeZone: zone,
+  } = envelopeOfWhatsapp(input, {
+    provider,
+    account: options.account,
+    batchId,
+    ...(me === undefined ? {} : { me }),
+    ...(dateOrder === undefined ? {} : { dateOrder }),
+    ...(timeZone === undefined ? {} : { timeZone }),
+    ...(region === undefined ? {} : { region }),
+  })
+  return { ...(await ingest(store, envelope, options)), export: issues, timeZone: zone }
 }

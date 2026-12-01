@@ -1,7 +1,7 @@
 import { profileUrlOf } from "../profile-url.js"
 import type { EnvelopeRecord, RecordRelation, RecordsEnvelope } from "../records.js"
 import { foldedName, hashed, organizationId } from "../vcard.js"
-import { baseName, type ExportFile, fitted, type ImportIssue, tableOf, textOfFile, unpacked } from "./files.js"
+import { baseName, clipped, type ExportFile, fitted, type ImportIssue, tableOf, textOfFile, unpacked } from "./files.js"
 
 /** @experimental */
 export interface LinkedinOptions {
@@ -76,12 +76,6 @@ const urlsOf = (raw: string) =>
     .split(/[,;\s]+/)
     .map((one) => one.trim())
     .filter(Boolean)
-
-const clipped = (value: string, max: number, what: string, report: (message: string) => void) => {
-  if (value.length <= max) return value
-  report(`${what} is ${value.length} characters long: cut to ${max}`)
-  return value.slice(0, max)
-}
 
 /**
  * A LinkedIn archive (its files, or the zip) as a records envelope: connections as people by their profile page,
