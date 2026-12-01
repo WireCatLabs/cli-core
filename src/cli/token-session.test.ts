@@ -292,6 +292,23 @@ describe("manifestVerify", () => {
     expect(sent).toEqual([{ url: "https://api.acme.test/v1/self", authorization: "Bearer tok-1" }])
   })
 
+  it("sends the headers the api group sends, as LinkedIn refuses a call without its version with 426", async () => {
+    const sent: (string | null)[] = []
+    const fake = async (input: string | URL | Request, init?: RequestInit) => {
+      sent.push(new Request(input, init).headers.get("linkedin-version"))
+      return Response.json({ id: "m-1" })
+    }
+    const check = manifestVerify({
+      manifest,
+      service: "Acme",
+      verify: { operation: "getSelf", id: "id" },
+      fetch: () => hostsFetch(["api.acme.test"], fake),
+      headers: (command, operation) => ({ "Linkedin-Version": `${command.name()}-${operation.id}` }),
+    })
+    expect(await check(new Command("start"), "tok-1", () => undefined, undefined)).toMatchObject({ id: "m-1" })
+    expect(sent).toEqual(["start-getSelf"])
+  })
+
   it("leaves out a name that is not text, and asks nothing about activity when the config names no field", async () => {
     const { check } = verifying({ id: "w1", name: { first: "A" } }, { operation: "getSelf", id: "id", name: "name" })
     expect(await check()).toEqual({ id: "w1", account: { id: "w1" } })

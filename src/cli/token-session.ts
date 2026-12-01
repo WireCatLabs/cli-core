@@ -17,6 +17,7 @@ import { itemOf, listOf, renderAnswer } from "./envelope.js"
 import { profilesHere, rememberAccount } from "./messenger/accounts.js"
 import { commandWords, profileFree, refuseCommandName, rootOf } from "./profile.js"
 import { ProfileTokenStore, type TokenStorage } from "./profile-token.js"
+import type { ServiceApiOptions } from "./service-api.js"
 import { serviceApiCall } from "./service-api-call.js"
 import { type ServiceApiManifest, siteValue } from "./service-api-manifest.js"
 import type { GlobalFlags, ResolveOptions, Settings } from "./settings.js"
@@ -110,6 +111,8 @@ export interface ManifestVerifyOptions {
    * --site` names, for a service on the owner's own site: its host is not among the CLI's own.
    */
   fetch: (command: Command, site: string | undefined) => FetchLike
+  /** The headers the CLI's `api` group sends beside the sign-in, such as LinkedIn's `Linkedin-Version`. */
+  headers?: ServiceApiOptions["headers"]
 }
 
 /**
@@ -117,13 +120,14 @@ export interface ManifestVerifyOptions {
  * answer does not call active is refused, and the account is the id and name the answer holds.
  */
 export const manifestVerify =
-  ({ manifest, service, verify, fetch }: ManifestVerifyOptions): TokenSessionOptions["verify"] =>
+  ({ manifest, service, verify, fetch, headers }: ManifestVerifyOptions): TokenSessionOptions["verify"] =>
   async (command, token, _events, site) => {
     const call = serviceApiCall({
       manifest,
       service,
       fetch: fetch(command, site),
       token: () => token,
+      ...(headers === undefined ? {} : { headers: (operation) => headers(command, operation) }),
       ...(site === undefined ? {} : { serverVariables: { site } }),
     })
     const answer = await call(verify.operation, { path: {}, query: {}, headers: {}, fields: {} })
