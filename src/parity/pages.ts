@@ -20,7 +20,7 @@ export const pageProblems = (page: string, cli: Cli, manifest: Manifest, program
   globals.add("--help")
 
   const problems: string[] = []
-  const line = new RegExp(`\\b${cli} ((?:[a-z][a-z-]* ?)+)([^\\n\`#|]*)`, "g")
+  const line = new RegExp(`\\b${cli} ((?:[a-z0-9][a-z0-9-]* ?)+)([^\\n\`#|]*)`, "g")
   for (const [, words, rest] of page.matchAll(line)) {
     const typed = (words ?? "").trim().split(" ")
     // A first word that is not a command is a profile.

@@ -67,6 +67,21 @@ describe("portable skill validation", () => {
       }),
     ).toEqual([])
   })
+  it("reads past a command word that holds a digit, and leaves a bare number to the arguments", () => {
+    const root = new Command("fixture").addCommand(
+      new Command("api")
+        .addCommand(new Command("projects-v2").addCommand(new Command("list")))
+        .addCommand(new Command("reports").addCommand(new Command("1-day"))),
+    )
+    const check = (line: string) => validateSkill(source(undefined, `\`${line}\``), { program: root })
+    expect(check("fixture api projects-v2 list")).toEqual([])
+    expect(check("fixture api reports 1-day")).toEqual([])
+    expect(check("fixture api projects-v2 absent")).toEqual([
+      "unknown skill command path: fixture api projects-v2 absent",
+    ])
+    expect(check("fixture api reports 2-day")).toEqual(["unknown skill command path: fixture api reports 2-day"])
+    expect(check("fixture api reports 2026")).toEqual([])
+  })
   it("validates the task skill shipped by the shared package", () => {
     const file = new URL("../../skills/link-conversations/SKILL.md", import.meta.url)
     expect(validateSkill(readFileSync(file, "utf8"), { folder: "link-conversations", file: file.pathname })).toEqual([])

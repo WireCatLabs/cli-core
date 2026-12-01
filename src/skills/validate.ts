@@ -107,7 +107,7 @@ const bodyProblems = (body: string, options: SkillValidation, seen: Set<string>)
         )
           start = 1
         for (const word of tokens.slice(start)) {
-          if (!/^[a-z][a-z-]*$/.test(word)) break
+          if (!/^(?=[a-z0-9-]*[a-z])[a-z0-9][a-z0-9-]*$/.test(word)) break
           const child = at.commands.find((one) => one.name() === word || one.aliases().includes(word))
           if (child) {
             at = child

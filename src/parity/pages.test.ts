@@ -21,6 +21,14 @@ const program: CommandsJson = {
     command("store", [], [command("store fetch", ["--last <n>"])]),
     command("server", [], [command("server status")]),
     command("messages", [], [command("messages send", ["--md, --markdown"])]),
+    command(
+      "api",
+      [],
+      [
+        command("api projects-v2", [], [command("api projects-v2 list", ["--per-page <n>"])]),
+        command("api reports", [], [command("api reports 1-day", ["--day <date>"])]),
+      ],
+    ),
   ],
 }
 
@@ -62,6 +70,11 @@ describe("options a user page names", () => {
 
   it("stops at the end of a line", () => {
     expect(problems("tg server status\nsystemctl --user enable it")).toEqual([])
+  })
+
+  it("reads command words that hold digits", () => {
+    expect(problems("tg api projects-v2 list --per-page 5 --page 2")).toEqual(["tg api projects-v2 list --page"])
+    expect(problems("tg api reports 1-day --day 2026-11-30 --days 2")).toEqual(["tg api reports 1-day --days"])
   })
 
   it("reads only its own CLI's lines", () => {
