@@ -598,6 +598,7 @@ const OTHERS: Entry[] = [
     "a team, state, label, project, user or sprint no single row of the copy has by that name",
   ),
   validation("code.unknown-field", "a code record holds a key no type of the code domain has, such as a raw node_id"),
+  validation("code.forbidden-field", "a code record holds a patch, a diff hunk or file contents, at any depth"),
   validation("code.repository-required", "a code stream other than repositories is saved one repository at a time"),
   validation("code.reference", "a repository, revision or change no row of the code copy has"),
   validation("code.ambiguous", "a repository name or a revision prefix more than one row of the code copy has"),

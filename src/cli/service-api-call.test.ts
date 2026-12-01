@@ -54,6 +54,21 @@ describe("a source's read through the manifest", () => {
     expect((plain as { details: Record<string, unknown> }).details.inner_status).toBeUndefined()
   })
 
+  it("**removes the fields the api group's limits remove**, so a sync never holds them", async () => {
+    const answer = [{ sha: "a1", files: [{ filename: "x.ts", patch: "@@" }], config: { secret: "s", url: "u" } }]
+    const options = {
+      manifest: { operations: [listPosts], servers: [{ url: "https://host.test/wp-json" }] },
+      service: "GitHub",
+      fetch: async () => Response.json(answer),
+    }
+    const limited = serviceApiCall({ ...options, limits: { removedFields: ["patch", "config.secret"] } })
+    expect(await limited("list-posts", input)).toEqual([
+      { sha: "a1", files: [{ filename: "x.ts" }], config: { url: "u" } },
+    ])
+    expect((await limited.withHeaders("list-posts", input)).body).not.toHaveProperty("0.files.0.patch")
+    expect(await serviceApiCall(options)("list-posts", input)).toEqual(answer)
+  })
+
   it("gives the headers with the body, where WordPress counts its pages, and stops at the last", async () => {
     const asked: string[] = []
     const call = serviceApiCall({

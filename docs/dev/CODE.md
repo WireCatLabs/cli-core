@@ -1276,8 +1276,8 @@ The coordinator's G4-2 took the port and the source kit out of G4-3, since the e
 done in G2 (2026-12-01):
 
 - **Built.** `src/domain/code.ts` (the records, `CODE_STREAMS`, `CODE_PARTS`, `codeRecordId`, `forbiddenCodeField`
-  and `withoutForbiddenCodeFields`, which an adapter runs its answers through, since `serviceApiCall` hands a
-  provider's JSON over whole), `src/code/source.ts` (`CodeSource` and its pages and context),
+  and `withoutForbiddenCodeFields`, which an adapter runs its answers through; `serviceApiCall` removes only the
+  `removedFields` of the `limits` it is given, the same object the CLI gives its `api` group), `src/code/source.ts` (`CodeSource` and its pages and context),
   `src/code/testing/` (`fakeCodeSource`, `exampleCodeRows`, `codeSourceContract`).
 - **Exported from `/testing`, not `/code/testing`.** `cli-dev ready` reads both (cli-base `src/dev/ready.ts:94`) and
   requires each code contract only once it is exported, so `codeSourceContract` alone holds no CLI back. The kit is
@@ -1298,7 +1298,8 @@ G4-3 is split in two pull requests, as this file's order allows: `store.code`'s 
   `savePart`, `saveFiles` and the deletion pass), `code-rows.ts` (the upsert, the allow-list and identities).
 - **The allow-list.** `save`, `savePart` and `saveFiles` refuse a key no domain type holds, such as a provider's raw
   `node_id`, with `validation_error` and reason `code.unknown-field` (`unknownCodeField`); the source contract checks
-  the same.
+  the same. Before that they refuse a patch, a diff hunk or file contents at any depth, with reason
+  `code.forbidden-field` (`forbiddenCodeField`), so an adapter that forgot its filter stores nothing.
 - **`savePart` takes the queued task**, not a change and a part: the task names both, and its page. The store reads
   the task again and refuses a copy from before a reset (`code.queue`). The part's rows are written at the time its
   first page was read (`part_started_at`); the last page removes the older rows, so a stop between pages keeps the old

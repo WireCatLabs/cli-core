@@ -2614,6 +2614,7 @@ ServiceApiCallOptions · interface · serverVariables?: Readonly<Record<string, 
 ServiceApiCallOptions · interface · headers?: (operation: ManifestOperation) => Record<string, string>;
 ServiceApiCallOptions · interface · failure?: HttpApiSendOptions["failure"];
 ServiceApiCallOptions · interface · failedAnswer?: HttpApiSendOptions["failedAnswer"];
+ServiceApiCallOptions · interface · limits?: Pick<ServiceApiLimits, "removedFields">;
 ServiceApiCallOptions · interface · }
 ServiceApiCallWithHeaders · type · export type ServiceApiCallWithHeaders = (operation: string, input: ApiCommandInput) => Promise<{
 ServiceApiCallWithHeaders · type · body: unknown;

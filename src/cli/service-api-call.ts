@@ -4,6 +4,7 @@ import { type FetchLike, hostFetch } from "@wirecat/cli-base/http"
 import { Command } from "commander"
 import type { ApiCommandInput } from "./bot/api.js"
 import { type HttpApiSendOptions, httpApiExchange, httpApiRequest } from "./bot/api-http.js"
+import { type ServiceApiLimits, withoutFields } from "./service-api.js"
 import { manifestBaseUrl, type ServiceApiManifest, signRequest, underBase } from "./service-api-manifest.js"
 
 /** One operation of the generated manifest, by its id, sent with the sign-in its security scheme names. */
@@ -31,6 +32,11 @@ export interface ServiceApiCallOptions {
   headers?: (operation: ManifestOperation) => Record<string, string>
   failure?: HttpApiSendOptions["failure"]
   failedAnswer?: HttpApiSendOptions["failedAnswer"]
+  /**
+   * The limits the CLI gives its `api` group: their `removedFields` leave every answer here too, so a sync stores no
+   * field the group would not print (a code diff, a hook's secret).
+   */
+  limits?: Pick<ServiceApiLimits, "removedFields">
 }
 
 /**
@@ -50,6 +56,7 @@ const NO_COMMAND = new Command("source")
 const sender = (options: ServiceApiCallOptions, writes: boolean): ServiceApiCallWithHeaders => {
   const baseUrl = manifestBaseUrl(options.manifest, options.baseUrl, options.serverVariables)
   const operations = new Map(options.manifest.operations.map((one) => [one.id, one]))
+  const removed = options.limits?.removedFields ?? []
   const exchange = httpApiExchange({
     service: options.service,
     fetch: () => options.fetch,
@@ -71,7 +78,7 @@ const sender = (options: ServiceApiCallOptions, writes: boolean): ServiceApiCall
     // shares its host with others, and only its path tells them apart, so its sign-in follows no redirect.
     if (extra.length || options.serverVariables) request.redirect = "manual"
     const { answer, headers } = await exchange(NO_COMMAND, operation, request)
-    return { body: answer, headers }
+    return { body: withoutFields(answer, removed).value, headers }
   }
 }
 
