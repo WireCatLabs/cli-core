@@ -3262,10 +3262,7 @@
       }
     },
     "import": {
-      "in": [],
-      "planned": {
-        "tg": "P1"
-      },
+      "in": ["tg"],
       "reason": "A Telegram Desktop export is the profile's own history, keyed by Telegram's chat and message ids, so tg loads it into that profile; other exports go to wcat's import: accounts"
     },
     "inbox": {
