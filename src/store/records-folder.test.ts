@@ -34,16 +34,22 @@ const FOLDER = [
   { name: "companies.csv", text: "external_id,name\r\nC-1,Acme Harbour Works\r\n" },
 ]
 
-const run = async (store: Awaited<ReturnType<typeof recordsFixture>>["store"], dryRun: boolean, batch: string) =>
+const run = async (
+  store: Awaited<ReturnType<typeof recordsFixture>>["store"],
+  dryRun: boolean,
+  batch: string,
+  chunk?: number,
+) =>
   ingest(store, envelopeOfFolder(FOLDER, { source: { ...SOURCE, batch_id: batch } }).envelope, {
     account: SOURCE.account,
     dryRun,
+    ...(chunk === undefined ? {} : { chunk }),
   })
 
 describe("a folder of tables", () => {
   it("checks and imports every file in one run, relations across files resolved, and again as all unchanged", async () => {
     const { store } = await recordsFixture(handles)
-    const checked = await run(store, true, "folder-1")
+    const checked = await run(store, true, "folder-1", 2)
     expect(checked).toMatchObject({ dryRun: true, created: 5, refused: 0, waiting: [], errors: [] })
     expect((await store.records.list({ ...SOURCE, limit: 10 })).items).toEqual([])
 

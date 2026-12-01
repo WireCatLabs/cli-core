@@ -1,5 +1,6 @@
 import { afterEach, expect, it } from "vitest"
 import { envelopeOf, recordsFixture, take, upsert } from "../testing/records.js"
+import { crmIdentityId } from "./sqlite/crm-ids.js"
 
 const handles: { close(): unknown }[] = []
 afterEach(async () => {
@@ -35,4 +36,21 @@ it("lists the people an import made as its account's people, as a people search 
     expect(await store.people.personOf({ provider: "email", id: address })).toMatchObject({
       uid: marta?.entity?.slice("person:".length),
     })
+})
+
+it("lists a CRM account's contacts, which no chat or mail recorded as seen, under that account only", async () => {
+  const { store, sql } = await recordsFixture(handles)
+  const key = { provider: "hubspot", account: "portal-1" }
+  const db = sql()
+  db.prepare("INSERT INTO accounts (provider, external_id, created_at, updated_at) VALUES (?, ?, 1, 1)").run(
+    key.provider,
+    key.account,
+  )
+  db.prepare(
+    "INSERT INTO identities (provider, external_id, name, created_at, updated_at) VALUES (?, ?, 'Lina Sorvo', 1, 1)",
+  ).run(key.provider, crmIdentityId(key, "5"))
+  expect((await store.people.people("hubspot", { account: "portal-1" })).all().map(({ name }) => name)).toEqual([
+    "Lina Sorvo",
+  ])
+  expect((await store.people.people("hubspot", { account: "portal-2" })).all()).toEqual([])
 })
