@@ -154,6 +154,7 @@ const NAMES = {
   "code_relations:account_id,to_type,target_external_ref WHERE to_id IS NULL": "code_relations_unresolved",
   "code_sync_queue:account_id,priority,order_at DESC,id WHERE given_up_at IS NULL": "code_sync_queue_next",
   "code_sync_queue:repository_id": "code_sync_queue_by_repository",
+  "tracker_items:account_id WHERE out_of_scope_at IS NOT NULL": "tracker_items_out_of_scope",
 }
 
 const parseKey = (k) => {

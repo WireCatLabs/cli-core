@@ -29,11 +29,15 @@ export const trackerTables = [
         generated: "upper(json_extract(data, '$.key'))",
         note: "an issue's key in upper case (`ENG-12`), computed by SQLite from `data` and never written",
       }),
+      c("out_of_scope_at", "integer", {
+        note: "its container left the chosen ones (`repos remove`); reads and search skip it until it is chosen again",
+      }),
     ],
     keys: [
       "UNIQUE (account_id, kind, external_id)",
       "INDEX (account_id, kind, parent_id)",
       "INDEX (account_id, key_folded) WHERE kind = 'issue'",
+      "INDEX (account_id) WHERE out_of_scope_at IS NOT NULL",
     ],
   },
   fts(

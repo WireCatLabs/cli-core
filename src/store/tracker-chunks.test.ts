@@ -145,6 +145,34 @@ describe("tracker chunks", () => {
     expect(await store.tracker.refreshChunks({ until: () => true })).toEqual({ dropped: 0, added: 0, left: false })
   })
 
+  it("finds the nearest items in scope, however near the ones of a container taken out of scope are", async () => {
+    const { store } = await fixture()
+    await store.tracker.save(
+      A,
+      "issue",
+      [
+        { ...issue("i1", "First"), team: "app" },
+        { ...issue("i2", "Second"), team: "web" },
+      ],
+      NOW,
+    )
+    const waiting = await embedAll(store)
+    expect(waiting).toHaveLength(2)
+    await store.tracker.scopeOut(A, ["issue"], ["web"], NOW + 1)
+    const nearWeb = unit(waiting.findIndex(({ text }) => text.includes("Second")))
+    expect(
+      (await store.tracker.nearest(MODEL, nearWeb, { limit: 1, accounts: [A] })).map(
+        ({ item }) => item.record.externalId,
+      ),
+    ).toEqual(["i1"])
+    await store.tracker.scopeOut(A, ["issue"], [], NOW + 2)
+    expect(
+      (await store.tracker.nearest(MODEL, nearWeb, { limit: 1, accounts: [A] })).map(
+        ({ item }) => item.record.externalId,
+      ),
+    ).toEqual(["i2"])
+  })
+
   it("finds the nearest live items of the accounts asked only, archived ones too, never deleted ones", async () => {
     const { store, database } = await fixture()
     await store.tracker.save(

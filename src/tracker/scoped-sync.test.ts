@@ -56,7 +56,7 @@ const live = async (store: MessageStore, kind: TrackerKind) =>
   (await store.tracker.list(account, kind)).items.map((one) => one.record.externalId).sort()
 
 describe("syncTracker over a tracker read one container at a time", () => {
-  it("**keeps a repository's rows when the owner takes it out of scope, and lists it in full when it is back**", async () => {
+  it("**keeps a repository's rows, hidden, when the owner takes it out of scope, and lists it in full when it is back**", async () => {
     const store = await storeOf()
     const source = fakeTrackerSource({ rows: twoRepos(), scoped: SCOPED })
     const first = await syncTracker(source, store, account, { now: T })
@@ -68,9 +68,13 @@ describe("syncTracker over a tracker read one container at a time", () => {
     const removed = await syncTracker(source, store, account, { now: T + DAYS, rescan: true })
     expect(removed.scopes).toEqual({ read: ["app"], refused: [], removed: ["web"] })
     expect(removed.synced.reduce((sum, one) => sum + one.unlisted, 0)).toBe(0)
-    expect(await live(store, "issue")).toEqual(["app#1", "app#2", "web#1", "web#2"])
-    expect(await live(store, "comment")).toEqual(["app-c", "web-c"])
-    expect(await live(store, "team")).toEqual(["app", "web"])
+    expect(await live(store, "issue")).toEqual(["app#1", "app#2"])
+    expect(await live(store, "comment")).toEqual(["app-c"])
+    expect(await live(store, "team")).toEqual(["app"])
+    expect(await store.tracker.get(account, "issue", "web#2")).toMatchObject({
+      deletedAt: null,
+      outOfScopeAt: T + DAYS,
+    })
 
     source.remove("issue", "web#2")
     source.choose(["app", "web"])
@@ -82,6 +86,75 @@ describe("syncTracker over a tracker read one container at a time", () => {
       unlisted: 1,
     })
     expect(await live(store, "issue")).toEqual(["app#1", "app#2", "web#1"])
+    expect(await live(store, "comment")).toEqual(["app-c", "web-c"])
+    expect(await store.tracker.get(account, "issue", "web#2")).toMatchObject({ outOfScopeAt: null })
+  })
+
+  it("**leaves a removed repository's issues out of search, links and the owner's tasks, until it is back**", async () => {
+    const rows = twoRepos()
+    rows.state = ["app", "web"].map((team) => ({
+      externalId: `${team}-todo`,
+      name: "Todo",
+      type: "unstarted" as const,
+      team,
+      position: 0,
+      updatedAt: T,
+    }))
+    rows.issue = (rows.issue ?? []).map((one) => ({
+      ...one,
+      state: `${one.team}-todo`,
+      assignee: "user-1",
+      description: `Fixes https://example.com/${one.externalId.replace("#", "/")}`,
+    }))
+    const store = await storeOf()
+    const source = fakeTrackerSource({ rows, scoped: SCOPED, self: "user-1" })
+    const first = await syncTracker(source, store, account, { now: T })
+    expect(first.tasks).toMatchObject({ opened: 4 })
+    const found = async () =>
+      (await store.tracker.find({ words: ["issue"], accounts: [account], kinds: ["issue"] })).items
+        .map((hit) => hit.item.record.externalId)
+        .sort()
+    const linked = async () =>
+      (await store.tracker.issuesByUrl("https://example.com/web/1")).map((one) => one.item.record.externalId)
+    const open = async () =>
+      (await store.tasks.query(`${account.provider}:${account.account}`, undefined, { limit: 100, offset: 0 }))
+        .filter(({ task }) => task.state === "open")
+        .map(({ task }) => task.source)
+        .sort()
+    expect(await found()).toEqual(["app#1", "app#2", "web#1", "web#2"])
+    expect(await linked()).toEqual(["web#1"])
+
+    source.choose(["app"])
+    const removed = await syncTracker(source, store, account, { now: T + DAYS })
+    expect(removed.tasks).toMatchObject({ closed: 2 })
+    expect(await found()).toEqual(["app#1", "app#2"])
+    expect(await linked()).toEqual([])
+    expect(await open()).toEqual(["tracker:issue/app#1", "tracker:issue/app#2"])
+    expect((await store.tracker.issueByKey(account, "web-1"))?.outOfScopeAt).toBe(T + DAYS)
+
+    source.choose(["app", "web"])
+    const back = await syncTracker(source, store, account, { now: T + 2 * DAYS })
+    expect(back.tasks).toMatchObject({ reopened: 2 })
+    expect(await found()).toEqual(["app#1", "app#2", "web#1", "web#2"])
+    expect(await linked()).toEqual(["web#1"])
+    expect(await open()).toHaveLength(4)
+  })
+
+  it("marks the rows of a container an older build took out of scope, and clears those of one it brought back", async () => {
+    const store = await storeOf()
+    const source = fakeTrackerSource({ rows: twoRepos(), scoped: SCOPED })
+    await syncTracker(source, store, account, { now: T })
+    await store.sync.setSyncState(account, "tracker:scopes", JSON.stringify({ v: 1, read: ["app"], out: ["web"] }))
+    source.choose(["app"])
+    await syncTracker(source, store, account, { now: T + DAYS })
+    expect(await live(store, "issue")).toEqual(["app#1", "app#2"])
+
+    // An older build reads web again and writes the scopes with no mark cleared.
+    await store.sync.setSyncState(account, "tracker:scopes", JSON.stringify({ v: 1, read: ["app", "web"], out: [] }))
+    source.choose(["app", "web"])
+    await syncTracker(source, store, account, { now: T + 2 * DAYS })
+    expect(await live(store, "issue")).toEqual(["app#1", "app#2", "web#1", "web#2"])
+    expect(await live(store, "comment")).toEqual(["app-c", "web-c"])
   })
 
   it("**marks deleted only inside the repository listed in full, and none of a refused one**", async () => {

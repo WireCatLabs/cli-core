@@ -101,11 +101,12 @@ const SCOPE_OF: Partial<Record<SourceType, string>> = {
 
 export const TEAM_KEYS =
   "SELECT DISTINCT key_folded AS key FROM tracker_items " +
-  "WHERE account_id = ? AND kind = 'team' AND deleted_at IS NULL AND key_folded IS NOT NULL"
+  "WHERE account_id = ? AND kind = 'team' AND deleted_at IS NULL AND out_of_scope_at IS NULL AND key_folded IS NOT NULL"
 
 /** `kind = 'issue'` is written out, or SQLite cannot use the partial index on `key_folded`. */
 export const ISSUE_OF_KEY =
-  "SELECT id FROM tracker_items WHERE account_id = ? AND kind = 'issue' AND key_folded = ? AND deleted_at IS NULL"
+  "SELECT id FROM tracker_items WHERE account_id = ? AND kind = 'issue' AND key_folded = ? AND deleted_at IS NULL " +
+  "AND out_of_scope_at IS NULL"
 
 /**
  * Issue keys as tracker accounts hold them: a key is written only when a team of an account of the text's scope has

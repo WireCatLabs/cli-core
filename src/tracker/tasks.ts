@@ -102,7 +102,15 @@ export interface TrackerTaskChanges {
   renamed: number
 }
 
-type Why = "completed" | "canceled" | "duplicate" | "deleted" | "archived" | "reassigned" | "unassigned"
+type Why =
+  | "completed"
+  | "canceled"
+  | "duplicate"
+  | "deleted"
+  | "archived"
+  | "out-of-scope"
+  | "reassigned"
+  | "unassigned"
 
 const closing: Record<Why, { as: ClosedState; reason: (provider: string) => string }> = {
   completed: { as: "done", reason: (provider) => `the issue was completed in ${provider}` },
@@ -110,6 +118,10 @@ const closing: Record<Why, { as: ClosedState; reason: (provider: string) => stri
   duplicate: { as: "dismissed", reason: (provider) => `the issue was marked a duplicate in ${provider}` },
   deleted: { as: "dismissed", reason: (provider) => `the issue was deleted in ${provider}` },
   archived: { as: "dismissed", reason: (provider) => `the issue was archived in ${provider}` },
+  "out-of-scope": {
+    as: "dismissed",
+    reason: (provider) => `the issue's team or repository is no longer synced from ${provider}`,
+  },
   reassigned: { as: "dismissed", reason: (provider) => `the issue was assigned to someone else in ${provider}` },
   unassigned: { as: "dismissed", reason: (provider) => `the issue was unassigned in ${provider}` },
 }
@@ -195,13 +207,15 @@ export const syncTrackerTasks = async (
         ? "deleted"
         : issue?.archivedAt
           ? "archived"
-          : type === "completed" || type === "canceled" || type === "duplicate"
-            ? type
-            : task.origin === "rule" && !picked.has(task.id) && issue?.assignee !== self
-              ? issue?.assignee
-                ? "reassigned"
-                : "unassigned"
-              : undefined
+          : found.outOfScopeAt !== null
+            ? "out-of-scope"
+            : type === "completed" || type === "canceled" || type === "duplicate"
+              ? type
+              : task.origin === "rule" && !picked.has(task.id) && issue?.assignee !== self
+                ? issue?.assignee
+                  ? "reassigned"
+                  : "unassigned"
+                : undefined
     const closed = isClosedState(task.state)
     const reopen =
       closed &&

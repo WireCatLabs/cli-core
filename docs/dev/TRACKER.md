@@ -77,12 +77,16 @@ sync commits once a page of changes or ids, once to end a kind's id pass and onc
   container (a team itself, the states, labels, sprints and issues whose `team` it is, the comments of those issues),
   and only when it listed the container in full with no gap: a container the sign-in was refused in (gone, or out of
   the token's reach) keeps its rows and is named in `scopes.refused`. A container the owner took out of scope (`repos
-  remove`) is not read and never swept; it is named in `scopes.removed` and its rows stay as they were. When it is
-  chosen again its cursors start over, so it is listed in full. A kind read across containers (GitHub's users) gets
+  remove`) is not read and never swept; it is named in `scopes.removed`, and its rows stay, marked
+  `out_of_scope_at` (store version 85): lists, search, `issuesByUrl` and meaning skip them, `get` and `issueByKey`
+  still answer them with `outOfScopeAt`, and an owner's task from one of its issues closes. Each sync sets and clears
+  the marks from the chosen containers, in the transaction that writes `tracker:scopes`, so a store an older build
+  synced is put right too, and an issue written into a removed container (`issues create`) shows until the next
+  sync marks it. A tracker-key mention links no marked issue: the marks relink the keys they change. When it is chosen again the marks clear, its tasks open again, and its cursors start over, so it is
+  listed in full. A kind read across containers (GitHub's users) gets
   no id pass in such a tracker: it cannot tell a deleted row from one of a container taken out of scope. A tracker
   without `scopes` (Linear) syncs as before, under the same state names. `--allow-deletions <count>` lets that many
-  through in each container's pass. Until the next store version gives the rows of a removed container a mark of their
-  own, they still show in reads and search, and an open issue of one assigned to the owner stays an open task.
+  through in each container's pass.
 - **Budget.** The engine takes one request from `options.budget` before each call. A run that stops answers
   `state: "partial"` and `stopped`; the kinds it finished are skipped by the next run until every kind has had its
   round, so a budget smaller than the number of kinds still moves on.

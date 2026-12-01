@@ -32,6 +32,7 @@ const UNDO: Record<number, string> = {
     .map((table) => `DROP TABLE ${table};`)
     .join(" "),
   84: "DROP INDEX tracker_items_by_account_id_key_folded; ALTER TABLE tracker_items DROP COLUMN key_folded;",
+  85: "DROP INDEX tracker_items_out_of_scope; ALTER TABLE tracker_items DROP COLUMN out_of_scope_at;",
   82:
     "DROP INDEX messages_by_sender_identity_id_outgoing_chat_id; " +
     "DROP INDEX messages_by_chat_id_outgoing_sender_identity_id; " +

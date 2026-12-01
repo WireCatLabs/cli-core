@@ -47,7 +47,7 @@ import { SOURCE_WORDS } from "./words.js"
 /** A live issue before a deleted one; `kind = 'issue'` is written out, or SQLite cannot use the partial index. */
 export const ISSUE_BY_KEY =
   "FROM tracker_items t WHERE t.account_id = ? AND t.kind = 'issue' AND t.key_folded = upper(?) " +
-  "ORDER BY t.deleted_at IS NOT NULL LIMIT 1"
+  "ORDER BY t.deleted_at IS NOT NULL, t.out_of_scope_at IS NOT NULL LIMIT 1"
 
 /** One stored tracker record with what the store keeps beside it. */
 export interface TrackerItem<K extends TrackerKind = TrackerKind> {
@@ -55,6 +55,8 @@ export interface TrackerItem<K extends TrackerKind = TrackerKind> {
   record: TrackerRecords[K]
   /** The tracker no longer lists it. */
   deletedAt: number | null
+  /** Its container left the chosen ones (`TrackerStore.scopeOut`): lists and search skip it. */
+  outOfScopeAt: number | null
   syncedAt: number
 }
 
@@ -162,6 +164,18 @@ export interface TrackerStore {
    * so a later row holding the words may be left out; `hasMore` is set while the page found any.
    */
   find(search: TrackerSearch): Promise<{ items: TrackerHit[]; hasMore: boolean; capped?: true }>
+  /**
+   * Marks the rows of `kinds` in each container of `out` as out of scope, and clears the mark of every row whose
+   * container is not in `out` any more, with `state` in the same transaction. Lists, search, `issuesByUrl` and
+   * meaning skip a marked row; `get` and `issueByKey` still answer it, with `outOfScopeAt`. Answers how many changed.
+   */
+  scopeOut(
+    key: AccountKey,
+    kinds: readonly TrackerKind[],
+    out: readonly string[],
+    now: number,
+    state?: Record<string, string>,
+  ): Promise<number>
   /** Live rows of the kind, archived ones included; with `scope`, of that container only. */
   count(key: AccountKey, kind: TrackerKind, scope?: string): Promise<number>
   /** The tracker users among `users` whose e-mail, in any letter case, an identity linked to one person has. */
@@ -210,10 +224,11 @@ const itemOf = <K extends TrackerKind>(row: Row): TrackerItem<K> => ({
   kind: String(row.kind) as K,
   record: JSON.parse(String(row.data)) as TrackerRecords[K],
   deletedAt: row.deleted_at == null ? null : Number(row.deleted_at),
+  outOfScopeAt: row.out_of_scope_at == null ? null : Number(row.out_of_scope_at),
   syncedAt: Number(row.synced_at),
 })
 
-const COLUMNS = "t.kind, t.data, t.deleted_at, t.synced_at"
+const COLUMNS = "t.kind, t.data, t.deleted_at, t.out_of_scope_at, t.synced_at"
 
 const definedOnly = (record: object): Record<string, unknown> =>
   Object.fromEntries(Object.entries(record).filter(([, value]) => value !== undefined))
@@ -251,7 +266,7 @@ const linksOf = (data: unknown): string =>
 export const ISSUES_BY_URL =
   "SELECT DISTINCT t.id FROM mentions mn JOIN tracker_items t ON t.id = mn.source_id " +
   "WHERE mn.kind = 'url' AND mn.value = ? AND mn.source_type = 'tracker_item' AND t.kind = 'issue' " +
-  "AND t.deleted_at IS NULL ORDER BY t.id"
+  "AND t.deleted_at IS NULL AND t.out_of_scope_at IS NULL ORDER BY t.id"
 
 const ISSUE_FIELDS = { assignee: "assignee", project: "project", state: "state", sprint: "sprint" } as const
 
@@ -529,12 +544,57 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
     })
   }
 
+  const scopeOut = (
+    key: AccountKey,
+    kinds: readonly TrackerKind[],
+    out: readonly string[],
+    now: number,
+    state?: Record<string, string>,
+  ) => {
+    const found = findAccountPk(context, key)
+    if (found === undefined && !state) return 0
+    return write(database, () => {
+      const accountId = found ?? accountPk(context, key)
+      const keys = new Set<string>()
+      const changed = (rows: Row[]) => {
+        for (const row of rows) if (row.kind === "issue" && row.key_folded) keys.add(String(row.key_folded))
+        return rows.length
+      }
+      // Reads the marked rows through their partial index, so a sync with nothing out of scope reads none.
+      let count = changed(
+        database
+          .prepare(
+            "UPDATE tracker_items SET out_of_scope_at = NULL WHERE account_id = ? AND out_of_scope_at IS NOT NULL AND " +
+              "(kind NOT IN (SELECT value FROM json_each(?)) OR coalesce(CASE kind WHEN 'team' THEN external_id " +
+              "WHEN 'comment' THEN (SELECT i.parent_id FROM tracker_items i WHERE i.account_id = " +
+              "tracker_items.account_id AND i.kind = 'issue' AND i.external_id = tracker_items.parent_id) ELSE " +
+              "parent_id END, '') NOT IN (SELECT value FROM json_each(?))) RETURNING kind, key_folded",
+          )
+          .all(accountId, JSON.stringify(kinds), JSON.stringify(out)),
+      )
+      // Every sync, so a row written into a container after it left (`issues create`) is marked too.
+      for (const kind of kinds) {
+        const mark = database.prepare(
+          "UPDATE tracker_items SET out_of_scope_at = ? WHERE account_id = ? AND kind = ? " +
+            `AND out_of_scope_at IS NULL${inScope(kind)} RETURNING kind, key_folded`,
+        )
+        for (const scope of out)
+          count += changed(mark.all(now, accountId, kind, ...scopeParams(kind, accountId, scope)))
+      }
+      relinkTrackerKeys(database, now, [...keys])
+      saveStates(accountId, state)
+      return count
+    })
+  }
+
   const list = <K extends TrackerKind>(key: AccountKey, kind: K, filter: TrackerFilter = {}) => {
     const accountId = findAccountPk(context, key)
     if (accountId === undefined) return { items: [] as TrackerItem<K>[], hasMore: false }
     const limit = Math.min(Math.max(filter.limit ?? 100, 1), MOST)
     const params: (string | number)[] = [accountId, kind]
-    let sql = `SELECT ${COLUMNS} FROM tracker_items t WHERE t.account_id = ? AND t.kind = ? AND t.deleted_at IS NULL`
+    let sql =
+      `SELECT ${COLUMNS} FROM tracker_items t WHERE t.account_id = ? AND t.kind = ? AND t.deleted_at IS NULL ` +
+      "AND t.out_of_scope_at IS NULL"
     if (!filter.archived) sql += " AND t.archived_at IS NULL"
     if (filter.parent !== undefined) {
       sql += " AND t.parent_id = ?"
@@ -593,7 +653,7 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
     let sql =
       "SELECT t.id FROM tracker_items t " +
       "JOIN (SELECT rowid, rank FROM tracker_item_words WHERE tracker_item_words MATCH ?) w ON w.rowid = t.id " +
-      "WHERE t.deleted_at IS NULL"
+      "WHERE t.deleted_at IS NULL AND t.out_of_scope_at IS NULL"
     if (accounts !== undefined) {
       sql += ` AND t.account_id IN (${scoped.map(() => "?").join(", ")})`
       for (const id of scoped) params.push(id)
@@ -735,6 +795,7 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
           ]
         })
     },
+    scopeOut: async (key, kinds, out, now, state) => scopeOut(key, kinds, out, now, state),
     list: async (key, kind, filter) => list(key, kind, filter),
     find: async (search) => find(search),
     count: async (key, kind, scope) => {

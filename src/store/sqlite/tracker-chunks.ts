@@ -238,7 +238,7 @@ export const refreshTrackerChunks = (
 
 const LIVE =
   `k.chunkable_type = '${TRACKER_CHUNK}' AND EXISTS (SELECT 1 FROM tracker_items t WHERE t.id = k.chunkable_id ` +
-  "AND t.deleted_at IS NULL)"
+  "AND t.deleted_at IS NULL AND t.out_of_scope_at IS NULL)"
 
 const UNEMBEDDED = `${LIVE} AND NOT EXISTS (SELECT 1 FROM embeddings v WHERE v.model = ? AND v.content_hash = k.content_hash)`
 

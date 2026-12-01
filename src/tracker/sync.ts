@@ -194,10 +194,13 @@ export const syncTracker = async (
   const before = parsed<ScopeState>((await store.sync.syncState(account, SCOPES))?.value)
   const left = scopes ? (before?.read ?? []).filter((one) => !scopes.includes(one)) : []
   const out = scopes ? [...new Set([...(before?.out ?? []), ...left])].filter((one) => !scopes.includes(one)) : []
-  // A container back in scope is listed from nothing: its old cursor would skip what changed while it was out.
-  if (left.length > 0)
-    await store.sync.applyDelta(account, {
-      state: Object.fromEntries(
+  // Every sync, not only when a container leaves: a store an older build synced holds containers out with no mark,
+  // and one it brought back still marked.
+  if (scopes)
+    await store.tracker.scopeOut(account, [...scopedKinds], out, now, {
+      [SCOPES]: JSON.stringify({ v: 1, read: scopes, out } satisfies ScopeState),
+      // A container back in scope is listed from nothing: its old cursor would skip what changed while it was out.
+      ...Object.fromEntries(
         left.flatMap((scope) =>
           [...scopedKinds].flatMap((kind) => [
             [trackerCursorName(kind, scope), "null"],
@@ -302,7 +305,6 @@ export const syncTracker = async (
         ? JSON.stringify({ v: 1, done: [...done], ...(mode.full ? { rescan: true } : {}) })
         : "null",
       [GAPS]: JSON.stringify(report.gaps),
-      ...(scopes ? { [SCOPES]: JSON.stringify({ v: 1, read: scopes, out } satisfies ScopeState) } : {}),
     },
   })
   const passes = await Promise.all(

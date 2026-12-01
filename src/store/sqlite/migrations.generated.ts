@@ -2486,5 +2486,12 @@ export const GENERATED: { name: string; statements: string[] }[] = [
       "ALTER TABLE `tracker_items` ADD `key_folded` text GENERATED ALWAYS AS (upper(json_extract(data, '$.key'))) VIRTUAL;",
       "CREATE INDEX `tracker_items_by_account_id_key_folded` ON `tracker_items` (`account_id`,`key_folded`) WHERE kind = 'issue';"
     ]
+  },
+  {
+    "name": "20261201063600_version-85-tracker-out-of-scope",
+    "statements": [
+      "ALTER TABLE `tracker_items` ADD `out_of_scope_at` integer;",
+      "CREATE INDEX `tracker_items_out_of_scope` ON `tracker_items` (`account_id`) WHERE out_of_scope_at IS NOT NULL;"
+    ]
   }
 ]

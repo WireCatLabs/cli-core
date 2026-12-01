@@ -56,7 +56,7 @@ export const TITLE_INDEXES = {
     of: "tracker_items",
     columns: ["title"],
     at: "coalesce(b.source_updated_at, b.synced_at)",
-    live: "b.deleted_at IS NULL AND b.kind = 'issue'",
+    live: "b.deleted_at IS NULL AND b.out_of_scope_at IS NULL AND b.kind = 'issue'",
   },
   person: { table: "person_names_fts", of: "persons", columns: ["name"], at: "b.updated_at", live: "1" },
 } as const satisfies Record<string, TitleIndex>

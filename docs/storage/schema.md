@@ -3330,8 +3330,9 @@ One team, user, workflow state, label, project, issue or comment of an issue tra
 | `deleted_at` | integer |  |  | the tracker no longer lists it; sync never hard-deletes |
 | `synced_at` | integer | not null |  |  |
 | `key_folded` | text | generated |  | an issue's key in upper case (`ENG-12`), computed by SQLite from `data` and never written |
+| `out_of_scope_at` | integer |  |  | its container left the chosen ones (`repos remove`); reads and search skip it until it is chosen again |
 
-*Keys and indexes:* `UNIQUE (account_id, kind, external_id)`, `INDEX (account_id, kind, parent_id)`, `INDEX (account_id, key_folded) WHERE kind = 'issue'`
+*Keys and indexes:* `UNIQUE (account_id, kind, external_id)`, `INDEX (account_id, kind, parent_id)`, `INDEX (account_id, key_folded) WHERE kind = 'issue'`, `INDEX (account_id) WHERE out_of_scope_at IS NOT NULL`
 
 *Checks:* `CHECK ("data" IS NULL OR json_valid("data"))`
 
