@@ -23,6 +23,7 @@ import { holdingText } from "./note-index.js"
 import { hasBothEnds, insertLink, type Link, linkOf } from "./notes.js"
 import type { StoreContext } from "./open.js"
 import { type Organization, type OrganizationsStore, organizationOf, organizationsStoreOver } from "./organizations.js"
+import { type OwnerProfileStore, ownerProfileOver } from "./owner-profile.js"
 import type { ProposedAction } from "./proposed-actions.js"
 import { type ColumnMap, queryFilter } from "./query-filter.js"
 import {
@@ -128,6 +129,7 @@ export interface KnowledgeStore
   extends VocabularyStore,
     MeetingProjectsStore,
     OrganizationsStore,
+    OwnerProfileStore,
     RelationReads,
     SourceReviewStore {
   taskIds(
@@ -533,6 +535,7 @@ export const knowledgeStoreOver = (context: StoreContext): KnowledgeStore => {
   return {
     ...vocabularyStoreOver(context),
     ...organizationsStoreOver(context),
+    ...ownerProfileOver(context),
     ...meetingProjectsStoreOver(context),
     ...relationReadsOver(context),
     taskIds: async (key, options = {}) => {

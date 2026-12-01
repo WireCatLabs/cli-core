@@ -63,7 +63,7 @@ export interface TaskLine {
 }
 
 export interface OrganizationContext {
-  organization: Organization & { own: boolean }
+  organization: Organization
   categories: Category[]
   /** Its members, each once with every role and the standing of each; the current ones first. */
   people: Section<Related>
@@ -162,7 +162,6 @@ export const organizationContext = async (
   const [organization] = await store.knowledge.organizations(parseLucene(`id:${id}`))
   if (!organization) throw new CliError("not_found", `no ${ref} in the store`)
   const scope = scopeOf(accounts, deniedKinds, viewing)
-  const own = (await store.knowledge.ownOrganizations()).some((one) => one.ref === ref)
   const { edges, full } = await edgesOf(store, ref, scope)
   const names = await namesOf(
     store,
@@ -261,7 +260,7 @@ export const organizationContext = async (
   const about = `about:${ref}`
   const more = { more: full }
   return {
-    organization: { ...organization, own },
+    organization,
     categories,
     people: sectionOf(people, limit, `relationships list ${about} kind:member-of`, more),
     customers: sectionOf(customers, limit, `relationships list to:${ref} kind:customer-of`, more),

@@ -7,12 +7,13 @@ export const ORGANIZATIONS_QUERY: QueryRegistry = {
   entity: "organization",
   backend: "sql",
   fields: queryFieldsOf(organization, {
-    native: ["id", "kind", "scope", "created_at"],
+    native: ["id", "kind", "scope", "own", "created_at"],
     examples: {
       id: "id:1",
       kind: "kind:company",
       name: "name:*acme*",
       scope: "scope:work",
+      own: "own:true",
       created_at: "created_at>=2026-01-01",
     },
   }),

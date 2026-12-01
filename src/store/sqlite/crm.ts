@@ -88,8 +88,9 @@ export interface CrmSaved {
   droppedPending?: number
 }
 
+/** `organization` is a store organization by its own id: an own company the owner marked, which no CRM row holds. */
 interface CrmRef {
-  type: DealKind | "contact" | "user" | "company"
+  type: DealKind | "contact" | "user" | "company" | "organization"
   id: string
 }
 
@@ -407,6 +408,12 @@ export const crmCopiesOver = (context: StoreContext, people: AccountPeople): Crm
     if (ref.type === "contact" || ref.type === "user") {
       const person = personIdOf(key, ref.id, ref.type)
       return person === null ? null : `person:${person}`
+    }
+    if (ref.type === "organization") {
+      const live = database
+        .prepare("SELECT id FROM organizations WHERE id = ? AND deleted_at IS NULL")
+        .get(Number(ref.id))
+      return live ? `organization:${live.id}` : null
     }
     // A row the CRM deleted is no end: a relationship waiting for it is never written.
     const row =
@@ -756,15 +763,14 @@ export const crmCopiesOver = (context: StoreContext, people: AccountPeople): Crm
       return { saved: organizations.length, skipped: [] }
     })
 
-  const ownCompanies = (accountId: number): string[] =>
+  /** Every own company in the store, the owner's marks and any CRM's alike (NEED-2963 A), not only this account's. */
+  const ownCompanies = (): string[] =>
     database
       .prepare(
-        "SELECT r.external_id FROM records r JOIN organizations o ON o.id = r.entity_id WHERE r.account_id = ? " +
-          "AND r.type = 'organization' AND r.entity_type = 'organization' AND r.deleted_at IS NULL " +
-          "AND json_extract(o.metadata, '$.own') = 1 ORDER BY o.id",
+        "SELECT id FROM organizations WHERE deleted_at IS NULL AND json_extract(metadata, '$.own') = 1 ORDER BY id",
       )
-      .all(accountId)
-      .map((row) => String(row.external_id))
+      .all()
+      .map((row) => String(row.id))
 
   /**
    * Every stored company of the account against `crm.<provider>:<account>.company-types`, after the run read them all:
@@ -775,8 +781,8 @@ export const crmCopiesOver = (context: StoreContext, people: AccountPeople): Crm
       const accountId = account(key)
       const tally = tallied()
       const types = crmCompanyTypes(database, key)
-      const own = ownCompanies(accountId)
-      const mine = own.flatMap((id) => refOf(key, accountId, { type: "company", id }) ?? [])
+      const own = ownCompanies()
+      const mine = own.map((id) => `organization:${id}`)
       const companies = database
         .prepare(
           "SELECT external_id, entity_id, json_extract(fields, '$.type') AS type FROM records WHERE account_id = ? " +
@@ -785,7 +791,7 @@ export const crmCopiesOver = (context: StoreContext, people: AccountPeople): Crm
         )
         .all(accountId)
       for (const company of companies) {
-        if (own.includes(String(company.external_id))) continue
+        if (own.includes(String(company.entity_id))) continue
         const ref = `organization:${company.entity_id}`
         const meaning = company.type == null ? undefined : types[String(company.type)]
         const relationships = mine.flatMap((other): ReportedRelation[] => {
@@ -809,11 +815,11 @@ export const crmCopiesOver = (context: StoreContext, people: AccountPeople): Crm
     const pending = pendingBook(accountId)
     for (const user of users) nameUnnamed(key, user.externalId, "user", textOf(user.name, 200))
     const active = new Map(users.filter((user) => user.active !== false).map((user) => [user.externalId, user]))
-    const own = ownCompanies(accountId)
+    const own = ownCompanies()
     if (own.length === 0)
       tally.issues.push({
         reason: "crm.own-unknown",
-        message: "no own company of this account is stored, so no user is its employee yet",
+        message: "no own company is stored, so no user is its employee yet",
       })
     const byId = new Map((departments ?? []).map((department) => [department.externalId, department]))
     for (const user of users) {
@@ -822,19 +828,18 @@ export const crmCopiesOver = (context: StoreContext, people: AccountPeople): Crm
       if (ref === null) continue
       const working = active.has(user.externalId)
       const position = textOf(user.position, 200)
-      if (own.length) {
-        const wanted = working
-          ? own.map((id) => ({
-              from: self,
-              to: { type: "company" as const, id },
-              kind: "member-of" as const,
-              role: "employee",
-              ...(position ? { metadata: { position } } : {}),
-            }))
-          : []
-        const scope = { from: [ref], kinds: ["member-of" as const], roles: ["employee"] }
-        reportFrom(key, accountId, self, wanted, scope, tally, pending)
-      }
+      // No own company left withdraws what an earlier one made: the owner took his mark back.
+      const wanted = working
+        ? own.map((id) => ({
+            from: self,
+            to: { type: "organization" as const, id },
+            kind: "member-of" as const,
+            role: "employee",
+            ...(position ? { metadata: { position } } : {}),
+          }))
+        : []
+      const scope = { from: [ref], kinds: ["member-of" as const], roles: ["employee"] }
+      reportFrom(key, accountId, self, wanted, scope, tally, pending)
       // Without departments, or without a user's own list of them, who it reports to is unknown, not none.
       if (departments === undefined || user.departments === undefined) continue
       const heads = new Set<string>()

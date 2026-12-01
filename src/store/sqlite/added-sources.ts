@@ -17,6 +17,7 @@ import {
   type NoteFolder,
   pathParts,
   requiredThing,
+  roleAbout,
   thingRef,
 } from "./notes.js"
 import type { StoreContext } from "./open.js"
@@ -43,6 +44,8 @@ export interface AddedSourceInput {
   subjects?: readonly string[]
   /** The owner's subjects are his statement; an agent's wait unconfirmed, as its links always do. */
   by: Decider
+  /** The role of the owner's `about` links to the subjects, such as `profile`; an agent's subjects take none. */
+  role?: string
   /** Where the caller keeps a copy of the file. Without it only the text is kept, and nothing claims a copy. */
   keepCopy?: { path: string }
   metadata?: DocumentMetadata
@@ -295,11 +298,14 @@ export const addedSourcesOver = (context: StoreContext): AddedSources => {
           .get(Number(account.id), externalId)
       : undefined
   }
-  const about = (id: number, subjects: readonly string[], by: Decider): string[] => {
+  const about = (id: number, subjects: readonly string[], by: Decider, role?: string): string[] => {
     const at = now()
     for (const subject of subjects) {
       if (by === "owner") {
-        const link = insertLink(context, { from: `document:${id}`, to: subject, kind: "about", origin: "owner" })
+        const link =
+          role === undefined
+            ? insertLink(context, { from: `document:${id}`, to: subject, kind: "about", origin: "owner" })
+            : roleAbout(context, `document:${id}`, subject, role)
         // An agent's proposal of the same subject is what the owner now states.
         if (!link.confirmed)
           database
@@ -433,12 +439,12 @@ export const addedSourcesOver = (context: StoreContext): AddedSources => {
             duplicateOf: null,
             kept: source.copy !== null || own.storage === "copy" ? "copy" : "text",
             changed: revised,
-            subjects: about(id, subjects, input.by),
+            subjects: about(id, subjects, input.by, input.role),
           }
         }
         const duplicate = duplicateOf(source.hashes)
         if (duplicate !== undefined) {
-          const linked = about(duplicate, subjects, input.by)
+          const linked = about(duplicate, subjects, input.by, input.role)
           const note = documentAt(duplicate)
           return { note, created: false, duplicateOf: note.ref, kept: null, changed: false, subjects: linked }
         }
@@ -464,7 +470,7 @@ export const addedSourcesOver = (context: StoreContext): AddedSources => {
           duplicateOf: null,
           kept: kept.storage,
           changed: true,
-          subjects: about(id, subjects, input.by),
+          subjects: about(id, subjects, input.by, input.role),
         }
       })
     },

@@ -46,6 +46,15 @@ export interface AccountsStore extends AccountAccounts {
    * missing account is `not_found`.
    */
   setScope(key: AccountKey, scope: StoredAccount["scope"]): Promise<StoredAccount>
+  /**
+   * The organization an account belongs to (`organization:<id>`), such as a folder of a company's documents; it makes
+   * the account `work` unless `scope` says otherwise. `null` takes it away and keeps the scope.
+   */
+  setOrganization(
+    key: AccountKey,
+    organization: string | null,
+    scope?: StoredAccount["scope"],
+  ): Promise<StoredAccount & { organization: string | null }>
   /** The account groups `--source group:<name>` reads: each group's entries as saved, store-wide. */
   accountGroups(): Promise<AccountGroups>
   /** Saves one group's entries; `undefined` removes the group. */
@@ -101,6 +110,8 @@ export const accountsStoreOver = (context: StoreContext, keyed: AccountAccounts)
     accounts: async () => accounts.heldAccounts(context),
     storedAccounts: async () => accounts.storedAccounts(context),
     setScope: async (key, scope) => write(database, () => accounts.setAccountScope(context, key, scope)),
+    setOrganization: async (key, organization, scope) =>
+      write(database, () => accounts.setAccountOrganization(context, key, organization, scope)),
     accountGroups: async () => accountGroupsOf(database),
     profiles: async () => profilesOf(database),
     saveProfile: async (app, profile, key) =>

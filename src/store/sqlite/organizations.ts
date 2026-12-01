@@ -22,18 +22,27 @@ export interface Organization {
   scope: (typeof SCOPES)[number]
   /** What it does, from the company domains it holds (`domain-organizations.ts`); none for most. */
   sector: Sector | null
+  /** One of the owner's own companies: his mark, else a CRM's own-company flag. */
+  own: boolean
+  /** Who said whether it is own: the owner, whose word a CRM never changes, or a CRM; `null` when nobody did. */
+  ownBy: "owner" | "crm" | null
   createdAt: string
 }
 
-export const organizationOf = (row: Row): Organization => ({
-  id: String(row.id),
-  ref: `organization:${row.id}`,
-  kind: row.kind as Organization["kind"],
-  name: String(row.name),
-  scope: row.scope as Organization["scope"],
-  sector: (JSON.parse(String(row.metadata ?? "{}")) as { sector?: Sector }).sector ?? null,
-  createdAt: new Date(Number(row.created_at)).toISOString(),
-})
+export const organizationOf = (row: Row): Organization => {
+  const metadata = JSON.parse(String(row.metadata ?? "{}")) as { sector?: Sector; own?: unknown; own_by?: unknown }
+  return {
+    id: String(row.id),
+    ref: `organization:${row.id}`,
+    kind: row.kind as Organization["kind"],
+    name: String(row.name),
+    scope: row.scope as Organization["scope"],
+    sector: metadata.sector ?? null,
+    own: metadata.own === true,
+    ownBy: metadata.own_by === "owner" || metadata.own_by === "crm" ? metadata.own_by : null,
+    createdAt: new Date(Number(row.created_at)).toISOString(),
+  }
+}
 
 export interface OrganizationsStore {
   /** At most 500, by name; with `filter.category`, only that category's, chosen in SQL. */
@@ -87,6 +96,7 @@ const organizationsReadsOver = ({ database, now }: StoreContext): Omit<Organizat
           id: { type: "kw", sql: "CAST(id AS TEXT)" },
           kind: { type: "enum", sql: "kind" },
           scope: { type: "enum", sql: "scope" },
+          own: { type: "bool", sql: "coalesce(json_extract(metadata, '$.own'), 0)" },
           created_at: { type: "time", sql: "created_at" },
         },
         { zone: timezoneOf() },

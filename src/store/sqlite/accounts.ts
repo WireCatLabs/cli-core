@@ -122,6 +122,33 @@ export const setAccountScope = (
   return { ...held, scope }
 }
 
+/**
+ * The organization an account belongs to, such as a folder of a company's documents. An organization makes the account
+ * `work` unless `scope` says otherwise, through `setAccountScope`; `null` takes the organization away and keeps the scope.
+ */
+export const setAccountOrganization = (
+  context: StoreContext,
+  key: AccountKey,
+  organization: string | null,
+  scope?: StoredAccount["scope"],
+): StoredAccount & { organization: string | null } => {
+  const held = storedAccount(context, key)
+  const id =
+    organization === null
+      ? null
+      : Number(
+          context.database
+            .prepare("SELECT id FROM organizations WHERE id = ? AND deleted_at IS NULL")
+            .get(Number(/^(?:organization:)?([1-9]\d*)$/u.exec(organization.trim())?.[1]))?.id ?? Number.NaN,
+        )
+  if (Number.isNaN(id)) throw new CliError("not_found", `no organization ${organization}`)
+  context.database
+    .prepare("UPDATE accounts SET organization_id = ?, updated_at = ? WHERE id = ?")
+    .run(id, context.now(), held.id)
+  const after = setAccountScope(context, key, scope ?? (id === null ? held.scope : "work"))
+  return { ...after, organization: id === null ? null : `organization:${id}` }
+}
+
 /** Identity and person rows a person's own record keeps, not evidence that anyone saw them. */
 export const OWN = new Set(["identity_links", "identity_link_events", "identity_revisions"])
 

@@ -151,7 +151,7 @@ export const personContext: v.GenericSchema = v.strictObject({
  * @experimental
  */
 export const organizationContext: v.GenericSchema = v.strictObject({
-  organization: v.strictObject({ ...organization.entries, own: v.boolean() }),
+  organization,
   categories,
   people: section(related),
   customers: section(related),

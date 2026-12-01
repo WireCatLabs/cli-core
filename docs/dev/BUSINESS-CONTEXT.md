@@ -94,7 +94,18 @@ category, accounts })` filters by one in SQL for `organizations list category:<c
 organization, `supplier` one an own organization is `customer-of`, `partner` `partner-of` one, `employer` one the
 owner's person is `member-of` as `employee`, `contractor` or `founder`. Own organizations are
 `organizations.metadata.own`: the owner's mark (`knowledge.setOwnOrganization`, `own_by: "owner"`), which a sync
-never changes, else a CRM's own-company flag.
+never changes, else a CRM's own-company flag. Each organization carries `own` and `ownBy` (`owner`, `crm` or
+`null`), and `own:true` in its query keeps the own ones.
+
+## The owner's profile — `knowledge.ownerProfile()`
+
+One read of who the owner is, for `wcat owner show`: the owner's `persons` row (every store has one, with or without
+identities), the note about it with an `about` link of role `profile` (`PROFILE_ROLE`; `notes.addNote({ role })`
+writes it, the subject too), the sources added by hand about it (`notes.saveAddedSource({ subjects, role })`), the
+folders (a `folder:<id>` documents or import account linked `about` of role `profile`, with `settings.path`, its live
+documents and its last write), and every own company by id with its `domain` identities, the owner's role and position
+from a usable `member-of` link, and the same about text, files and folders. Texts are whole; a caller cuts them.
+`accounts.setOrganization(key, organization, scope?)` files an account under an organization and makes it `work`.
 
 ## Testing
 

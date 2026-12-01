@@ -181,8 +181,11 @@ export interface NotesStore extends NoteSearch, ImportedDocuments, AddedSources,
    * and `unsynced` keep the last text as a version and blank it; `unavailable` keeps the text on the document.
    */
   deleteFileNotes(folderId: string, paths: string[], reason?: DocumentRemoval): Promise<number>
-  /** A note about the things named, the first of them its subject; about nothing, a note to self. */
-  addNote(input: { text: string; title?: string; about?: string[] }): Promise<Note>
+  /**
+   * A note about the things named, the first of them its subject; about nothing, a note to self. With `role`, each
+   * thing named, the subject too, also gets an `about` link of that role (`profile`: the note that tells who it is).
+   */
+  addNote(input: { text: string; title?: string; about?: string[]; role?: string }): Promise<Note>
   /** By reference (`note:12`, `document:5`); a bare id is a note's. */
   note(reference: string): Promise<Note>
   resolveNote(reference: string): Promise<Note | undefined>
@@ -415,6 +418,20 @@ export const insertLink = (context: StoreContext, input: LinkInput): Link => {
     )
   if (to === null && targetText !== null) resolveKey(database, targetKey(targetText))
   return linkOf(database, database.prepare("SELECT * FROM links WHERE id = ?").get(Number(row?.id)) as Row)
+}
+
+/**
+ * The owner's `about` link with a role, such as `profile` for the one note or folder that tells who a person or
+ * company is. `about` links are not keyed by role, so a plain one already there takes it.
+ */
+export const roleAbout = (context: StoreContext, from: string, to: string, role: string): Link => {
+  const link = insertLink(context, { from, to, kind: "about", origin: "owner", role })
+  const wanted = textOf(role, "a role", 200)
+  if (link.role === wanted) return link
+  context.database
+    .prepare("UPDATE links SET role = ?, updated_at = ? WHERE id = ?")
+    .run(wanted, context.now(), Number(link.id))
+  return { ...link, role: wanted }
 }
 
 /** A folder's `accounts` row; its format lives in `settings`. */
@@ -794,7 +811,7 @@ export const notesStoreOver = (context: StoreContext): Omit<NotesStore, keyof No
         }
         return deleted
       }),
-    addNote: async ({ text, title, about = [] }) =>
+    addNote: async ({ text, title, about = [], role }) =>
       write(database, () => {
         const at = now()
         const owner = ownerPerson(database)
@@ -816,8 +833,10 @@ export const notesStoreOver = (context: StoreContext): Omit<NotesStore, keyof No
             at,
           )
         const id = Number(row?.id)
-        for (const reference of about.slice(1))
-          insertLink(context, { from: `note:${id}`, to: reference, kind: "about", origin: "owner" })
+        if (role !== undefined) for (const reference of about) roleAbout(context, `note:${id}`, reference, role)
+        else
+          for (const reference of about.slice(1))
+            insertLink(context, { from: `note:${id}`, to: reference, kind: "about", origin: "owner" })
         return noteOf(noteRow(String(id)), database)
       }),
     note: async (reference) => anyNote(reference),

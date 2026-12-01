@@ -10,6 +10,8 @@ export const organization = v.strictObject({
   name: text,
   scope: v.picklist(["personal", "work"]),
   sector: v.nullable(v.picklist(SECTORS)),
+  own: v.boolean(),
+  own_by: v.nullable(v.picklist(["owner", "crm"])),
   created_at: time,
 })
 /** @experimental */

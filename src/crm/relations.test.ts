@@ -2,6 +2,7 @@ import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { CliError } from "@wirecat/cli-base"
+import { parseLucene } from "@wirecat/cli-base/query"
 import { afterEach, expect, it } from "vitest"
 import { runBudget } from "../background/budget.js"
 import type { CrmDepartment, CrmUser } from "../domain/crm.js"
@@ -488,6 +489,48 @@ it("keeps the owner's word on an own company through every sync", async () => {
     .filter(({ kind, standing }) => kind === "member-of" && standing === "reported")
     .map(({ to }) => to)
   expect(employers).toEqual([acmeRef])
+})
+
+it("keeps the owner's own mark when the CRM drops its own flag, and lists who said so", async () => {
+  const { store, crm, sync } = await acme()
+  await sync()
+  const northstar = (await store.knowledge.ownOrganizations())[0]?.ref as string
+  expect(await store.knowledge.organizations(parseLucene("own:true"))).toEqual([
+    expect.objectContaining({ ref: northstar, own: true, ownBy: "crm" }),
+  ])
+  await store.knowledge.setOwnOrganization(northstar, true)
+  crm.put("organization", { externalId: "my1", name: "Northstar Consulting" })
+  await sync()
+  expect(await store.knowledge.organizations(parseLucene("own:true"))).toEqual([
+    expect.objectContaining({ ref: northstar, own: true, ownBy: "owner" }),
+  ])
+})
+
+it("makes the users employees and typed companies customers of an own company the owner marked outside the CRM", async () => {
+  const { path, store, crm, sync, person } = await acme()
+  crm.put("organization", { externalId: "my1", name: "Northstar Consulting" })
+  crm.put("organization", { externalId: "c1", name: "Acme Ltd", type: "CUSTOMER" })
+  await setting(path, "company-types", { CUSTOMER: "customer-of" })
+  const first = await sync()
+  expect(first.issues).toContainEqual(expect.objectContaining({ reason: "crm.own-unknown" }))
+  const northwind = await store.knowledge.addOrganization({ kind: "company", name: "Northwind", scope: "work" })
+  await store.knowledge.setOwnOrganization(northwind.ref, true)
+  await sync()
+  const emma = await person("emma@northstar.example")
+  const reported = async (ref: string) =>
+    (await store.knowledge.relations(null, ref))
+      .filter(({ standing }) => standing === "reported")
+      .map(({ from, kind, to }) => [from, kind, to])
+  const acmeRef = (await store.knowledge.organizations(parseLucene('name:"Acme Ltd"')))[0]?.ref
+  expect(await reported(northwind.ref)).toEqual(
+    expect.arrayContaining([
+      [emma, "member-of", northwind.ref],
+      [acmeRef, "customer-of", northwind.ref],
+    ]),
+  )
+  await store.knowledge.setOwnOrganization(northwind.ref, false)
+  await sync()
+  expect(await reported(northwind.ref)).toEqual([])
 })
 
 it("records which lists the last sync could not read, replaced by the next", async () => {

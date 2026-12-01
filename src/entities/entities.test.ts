@@ -226,6 +226,8 @@ const samples: Record<EntityName, unknown> = {
     name: "Sample",
     scope: "work",
     sector: "bank",
+    own: true,
+    own_by: "owner",
     created_at: at,
   },
   project: {
@@ -366,6 +368,7 @@ const samples: Record<EntityName, unknown> = {
       sector: null,
       created_at: at,
       own: false,
+      own_by: null,
     },
     categories: ["client"],
     people: { ...emptySection, items: [relatedSample], total: 1 },

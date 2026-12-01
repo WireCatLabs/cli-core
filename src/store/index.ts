@@ -446,6 +446,15 @@ export type { OrganizationFilter } from "./sqlite/organization-categories.js"
 export type { OrganizationErasure } from "./sqlite/organization-erase.js"
 export { DEFAULT_OWNER_LANGUAGES, ownerLanguages } from "./sqlite/owner-languages.js"
 export {
+  type OwnerProfile,
+  type OwnerProfileStore,
+  PROFILE_ROLE,
+  type ProfileCompany,
+  type ProfileFile,
+  type ProfileFolder,
+  type ProfileText,
+} from "./sqlite/owner-profile.js"
+export {
   type ListedPerson,
   PEOPLE_SORTS,
   type PeopleList,

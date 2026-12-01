@@ -87,7 +87,13 @@ export const thingOf = (database: CacheDatabase, reference: Reference | string):
       const id = storeId(parsed.id)
       return id === undefined
         ? undefined
-        : found("account", database.prepare(`SELECT id FROM accounts WHERE id = ? AND ${filesAccountSql()}`).get(id))
+        : found(
+            "account",
+            // An import's account too: a folder `files import` read is linked to the person or company it is about.
+            database
+              .prepare(`SELECT id FROM accounts WHERE id = ? AND (${filesAccountSql()} OR provider = 'import')`)
+              .get(id),
+          )
     }
     case "task": {
       const id = taskRowOf(database, parsed.id)

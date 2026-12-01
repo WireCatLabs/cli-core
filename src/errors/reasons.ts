@@ -648,7 +648,7 @@ const OTHERS: Entry[] = [
     "the CRM's stage history could not be read; stage tasks wait for the next sync",
   ),
   validation("crm.email-ambiguous", "a CRM contact's email belongs to more than one person; the owner decides"),
-  validation("crm.own-unknown", "no own company of the CRM account is stored, so its users are no one's employees yet"),
+  validation("crm.own-unknown", "no own company is stored, so the CRM's users are no one's employees yet"),
   validation("relationship.reference-unknown", "a reported relationship names something the store does not hold"),
   validation("relationship.invalid", "a reported relationship joins ends or takes a role the registry refuses"),
   validation("contract.field", "a field of the contract is not valid"),
