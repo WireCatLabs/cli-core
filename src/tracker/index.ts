@@ -13,7 +13,7 @@ export {
   type TrackerTeam,
   type TrackerUser,
 } from "../domain/tracker.js"
-export { addTrackerCommands, type TrackerCommandOptions, type TrackerRun } from "./cli/index.js"
+export { addTrackerCommands, type TrackerCommandOptions, type TrackerRun, type TrackerWords } from "./cli/index.js"
 export {
   parseTrackerManifest,
   TRACKER_WRITE_FIELDS,
@@ -42,6 +42,7 @@ export type {
   TrackerSource,
   TrackerSourceTraits,
 } from "./source.js"
+export { type TrackerRoundStatus, trackerStatus } from "./status.js"
 export {
   syncTracker,
   type TrackerScopes,

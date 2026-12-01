@@ -543,6 +543,7 @@ headings.
 | `serve.outdated` | `configuration_error` | the store or the installed version is newer than this serve; it stopped so its unit starts the installed one |  |
 | `session.duplicate` | `conflict` | another profile here already signs in to this account as this user |  |
 | `session.missing` | `authentication_error` | this profile is not signed in: no saved sign-in or API token |  |
+| `session.owner` | `validation_error` | an owner name is letters, digits, dot, dash and underscore |  |
 | `session.unreadable` | `configuration_error` | the profile's stored secrets cannot be read; sign in again |  |
 | `sftp.auth-missing` | `configuration_error` | an SFTP connection needs a password or a private key |  |
 | `sftp.closed` | `validation_error` | the SFTP connection was closed before the operation |  |

@@ -68,7 +68,26 @@ export interface TrackerCommandOptions {
    * one `sync` then brings both and answers the documents under `documents`.
    */
   documents?: DocumentSyncStep
+  /**
+   * The tracker's own words for its teams and sprints, as GitHub calls them repositories and milestones: the lists
+   * mount as `repos list` and `milestones list` and the help names them so. The store's kinds and the `team:` and
+   * `sprint:` query fields stay as they are.
+   */
+  words?: Partial<Record<"team" | "sprint", TrackerWords>>
   now?: () => number
+}
+
+/** How a tracker names one kind: `{ one: "repository", many: "repos" }`; `many` is the command word. */
+export interface TrackerWords {
+  one: string
+  many: string
+  /** `false`: the CLI lists these itself under `many`, as gthb's own `repos list` lists the chosen repositories. */
+  list?: false
+}
+
+const WORDS: Record<"team" | "sprint", TrackerWords> = {
+  team: { one: "team", many: "teams" },
+  sprint: { one: "sprint", many: "sprints" },
 }
 
 const MOST = 500
@@ -95,28 +114,31 @@ const listQueryOf = (kind: TrackerKind): QueryRegistry => ({
 })
 
 /** What `issues list` narrows by: each by its name or the tracker's id, as `issues show` and the lists name them. */
-const ISSUES_QUERY = {
-  entity: "tracker_issue",
-  backend: "native",
-  fields: [
-    termField("team", "kw", "team:ENG", { relation: "the team's name, key or id, as teams list shows it" }),
-    termField("project", "kw", 'project:"Billing revamp"', {
-      relation: "the project's name or id, as projects list shows it",
-    }),
-    termField("assignee", "kw", "assignee:none", {
-      relation: "the user's name, e-mail or id, as users list shows it, or none",
-    }),
-    termField("state", "kw", 'state:"In Progress"', {
-      relation: "the state's name or id, as states list shows it; with team:, that team's",
-    }),
-    termField("type", "enum", "type:started", { values: [...STATE_TYPES], relation: "repeat for any of several" }),
-    termField("label", "kw", "label:Bug", { relation: "the label's name or id, as labels list shows it" }),
-    termField("sprint", "kw", "sprint:12", {
-      relation: "the sprint's name, number or id, as sprints list shows it, or none",
-    }),
-    ARCHIVED,
-  ],
-} as const satisfies QueryRegistry
+const issuesQuery = (words: Record<"team" | "sprint", TrackerWords>) =>
+  ({
+    entity: "tracker_issue",
+    backend: "native",
+    fields: [
+      termField("team", "kw", "team:ENG", {
+        relation: `the ${words.team.one}'s name, key or id, as ${words.team.many} list shows it`,
+      }),
+      termField("project", "kw", 'project:"Billing revamp"', {
+        relation: "the project's name or id, as projects list shows it",
+      }),
+      termField("assignee", "kw", "assignee:none", {
+        relation: "the user's name, e-mail or id, as users list shows it, or none",
+      }),
+      termField("state", "kw", 'state:"In Progress"', {
+        relation: "the state's name or id, as states list shows it; with team:, that team's",
+      }),
+      termField("type", "enum", "type:started", { values: [...STATE_TYPES], relation: "repeat for any of several" }),
+      termField("label", "kw", "label:Bug", { relation: "the label's name or id, as labels list shows it" }),
+      termField("sprint", "kw", "sprint:12", {
+        relation: `the ${words.sprint.one}'s name, number or id, as ${words.sprint.many} list shows it, or none`,
+      }),
+      ARCHIVED,
+    ],
+  }) as const satisfies QueryRegistry
 
 const TIMES = new Set(["createdAt", "updatedAt", "archivedAt", "completedAt", "canceledAt", "startsAt", "endsAt"])
 
@@ -395,6 +417,8 @@ const issueOf = async (run: TrackerRun, reference: string) => {
 
 const addTrackerCommandsDefinition = (program: Command, options: TrackerCommandOptions): void => {
   const now = () => options.now?.() ?? Date.now()
+  const named = { ...WORDS, ...options.words }
+  const ISSUES_QUERY = issuesQuery(named)
   const within = (command: Command, readOnly: boolean, work: (run: TrackerRun) => Promise<Body>) =>
     inCommandRun(command, async () => {
       const run = await options.open(command, { readOnly })
@@ -454,7 +478,8 @@ const addTrackerCommandsDefinition = (program: Command, options: TrackerCommandO
       documents ? "tracker_documents_sync" : "tracker_sync",
       documents ? trackerDocumentsSync : trackerSync,
     ).description(
-      "bring the tracker's copy in the local store up to date: teams, users, states, labels, projects, sprints, " +
+      `bring the tracker's copy in the local store up to date: ${named.team.many}, users, states, labels, projects, ` +
+        `${named.sprint.many}, ` +
         "issues and comments that changed since the last sync, or everything with --rescan; once a day it also finds " +
         "what the tracker deleted, and says when it next will. Open issues assigned to you become your tasks, " +
         "and close when the issue is done, canceled, a duplicate, deleted or goes to someone else. " +
@@ -607,6 +632,7 @@ const addTrackerCommandsDefinition = (program: Command, options: TrackerCommandO
         throw await unknownTrackerReference(run, kind, given, `${field}:`, {
           ...(team === undefined ? {} : { team }),
           scoped,
+          ...(kind === "team" || kind === "sprint" ? { hint: `see ${named[kind].many} list, or run sync` } : {}),
         })
       }
       const idsOf = async (field: string, kind: TrackerNamed, team?: string) =>
@@ -618,6 +644,8 @@ const addTrackerCommandsDefinition = (program: Command, options: TrackerCommandO
           terms.get("team") as string,
           teams.map(({ record }) => record as TrackerRecords["team"]),
           "team:",
+          "",
+          named.team.many,
         )
       const team = teams?.[0]?.record.externalId
       const noneOr = async (field: string, kind: TrackerNamed) =>
@@ -754,12 +782,19 @@ const addTrackerCommandsDefinition = (program: Command, options: TrackerCommandO
 
   for (const [kind, plural, what] of [
     ["project", "projects", "the tracker's projects: status, lead, teams and target date"],
-    ["sprint", "sprints", "each team's sprints (Linear's cycles): number, start, end and when completed"],
-    ["team", "teams", "the tracker's teams"],
+    [
+      "sprint",
+      named.sprint.many,
+      options.words?.sprint
+        ? `each ${named.team.one}'s ${named.sprint.many}: number, start, end and when completed`
+        : "each team's sprints (Linear's cycles): number, start, end and when completed",
+    ],
+    ["team", named.team.many, `the tracker's ${named.team.many}`],
     ["user", "users", "the tracker's users, each with the person the store knows by the same e-mail"],
     ["state", "states", "each team's workflow states and their type"],
     ["label", "labels", "the tracker's labels"],
   ] as const) {
+    if ((kind === "team" || kind === "sprint") && named[kind].list === false) continue
     const group = annotate(program.command(plural), { effects: NO_EFFECTS }).description(what)
     const query = listQueryOf(kind)
     example(

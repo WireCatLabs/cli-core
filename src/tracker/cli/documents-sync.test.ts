@@ -69,7 +69,12 @@ afterEach(async () => {
 })
 
 const setup = (
-  options: { tracker?: () => TrackerSource; documents?: FeedlessDocumentSource; signedIn?: boolean } = {},
+  options: {
+    tracker?: () => TrackerSource
+    documents?: FeedlessDocumentSource
+    signedIn?: boolean
+    trackerStatus?: boolean
+  } = {},
 ) => {
   const root = mkdtempSync(join(tmpdir(), "tracker-documents-"))
   const env: NodeJS.ProcessEnv = {
@@ -113,6 +118,7 @@ const setup = (
           textLimit: 100_000,
           maxEntries: 1_000,
           coverage: "the chosen projects",
+          ...(options.trackerStatus ? { tracker: true } : {}),
         })
         const holder = new Command(app.command)
         addTrackerCommands(holder, {
@@ -167,6 +173,24 @@ describe("one sync for a tracker that holds documents too", () => {
     const names = program.commands.map((one) => one.name())
     expect(names.filter((name) => name === "sync")).toHaveLength(1)
     expect(names).toEqual(expect.arrayContaining(["status", "issues", "projects", "documents", "folders"]))
+  })
+
+  it("shows the tracker's rounds in the documents' status, in the shape every sync's progress has", async () => {
+    const { cli, answer } = setup({ trackerStatus: true })
+    expect((await answer(["status"])).item.tracker).toBeNull()
+    await cli(["folders", "add", "root"])
+    await answer(["sync"])
+    const rounds = (await answer(["status"])).item.tracker
+    expect(rounds.find((one: { kind: string }) => one.kind === "issue")).toMatchObject({
+      kind: "issue",
+      scope: null,
+      round: null,
+      job: "tracker issue",
+      profile: "personal",
+      done: 3,
+      total: null,
+      state: "complete",
+    })
   })
 
   it("brings issues and documents, the tracker's report on top and the documents' under documents", async () => {

@@ -4,8 +4,11 @@ import { identifier, type ManifestOperation, type SchemaNode } from "@wirecat/cl
 import { isLosslessNumber, isSafeNumber, LosslessNumber, parse, stringify } from "lossless-json"
 import * as v from "valibot"
 
-/** `--timeout` is the program's own deadline: a parameter spelled like it would never reach MAX. */
-const RENAMED: Readonly<Record<string, string>> = { timeout: "poll-timeout" }
+/**
+ * `--timeout` is the program's own deadline and `--version` prints the program's version: a parameter spelled like
+ * either would never reach the service.
+ */
+const RENAMED: Readonly<Record<string, string>> = { timeout: "poll-timeout", version: "version-name" }
 
 export const apiFlagOf = (name: string): string =>
   RENAMED[name] ??

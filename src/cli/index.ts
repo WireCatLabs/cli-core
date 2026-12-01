@@ -841,6 +841,7 @@ export type { TemplatesOptions } from "./templates-command.js"
 export {
   type ManifestVerifyOptions,
   manifestVerify,
+  signedInOwner,
   signedInSite,
   storageOf,
   type TokenEntry,

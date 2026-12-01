@@ -46,6 +46,13 @@ export interface TokenSessionOptions {
    */
   site?: { example: string }
   /**
+   * The token reads one resource owner's data, as a GitHub fine-grained token reads one user's or organization's
+   * repositories: `session start` takes `--owner <name>`, keeps it beside the token (`signedInOwner`) and makes the
+   * account `<id>/<owner>`, lowercased, so one sign-in on two owners is two accounts and one's sync never marks the
+   * other's rows deleted. `<PREFIX>_TOKEN` takes `<PREFIX>_TOKEN_OWNER` beside it. The example is an owner for the help.
+   */
+  owner?: { example: string }
+  /**
    * The secret is a password for a user name, as WordPress's application passwords: `session start --login <name>`
    * asks only the password hidden, and the profile keeps `<name>:<password>`, which a `basic` scheme sends.
    * `page` names where the owner makes one, shown before the question. `<PREFIX>_TOKEN` then holds
@@ -163,6 +170,9 @@ const tokenSessionCommandDefinition = (options: TokenSessionOptions): Command =>
   const { app, service, entry } = options
   if (entry && options.site)
     throw new CliError("configuration_error", "tokenSessionCommand takes entry or site, not both")
+  // An entry names the account `session status` shows, which would lack the owner.
+  if (entry && options.owner)
+    throw new CliError("configuration_error", "tokenSessionCommand takes entry or owner, not both")
   const word = options.token ?? (options.login ? "password" : "API token")
   const held = (saved: StoredCredential, env: NodeJS.ProcessEnv) =>
     entry ? entry.read(saved, env) : { token: saved.secret }
@@ -180,13 +190,14 @@ const tokenSessionCommandDefinition = (options: TokenSessionOptions): Command =>
   const answer = (command: Command, item: unknown) => renderAnswer(command, outputFor(command), itemOf(item))
 
   const siteOf = (site: string | undefined) => (options.site ? { site: site ?? null } : {})
+  const ownerOf = (owner: string | undefined) => (options.owner ? { owner: owner ?? null } : {})
   const start = logsInOrOut(
     annotate(new Command("start"), {
       effects: FETCH,
       lifetime: "interactive",
       mcp: false,
       examples: [
-        `${app.command} personal session start${options.site ? ` --site ${options.site.example}` : ""}${options.login ? " --login <name>" : ""}`,
+        `${app.command} personal session start${options.site ? ` --site ${options.site.example}` : ""}${options.owner ? ` --owner ${options.owner.example}` : ""}${options.login ? " --login <name>" : ""}`,
         `${app.command} personal session start --credential-storage file`,
       ],
     }),
@@ -210,15 +221,24 @@ const tokenSessionCommandDefinition = (options: TokenSessionOptions): Command =>
       "--site <address>",
       `the ${service} site, as https://${options.site.example} or ${options.site.example}`,
     )
+  if (options.owner)
+    start.option("--owner <name>", `the user or organization whose data the token reads, as ${options.owner.example}`)
   start.action(async function (
     this: Command,
-    args: { credentialStorage: TokenStorage; site?: string; login?: string },
+    args: { credentialStorage: TokenStorage; site?: string; login?: string; owner?: string },
   ) {
     const { env, profile, tokens, run, renderer, keyring, streams } = contextOf(this)
     refuseCommandName(profile, commandWords(rootOf(this)), app.command)
     if (options.site && args.site === undefined)
       throw new CliError("validation_error", `give the ${service} site: --site ${options.site.example}`)
     const site = options.site && args.site !== undefined ? siteValue(args.site) : undefined
+    const owner = options.owner ? args.owner?.trim() : undefined
+    if (options.owner && !owner)
+      throw new CliError(
+        "validation_error",
+        `give the owner whose data the token reads: --owner ${options.owner.example}`,
+      )
+    if (owner !== undefined) checkOwner(owner)
     const login = args.login?.trim()
     if (options.login && !login) throw new CliError("validation_error", `give the ${service} user name: --login <name>`)
     // Basic sign-in splits at the first colon, so a colon in the name would move part of it into the password.
@@ -243,13 +263,24 @@ const tokenSessionCommandDefinition = (options: TokenSessionOptions): Command =>
     ;(options.claim ?? ((at, name, key) => rememberAccount(app, name, key, at)))(
       env,
       profile,
-      siteAccount(site, id),
+      ownerAccount(siteAccount(site, id), owner),
       tokens,
       keyring,
     )
     const kept = entry ? entry.write(token, verified) : token
-    const storedIn = tokens.write(profile, kept, args.credentialStorage, site === undefined ? {} : { site })
-    answer(this, { profile, state: "saved", stored_in: storedIn, verified: true, ...siteOf(site), ...account })
+    const storedIn = tokens.write(profile, kept, args.credentialStorage, {
+      ...(site === undefined ? {} : { site }),
+      ...(owner === undefined ? {} : { [OWNER]: owner }),
+    })
+    answer(this, {
+      profile,
+      state: "saved",
+      stored_in: storedIn,
+      verified: true,
+      ...siteOf(site),
+      ...ownerOf(owner),
+      ...account,
+    })
   })
 
   const status = annotate(new Command("status"), {
@@ -267,11 +298,13 @@ const tokenSessionCommandDefinition = (options: TokenSessionOptions): Command =>
       const saved = tokens.read(profile)
       const found = saved ? held(saved, env) : undefined
       const site = options.site ? tokens.readWith(profile, SITE)?.secret : undefined
+      const owner = options.owner ? tokens.readWith(profile, OWNER)?.secret : undefined
       const state = {
         profile,
         state: saved ? "saved" : "missing",
         token_from: saved?.source ?? null,
         ...siteOf(site),
+        ...ownerOf(owner),
         ...accountOf(found?.account),
       }
       if (!args.check || !found) return answer(this, { ...state, verified: false })
@@ -353,6 +386,41 @@ export const tokenSessionCommand: (options: TokenSessionOptions) => Command = up
 )
 
 const SITE = "site"
+const OWNER = "owner"
+
+// The account joins the id and the owner with a slash, and a CLI puts the owner into request paths.
+const checkOwner = (owner: string): string => {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(owner))
+    throw new CliError("validation_error", `not an owner name: ${owner}`, { reason: "session.owner" })
+  return owner
+}
+
+/** With an owner, the account is `<id>/<owner>`, lowercased: GitHub matches owners in any letter case. */
+const ownerAccount = (id: string, owner: string | undefined): string =>
+  owner === undefined ? id : `${id}/${owner.toLowerCase()}`
+
+/**
+ * The resource owner this run's profile signed in for (`TokenSessionOptions.owner`): from the profile's entry, or
+ * `<PREFIX>_TOKEN_OWNER` beside `<PREFIX>_TOKEN`; never one of each.
+ */
+export const signedInOwner = (
+  app: AppIdentity,
+  resolveSettings: TokenSessionOptions["resolveSettings"],
+): ((command: Command) => { owner: string }) => {
+  return (command) => {
+    const { env, keyring, settings } = baseContext(command, resolveSettings)
+    const tokens = new ProfileTokenStore({ app, env, ...(keyring ? { keyring } : {}) })
+    const owner = tokens.readWith(settings.profile, OWNER)?.secret
+    if (owner === undefined)
+      throw new CliError(
+        "authentication_error",
+        `profile ${settings.profile} is not signed in for an owner — run \`${app.command} ${settings.profile} ` +
+          "session start --owner <name>`",
+        { reason: "session.missing" },
+      )
+    return { owner: checkOwner(owner) }
+  }
+}
 
 /**
  * The account a profile keeps: on a service of the owner's own site, `<site>:<id>`, as bitrix24-cli keeps

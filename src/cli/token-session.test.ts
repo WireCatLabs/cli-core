@@ -13,7 +13,7 @@ import type { ServiceApiManifest } from "./service-api-manifest.js"
 import { settingsFor } from "./settings.js"
 
 import { hasSharedContract } from "./shared-contracts.js"
-import { manifestVerify, type TokenSessionOptions, tokenSessionCommand } from "./token-session.js"
+import { manifestVerify, signedInOwner, type TokenSessionOptions, tokenSessionCommand } from "./token-session.js"
 
 const app = { command: "pages", appName: "pages-cli", envPrefix: "PAGES", description: "synthetic", version: "1.0.0" }
 const roots: string[] = []
@@ -38,6 +38,8 @@ const setup = (keyring: KeyringStore = memoryKeyring()) => {
     stdin?: string,
     claim?: TokenSessionOptions["claim"],
     entry?: TokenSessionOptions["entry"],
+    owner?: TokenSessionOptions["owner"],
+    extra: Command[] = [],
   ) => {
     const streams = captureStreams()
     const code = await run(
@@ -51,12 +53,14 @@ const setup = (keyring: KeyringStore = memoryKeyring()) => {
             resolveSettings: settingsFor(app).resolveSettings,
             ...(claim ? { claim } : {}),
             ...(entry ? { entry } : {}),
+            ...(owner ? { owner } : {}),
             verify: async (_command, token) => {
               checked.push(token)
               if (token !== "good-token") throw new CliError("authentication_error", "Pages refused the token")
               return { id: "workspace-1", account: { user: { id: "u1", name: "Synthetic" } } }
             },
           }),
+          ...extra,
         ],
       },
       { streams, tty: false, env, keyring, ...(stdin === undefined ? {} : { stdin: Readable.from([stdin]) }) },
@@ -175,6 +179,51 @@ it("session start checks the token before keeping it; status, list and end", asy
   )
   expect((await cli(["personal", "session", "end", "--json"])).code).toBe(0)
   expect((await cli(["personal", "session", "status", "--json"])).json.item).toMatchObject({ state: "missing" })
+})
+
+it("session start --owner makes the account the id and the owner, and status shows the owner", async () => {
+  const { env, cli } = setup()
+  const owner = { example: "acme" }
+  const missing = await cli(["work", "session", "start", "--json"], "good-token\n", undefined, undefined, owner)
+  expect(missing.error).toMatchObject({ code: "validation_error", message: expect.stringContaining("--owner acme") })
+  const bad = await cli(
+    ["work", "session", "start", "--owner", "a/b", "--json"],
+    "good-token\n",
+    undefined,
+    undefined,
+    owner,
+  )
+  expect(bad.error).toMatchObject({ code: "validation_error", reason: "session.owner" })
+  const started = await cli(
+    ["work", "session", "start", "--owner", "Acme", "--json"],
+    "good-token\n",
+    undefined,
+    undefined,
+    owner,
+  )
+  expect(started.json.item).toMatchObject({ profile: "work", state: "saved", owner: "Acme" })
+  expect(JSON.parse(readFileSync(accountFileFor(app, "work", env), "utf8"))).toEqual({ account: "workspace-1/acme" })
+  const status = await cli(["work", "session", "status", "--json"], undefined, undefined, undefined, owner)
+  expect(status.json.item).toMatchObject({ state: "saved", owner: "Acme" })
+})
+
+it("signedInOwner reads the owner kept with the token, or the one beside the token's variable, and checks it", async () => {
+  const { env, cli } = setup()
+  const owner = { example: "acme" }
+  const who = () =>
+    new Command("who").action(function (this: Command) {
+      const { owner: found } = signedInOwner(app, settingsFor(app).resolveSettings)(this)
+      throw new CliError("validation_error", `owner=${found}`)
+    })
+  const ask = async () => (await cli(["work", "who", "--json"], undefined, undefined, undefined, owner, [who()])).error
+  expect((await ask()).message).toContain("session start --owner <name>")
+  await cli(["work", "session", "start", "--owner", "Acme", "--json"], "good-token\n", undefined, undefined, owner)
+  expect((await ask()).message).toBe("owner=Acme")
+  env.PAGES_TOKEN = "good-token"
+  env.PAGES_TOKEN_OWNER = "beta"
+  expect((await ask()).message).toBe("owner=beta")
+  env.PAGES_TOKEN_OWNER = "../x"
+  expect(await ask()).toMatchObject({ reason: "session.owner" })
 })
 
 it("session start keeps nothing when the service refuses the token, or when none is given", async () => {

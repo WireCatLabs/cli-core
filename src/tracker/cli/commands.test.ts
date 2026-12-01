@@ -11,7 +11,7 @@ import { searchTracker } from "../../services/search-all-tracker.js"
 import { type MessageStore, openStore } from "../../store/store.js"
 import type { TrackerSource } from "../source.js"
 import { exampleTrackerRows, fakeTrackerSource } from "../testing/index.js"
-import { addTrackerCommands } from "./index.js"
+import { addTrackerCommands, type TrackerCommandOptions } from "./index.js"
 
 const APP: AppIdentity = {
   command: "tracker",
@@ -31,7 +31,10 @@ afterEach(async () => {
 
 type Answer = Record<string, unknown> & { items: Record<string, unknown>[]; item: Record<string, unknown> }
 
-const setup = async (wrap: (source: TrackerSource) => TrackerSource = (source) => source) => {
+const setup = async (
+  wrap: (source: TrackerSource) => TrackerSource = (source) => source,
+  words?: TrackerCommandOptions["words"],
+) => {
   const store = await openStore({ path: join(mkdtempSync(join(tmpdir(), "tracker-cli-")), "store.db") })
   opened.push(store)
   const source = wrap(fakeTrackerSource({ rows: exampleTrackerRows(), self: "user-1" }))
@@ -45,6 +48,7 @@ const setup = async (wrap: (source: TrackerSource) => TrackerSource = (source) =
       app: APP,
       open: async () => ({ account: ACCOUNT, store, source: () => source }),
       now: () => NOW,
+      ...(words ? { words } : {}),
     })
     provide(root, { streams: { data: (text: string) => (data += text), diagnostic: () => {} } } as never)
     await root.parseAsync([...args, "--json"], { from: "user" })
@@ -56,6 +60,37 @@ const setup = async (wrap: (source: TrackerSource) => TrackerSource = (source) =
 const ids = (answer: Answer) => answer.items.map((one) => one.external_id)
 
 describe("tracker commands", () => {
+  it("mounts the lists under the tracker's own words for teams and sprints, as GitHub's repos and milestones", async () => {
+    const { cli } = await setup(undefined, {
+      team: { one: "repository", many: "repos" },
+      sprint: { one: "milestone", many: "milestones" },
+    })
+    await cli("sync")
+    expect(ids(await cli("repos", "list"))).toEqual(["team-1"])
+    expect(ids(await cli("milestones", "list"))).toEqual(["sprint-1"])
+    await expect(cli("teams", "list")).rejects.toThrow(/unknown command/)
+    await expect(cli("issues", "list", "team:nothing")).rejects.toThrow(/see repos list/)
+    const root = new Command("tracker")
+    addTrackerCommands(root, {
+      app: APP,
+      open: async () => {
+        throw new Error("not opened")
+      },
+      words: { team: { one: "repository", many: "repos" } },
+    })
+    expect(root.commands.map((one) => one.name())).toEqual(expect.arrayContaining(["repos", "sprints"]))
+    const own = new Command("tracker")
+    own.command("repos").command("list")
+    addTrackerCommands(own, {
+      app: APP,
+      open: async () => {
+        throw new Error("not opened")
+      },
+      words: { team: { one: "repository", many: "repos", list: false } },
+    })
+    expect(own.commands.filter((one) => one.name() === "repos")).toHaveLength(1)
+  })
+
   it("syncs, then lists, shows, searches and assigns an issue to the owner as a task", async () => {
     const { cli, store } = await setup()
     expect((await cli("sync")).item).toMatchObject({

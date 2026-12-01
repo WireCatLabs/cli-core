@@ -115,6 +115,23 @@ describe("the shared native API command", () => {
     expect(result.code).toBe(0)
   })
 
+  it("names a path parameter called version --version-name, so --version still prints the program's", async () => {
+    const deprecation: ManifestOperation = {
+      id: "getRunnerVersionDeprecation",
+      command: "get-runner-version-deprecation",
+      binding: { kind: "http", method: "GET", path: "/runners/deprecations/{version}" },
+      effect: "read",
+      tags: [],
+      parameters: [{ name: "version", in: "path", required: true, schema: { type: "string" } }],
+    }
+    const result = await call(
+      ["bot", "api", "get-runner-version-deprecation", "--version-name", "2.311.0", "--json"],
+      [deprecation],
+    )
+    expect(result.code).toBe(0)
+    expect(result.calls[0]?.input.path).toEqual({ version: "2.311.0" })
+  })
+
   it("checks parameters and required body fields before executing, without echoing invalid values", async () => {
     const invalid = await call(["bot", "api", "get-updates", "--poll-timeout", "private-value", "--json"])
     expect(invalid.code).toBe(2)

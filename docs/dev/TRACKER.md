@@ -212,6 +212,15 @@ with `source` `tracker:embeddings`. Every text field from the tracker is named i
 narrows by its query, as `deals list` does: `issues list team:ENG label:Bug assignee:none type:started`, and
 `archived:include` for archived rows too, and `sprint:<n>` or `sprint:none` for the issues of a sprint or of none.
 
+`words` gives a tracker its own words for teams and sprints: GitHub's `{ team: { one: "repository", many: "repos" },
+sprint: { one: "milestone", many: "milestones" } }` mounts `repos list` and `milestones list` and names them so in the
+help and in its errors; the store's kinds and the `team:` and `sprint:` query fields stay. `list: false` mounts no list
+for a word the CLI lists itself (gthb's own `repos list`). With no account kept (a token from the environment alone),
+`tracker` is `null`. A CLI that is a tracker and mounts the shared
+documents commands gives `documentLibrary` `tracker: true`, and its `status` then answers each sync round under
+`tracker` in the WC-LIFE-14 shape (`trackerStatus`): `done` is the kind's rows not deleted, archived ones too (in the
+container, for a scoped kind), `total` null, `state` `partial` while a round stopped before its last page, with `round` and `cursor_age_ms`.
+
 - **Filters by name.** `team:`, `project:`, `assignee:`, `state:`, `label:` and `sprint:` take the tracker's id, or a
   name in any letter case, resolved in the copy as the writes resolve theirs (`trackerMatches` in
   `src/tracker/writes.ts`): a team by its key too, a user by e-mail, a sprint by its number or `Sprint <n>`; with

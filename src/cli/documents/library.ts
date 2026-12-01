@@ -33,6 +33,7 @@ import type { AppIdentity } from "../../ports/app.js"
 import { readOnlyLockOf } from "../../ports/app.js"
 import type { EventSink } from "../../runs/events.js"
 import type { MessageStore } from "../../store/index.js"
+import { storePath } from "../../store/path.js"
 import { openAppStore } from "../app-store.js"
 import { actorOf } from "../author.js"
 import { baseContext, environmentOf, outputFor } from "../context.js"
@@ -134,6 +135,11 @@ export interface DocumentLibraryOptions<M extends SourceFile> {
   maxEntries: number
   /** What `sync` says it covers. */
   coverage: string
+  /**
+   * The CLI is also a tracker on the same account (linear, gthb): `status` adds the tracker's rounds in the
+   * WC-LIFE-14 shape under `tracker`, so one status answers for the one `sync`.
+   */
+  tracker?: boolean
   /** The accounts a document names, for `identities list`; none when the provider shows none. */
   people?: DocumentKnowledgePort["people"]
   /** Where a chosen folder is at the provider, for `folders list`: a Disk path. Unset: the answer has no path. */
@@ -369,6 +375,17 @@ const libraryOf = <M extends SourceFile>(
         reason: "profile.not-synced",
       })
     return account
+  }
+  const trackerRounds = async (name: string) => {
+    const account = recalled(app, env(), name)
+    // A sign-in from the environment alone keeps no account here, so whose rounds to read is unknown.
+    if (typeof account !== "string") return null
+    const { trackerStatus } = await import("../../tracker/status.js")
+    // Before the first sync there is no store, and a read-only open would not make one.
+    if (!existsSync(storePath(env()))) return []
+    return withStore(false, (store) =>
+      trackerStatus(store, { provider: options.provider.name, account }, { profile: name }),
+    )
   }
   const withStore = async <T>(write: boolean, fn: (store: MessageStore) => Promise<T>) => {
     const store = await openAppStore(env(), {
@@ -615,7 +632,7 @@ const libraryOf = <M extends SourceFile>(
           warnings: warnings.map(({ id, code, reason, message }) => ({ id: id ?? null, code, reason, message })),
         }
       },
-      status: () => {
+      status: async () => {
         const name = profile()
         const held = files().state("").read()
         const pending = held.pending?.jobs.length ?? 0
@@ -642,6 +659,7 @@ const libraryOf = <M extends SourceFile>(
           }),
           coverage: options.coverage,
           remote_checked: false,
+          ...(options.tracker ? { tracker: await trackerRounds(name) } : {}),
         }
       },
     },

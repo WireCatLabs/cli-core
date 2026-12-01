@@ -205,8 +205,9 @@ export const ambiguousTrackerReference = (
   found: readonly TrackerRecords[Named][],
   param: string,
   scoped = "",
+  plural: string = PLURALS[kind],
 ): CliError =>
-  invalid(`${found.length} ${PLURALS[kind]} are named ${given}${scoped}; name one by its id`, param, {
+  invalid(`${found.length} ${plural} are named ${given}${scoped}; name one by its id`, param, {
     reason: "tracker.reference",
     candidates: found.map((record) => candidateOf(kind, record)),
   })

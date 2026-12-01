@@ -79,7 +79,8 @@ webhook's verify token) are kept with `bot auth set --secret <name>`.
 Generated `bot api` commands use cli-base's generators and one command assembler in cli-core.
 Only the source-specification adapter, transport and provider capabilities stay in the consumer.
 Common inputs are `--body <json>` and `--body-file <path>`; `-` reads stdin. A native `timeout`
-parameter is `--poll-timeout`, so it cannot replace the command's `--timeout` deadline.
+parameter is `--poll-timeout`, so it cannot replace the command's `--timeout` deadline, and a native `version` is
+`--version-name`, so `--version` still prints the program's version.
 Schema-declared file fields accept `@path`; ordinary strings never trigger a file read.
 
 This advanced interface returns the official operation's native result, preserving MAX's existing
