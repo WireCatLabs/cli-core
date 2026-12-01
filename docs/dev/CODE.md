@@ -1,6 +1,7 @@
 # Code
 
-**Status: design, not built.** Nothing on this page exists in `src/` yet. It settles the provider-neutral code domain
+**Status: the tables are built (store version 83, G4-1); the rest is design.** See
+[Implementation notes](#implementation-notes-g4-1) for what G4-1 built and where it departs from this page. It settles the provider-neutral code domain
 that a code-host CLI (github-cli first, then GitLab, Gerrit, Mercurial, Subversion, Perforce) writes an adapter for:
 the tables, the indexes, search, the port, the sync engine, the contract kit and the commit graph. It answers gap
 items G4, G14 and the cli-core part of G5 of the
@@ -562,7 +563,7 @@ CREATE INDEX code_sync_queue_next ON code_sync_queue (account_id, priority, orde
 CREATE INDEX code_sync_queue_by_repository ON code_sync_queue (repository_id);
 
 CREATE TABLE code_mention_pending (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,   -- the drain order: oldest first, every source type alike
+  id INTEGER PRIMARY KEY,                 -- the drain order: oldest first, every source type alike (a derived table)
   source_type TEXT NOT NULL,              -- code_change, code_review, code_comment, code_revision, code_release, tracker_item
   source_id INTEGER NOT NULL,
   UNIQUE (source_type, source_id)
@@ -1170,7 +1171,7 @@ row of the account in any `code_*` table and none of another account's.
 **One additive migration**, forward only (WC-STORE-7): the tables, indexes and word indexes above, and new values in
 open-ended text columns (`chunks.chunkable_type`, `mentions.source_type`). It changes one existing table's behaviour,
 not its columns: triggers on `tracker_items` queue changed issue and comment texts in `code_mention_pending`, and they
-fire whichever build writes the row. `minCompatible` stays where it is: an older build ignores tables it does not know,
+fire whichever build writes the row. Those triggers come with G5-1's migration, not with version 83. `minCompatible` stays where it is: an older build ignores tables it does not know,
 the chunk reads checked (`note-search.ts`, `calendar-forget.ts`, `document-pictures.ts`) filter on `chunkable_type`,
 and code texts never enter the shared mention queue. A hedge: not every vector read was checked; the schema PR's
 upgrade test opens a store with code chunks in the previous release. The `tracker_items.key_folded` generated column
@@ -1189,13 +1190,14 @@ items, so G4 (with G14, the graph tables) and G5 stay apart, as in the plan's ga
   [COORDINATION.md](COORDINATION.md#store-migrations), merged before the migration is written (83 is next on
   2026-12-01): the runner skips every version at or below the file's, so two branches with one number leave one
   unapplied.
-- **G4-1, schema**: the migration (G14's graph tables included), `scripts/schema/code.mjs` (beside `tracker.mjs`), the
-  rendered `schema.md`, `save`, `savePart`, the queue, the deletion pass, `setStatus`, the lookups, **the account
-  purge**, the upgrade test and a changelog fragment (WC-STORE-9); the seeded store and the index contract tests for
-  the lookups.
+- **G4-1, schema** (built): the migration (G14's graph tables included), `scripts/schema/code.mjs` (beside
+  `tracker.mjs`), the rendered `schema.md`, **the account purge**, recovery of the word indexes, the upgrade test and a
+  changelog fragment (WC-STORE-9); the seeded store, the lookups' SQL builders and the index contract tests.
 - **G4-2, the extraction**: `src/sync/rounds.ts` from `syncTracker`, its tests unchanged (or after G2, if it lands
   first).
-- **G4-3, port, engine, kit**: `CodeSource`, `syncCode` with the queue, walks and per-scope status, `fakeCodeSource`,
+- **G4-3, port, engine, kit**: `store.code`'s writes and lookups (`save`, `savePart`, the queue, the deletion pass,
+  `setStatus`, `repository`, `revision`, `change`), moved here from G4-1; `CodeSource`, `syncCode` with the queue,
+  walks and per-scope status, `fakeCodeSource`,
   `codeSourceContract`, `codeSyncContract`.
 - **G4-4, reads and graph**: query fields, `context`, `stats`, the merge method and rebase rule, generations, the
   ancestry walk, release revisions and every Q's contract test.
@@ -1214,6 +1216,50 @@ items, so G4 (with G14, the graph tables) and G5 stay apart, as in the plan's ga
   github-cli's first `cli-dev ready`.
 
 github-cli's slice 2 starts after G4 and G5 have merged, as the plan says.
+
+### Implementation notes (G4-1)
+
+What G4-1 built differs from the text above in these points (2026-12-01):
+
+- **Scope cut, not a design change.** G4-1 ships the schema, the purge, recovery and the index tests. `store.code`
+  (`save`, `savePart`, the queue, the deletion pass, `setStatus`, the lookups as methods) moved to G4-3, the first PR
+  that calls them, so the store and its engine are reviewed together. The lookups' SQL is already in
+  `src/store/sqlite/code-queries.ts` (`repositoryByNameSql`, `repositoriesByShortNameSql`, `revisionSql`,
+  `revisionsByPrefixSql`, `changeByNumberSql`, `changeByExternalIdSql`, `releaseByTagSql`, `changesOfRevisionSql`).
+  The other questions' routes are written in `code-indexes.test.ts` until G4-4 and G4-5 give them builders.
+- **`code_mention_pending` has no `AUTOINCREMENT` and no triggers yet.** The store's tooling treats a `_pending` table
+  as derived (`scripts/schema/checks.mjs`, `rollback-copy.ts`): rebuilt, never copied, so it gets a plain rowid, which
+  still drains oldest first. The triggers that fill it (code tables, `tracker_items`) come with G5-1's migration and
+  its drain: added in version 83 they would queue every Linear issue with nothing to read the queue.
+- **Unique constraints are SQLite's own indexes.** `UNIQUE (…)` in a table is `sqlite_autoindex_<table>_<n>`:
+  `code_changes` `_1` is `(account_id, external_id)` and `_2` `(repository_id, number)`; `code_releases` `_2` is
+  `(repository_id, tag_name)`. The tests name them so.
+- **Two planner traps the tests found.** Q14's comments by time write `+path IS NOT NULL` (or no path filter):
+  with a plain `path IS NOT NULL` SQLite takes `code_comments_by_path` keyed on `repository_id` alone and reads the
+  repository's whole history. An `agent:*` read ordered `BY id` alone makes SQLite read every revision of the account by
+  `code_revisions_by_account` to skip the sort; order by time, as the lane does.
+- **Pointer types.** `ENTITY_TABLES` (`src/store/sqlite/entity-types.ts`) gains the eight `code_*` types and
+  `tracker_item`, the types the code pointers hold.
+- **Recovery** fills the six word indexes from the stored `normalized_text` (how it is made belongs to `save`); the
+  two trigram indexes rebuild as every external-content index does.
+- **The purge** deletes the mentions and queued texts whose source is a code row of the account. Mentions in other
+  texts linked to a purged code row are left to G5-1, which first writes them.
+- **Not tested yet:** an older build reading a store with code chunks, since nothing cuts them before G4-5; that test
+  moves to G4-5.
+- **Pointers that wait.** A code pointer keeps its `_type` and has no `_id` until its target is stored. `store check`'s
+  orphan count (`orphanPointers`) now skips a pointer without an id, and an erase detaches such a pointer by clearing
+  only its `_id` when its `_type` is `NOT NULL` (`erase-plan.ts`), so the row waits again instead of failing.
+  Purging a tracker account sets `to_id` back to `NULL` on other accounts' relations that named its items.
+- **What older builds do with version 83.** They open it (additive). Their `store recover` recreates the code word
+  indexes empty (no filler): run recover again with this build. Their account purge does not know the code tables, so
+  purging an account that holds code rows fails on a foreign key and changes nothing. Recovery does not refill
+  `code_mention_pending`; G5-1, which fills it, adds that.
+- **Read-only opens migrate a store at version 81 or 82.** Version 83 adds tables, so it is not a version a read goes
+  without (`readsWithout`): the first read-only open of an older store migrates it through 83, as for versions 80 and
+  81. The tests that pinned "a version 81 store is read as it is" now take that version from `readableThrough()`
+  (`readsAsIs()` in `src/testing/older-store.ts`), and a unit test covers the read-without tail on a made-up list.
+- **File-size ratchets.** `biome.json` raises the line limits of `schema.ts` (the 16 tables cannot move to a module
+  without an import cycle through `accounts`) and `scripts/schema/spec.mjs` (two lines), as the content domain did.
 
 ## Other providers
 

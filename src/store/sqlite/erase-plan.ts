@@ -51,14 +51,17 @@ export class ErasePlan {
           continue
         }
         this.#add(this.deleted, key, n, `DELETE FROM "${table}" WHERE ${where}`, params)
-      } else
+      } else {
+        // A NOT NULL type marks a pointer that may wait for its target: it keeps the type, as before the target came.
+        const clearType = nullable(this.database, table, `${pointer}_type`) ? `${pointer}_type = NULL, ` : ""
         this.#add(
           this.detached,
           key,
           n,
-          `UPDATE "${table}" SET ${pointer}_type = NULL, ${pointer}_id = NULL WHERE ${where}`,
+          `UPDATE "${table}" SET ${clearType}${pointer}_id = NULL WHERE ${where}`,
           params,
         )
+      }
     }
     return this
   }

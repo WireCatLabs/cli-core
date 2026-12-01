@@ -12,6 +12,14 @@ export const ENTITY_TABLES = {
   agent: "bots",
   calendar_entry: "calendar_entries",
   chat: "chats",
+  code_change: "code_changes",
+  code_comment: "code_comments",
+  code_identity: "code_identities",
+  code_ref: "code_refs",
+  code_release: "code_releases",
+  code_repository: "code_repositories",
+  code_review: "code_reviews",
+  code_revision: "code_revisions",
   conversation: "conversations",
   document: "documents",
   document_picture: "documents",
@@ -34,6 +42,7 @@ export const ENTITY_TABLES = {
   post: "content_posts",
   tag: "canonical_tags",
   task: "tasks",
+  tracker_item: "tracker_items",
 } as const
 
 export type EntityType = keyof typeof ENTITY_TABLES
@@ -72,7 +81,7 @@ export const orphanPointers = (database: CacheDatabase): OrphanPointers[] =>
       .map((type) => {
         const known = isEntityType(type)
         const missing = known
-          ? `AND NOT EXISTS (SELECT 1 FROM ${ENTITY_TABLES[type]} t WHERE t.id = p.${pointer}_id)`
+          ? `AND p.${pointer}_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ${ENTITY_TABLES[type]} t WHERE t.id = p.${pointer}_id)`
           : ""
         const count = Number(
           database.prepare(`SELECT count(*) AS n FROM ${table} p WHERE p.${pointer}_type = ? ${missing}`).get(type)?.n,

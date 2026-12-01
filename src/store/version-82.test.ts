@@ -4,9 +4,9 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterEach, expect, it } from "vitest"
 import { searchAll } from "../services/search-all.js"
-import { rollBackTo } from "../testing/older-store.js"
+import { readsAsIs, rollBackTo } from "../testing/older-store.js"
 import type { CacheDatabase, SqlValue } from "./driver.js"
-import { migrate } from "./migrations.js"
+import { MIGRATIONS, migrate } from "./migrations.js"
 import { openCache } from "./open.js"
 import { scoped } from "./sqlite/candidate-cut.js"
 import { MAIL, MESSAGES } from "./sqlite/lucene-fields.js"
@@ -143,7 +143,7 @@ it("reads a scope from an index for a version 81 store's message and mail candid
   expect(scoped(database, MESSAGES, "SELECT m.text FROM d CROSS JOIN messages m WHERE m.id=d.id")).toBeUndefined()
 })
 
-it("searches a version 81 store read-only as it is: no migration, no write, the same hits", async () => {
+it("searches a store it reads as it is read-only: no migration, no write, the same hits", async () => {
   const path = join(mkdtempSync(join(tmpdir(), "version-82-")), "store.db")
   const store = await openStore({ path })
   await store.people.savePeople(TG, [
@@ -168,7 +168,7 @@ it("searches a version 81 store read-only as it is: no migration, no write, the 
   const older = join(dirname(path), "older.db")
   copyFileSync(path, older)
   const rolled = await openCache(older)
-  rollBackTo(rolled, 82)
+  rollBackTo(rolled, readsAsIs() + 1)
   rolled.close()
 
   const search = async (file: string) => {
@@ -200,10 +200,11 @@ it("searches a version 81 store read-only as it is: no migration, no write, the 
 
   const check = await openCache(older)
   handles.push(check)
-  expect(check.prepare("SELECT max(version) AS version FROM schema_migrations").get()).toEqual({ version: 81 })
-  expect(check.prepare("SELECT 1 FROM sqlite_master WHERE name = 'messages_by_id_scope'").get()).toBeUndefined()
+  expect(check.prepare("SELECT max(version) AS version FROM schema_migrations").get()).toEqual({ version: readsAsIs() })
   // The next writable open builds what the read-only one went without.
   const writable = await openStore({ path: older })
   await writable.close()
-  expect(check.prepare("SELECT max(version) AS version FROM schema_migrations").get()).toEqual({ version: 82 })
+  expect(check.prepare("SELECT max(version) AS version FROM schema_migrations").get()).toEqual({
+    version: MIGRATIONS.at(-1)?.version,
+  })
 })

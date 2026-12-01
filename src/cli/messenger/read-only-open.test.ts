@@ -9,12 +9,12 @@ import { beforeAll, expect, it } from "vitest"
 import type { Message } from "../../domain/models.js"
 import { openFile } from "../../store/open.js"
 import { openStore } from "../../store/store.js"
-import { rollBackTo } from "../../testing/older-store.js"
+import { readsAsIs, rollBackTo } from "../../testing/older-store.js"
 import { app, sharedProgram } from "../../testing/shared-program.js"
 import { createProgram, run } from "../program.js"
 import { rememberAccount } from "./accounts.js"
 
-const root = mkdtempSync(join(tmpdir(), "messenger-v81-"))
+const root = mkdtempSync(join(tmpdir(), "messenger-read-as-is-"))
 const env = {
   ...process.env,
   CHAT_PROFILE: "default",
@@ -24,7 +24,7 @@ const env = {
   NO_COLOR: "1",
 }
 const file = env.MESSAGING_STORE
-const pristine = `${file}.v81`
+const pristine = `${file}.pristine`
 const account = { provider: "chat", account: "500" }
 
 const said = (id: string, text: string): Message => ({
@@ -86,7 +86,7 @@ beforeAll(async () => {
   const built = await call(["conversations", "links", "rebuild", "--chat", "7"])
   expect(built.code, built.stderr).toBe(0)
   const database = await openFile(file)
-  rollBackTo(database, 82)
+  rollBackTo(database, readsAsIs() + 1)
   database.exec("PRAGMA journal_mode=DELETE")
   database.close()
   copyFileSync(file, pristine)
@@ -130,13 +130,13 @@ const READS: (string | (() => string))[][] = [
 ]
 
 it.each(READS.map((words) => [words.map((word) => (typeof word === "string" ? word : "<id>")).join(" "), words]))(
-  "%s answers and leaves a v81 store at v81, byte for byte",
+  "%s answers and leaves a store it reads as it is unchanged, byte for byte",
   async (_, words) => {
     restore()
     const before = hash()
     const answered = await call(words.map((word) => (typeof word === "string" ? word : word())))
     expect(answered.code, answered.stderr).toBe(0)
-    expect(await version()).toBe(81)
+    expect(await version()).toBe(readsAsIs())
     expect(hash()).toBe(before)
   },
 )
@@ -151,14 +151,14 @@ const localReads = (command: Command, path: string[] = []): { path: string[]; ar
   })
 
 // With made-up arguments most of these refuse, which is fine; a write refused by the read-only store is not.
-it("every other local read leaves a v81 store as it is", async () => {
+it("every other local read leaves a store it reads as it is unchanged", async () => {
   const changed: string[] = []
   for (const { path, args } of localReads(createProgram(sharedProgram))) {
     restore()
     const before = hash()
     const { stderr } = await call([...path, ...args])
     if (/readonly database|SQLITE_READONLY/i.test(stderr)) changed.push(`${path.join(" ")}: ${stderr}`)
-    if ((await version()) !== 81 || hash() !== before) changed.push(path.join(" "))
+    if ((await version()) !== readsAsIs() || hash() !== before) changed.push(path.join(" "))
   }
   expect(changed).toEqual([])
 }, 120_000)

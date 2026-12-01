@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, expect, it, vi } from "vitest"
 import { contextEvidenceFixture } from "../testing/context-evidence.js"
-import { rollBackTo } from "../testing/older-store.js"
+import { readsAsIs, rollBackTo } from "../testing/older-store.js"
 import { MIGRATIONS, migrate } from "./migrations.js"
 import { openCache, openFile } from "./open.js"
 import * as sqlite from "./sqlite/open.js"
@@ -121,16 +121,26 @@ it("migrates a store behind by a version it cannot be read without only through 
   await writable.close()
   const db = await openCache(file)
   handles.push(db)
-  // Version 81's title tables are read by every search; version 82 only adds indexes.
-  rollBackTo(db, 81)
+  const through = readsAsIs()
+  rollBackTo(db, through)
   const versions = () => db.prepare("SELECT max(version) AS version FROM schema_migrations").get()
-  expect(versions()).toEqual({ version: 80 })
+  expect(versions()).toEqual({ version: through - 1 })
   const store = await openStore({ path: file, readOnly: true, command: "tool", version: "1.0.0" })
   handles.push(store)
-  expect(versions()).toEqual({ version: 81 })
-  expect(db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'messages_by_id_scope'").get()).toBeUndefined()
+  expect(versions()).toEqual({ version: through })
   expect(await store.meetings.account(9999)).toBeNull()
   await expect(store.accounts.saveAccount({ provider: "invented", account: "new" }, { name: "New" })).rejects.toThrow()
+})
+
+it("migrates an older store only through the last version it cannot be read without", () => {
+  const at = (version: number, readsWithout?: true) => ({
+    version,
+    minCompatible: 1,
+    statements: [],
+    ...(readsWithout ? { readsWithout } : {}),
+  })
+  const through = readableThrough([at(1), at(2, true), at(3), at(4, true), at(5, true)])
+  expect(through.map(({ version }) => version)).toEqual([1, 2, 3])
 })
 
 it("leaves a rollback copy when the migration before a read-only open raises min_compatible", async () => {

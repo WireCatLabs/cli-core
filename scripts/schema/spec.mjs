@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs"
 import { businessTables } from "./business.mjs"
 import { calendarTables } from "./calendar.mjs"
+import { codeSection } from "./code.mjs"
 import { actor, c, del, fk, fts, id, meta, poly, queue, titleFts, ts } from "./columns.mjs"
 import { contentTables } from "./content.mjs"
 import { conversationReadinessTables } from "./conversation-readiness.mjs"
@@ -1848,6 +1849,7 @@ const GROUPS = [
     [],
     trackerTables,
   ],
+  codeSection,
   [
     "content",
     "Content",

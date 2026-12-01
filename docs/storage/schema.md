@@ -5,7 +5,7 @@ Every table of the shared store (tg, max, memo, zm) as its migrations create it.
 `drizzle/` must agree with it. `pnpm schema:check` fails when they do not, and `src/store/sqlite/schema.test.ts`
 checks every table and column of a new store against this page.
 
-150 tables, 38 full-text indexes.
+166 tables, 46 full-text indexes.
 
 ## Conventions
 
@@ -3348,6 +3348,512 @@ Trigram index over tracker item titles: a search finds any 3+ letter piece insid
 
 ```sql
 CREATE VIRTUAL TABLE tracker_item_titles_fts USING fts5(title, content='tracker_items', content_rowid='id', tokenize='trigram')
+```
+
+## Code hosts
+
+What a code host account holds, as last synced, in provider-neutral nouns: repositories, identities, refs and their heads, revisions with their parents and files, changes with their files, revisions, reviews and comments, releases, relations, and the sync's own queues. File contents, trees and diffs are never stored. Child lists have no account of their own: they reach it through their parent. A code identity joins a person only by exact e-mail, when read.
+
+### `code_repositories`
+
+A repository of a code host account (GitHub, GitLab, Gerrit, Mercurial, Subversion, Perforce), chosen one by one. A rename or transfer keeps the row; only the repository's own read sets `status`.
+
+| Column | Type | Constraints | References | Meaning |
+|---|---|---|---|---|
+| `id` | integer | PK |  |  |
+| `account_id` | integer | not null | → `accounts.id` | the integration account it came through |
+| `provider` | text | not null |  | github, gitlab, gerrit, hg, svn, p4: the registry name |
+| `external_id` | text | not null |  | GitHub: the REST numeric id, as text |
+| `node_id` | text |  |  | GitHub's GraphQL id; the second provider id |
+| `host` | text | not null |  | github.com, a GitHub Enterprise or GitLab host |
+| `full_name` | text | not null |  | org/app, a GitLab group/subgroup/project path, as the provider names it now |
+| `full_name_folded` | text | not null |  | the full name in one letter case |
+| `vcs` | text | not null |  | git, hg, svn, p4 |
+| `default_ref` | text |  |  | refs/heads/main; a Subversion trunk path |
+| `visibility` | text |  |  | public, private, internal |
+| `archived` | integer | not null |  |  |
+| `fork_of_external_id` | text |  |  |  |
+| `description` | text |  |  |  |
+| `normalized_text` | text | not null |  | full name and description, for the word index |
+| `language` | text |  |  |  |
+| `license` | text |  |  |  |
+| `url` | text |  |  |  |
+| `external_created_at` | integer |  |  | when the source says it was created |
+| `external_updated_at` | integer |  |  | when the source says it last changed |
+| `pushed_at` | integer |  |  |  |
+| `status` | text | not null |  | active, inaccessible, out-of-scope |
+| `status_changed_at` | integer |  |  |  |
+| `backfill_from` | integer |  |  | the oldest commit time the revisions walk reaches (--since-time) |
+| `backfill_done_at` | integer |  |  | when no parent above backfill_from was left to read; generations are computed after it |
+| `clone_head_external_id` | text |  |  | the linked clone's newest revision, as last read |
+| `metadata` | text |  |  | JSON: topics, the clone's path, provider extras; never filtered on |
+| `seen_at` | integer | not null |  | the last sync that returned the row |
+| `created_at` | integer | not null |  | when this row was saved here |
+| `updated_at` | integer | not null |  | when this row last changed here |
+| `deleted_at` | integer |  |  | the provider says the repository is gone; a 404 or 403 is `status`, never this |
+
+*Keys and indexes:* `UNIQUE (account_id, external_id)`, `INDEX (account_id, full_name_folded)`
+
+*Checks:* `CHECK ("metadata" IS NULL OR json_valid("metadata"))`
+
+### `code_identities`
+
+Who wrote or did something on a code host, scoped to the account: a user, a bot, a team, or a git signature no provider user claims. Joined to a person by exact e-mail when read; nothing here writes to the people graph.
+
+| Column | Type | Constraints | References | Meaning |
+|---|---|---|---|---|
+| `id` | integer | PK |  |  |
+| `account_id` | integer | not null | → `accounts.id` | the integration account it came through |
+| `external_id` | text | not null |  | the provider's user or team id; `email:<address>` or `name:<name>` for a signature |
+| `kind` | text | not null |  | user, bot, team, signature |
+| `login` | text |  |  | a team's slug |
+| `login_folded` | text |  |  |  |
+| `name` | text |  |  |  |
+| `email` | text |  |  | lower case; a signature's address, or the public one the provider gives |
+| `url` | text |  |  |  |
+| `metadata` | text |  |  | JSON: provider extras; never filtered on |
+| `seen_at` | integer | not null |  | the last sync that returned the row |
+| `created_at` | integer | not null |  | when this row was saved here |
+| `updated_at` | integer | not null |  | when this row last changed here |
+
+*Keys and indexes:* `UNIQUE (account_id, external_id)`, `INDEX (account_id, login_folded)`, `INDEX (email) WHERE email IS NOT NULL`
+
+*Checks:* `CHECK ("metadata" IS NULL OR json_valid("metadata"))`
+
+### `code_refs`
+
+A branch, tag, bookmark, stream or label of a repository. Its head is the open row of `code_ref_heads`, never a column here.
+
+| Column | Type | Constraints | References | Meaning |
+|---|---|---|---|---|
+| `id` | integer | PK |  |  |
+| `account_id` | integer | not null | → `accounts.id` | the integration account it came through |
+| `repository_id` | integer | not null | → `code_repositories.id` | the `code_repository` it belongs to |
+| `external_id` | text | not null |  | refs/heads/main, refs/tags/v2.4, a branch path, a stream, hg branch:<name>:<head> |
+| `kind` | text | not null |  | branch, tag, bookmark, stream, label |
+| `name` | text | not null |  | main, v2.4 |
+| `seen_at` | integer | not null |  | the last sync that returned the row |
+| `created_at` | integer | not null |  | when this row was saved here |
+| `updated_at` | integer | not null |  | when this row last changed here |
+| `deleted_at` | integer |  |  | the ref is gone at the source; its head history stays |
+
+*Keys and indexes:* `UNIQUE (repository_id, external_id)`, `INDEX (account_id)`
+
+### `code_ref_heads`
+
+The revisions a ref has pointed at, as syncs saw them; the row with no `ended_at` is the current head. A child list: it reaches the account through its ref.
+
+| Column | Type | Constraints | References | Meaning |
+|---|---|---|---|---|
+| `id` | integer | PK |  |  |
+| `ref_id` | integer | not null | → `code_refs.id` | the `code_ref` it belongs to |
+| `revision_external_id` | text | not null |  |  |
+| `revision_id` | integer |  | → `code_revisions.id` | null while that revision is not stored |
+| `observed_at` | integer | not null |  | when a sync first saw this head; the provider has no such time |
+| `ended_at` | integer |  |  | when a sync saw the ref move on, or gone; null: the current head |
+| `forced` | integer |  |  | 1: the next head does not descend from this one; null: unknown |
+| `created_at` | integer | not null |  | when this row was saved here |
+
+*Keys and indexes:* `INDEX (ref_id, observed_at DESC)`, `UNIQUE (ref_id) WHERE ended_at IS NULL`, `INDEX (revision_id)`, `INDEX (revision_external_id) WHERE revision_id IS NULL`
+
+### `code_revisions`
+
+A commit, changeset, revision or submitted changelist of a repository: its message and metadata, never its contents. A sha is unique only inside its repository, so a fork's copy is a row of its own.
+
+| Column | Type | Constraints | References | Meaning |
+|---|---|---|---|---|
+| `id` | integer | PK |  |  |
+| `account_id` | integer | not null | → `accounts.id` | the integration account it came through |
+| `repository_id` | integer | not null | → `code_repositories.id` | the `code_repository` it belongs to |
+| `external_id` | text | not null |  | the full sha, lower case; an svn number or a p4 changelist, as text |
+| `author_identity_id` | integer |  | → `code_identities.id` | the `code_identity` it belongs to |
+| `author_name` | text |  |  | as written in the revision: provenance |
+| `author_email` | text |  |  |  |
+| `authored_at` | integer |  |  |  |
+| `committer_identity_id` | integer |  | → `code_identities.id` | the `code_identity` it belongs to |
+| `committer_name` | text |  |  |  |
+| `committer_email` | text |  |  |  |
+| `committed_at` | integer | not null |  |  |
+| `title` | text | not null |  | the message's first line |
+| `title_folded` | text | not null |  |  |
+| `body` | text |  |  | the rest of the message |
+| `normalized_text` | text | not null |  | the text folded for search: lower case, accents removed; filled by the indexer |
+| `additions` | integer |  |  |  |
+| `deletions` | integer |  |  |  |
+| `files_count` | integer |  |  |  |
+| `files_status` | text | not null |  | none, complete, truncated (the provider's cap) |
+| `files_source` | text |  |  | clone, provider |
+| `generation` | integer |  |  | corrected commit date; null: not computed yet |
+| `agent` | text |  |  | claude-code, codex, copilot, devin, cursor, other-bot; null: unknown, not human |
+| `agent_model` | text |  |  |  |
+| `agent_evidence` | text |  |  | JSON: every rule that matched, as `{ rule, on, value, version }` |
+| `unreachable_at` | integer |  |  | no live ref reaches it (force-push, a deleted branch, hg evolve) |
+| `files_queued` | integer | not null |  | 1: its file stats wait in code_sync_queue (no clone) |
+| `url` | text |  |  |  |
+| `metadata` | text |  |  | JSON: trailers, signature state; never filtered on |
+| `seen_at` | integer | not null |  | the last sync that returned the row |
+| `created_at` | integer | not null |  | when this row was saved here |
+| `updated_at` | integer | not null |  | when this row last changed here |
+| `deleted_at` | integer |  |  | gone from a full list of the source; sync never hard-deletes |
+
+*Keys and indexes:* `UNIQUE (repository_id, external_id)`, `INDEX (account_id)`, `INDEX (repository_id, committed_at DESC)`, `INDEX (author_identity_id, committed_at)`, `INDEX (committer_identity_id)`, `INDEX (account_id, agent, committed_at) WHERE agent IS NOT NULL`
+
+*Checks:* `CHECK ("agent_evidence" IS NULL OR json_valid("agent_evidence"))`, `CHECK ("metadata" IS NULL OR json_valid("metadata"))`
+
+### `code_revision_parents`
+
+A revision's parents, written once with it. A child list: it reaches the account through its revision.
+
+| Column | Type | Constraints | References | Meaning |
+|---|---|---|---|---|
+| `revision_id` | integer | not null | → `code_revisions.id` | the child |
+| `position` | integer | not null |  | 0 the first parent |
+| `repository_id` | integer | not null | → `code_repositories.id` | the `code_repository` it belongs to |
+| `parent_external_id` | text | not null |  |  |
+| `parent_id` | integer |  | → `code_revisions.id` | null until the parent is stored |
+| `boundary_at` | integer |  |  | a walk from this parent found nothing to read: below the floor, or gone |
+
+*Keys and indexes:* `PRIMARY KEY (revision_id, position)`, `INDEX (parent_id)`, `INDEX (repository_id, parent_external_id)`, `INDEX (repository_id) WHERE parent_id IS NULL AND boundary_at IS NULL`
+
+### `code_revision_files`
+
+The files a revision touched and how many lines, never their contents. Time and author are copied from the revision so the path index answers alone. A child list: it reaches the account through its revision.
+
+| Column | Type | Constraints | References | Meaning |
+|---|---|---|---|---|
+| `revision_id` | integer | not null | → `code_revisions.id` | the `code_revision` it belongs to |
+| `position` | integer | not null |  | order within its parent, from 0 |
+| `repository_id` | integer | not null | → `code_repositories.id` | copied, for the path index |
+| `path` | text | not null |  |  |
+| `old_path` | text |  |  | a rename's or copy's source |
+| `status` | text | not null |  | added, modified, removed, renamed, copied, changed |
+| `additions` | integer |  |  |  |
+| `deletions` | integer |  |  |  |
+| `committed_at` | integer | not null |  | copied from the revision |
+| `author_identity_id` | integer |  | → `code_identities.id` | copied from the revision |
+
+*Keys and indexes:* `PRIMARY KEY (revision_id, position)`, `INDEX (repository_id, path, committed_at DESC, author_identity_id, revision_id)`, `INDEX (author_identity_id)`
+
+### `code_changes`
+
+A pull request, merge request, Gerrit change or Swarm review. Its files, revisions, reviews and comments are read per change.
+
+| Column | Type | Constraints | References | Meaning |
+|---|---|---|---|---|
+| `id` | integer | PK |  |  |
+| `account_id` | integer | not null | → `accounts.id` | the integration account it came through |
+| `repository_id` | integer | not null | → `code_repositories.id` | the `code_repository` it belongs to |
+| `external_id` | text | not null |  | GitHub: the pull request's REST id |
+| `node_id` | text |  |  |  |
+| `number` | integer | not null |  | #431; GitLab's !n; Gerrit's change number |
+| `title` | text | not null |  |  |
+| `title_folded` | text | not null |  |  |
+| `body` | text |  |  |  |
+| `normalized_text` | text | not null |  | the text folded for search: lower case, accents removed; filled by the indexer |
+| `status` | text | not null |  | open, closed, merged |
+| `draft` | integer | not null |  |  |
+| `merge_method` | text |  |  | merge, squash, rebase: inferred, never read; null: not known yet |
+| `review_decision` | text |  |  | approved, changes-requested, review-required; null: none given |
+| `author_identity_id` | integer |  | → `code_identities.id` | the `code_identity` it belongs to |
+| `source_ref` | text |  |  | the branch it comes from |
+| `source_repository_external_id` | text |  |  | a fork's repository |
+| `source_revision_external_id` | text |  |  | the head revision |
+| `target_ref` | text |  |  |  |
+| `target_revision_external_id` | text |  |  | the base revision |
+| `merge_revision_external_id` | text |  |  | the merge commit, the squash commit, or a rebase's last commit |
+| `merged_by_identity_id` | integer |  | → `code_identities.id` | the `code_identity` it belongs to |
+| `external_created_at` | integer | not null |  | when the source says it was created |
+| `external_updated_at` | integer | not null |  | when the source says it last changed |
+| `first_review_at` | integer |  |  |  |
+| `approved_at` | integer |  |  |  |
+| `merged_at` | integer |  |  |  |
+| `closed_at` | integer |  |  |  |
+| `additions` | integer |  |  |  |
+| `deletions` | integer |  |  |  |
+| `files_count` | integer |  |  |  |
+| `files_status` | text | not null |  | none, complete, truncated (GitHub: 3,000 files) |
+| `revisions_count` | integer |  |  |  |
+| `revisions_status` | text | not null |  | none, complete, truncated (GitHub: 250 commits) |
+| `read_at` | integer |  |  | when its files and revisions were last read in full |
+| `reviews_read_at` | integer |  |  | when its reviews and comments were last read in full |
+| `agent` | text |  |  | claude-code, codex, copilot, devin, cursor, other-bot; null: unknown, not human |
+| `agent_model` | text |  |  |  |
+| `agent_evidence` | text |  |  | JSON: every rule that matched, as `{ rule, on, value, version }` |
+| `url` | text |  |  |  |
+| `metadata` | text |  |  | JSON: provider extras; never filtered on |
+| `seen_at` | integer | not null |  | the last sync that returned the row |
+| `created_at` | integer | not null |  | when this row was saved here |
+| `updated_at` | integer | not null |  | when this row last changed here |
+| `deleted_at` | integer |  |  | gone from a full list of the source; sync never hard-deletes |
+
+*Keys and indexes:* `UNIQUE (account_id, external_id)`, `UNIQUE (repository_id, number)`, `INDEX (repository_id, status, external_updated_at DESC)`, `INDEX (author_identity_id, external_created_at)`, `INDEX (merged_by_identity_id)`, `INDEX (account_id, agent, external_created_at) WHERE agent IS NOT NULL`, `INDEX (account_id, merged_at) WHERE merged_at IS NOT NULL`, `INDEX (repository_id, merge_revision_external_id) WHERE merge_revision_external_id IS NOT NULL`
+
+*Checks:* `CHECK ("agent_evidence" IS NULL OR json_valid("agent_evidence"))`, `CHECK ("metadata" IS NULL OR json_valid("metadata"))`
+
+### `code_change_files`
+
+The files a change touches, as its last full read listed them. A child list: it reaches the account through its change.
+
+| Column | Type | Constraints | References | Meaning |
+|---|---|---|---|---|
+| `change_id` | integer | not null | → `code_changes.id` | the `code_change` it belongs to |
+| `path` | text | not null |  |  |
+| `position` | integer | not null |  | order within its parent, from 0 |
+| `repository_id` | integer | not null | → `code_repositories.id` | the `code_repository` it belongs to |
+| `old_path` | text |  |  |  |
+| `status` | text | not null |  |  |
+| `additions` | integer |  |  |  |
+| `deletions` | integer |  |  |  |
+| `read_at` | integer | not null |  | the start of the part read that last listed it |
+
+*Keys and indexes:* `PRIMARY KEY (change_id, path)`, `INDEX (repository_id, path)`
+
+### `code_change_revisions`
+
+The revisions a change holds, and what carries each on the target once it lands. A child list: it reaches the account through its change.
+
+| Column | Type | Constraints | References | Meaning |
+|---|---|---|---|---|
+| `change_id` | integer | not null | → `code_changes.id` | the `code_change` it belongs to |
+| `revision_external_id` | text | not null |  | the revision as the change holds it |
+| `position` | integer | not null |  | the change's order of its revisions |
+| `repository_id` | integer | not null | → `code_repositories.id` | the `code_repository` it belongs to |
+| `revision_id` | integer |  | → `code_revisions.id` | the `code_revision` it belongs to |
+| `landed_external_id` | text |  |  | the revision that carries it on the target |
+| `landed_by` | text |  |  | merge, squash, rebase-match |
+| `read_at` | integer | not null |  |  |
+
+*Keys and indexes:* `PRIMARY KEY (change_id, revision_external_id)`, `INDEX (repository_id, revision_external_id)`, `INDEX (repository_id, landed_external_id) WHERE landed_external_id IS NOT NULL`, `INDEX (revision_id)`
+
+### `code_reviews`
+
+A review of a change: an approval, a request for changes, a comment-only review; a Gerrit change message with its votes.
+
+| Column | Type | Constraints | References | Meaning |
+|---|---|---|---|---|
+| `id` | integer | PK |  |  |
+| `account_id` | integer | not null | → `accounts.id` | the integration account it came through |
+| `change_id` | integer | not null | → `code_changes.id` | the `code_change` it belongs to |
+| `external_id` | text | not null |  | the provider's id; GitLab's approval: approval:<user id> (it has none) |
+| `author_identity_id` | integer |  | → `code_identities.id` | the `code_identity` it belongs to |
+| `status` | text | not null |  | approved, changes-requested, commented, dismissed, pending |
+| `body` | text |  |  |  |
+| `normalized_text` | text | not null |  | the text folded for search: lower case, accents removed; filled by the indexer |
+| `revision_external_id` | text |  |  | the revision it was given on |
+| `submitted_at` | integer |  |  |  |
+| `url` | text |  |  |  |
+| `metadata` | text |  |  | JSON: votes by label (Gerrit), provider extras; never filtered on |
+| `seen_at` | integer | not null |  | the last sync that returned the row |
+| `created_at` | integer | not null |  | when this row was saved here |
+| `updated_at` | integer | not null |  | when this row last changed here |
+| `deleted_at` | integer |  |  | gone from the change's full list: a withdrawn approval too |
+
+*Keys and indexes:* `UNIQUE (account_id, external_id)`, `INDEX (change_id, submitted_at)`, `INDEX (author_identity_id, submitted_at)`
+
+*Checks:* `CHECK ("metadata" IS NULL OR json_valid("metadata"))`
+
+### `code_comments`
+
+A comment on a change (conversation or line), a revision or a release. A line comment submitted with a review points at it by `review_id`; a review is never a parent.
+
+| Column | Type | Constraints | References | Meaning |
+|---|---|---|---|---|
+| `id` | integer | PK |  |  |
+| `account_id` | integer | not null | → `accounts.id` | the integration account it came through |
+| `repository_id` | integer | not null | → `code_repositories.id` | the `code_repository` it belongs to |
+| `kind` | text | not null |  | conversation, line, revision, release: one id space each at the provider |
+| `external_id` | text | not null |  | the source's own id for it |
+| `commentable_type` | text | not null |  | code_change, code_revision, code_release |
+| `commentable_external_id` | text | not null |  | the parent's id at the source, kept while it is not stored |
+| `commentable_id` | integer |  |  | the parent's row; null until it is stored |
+| `review_id` | integer |  | → `code_reviews.id` | a line comment submitted with a review |
+| `thread_external_id` | text |  |  | the thread's first comment, or the provider's thread id |
+| `reply_to_external_id` | text |  |  |  |
+| `author_identity_id` | integer |  | → `code_identities.id` | the `code_identity` it belongs to |
+| `body` | text | not null |  |  |
+| `normalized_text` | text | not null |  | the text folded for search: lower case, accents removed; filled by the indexer |
+| `path` | text |  |  | a line comment's file; null for a change-level one (Gerrit /PATCHSET_LEVEL) |
+| `side` | text |  |  | left, right |
+| `line` | integer |  |  |  |
+| `start_line` | integer |  |  |  |
+| `original_line` | integer |  |  |  |
+| `revision_external_id` | text |  |  |  |
+| `original_revision_external_id` | text |  |  |  |
+| `outdated` | integer |  |  |  |
+| `url` | text |  |  | the comment's own anchor |
+| `external_created_at` | integer | not null |  | when the source says it was created |
+| `external_updated_at` | integer |  |  | when the source says it last changed |
+| `metadata` | text |  |  | JSON: provider extras; never filtered on |
+| `seen_at` | integer | not null |  | the last sync that returned the row |
+| `created_at` | integer | not null |  | when this row was saved here |
+| `updated_at` | integer | not null |  | when this row last changed here |
+| `deleted_at` | integer |  |  | gone from a full list of the source; sync never hard-deletes |
+
+*Keys and indexes:* `UNIQUE (account_id, kind, external_id)`, `INDEX (commentable_type, commentable_id, external_created_at)`, `INDEX (account_id, commentable_type, commentable_external_id) WHERE commentable_id IS NULL`, `INDEX (repository_id, external_created_at)`, `INDEX (repository_id, path, external_created_at) WHERE path IS NOT NULL`, `INDEX (review_id)`, `INDEX (author_identity_id, external_created_at)`
+
+*Checks:* `CHECK ("metadata" IS NULL OR json_valid("metadata"))`
+
+### `code_releases`
+
+A published release of a repository; drafts are not stored. Its revisions are `contains` relations.
+
+| Column | Type | Constraints | References | Meaning |
+|---|---|---|---|---|
+| `id` | integer | PK |  |  |
+| `account_id` | integer | not null | → `accounts.id` | the integration account it came through |
+| `repository_id` | integer | not null | → `code_repositories.id` | the `code_repository` it belongs to |
+| `external_id` | text | not null |  | the source's own id for it |
+| `tag_name` | text | not null |  |  |
+| `name` | text |  |  |  |
+| `body` | text |  |  | the notes |
+| `normalized_text` | text | not null |  | the text folded for search: lower case, accents removed; filled by the indexer |
+| `target_revision_external_id` | text |  |  |  |
+| `author_identity_id` | integer |  | → `code_identities.id` | the `code_identity` it belongs to |
+| `prerelease` | integer | not null |  |  |
+| `published_at` | integer |  |  |  |
+| `external_created_at` | integer |  |  | when the source says it was created |
+| `revisions_status` | text | not null |  | none, graph, listed, truncated: how its revisions are known |
+| `url` | text |  |  |  |
+| `metadata` | text |  |  | JSON: provider extras; never filtered on |
+| `seen_at` | integer | not null |  | the last sync that returned the row |
+| `created_at` | integer | not null |  | when this row was saved here |
+| `updated_at` | integer | not null |  | when this row last changed here |
+| `deleted_at` | integer |  |  | gone from a full list of the source; sync never hard-deletes |
+
+*Keys and indexes:* `UNIQUE (account_id, external_id)`, `UNIQUE (repository_id, tag_name)`, `INDEX (repository_id, published_at DESC)`, `INDEX (author_identity_id)`
+
+*Checks:* `CHECK ("metadata" IS NULL OR json_valid("metadata"))`
+
+### `code_relations`
+
+A code host's own facts between two things, rewritten by every sync: a change closes an issue, a release contains a revision, a revision reverts another. Each says how it was made.
+
+| Column | Type | Constraints | References | Meaning |
+|---|---|---|---|---|
+| `id` | integer | PK |  |  |
+| `account_id` | integer | not null | → `accounts.id` | the integration account it came through |
+| `kind` | text | not null |  | closes, duplicate-of, review-requested, contains, reverts, same-user |
+| `from_type` | text | not null |  | code_change, code_revision, code_release, code_comment, code_review, code_identity |
+| `from_id` | integer | not null |  | the row in the `from_type` table |
+| `to_type` | text | not null |  | a code_* table, tracker_item |
+| `target_external_ref` | text | not null |  | the target as the source named it, in a fixed spelling per to_type |
+| `to_id` | integer |  |  | null until the target is stored |
+| `method` | text | not null |  | provider (the API said it), trailer, rule:<name> |
+| `confidence` | real | not null |  | 1 for provider facts; a rule's own score |
+| `author` | text | not null |  | sync, or the owner's or an agent's name for a hand-made one |
+| `evidence` | text |  |  | why a rule made it: Revert "…", This reverts commit <sha> |
+| `external_created_at` | integer |  |  | when the source says it was created |
+| `seen_at` | integer | not null |  | the last sync that returned the row |
+| `created_at` | integer | not null |  | when this row was saved here |
+| `updated_at` | integer | not null |  | when this row last changed here |
+| `deleted_at` | integer |  |  | the provider stopped reporting it: a review request withdrawn |
+
+*Keys and indexes:* `UNIQUE (from_type, from_id, kind, to_type, target_external_ref)`, `INDEX (account_id)`, `INDEX (to_type, to_id, kind)`, `INDEX (account_id, to_type, target_external_ref) WHERE to_id IS NULL`
+
+### `code_sync_queue`
+
+What the code sync must still read, one row per task, so a budget stop loses nothing; drained oldest first per priority across all the account's repositories.
+
+| Column | Type | Constraints | References | Meaning |
+|---|---|---|---|---|
+| `id` | integer | PK |  |  |
+| `account_id` | integer | not null | → `accounts.id` | the integration account it came through |
+| `repository_id` | integer | not null | → `code_repositories.id` | the `code_repository` it belongs to |
+| `task` | text | not null |  | change, reviews, walk, files |
+| `external_id` | text | not null |  | the change, the revision to walk from, the revision whose files to read |
+| `priority` | integer | not null |  | 0 change, 1 reviews, 2 walk, 3 files: lower first |
+| `part` | text |  |  | the part being read: files, revisions, reviews, comments |
+| `page` | text |  |  | the page of that part to go on from |
+| `part_started_at` | integer |  |  | when the part's first page was read: older rows go at its end |
+| `resets` | integer | not null |  | times a change's task went back to its first part (at most 3) |
+| `order_at` | integer |  |  | files tasks: the revision's committed time, drained newest first |
+| `attempts` | integer | not null |  | failed reads; at 3 the task is given up |
+| `given_up_at` | integer |  |  | skipped by the drain and named in status until --rescan |
+| `error` | text |  |  |  |
+| `queued_at` | integer | not null |  |  |
+
+*Keys and indexes:* `UNIQUE (account_id, repository_id, task, external_id)`, `INDEX (account_id, priority, order_at DESC, id) WHERE given_up_at IS NULL`, `INDEX (repository_id)`
+
+### `code_mention_pending`
+
+Code texts and tracker items waiting to be read for mentions, drained by `id`: their own queue, so a backlog of commit messages never holds back `mention_pending`. Filled by triggers from G5-1 on; empty before.
+
+| Column | Type | Constraints | References | Meaning |
+|---|---|---|---|---|
+| `id` | integer | PK |  |  |
+| `source_type` | text | not null |  | code_change, code_review, code_comment, code_revision, code_release, tracker_item |
+| `source_id` | integer | not null |  | the row in the `source_type` table |
+
+*Keys and indexes:* `UNIQUE (source_type, source_id)`
+
+### `code_repository_words`
+
+Word index over a repository's full name and description, rowid = `code_repositories.id`.
+
+```sql
+CREATE VIRTUAL TABLE code_repository_words USING fts5(normalized_text, content = '', contentless_delete = 1, tokenize = 'unicode61 remove_diacritics 2', prefix = '3');
+CREATE VIRTUAL TABLE code_repository_words_vocab USING fts5vocab(code_repository_words, 'col')
+```
+
+### `code_revision_words`
+
+Word index over a revision's message, rowid = `code_revisions.id`.
+
+```sql
+CREATE VIRTUAL TABLE code_revision_words USING fts5(normalized_text, content = '', contentless_delete = 1, tokenize = 'unicode61 remove_diacritics 2', prefix = '3');
+CREATE VIRTUAL TABLE code_revision_words_vocab USING fts5vocab(code_revision_words, 'col')
+```
+
+### `code_change_words`
+
+Word index over a change's title and body, rowid = `code_changes.id`.
+
+```sql
+CREATE VIRTUAL TABLE code_change_words USING fts5(normalized_text, content = '', contentless_delete = 1, tokenize = 'unicode61 remove_diacritics 2', prefix = '3');
+CREATE VIRTUAL TABLE code_change_words_vocab USING fts5vocab(code_change_words, 'col')
+```
+
+### `code_review_words`
+
+Word index over a review's body, rowid = `code_reviews.id`.
+
+```sql
+CREATE VIRTUAL TABLE code_review_words USING fts5(normalized_text, content = '', contentless_delete = 1, tokenize = 'unicode61 remove_diacritics 2', prefix = '3');
+CREATE VIRTUAL TABLE code_review_words_vocab USING fts5vocab(code_review_words, 'col')
+```
+
+### `code_comment_words`
+
+Word index over a comment's body, rowid = `code_comments.id`.
+
+```sql
+CREATE VIRTUAL TABLE code_comment_words USING fts5(normalized_text, content = '', contentless_delete = 1, tokenize = 'unicode61 remove_diacritics 2', prefix = '3');
+CREATE VIRTUAL TABLE code_comment_words_vocab USING fts5vocab(code_comment_words, 'col')
+```
+
+### `code_release_words`
+
+Word index over a release's name and notes, rowid = `code_releases.id`.
+
+```sql
+CREATE VIRTUAL TABLE code_release_words USING fts5(normalized_text, content = '', contentless_delete = 1, tokenize = 'unicode61 remove_diacritics 2', prefix = '3');
+CREATE VIRTUAL TABLE code_release_words_vocab USING fts5vocab(code_release_words, 'col')
+```
+
+### `code_change_titles_fts`
+
+Trigram index over change titles: a search finds any 3+ letter piece inside it, in any letter case.
+
+```sql
+CREATE VIRTUAL TABLE code_change_titles_fts USING fts5(title, content='code_changes', content_rowid='id', tokenize='trigram')
+```
+
+### `code_repository_names_fts`
+
+Trigram index over repository full names: a search finds any 3+ letter piece inside it, in any letter case.
+
+```sql
+CREATE VIRTUAL TABLE code_repository_names_fts USING fts5(full_name, content='code_repositories', content_rowid='id', tokenize='trigram')
 ```
 
 ## Content

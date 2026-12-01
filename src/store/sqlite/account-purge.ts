@@ -3,6 +3,7 @@ import { dropOrphanPeople, unreferenced } from "./accounts.js"
 import { calendarCursorKey, calendarWritesOver } from "./calendar.js"
 import { forgetCalendarRows } from "./calendar-forget.js"
 import { eq, inArray, sql } from "./drizzle/core.js"
+import { ENTITY_TABLES } from "./entity-types.js"
 import { ErasePlan } from "./erase-plan.js"
 import { forgetDanglingEvidence, forgetEvidenceTo } from "./evidence-signature.js"
 import type { StoreContext } from "./open.js"
@@ -147,6 +148,7 @@ export const purgeAccount = (context: StoreContext, accountKey: number): void =>
   purgeCrmCopies(database, accountKey)
   orm.run(sql`DELETE FROM crm_fields WHERE account_id = ${accountKey}`)
   orm.run(sql`DELETE FROM crm_files WHERE account_id = ${accountKey}`)
+  purgeCodeCopies(database, accountKey)
   orm.run(sql`DELETE FROM tracker_items WHERE account_id = ${accountKey}`)
   const postsOf = sql`(SELECT id FROM content_posts WHERE account_id = ${accountKey})`
   orm.run(sql`DELETE FROM content_post_revisions WHERE post_id IN ${postsOf}`)
@@ -170,6 +172,45 @@ export const purgeAccount = (context: StoreContext, accountKey: number): void =>
   dropUnusedVectors(database, hashes)
   // The links' delete trigger writes a revision naming the account it is purging; the history goes with the links.
   orm.run(sql`DELETE FROM link_revisions WHERE account_id = ${accountKey}`)
+}
+
+const CODE_TEXTS = ["code_change", "code_review", "code_comment", "code_revision", "code_release"] as const
+
+/**
+ * A code host's copies. Child lists have no account of their own, so they go through their parent; the polymorphic
+ * rows (mentions, the code mention queue) have no foreign key, so they go before the rows they name.
+ */
+const purgeCodeCopies = (database: CacheDatabase, accountKey: number): void => {
+  const run = (statement: string) => database.prepare(statement).run(accountKey)
+  for (const type of CODE_TEXTS) {
+    const ids = `(SELECT id FROM ${ENTITY_TABLES[type]} WHERE account_id = ?)`
+    run(`DELETE FROM mentions WHERE source_type = '${type}' AND source_id IN ${ids}`)
+    run(`DELETE FROM code_mention_pending WHERE source_type = '${type}' AND source_id IN ${ids}`)
+  }
+  const trackerItems = "(SELECT id FROM tracker_items WHERE account_id = ?)"
+  run(`DELETE FROM code_mention_pending WHERE source_type = 'tracker_item' AND source_id IN ${trackerItems}`)
+  // Another account's code may name these issues: its relations go back to waiting for them.
+  run(`UPDATE code_relations SET to_id = NULL WHERE to_type = 'tracker_item' AND to_id IN ${trackerItems}`)
+  run("DELETE FROM code_sync_queue WHERE account_id = ?")
+  run("DELETE FROM code_relations WHERE account_id = ?")
+  run("DELETE FROM code_ref_heads WHERE ref_id IN (SELECT id FROM code_refs WHERE account_id = ?)")
+  const revisionsOf = "(SELECT id FROM code_revisions WHERE account_id = ?)"
+  run(`DELETE FROM code_revision_parents WHERE revision_id IN ${revisionsOf}`)
+  run(`DELETE FROM code_revision_files WHERE revision_id IN ${revisionsOf}`)
+  const changesOf = "(SELECT id FROM code_changes WHERE account_id = ?)"
+  run(`DELETE FROM code_change_files WHERE change_id IN ${changesOf}`)
+  run(`DELETE FROM code_change_revisions WHERE change_id IN ${changesOf}`)
+  for (const table of [
+    "code_comments",
+    "code_reviews",
+    "code_releases",
+    "code_changes",
+    "code_refs",
+    "code_revisions",
+    "code_identities",
+    "code_repositories",
+  ])
+    run(`DELETE FROM ${table} WHERE account_id = ?`)
 }
 
 /**

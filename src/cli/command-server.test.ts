@@ -10,9 +10,10 @@ import { annotate } from "@wirecat/cli-base/commands"
 import { Command } from "commander"
 import { build } from "esbuild"
 import { afterEach, beforeAll, describe, expect, it } from "vitest"
+import { MIGRATIONS } from "../store/migrations.js"
 import { openCache } from "../store/open.js"
 import { openStore } from "../store/store.js"
-import { rollBackTo } from "../testing/older-store.js"
+import { readsAsIs, rollBackTo } from "../testing/older-store.js"
 import { type CommandAnswer, refuseInCommandServer, serveCommands } from "./command-server.js"
 import { type CommandServerRequest, inCommandServerRequest } from "./command-server-request.js"
 import { readsStdin } from "./stdin-field.js"
@@ -426,41 +427,49 @@ describe("chat commands --serve, as a process", () => {
     expect(shown.map((answer) => JSON.parse(answer.stdout).item.name)).toEqual(["together-1", "together-2"])
   }, 30_000)
 
-  it("**answers a search at once while a store a version behind is migrated by another process**: its idle work leaves the migration alone", async () => {
-    const own = mkdtempSync(join(tmpdir(), "command-server-behind-"))
-    const store = join(own, "store.db")
-    await (await openStore({ path: store })).close()
-    const old = await openCache(store)
-    rollBackTo(old, 82)
-    old.close()
-    const ownEnv = {
-      ...env,
-      MESSAGING_STORE: store,
-      CHAT_CONFIG_DIR: join(own, "config"),
-      CHAT_STATE_DIR: join(own, "state"),
-    }
-    mkdirSync(join(own, "config"))
-    writeFileSync(join(own, "config/config.json"), JSON.stringify({ profiles: { work: {} } }))
-    mkdirSync(join(own, "state/accounts"), { recursive: true })
-    writeFileSync(join(own, "state/accounts/work.json"), JSON.stringify({ account: "1" }))
-    // What a sync or `store migrate` holds while it builds the indexes.
-    const migrating = await openCache(store)
-    migrating.exec("BEGIN IMMEDIATE")
-    try {
-      const { ask } = await server(cli, ownEnv)
-      // Past the second without a request after which the server starts its idle work.
-      await new Promise((resolve) => setTimeout(resolve, 1_500))
-      const started = performance.now()
-      const answer = await ask(["work", "search", "all", "--quick", "ana", "--json"])
+  // Only a store behind by versions a read goes without is read while another process migrates it; the newest
+  // version adds tables (83), so there is no such store until an index-only version comes on top.
+  it.skipIf(readsAsIs() === MIGRATIONS.at(-1)?.version)(
+    "**answers a search at once while a store behind only by versions it reads without is migrated by another process**: its idle work leaves the migration alone",
+    async () => {
+      const own = mkdtempSync(join(tmpdir(), "command-server-behind-"))
+      const store = join(own, "store.db")
+      await (await openStore({ path: store })).close()
+      const old = await openCache(store)
+      rollBackTo(old, readsAsIs() + 1)
+      old.close()
+      const ownEnv = {
+        ...env,
+        MESSAGING_STORE: store,
+        CHAT_CONFIG_DIR: join(own, "config"),
+        CHAT_STATE_DIR: join(own, "state"),
+      }
+      mkdirSync(join(own, "config"))
+      writeFileSync(join(own, "config/config.json"), JSON.stringify({ profiles: { work: {} } }))
+      mkdirSync(join(own, "state/accounts"), { recursive: true })
+      writeFileSync(join(own, "state/accounts/work.json"), JSON.stringify({ account: "1" }))
+      // What a sync or `store migrate` holds while it builds the indexes.
+      const migrating = await openCache(store)
+      migrating.exec("BEGIN IMMEDIATE")
+      try {
+        const { ask } = await server(cli, ownEnv)
+        // Past the second without a request after which the server starts its idle work.
+        await new Promise((resolve) => setTimeout(resolve, 1_500))
+        const started = performance.now()
+        const answer = await ask(["work", "search", "all", "--quick", "ana", "--json"])
 
-      expect(answer.code, answer.stderr).toBe(0)
-      expect(performance.now() - started).toBeLessThan(2_500)
-    } finally {
-      migrating.exec("ROLLBACK")
-      migrating.close()
-    }
-    const after = await openCache(store)
-    expect(after.prepare("SELECT max(version) AS version FROM schema_migrations").get()).toEqual({ version: 81 })
-    after.close()
-  }, 30_000)
+        expect(answer.code, answer.stderr).toBe(0)
+        expect(performance.now() - started).toBeLessThan(2_500)
+      } finally {
+        migrating.exec("ROLLBACK")
+        migrating.close()
+      }
+      const after = await openCache(store)
+      expect(after.prepare("SELECT max(version) AS version FROM schema_migrations").get()).toEqual({
+        version: readsAsIs(),
+      })
+      after.close()
+    },
+    30_000,
+  )
 })

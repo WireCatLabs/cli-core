@@ -2,9 +2,11 @@ import { mkdtempSync, readdirSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
+import { seedCodeStore } from "../../testing/code-store.js"
+import { migrate } from "../migrations.js"
 import { openCache } from "../open.js"
 import { openStore } from "../store.js"
-import { ENTITY_TABLES, isEntityType } from "./entity-types.js"
+import { ENTITY_TABLES, isEntityType, orphanPointers } from "./entity-types.js"
 import { INDEX_CODES } from "./meeting-index-values.js"
 
 const sources = (directory: string): string[] =>
@@ -49,6 +51,19 @@ describe("the entity types a pointer may hold", () => {
     expect(INDEX_CODES).toHaveProperty("meeting_summary")
     expect(isEntityType("meeting_chat_message")).toBe(false)
     expect(isEntityType("meeting_summary")).toBe(false)
+  })
+
+  it("count a pointer still waiting for its row as no orphan: a code comment or relation before its target", async () => {
+    const database = await openCache(join(mkdtempSync(join(tmpdir(), "entity-")), "store.db"))
+    migrate(database)
+    seedCodeStore(database, { revisions: 40, changes: 30, releasesPerRepository: 1 })
+    expect(database.prepare("SELECT count(*) AS n FROM code_relations WHERE to_id IS NULL").get()?.n).toBeGreaterThan(0)
+    expect(orphanPointers(database).filter(({ table }) => table.startsWith("code_"))).toEqual([])
+    database.exec("UPDATE code_comments SET commentable_id = 999999 WHERE id = (SELECT min(id) FROM code_comments)")
+    expect(orphanPointers(database)).toContainEqual(
+      expect.objectContaining({ table: "code_comments", pointer: "commentable", count: 1, known: true }),
+    )
+    database.close()
   })
 
   it("each name a table keyed by id", async () => {

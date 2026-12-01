@@ -1,9 +1,36 @@
 import type { CacheDatabase } from "../store/driver.js"
+import { readableThrough } from "../store/sqlite/read-compatibility.js"
 import { TITLE_INDEXES } from "../store/sqlite/title-trigrams.js"
 import { VERSION_72_TABLES as VERSION_72 } from "./version-72-tables.js"
 
 // What a migration created that replaying it would create again; a migration that only updates rows needs nothing.
 const UNDO: Record<number, string> = {
+  83: [
+    ...["repository", "revision", "change", "review", "comment", "release"].flatMap((noun) => [
+      `code_${noun}_words_vocab`,
+      `code_${noun}_words`,
+    ]),
+    "code_change_titles_fts",
+    "code_repository_names_fts",
+    "code_mention_pending",
+    "code_sync_queue",
+    "code_relations",
+    "code_comments",
+    "code_reviews",
+    "code_releases",
+    "code_change_revisions",
+    "code_change_files",
+    "code_changes",
+    "code_ref_heads",
+    "code_refs",
+    "code_revision_files",
+    "code_revision_parents",
+    "code_revisions",
+    "code_identities",
+    "code_repositories",
+  ]
+    .map((table) => `DROP TABLE ${table};`)
+    .join(" "),
   82:
     "DROP INDEX messages_by_sender_identity_id_outgoing_chat_id; " +
     "DROP INDEX messages_by_chat_id_outgoing_sender_identity_id; " +
@@ -357,6 +384,12 @@ export const withoutVersion73 = (database: CacheDatabase, only?: string[]): void
 }
 
 /** Makes a store look as if it stopped before `version`, so the next open replays every migration from there. */
+/**
+ * The oldest version a read-only open reads as it is: every later one is a version it reads without. Equal to the
+ * newest version while the newest is not one of those, so a test of a read as it is holds whatever version comes next.
+ */
+export const readsAsIs = (): number => readableThrough().at(-1)?.version ?? 0
+
 export const rollBackTo = (database: CacheDatabase, version: number): void => {
   const undo = Object.entries(UNDO)
     .reverse()

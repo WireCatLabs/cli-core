@@ -421,8 +421,27 @@ export interface DerivedRebuild {
   chunksWithoutVector: Record<string, number>
 }
 
+/** Code word indexes refill from the stored `normalized_text`: how it is made belongs to the code that saves rows. */
+const CODE_WORDS = {
+  code_repository_words: "code_repositories",
+  code_revision_words: "code_revisions",
+  code_change_words: "code_changes",
+  code_review_words: "code_reviews",
+  code_comment_words: "code_comments",
+  code_release_words: "code_releases",
+}
+
 /** Each index recreated empty, and how it is filled again from the data: the same code the tools index with. */
 const FILLERS: Record<string, (database: CacheDatabase, now: () => number) => void> = {
+  ...Object.fromEntries(
+    Object.entries(CODE_WORDS).map(([index, table]) => [
+      index,
+      (database: CacheDatabase) =>
+        database.exec(
+          `INSERT INTO ${index} (rowid, normalized_text) SELECT id, normalized_text FROM ${table} WHERE normalized_text <> ''`,
+        ),
+    ]),
+  ),
   message_words: (database, now) => {
     resetSearchIndex(database)
     fillSearchIndex(database, { now })

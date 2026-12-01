@@ -210,6 +210,27 @@ const CHECKS = {
   tracker_items: {
     json: ["data"],
   },
+  code_repositories: {
+    json: ["metadata"],
+  },
+  code_identities: {
+    json: ["metadata"],
+  },
+  code_revisions: {
+    json: ["agent_evidence", "metadata"],
+  },
+  code_changes: {
+    json: ["agent_evidence", "metadata"],
+  },
+  code_reviews: {
+    json: ["metadata"],
+  },
+  code_comments: {
+    json: ["metadata"],
+  },
+  code_releases: {
+    json: ["metadata"],
+  },
   content_authors: {
     json: ["data"],
   },

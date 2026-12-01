@@ -3180,6 +3180,562 @@ export const trackerItems = sqliteTable(
   ],
 )
 
+/** A repository of a code host account (GitHub, GitLab, Gerrit, Mercurial, Subversion, Perforce), chosen one by one. A rename or transfer keeps the row; only the repository's own read sets `status`. */
+export const codeRepositories = sqliteTable(
+  "code_repositories",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    accountId: integer("account_id")
+      .notNull()
+      .references(() => accounts.id),
+    provider: text("provider").notNull(),
+    externalId: text("external_id").notNull(),
+    nodeId: text("node_id"),
+    host: text("host").notNull(),
+    fullName: text("full_name").notNull(),
+    fullNameFolded: text("full_name_folded").notNull(),
+    vcs: text("vcs").notNull(),
+    defaultRef: text("default_ref"),
+    visibility: text("visibility"),
+    archived: integer("archived").notNull().default(0),
+    forkOfExternalId: text("fork_of_external_id"),
+    description: text("description"),
+    normalizedText: text("normalized_text").notNull(),
+    language: text("language"),
+    license: text("license"),
+    url: text("url"),
+    externalCreatedAt: integer("external_created_at"),
+    externalUpdatedAt: integer("external_updated_at"),
+    pushedAt: integer("pushed_at"),
+    status: text("status").notNull().default("active"),
+    statusChangedAt: integer("status_changed_at"),
+    backfillFrom: integer("backfill_from"),
+    backfillDoneAt: integer("backfill_done_at"),
+    cloneHeadExternalId: text("clone_head_external_id"),
+    metadata: text("metadata"),
+    seenAt: integer("seen_at").notNull(),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+    deletedAt: integer("deleted_at"),
+  },
+  (table) => [
+    unique().on(table.accountId, table.externalId),
+    index("code_repositories_by_name").on(table.accountId, table.fullNameFolded),
+    check("code_repositories_metadata_json", sql`"metadata" IS NULL OR json_valid("metadata")`),
+  ],
+)
+
+/** Who wrote or did something on a code host, scoped to the account: a user, a bot, a team, or a git signature no provider user claims. Joined to a person by exact e-mail when read; nothing here writes to the people graph. */
+export const codeIdentities = sqliteTable(
+  "code_identities",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    accountId: integer("account_id")
+      .notNull()
+      .references(() => accounts.id),
+    externalId: text("external_id").notNull(),
+    kind: text("kind").notNull(),
+    login: text("login"),
+    loginFolded: text("login_folded"),
+    name: text("name"),
+    email: text("email"),
+    url: text("url"),
+    metadata: text("metadata"),
+    seenAt: integer("seen_at").notNull(),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [
+    unique().on(table.accountId, table.externalId),
+    index("code_identities_by_login").on(table.accountId, table.loginFolded),
+    index("code_identities_by_email").on(table.email).where(sql`email IS NOT NULL`),
+    check("code_identities_metadata_json", sql`"metadata" IS NULL OR json_valid("metadata")`),
+  ],
+)
+
+/** A branch, tag, bookmark, stream or label of a repository. Its head is the open row of `code_ref_heads`, never a column here. */
+export const codeRefs = sqliteTable(
+  "code_refs",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    accountId: integer("account_id")
+      .notNull()
+      .references(() => accounts.id),
+    repositoryId: integer("repository_id")
+      .notNull()
+      .references(() => codeRepositories.id),
+    externalId: text("external_id").notNull(),
+    kind: text("kind").notNull(),
+    name: text("name").notNull(),
+    seenAt: integer("seen_at").notNull(),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+    deletedAt: integer("deleted_at"),
+  },
+  (table) => [unique().on(table.repositoryId, table.externalId), index("code_refs_by_account").on(table.accountId)],
+)
+
+/** The revisions a ref has pointed at, as syncs saw them; the row with no `ended_at` is the current head. A child list: it reaches the account through its ref. */
+export const codeRefHeads = sqliteTable(
+  "code_ref_heads",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    refId: integer("ref_id")
+      .notNull()
+      .references(() => codeRefs.id),
+    revisionExternalId: text("revision_external_id").notNull(),
+    revisionId: integer("revision_id").references(() => codeRevisions.id),
+    observedAt: integer("observed_at").notNull(),
+    endedAt: integer("ended_at"),
+    forced: integer("forced"),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [
+    index("code_ref_heads_by_ref").on(table.refId, desc(table.observedAt)),
+    uniqueIndex("code_ref_heads_current").on(table.refId).where(sql`ended_at IS NULL`),
+    index("code_ref_heads_by_revision").on(table.revisionId),
+    index("code_ref_heads_unresolved").on(table.revisionExternalId).where(sql`revision_id IS NULL`),
+  ],
+)
+
+/** A commit, changeset, revision or submitted changelist of a repository: its message and metadata, never its contents. A sha is unique only inside its repository, so a fork's copy is a row of its own. */
+export const codeRevisions = sqliteTable(
+  "code_revisions",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    accountId: integer("account_id")
+      .notNull()
+      .references(() => accounts.id),
+    repositoryId: integer("repository_id")
+      .notNull()
+      .references(() => codeRepositories.id),
+    externalId: text("external_id").notNull(),
+    authorIdentityId: integer("author_identity_id").references(() => codeIdentities.id),
+    authorName: text("author_name"),
+    authorEmail: text("author_email"),
+    authoredAt: integer("authored_at"),
+    committerIdentityId: integer("committer_identity_id").references(() => codeIdentities.id),
+    committerName: text("committer_name"),
+    committerEmail: text("committer_email"),
+    committedAt: integer("committed_at").notNull(),
+    title: text("title").notNull(),
+    titleFolded: text("title_folded").notNull(),
+    body: text("body"),
+    normalizedText: text("normalized_text").notNull(),
+    additions: integer("additions"),
+    deletions: integer("deletions"),
+    filesCount: integer("files_count"),
+    filesStatus: text("files_status").notNull().default("none"),
+    filesSource: text("files_source"),
+    generation: integer("generation"),
+    agent: text("agent"),
+    agentModel: text("agent_model"),
+    agentEvidence: text("agent_evidence"),
+    unreachableAt: integer("unreachable_at"),
+    filesQueued: integer("files_queued").notNull().default(0),
+    url: text("url"),
+    metadata: text("metadata"),
+    seenAt: integer("seen_at").notNull(),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+    deletedAt: integer("deleted_at"),
+  },
+  (table) => [
+    unique().on(table.repositoryId, table.externalId),
+    index("code_revisions_by_account").on(table.accountId),
+    index("code_revisions_by_time").on(table.repositoryId, desc(table.committedAt)),
+    index("code_revisions_by_author").on(table.authorIdentityId, table.committedAt),
+    index("code_revisions_by_committer").on(table.committerIdentityId),
+    index("code_revisions_by_agent").on(table.accountId, table.agent, table.committedAt).where(sql`agent IS NOT NULL`),
+    check("code_revisions_agent_evidence_json", sql`"agent_evidence" IS NULL OR json_valid("agent_evidence")`),
+    check("code_revisions_metadata_json", sql`"metadata" IS NULL OR json_valid("metadata")`),
+  ],
+)
+
+/** A revision's parents, written once with it. A child list: it reaches the account through its revision. */
+export const codeRevisionParents = sqliteTable(
+  "code_revision_parents",
+  {
+    revisionId: integer("revision_id")
+      .notNull()
+      .references(() => codeRevisions.id),
+    position: integer("position").notNull(),
+    repositoryId: integer("repository_id")
+      .notNull()
+      .references(() => codeRepositories.id),
+    parentExternalId: text("parent_external_id").notNull(),
+    parentId: integer("parent_id").references(() => codeRevisions.id),
+    boundaryAt: integer("boundary_at"),
+  },
+  (table) => [
+    primaryKey({ columns: [table.revisionId, table.position] }),
+    index("code_revision_parents_by_parent").on(table.parentId),
+    index("code_revision_parents_by_sha").on(table.repositoryId, table.parentExternalId),
+    index("code_revision_parents_unresolved")
+      .on(table.repositoryId)
+      .where(sql`parent_id IS NULL AND boundary_at IS NULL`),
+  ],
+)
+
+/** The files a revision touched and how many lines, never their contents. Time and author are copied from the revision so the path index answers alone. A child list: it reaches the account through its revision. */
+export const codeRevisionFiles = sqliteTable(
+  "code_revision_files",
+  {
+    revisionId: integer("revision_id")
+      .notNull()
+      .references(() => codeRevisions.id),
+    position: integer("position").notNull(),
+    repositoryId: integer("repository_id")
+      .notNull()
+      .references(() => codeRepositories.id),
+    path: text("path").notNull(),
+    oldPath: text("old_path"),
+    status: text("status").notNull(),
+    additions: integer("additions"),
+    deletions: integer("deletions"),
+    committedAt: integer("committed_at").notNull(),
+    authorIdentityId: integer("author_identity_id").references(() => codeIdentities.id),
+  },
+  (table) => [
+    primaryKey({ columns: [table.revisionId, table.position] }),
+    index("code_revision_files_by_path").on(
+      table.repositoryId,
+      table.path,
+      desc(table.committedAt),
+      table.authorIdentityId,
+      table.revisionId,
+    ),
+    index("code_revision_files_by_author").on(table.authorIdentityId),
+  ],
+)
+
+/** A pull request, merge request, Gerrit change or Swarm review. Its files, revisions, reviews and comments are read per change. */
+export const codeChanges = sqliteTable(
+  "code_changes",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    accountId: integer("account_id")
+      .notNull()
+      .references(() => accounts.id),
+    repositoryId: integer("repository_id")
+      .notNull()
+      .references(() => codeRepositories.id),
+    externalId: text("external_id").notNull(),
+    nodeId: text("node_id"),
+    number: integer("number").notNull(),
+    title: text("title").notNull(),
+    titleFolded: text("title_folded").notNull(),
+    body: text("body"),
+    normalizedText: text("normalized_text").notNull(),
+    status: text("status").notNull(),
+    draft: integer("draft").notNull().default(0),
+    mergeMethod: text("merge_method"),
+    reviewDecision: text("review_decision"),
+    authorIdentityId: integer("author_identity_id").references(() => codeIdentities.id),
+    sourceRef: text("source_ref"),
+    sourceRepositoryExternalId: text("source_repository_external_id"),
+    sourceRevisionExternalId: text("source_revision_external_id"),
+    targetRef: text("target_ref"),
+    targetRevisionExternalId: text("target_revision_external_id"),
+    mergeRevisionExternalId: text("merge_revision_external_id"),
+    mergedByIdentityId: integer("merged_by_identity_id").references(() => codeIdentities.id),
+    externalCreatedAt: integer("external_created_at").notNull(),
+    externalUpdatedAt: integer("external_updated_at").notNull(),
+    firstReviewAt: integer("first_review_at"),
+    approvedAt: integer("approved_at"),
+    mergedAt: integer("merged_at"),
+    closedAt: integer("closed_at"),
+    additions: integer("additions"),
+    deletions: integer("deletions"),
+    filesCount: integer("files_count"),
+    filesStatus: text("files_status").notNull().default("none"),
+    revisionsCount: integer("revisions_count"),
+    revisionsStatus: text("revisions_status").notNull().default("none"),
+    readAt: integer("read_at"),
+    reviewsReadAt: integer("reviews_read_at"),
+    agent: text("agent"),
+    agentModel: text("agent_model"),
+    agentEvidence: text("agent_evidence"),
+    url: text("url"),
+    metadata: text("metadata"),
+    seenAt: integer("seen_at").notNull(),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+    deletedAt: integer("deleted_at"),
+  },
+  (table) => [
+    unique().on(table.accountId, table.externalId),
+    unique().on(table.repositoryId, table.number),
+    index("code_changes_by_status").on(table.repositoryId, table.status, desc(table.externalUpdatedAt)),
+    index("code_changes_by_author").on(table.authorIdentityId, table.externalCreatedAt),
+    index("code_changes_by_merger").on(table.mergedByIdentityId),
+    index("code_changes_by_agent")
+      .on(table.accountId, table.agent, table.externalCreatedAt)
+      .where(sql`agent IS NOT NULL`),
+    index("code_changes_by_merged").on(table.accountId, table.mergedAt).where(sql`merged_at IS NOT NULL`),
+    index("code_changes_by_merge_revision")
+      .on(table.repositoryId, table.mergeRevisionExternalId)
+      .where(sql`merge_revision_external_id IS NOT NULL`),
+    check("code_changes_agent_evidence_json", sql`"agent_evidence" IS NULL OR json_valid("agent_evidence")`),
+    check("code_changes_metadata_json", sql`"metadata" IS NULL OR json_valid("metadata")`),
+  ],
+)
+
+/** The files a change touches, as its last full read listed them. A child list: it reaches the account through its change. */
+export const codeChangeFiles = sqliteTable(
+  "code_change_files",
+  {
+    changeId: integer("change_id")
+      .notNull()
+      .references(() => codeChanges.id),
+    path: text("path").notNull(),
+    position: integer("position").notNull(),
+    repositoryId: integer("repository_id")
+      .notNull()
+      .references(() => codeRepositories.id),
+    oldPath: text("old_path"),
+    status: text("status").notNull(),
+    additions: integer("additions"),
+    deletions: integer("deletions"),
+    readAt: integer("read_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.changeId, table.path] }),
+    index("code_change_files_by_path").on(table.repositoryId, table.path),
+  ],
+)
+
+/** The revisions a change holds, and what carries each on the target once it lands. A child list: it reaches the account through its change. */
+export const codeChangeRevisions = sqliteTable(
+  "code_change_revisions",
+  {
+    changeId: integer("change_id")
+      .notNull()
+      .references(() => codeChanges.id),
+    revisionExternalId: text("revision_external_id").notNull(),
+    position: integer("position").notNull(),
+    repositoryId: integer("repository_id")
+      .notNull()
+      .references(() => codeRepositories.id),
+    revisionId: integer("revision_id").references(() => codeRevisions.id),
+    landedExternalId: text("landed_external_id"),
+    landedBy: text("landed_by"),
+    readAt: integer("read_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.changeId, table.revisionExternalId] }),
+    index("code_change_revisions_by_sha").on(table.repositoryId, table.revisionExternalId),
+    index("code_change_revisions_by_landed")
+      .on(table.repositoryId, table.landedExternalId)
+      .where(sql`landed_external_id IS NOT NULL`),
+    index("code_change_revisions_by_revision").on(table.revisionId),
+  ],
+)
+
+/** A review of a change: an approval, a request for changes, a comment-only review; a Gerrit change message with its votes. */
+export const codeReviews = sqliteTable(
+  "code_reviews",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    accountId: integer("account_id")
+      .notNull()
+      .references(() => accounts.id),
+    changeId: integer("change_id")
+      .notNull()
+      .references(() => codeChanges.id),
+    externalId: text("external_id").notNull(),
+    authorIdentityId: integer("author_identity_id").references(() => codeIdentities.id),
+    status: text("status").notNull(),
+    body: text("body"),
+    normalizedText: text("normalized_text").notNull(),
+    revisionExternalId: text("revision_external_id"),
+    submittedAt: integer("submitted_at"),
+    url: text("url"),
+    metadata: text("metadata"),
+    seenAt: integer("seen_at").notNull(),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+    deletedAt: integer("deleted_at"),
+  },
+  (table) => [
+    unique().on(table.accountId, table.externalId),
+    index("code_reviews_by_change").on(table.changeId, table.submittedAt),
+    index("code_reviews_by_author").on(table.authorIdentityId, table.submittedAt),
+    check("code_reviews_metadata_json", sql`"metadata" IS NULL OR json_valid("metadata")`),
+  ],
+)
+
+/** A comment on a change (conversation or line), a revision or a release. A line comment submitted with a review points at it by `review_id`; a review is never a parent. */
+export const codeComments = sqliteTable(
+  "code_comments",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    accountId: integer("account_id")
+      .notNull()
+      .references(() => accounts.id),
+    repositoryId: integer("repository_id")
+      .notNull()
+      .references(() => codeRepositories.id),
+    kind: text("kind").notNull(),
+    externalId: text("external_id").notNull(),
+    commentableType: text("commentable_type").notNull(),
+    commentableExternalId: text("commentable_external_id").notNull(),
+    commentableId: integer("commentable_id"),
+    reviewId: integer("review_id").references(() => codeReviews.id),
+    threadExternalId: text("thread_external_id"),
+    replyToExternalId: text("reply_to_external_id"),
+    authorIdentityId: integer("author_identity_id").references(() => codeIdentities.id),
+    body: text("body").notNull(),
+    normalizedText: text("normalized_text").notNull(),
+    path: text("path"),
+    side: text("side"),
+    line: integer("line"),
+    startLine: integer("start_line"),
+    originalLine: integer("original_line"),
+    revisionExternalId: text("revision_external_id"),
+    originalRevisionExternalId: text("original_revision_external_id"),
+    outdated: integer("outdated"),
+    url: text("url"),
+    externalCreatedAt: integer("external_created_at").notNull(),
+    externalUpdatedAt: integer("external_updated_at"),
+    metadata: text("metadata"),
+    seenAt: integer("seen_at").notNull(),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+    deletedAt: integer("deleted_at"),
+  },
+  (table) => [
+    unique().on(table.accountId, table.kind, table.externalId),
+    index("code_comments_by_parent").on(table.commentableType, table.commentableId, table.externalCreatedAt),
+    index("code_comments_unresolved")
+      .on(table.accountId, table.commentableType, table.commentableExternalId)
+      .where(sql`commentable_id IS NULL`),
+    index("code_comments_by_repository").on(table.repositoryId, table.externalCreatedAt),
+    index("code_comments_by_path")
+      .on(table.repositoryId, table.path, table.externalCreatedAt)
+      .where(sql`path IS NOT NULL`),
+    index("code_comments_by_review").on(table.reviewId),
+    index("code_comments_by_author").on(table.authorIdentityId, table.externalCreatedAt),
+    check("code_comments_metadata_json", sql`"metadata" IS NULL OR json_valid("metadata")`),
+  ],
+)
+
+/** A published release of a repository; drafts are not stored. Its revisions are `contains` relations. */
+export const codeReleases = sqliteTable(
+  "code_releases",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    accountId: integer("account_id")
+      .notNull()
+      .references(() => accounts.id),
+    repositoryId: integer("repository_id")
+      .notNull()
+      .references(() => codeRepositories.id),
+    externalId: text("external_id").notNull(),
+    tagName: text("tag_name").notNull(),
+    name: text("name"),
+    body: text("body"),
+    normalizedText: text("normalized_text").notNull(),
+    targetRevisionExternalId: text("target_revision_external_id"),
+    authorIdentityId: integer("author_identity_id").references(() => codeIdentities.id),
+    prerelease: integer("prerelease").notNull().default(0),
+    publishedAt: integer("published_at"),
+    externalCreatedAt: integer("external_created_at"),
+    revisionsStatus: text("revisions_status").notNull().default("none"),
+    url: text("url"),
+    metadata: text("metadata"),
+    seenAt: integer("seen_at").notNull(),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+    deletedAt: integer("deleted_at"),
+  },
+  (table) => [
+    unique().on(table.accountId, table.externalId),
+    unique().on(table.repositoryId, table.tagName),
+    index("code_releases_by_time").on(table.repositoryId, desc(table.publishedAt)),
+    index("code_releases_by_author").on(table.authorIdentityId),
+    check("code_releases_metadata_json", sql`"metadata" IS NULL OR json_valid("metadata")`),
+  ],
+)
+
+/** A code host's own facts between two things, rewritten by every sync: a change closes an issue, a release contains a revision, a revision reverts another. Each says how it was made. */
+export const codeRelations = sqliteTable(
+  "code_relations",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    accountId: integer("account_id")
+      .notNull()
+      .references(() => accounts.id),
+    kind: text("kind").notNull(),
+    fromType: text("from_type").notNull(),
+    fromId: integer("from_id").notNull(),
+    toType: text("to_type").notNull(),
+    targetExternalRef: text("target_external_ref").notNull(),
+    toId: integer("to_id"),
+    method: text("method").notNull(),
+    confidence: real("confidence").notNull(),
+    author: text("author").notNull(),
+    evidence: text("evidence"),
+    externalCreatedAt: integer("external_created_at"),
+    seenAt: integer("seen_at").notNull(),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+    deletedAt: integer("deleted_at"),
+  },
+  (table) => [
+    unique().on(table.fromType, table.fromId, table.kind, table.toType, table.targetExternalRef),
+    index("code_relations_by_account").on(table.accountId),
+    index("code_relations_by_target").on(table.toType, table.toId, table.kind),
+    index("code_relations_unresolved")
+      .on(table.accountId, table.toType, table.targetExternalRef)
+      .where(sql`to_id IS NULL`),
+  ],
+)
+
+/** What the code sync must still read, one row per task, so a budget stop loses nothing; drained oldest first per priority across all the account's repositories. */
+export const codeSyncQueue = sqliteTable(
+  "code_sync_queue",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    accountId: integer("account_id")
+      .notNull()
+      .references(() => accounts.id),
+    repositoryId: integer("repository_id")
+      .notNull()
+      .references(() => codeRepositories.id),
+    task: text("task").notNull(),
+    externalId: text("external_id").notNull(),
+    priority: integer("priority").notNull(),
+    part: text("part"),
+    page: text("page"),
+    partStartedAt: integer("part_started_at"),
+    resets: integer("resets").notNull().default(0),
+    orderAt: integer("order_at"),
+    attempts: integer("attempts").notNull().default(0),
+    givenUpAt: integer("given_up_at"),
+    error: text("error"),
+    queuedAt: integer("queued_at").notNull(),
+  },
+  (table) => [
+    unique().on(table.accountId, table.repositoryId, table.task, table.externalId),
+    index("code_sync_queue_next")
+      .on(table.accountId, table.priority, desc(table.orderAt), table.id)
+      .where(sql`given_up_at IS NULL`),
+    index("code_sync_queue_by_repository").on(table.repositoryId),
+  ],
+)
+
+/** Code texts and tracker items waiting to be read for mentions, drained by `id`: their own queue, so a backlog of commit messages never holds back `mention_pending`. */
+export const codeMentionPending = sqliteTable(
+  "code_mention_pending",
+  {
+    id: integer("id").primaryKey(),
+    sourceType: text("source_type").notNull(),
+    sourceId: integer("source_id").notNull(),
+  },
+  (table) => [unique().on(table.sourceType, table.sourceId)],
+)
+
 /** A site or a social account a content account publishes on. */
 export const contentChannels = sqliteTable(
   "content_channels",

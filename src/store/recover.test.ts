@@ -13,6 +13,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { recoveryNotes } from "../cli/store-recover.js"
+import { seedCodeStore } from "../testing/code-store.js"
 import { withoutVersion73 } from "../testing/older-store.js"
 import { storeDamageReport } from "./damage.js"
 import { storeHealth } from "./health.js"
@@ -122,6 +123,38 @@ describe("store recovery", () => {
     expect(existsSync(recovery.keptAt)).toBe(true)
     expect(readHealthMark(path)).toMatchObject({ ok: true, cli: "chat" })
     await recovered(path)
+  })
+
+  it("keeps the code tables' rows and fills their word and title indexes again", async () => {
+    const { path, root, pageSize } = await seeded()
+    const database = await openCache(path)
+    seedCodeStore(database, { revisions: 40, changes: 8, releasesPerRepository: 1 })
+    const counts = (db: typeof database) =>
+      ["code_revisions", "code_revision_files", "code_changes", "code_comments"].map((table) =>
+        Number(db.prepare(`SELECT count(*) AS n FROM ${table}`).get()?.n),
+      )
+    const before = counts(database)
+    database.exec("PRAGMA wal_checkpoint(TRUNCATE)")
+    database.close()
+    const clean = `${path}.clean`
+    copyFileSync(path, clean)
+    damage(path, root, pageSize)
+    const recovery = await recoverStore({ path, command: "chat", copy: copyOf(clean) })
+    expect(recovery.health.ok).toBe(true)
+    expect(recovery.rebuilt.searchIndexes).toContain("code_comment_words")
+    expect(recovery.rebuilt.unfilled.filter((name) => name.startsWith("code_"))).toEqual([])
+    const after = await openCache(path)
+    try {
+      expect(counts(after)).toEqual(before)
+      const words = (index: string, query: string) =>
+        after.prepare(`SELECT count(*) AS n FROM ${index} WHERE ${index} MATCH ?`).get(query)?.n
+      expect(words("code_comment_words", "retry")).toBeGreaterThan(0)
+      expect(words("code_revision_words", "change")).toBeGreaterThan(0)
+      expect(words("code_change_titles_fts", "hang")).toBeGreaterThan(0)
+      expect(words("code_repository_names_fts", "acme")).toBe(2)
+    } finally {
+      after.close()
+    }
   })
 
   it("names what is missing when it cannot copy: no sqlite3 program", async () => {

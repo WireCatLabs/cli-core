@@ -14,7 +14,7 @@ import { createTaskFromMeeting } from "../../services/meeting-tasks.js"
 import { openCache, openFile } from "../../store/open.js"
 import { TASK_STATS_SQL } from "../../store/sqlite/task-stats.js"
 import { openStore } from "../../store/store.js"
-import { rollBackTo } from "../../testing/older-store.js"
+import { readsAsIs, rollBackTo } from "../../testing/older-store.js"
 import { run } from "../program.js"
 import { settingsFor } from "../settings.js"
 import { rememberAccount } from "./accounts.js"
@@ -148,11 +148,11 @@ describe("tasks", () => {
     expect(item(await call("tasks", "show", added.id, "--json")).title).toBe(before.title)
   })
 
-  it("**tasks show, agenda and stats tasks show read a version 81 store as it is**", async () => {
+  it("**tasks show, agenda and stats tasks show read a store they can read as it is without migrating it**", async () => {
     const call = await setup()
     const added = item(await call("tasks", "add", PROMISE, "--type", "promise", "--category", "money", "--json"))
     const database = await openFile(call.env.MESSAGING_STORE as string)
-    rollBackTo(database, 82)
+    rollBackTo(database, readsAsIs() + 1)
     database.exec("PRAGMA journal_mode=DELETE")
     database.close()
     const version = async () => {
@@ -170,7 +170,7 @@ describe("tasks", () => {
     ]) {
       const answered = await call(...argv, "--json")
       expect(answered.code, answered.stderr).toBe(0)
-      expect(await version(), argv.join(" ")).toBe(81)
+      expect(await version(), argv.join(" ")).toBe(readsAsIs())
     }
   })
 

@@ -9,7 +9,7 @@ import { reportKeysOf } from "../background/report/stored-templates.js"
 import { toolsFromCommands } from "../mcp/agent.js"
 import { openCache, openFile } from "../store/open.js"
 import { openStore, storedTemplateBodies } from "../store/store.js"
-import { rollBackTo } from "../testing/older-store.js"
+import { readsAsIs, rollBackTo } from "../testing/older-store.js"
 import { provide } from "./context.js"
 import type { Body } from "./envelope.js"
 import { templatesCommand } from "./templates-command.js"
@@ -80,12 +80,12 @@ describe("templates", () => {
     expect(Object.keys(preview?.input.entries ?? {})).not.toContain("file")
   })
 
-  it("list, show and preview read a version 81 store as it is", async () => {
+  it("list, show and preview read a store they can read as it is without migrating it", async () => {
     const { env, run, answers } = fixture()
     const path = env.MESSAGING_STORE as string
     await (await openStore({ path })).close()
     const database = await openFile(path)
-    rollBackTo(database, 82)
+    rollBackTo(database, readsAsIs() + 1)
     database.close()
 
     await run("list")
@@ -94,7 +94,9 @@ describe("templates", () => {
 
     expect(answers).toHaveLength(3)
     const after = await openFile(path)
-    expect(after.prepare("SELECT max(version) AS version FROM schema_migrations").get()).toEqual({ version: 81 })
+    expect(after.prepare("SELECT max(version) AS version FROM schema_migrations").get()).toEqual({
+      version: readsAsIs(),
+    })
     after.close()
   })
 
