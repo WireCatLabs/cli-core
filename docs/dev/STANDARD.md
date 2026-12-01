@@ -324,6 +324,12 @@ table. "Not" lists the words a term replaces. How `cli-dev lint` runs over a CLI
 | `states` | collection | the workflow steps a tracker team moves its issues through, each of a type such as started |  |
 | `labels` | collection | a tracker's shared labels on issues, kept by the tracker and not by the owner |  |
 | `sprints` | collection | a tracker team's time-boxed runs of work, such as Linear's cycles, each with a start and an end |  |
+| `milestones` | collection | named targets a tracker groups issues under, such as GitHub's, each with an optional due date; a time-box with a start and an end is a sprint |  |
+| `repos` | collection | a code host's repositories the owner chose to sync, such as GitHub's |  |
+| `pulls` | collection | proposed changes to a code repository under the host's own name, such as GitHub's pull requests |  |
+| `commits` | collection | revisions in a code repository, each with its author, time and changed files |  |
+| `releases` | collection | a code repository's published versions, each at a tag; the verb release gives back what claim took |  |
+| `paths` | collection | files and folders inside a code repository, by their path, such as what stats ranks; the view path is a place on this machine |  |
 | `fields` | collection | a record type's field definitions: code, label, type and options, such as a CRM's custom fields |  |
 | `activities` | collection | a CRM's calls, e-mails, meetings, to-dos and comments on its records |  |
 | `changes` | collection | what changed in a copied source over a time: records added, moved, closed or reassigned |  |
@@ -894,6 +900,7 @@ table. "Not" lists the words a term replaces. How `cli-dev lint` runs over a CLI
 | `--assignee` | `<person...>` | list | who does it: people by UID (<person...>), or one tracker user by id, name or e-mail (<user>) |  |
 | `--priority` | `<n>` | string | how urgent: low, medium, high, critical or none, a score from 0.0 to 1.0, or the old 0 urgent … 4 low |  |
 | `--team` | `<team>` | string | the tracker team that owns an issue, by id, key or name |  |
+| `--clone` | `<dir>` | path | the folder of the user's own local clone of a code repository, read with git, never written or fetched |  |
 
 <!-- flags: end -->
 
