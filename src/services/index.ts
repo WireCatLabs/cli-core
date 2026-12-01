@@ -20,12 +20,16 @@ export type {
 export { contextEvidenceFingerprint, createContextEvidenceReader } from "./context-evidence.js"
 export { excerpt } from "./excerpt.js"
 export {
+  type IngestGoogleContactsOptions,
   type IngestLinesOptions,
+  type IngestLinkedinOptions,
   type IngestOptions,
   type IngestReceipt,
   type IngestVcardOptions,
   ingest,
+  ingestGoogleContacts,
   ingestLines,
+  ingestLinkedin,
   ingestVcard,
   jsonlLines,
 } from "./ingest.js"

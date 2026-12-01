@@ -1,4 +1,7 @@
 import { createInterface } from "node:readline"
+import type { ExportFile, ImportIssue } from "../domain/imports/files.js"
+import { envelopeOfGoogleContacts, type GoogleContactsOptions } from "../domain/imports/google-contacts.js"
+import { envelopeOfLinkedin, type LinkedinOptions } from "../domain/imports/linkedin.js"
 import {
   type EnvelopeOptions,
   type EnvelopeRecord,
@@ -203,4 +206,33 @@ export const ingestVcard = async (
     ...(region === undefined ? {} : { region }),
   })
   return { ...(await ingest(store, envelope, options)), vcard: issues }
+}
+
+export interface IngestLinkedinOptions extends IngestOptions, Omit<LinkedinOptions, "account"> {}
+
+/** A LinkedIn archive (its files or the zip, `isLinkedinArchive`) through `envelopeOfLinkedin`, then `ingest`. */
+export const ingestLinkedin = async (
+  store: Pick<MessageStore, "records">,
+  files: ExportFile[],
+  { provider, batchId, ...options }: IngestLinkedinOptions,
+): Promise<IngestReceipt & { export: ImportIssue[] }> => {
+  const { envelope, issues } = envelopeOfLinkedin(files, { provider, account: options.account, batchId })
+  return { ...(await ingest(store, envelope, options)), export: issues }
+}
+
+export interface IngestGoogleContactsOptions extends IngestOptions, Omit<GoogleContactsOptions, "account"> {}
+
+/** A Google Contacts CSV (`isGoogleContactsCsv`) through `envelopeOfGoogleContacts`, then `ingest`. */
+export const ingestGoogleContacts = async (
+  store: Pick<MessageStore, "records">,
+  text: string,
+  { provider, batchId, region, ...options }: IngestGoogleContactsOptions,
+): Promise<IngestReceipt & { export: ImportIssue[] }> => {
+  const { envelope, issues } = envelopeOfGoogleContacts(text, {
+    provider,
+    account: options.account,
+    batchId,
+    ...(region === undefined ? {} : { region }),
+  })
+  return { ...(await ingest(store, envelope, options)), export: issues }
 }

@@ -26,7 +26,7 @@ interface Property {
   value: string
 }
 
-const MAX_ID = 512
+export const MAX_ID = 512
 const AS_WORD = new RegExp(`^${WORD_BODY}$`)
 
 /** Whether a file is a vCard address book rather than a JSON or JSONL envelope. @experimental */
@@ -136,15 +136,15 @@ const components = (value: string): string[] => {
 const textOf = (property: Property, report: Report) => components(decoded(property, report)).join(";").trim()
 
 /** E.164, or `undefined` when the number has no country of its own and none is given. */
-const e164 = (typed: string, region: PhoneCountry | undefined): string | undefined =>
+export const e164 = (typed: string, region: PhoneCountry | undefined): string | undefined =>
   e164Of(typed.replace(/^tel:/i, "").replace(/;.*$/, "").trim(), region) ?? undefined
 
-const foldedName = (name: string) => name.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim()
+export const foldedName = (name: string) => name.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim()
 
-const hashed = (prefix: string, parts: string[]) =>
+export const hashed = (prefix: string, parts: string[]) =>
   `${prefix}${createHash("sha256").update(parts.join("\n")).digest("hex").slice(0, 32)}`
 
-const organizationId = (name: string) => {
+export const organizationId = (name: string) => {
   const id = `org:${foldedName(name)}`
   return id.length <= MAX_ID ? id : hashed("org:", [foldedName(name)])
 }
