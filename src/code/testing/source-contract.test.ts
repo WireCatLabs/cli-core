@@ -130,6 +130,20 @@ describe("the code source contract fails a source that answers a lost repository
   })
 })
 
+describe("the code source contract fails a source that passes a provider's raw field on", () => {
+  it("such as node_id beside the domain's nodeId", async () => {
+    const raw = (source: CodeSource): CodeSource => ({
+      ...source,
+      async changes(stream, scope, cursor, page, context) {
+        const answer = await source.changes(stream, scope, cursor, page, context)
+        if (stream !== "changes" || "reset" in answer) return answer
+        return { ...answer, items: answer.items.map((one) => ({ ...one, node_id: "PR_1" })) }
+      },
+    })
+    await expect(failing(raw, /^changes: every stream/)?.run()).rejects.toThrow(/node_id is not a field/)
+  })
+})
+
 describe("forbiddenCodeField", () => {
   it("finds a patch, a diff hunk, a diff or contents at any depth, and passes the domain's own fields", () => {
     expect(forbiddenCodeField({ files: [{ path: "a", diff: "@@" }] })).toBe("$.files[0].diff")

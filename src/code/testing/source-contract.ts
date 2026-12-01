@@ -8,6 +8,7 @@ import {
   type CodeStream,
   codeRecordId,
   forbiddenCodeField,
+  unknownCodeField,
 } from "../../domain/code.js"
 import type { ContractCase } from "../../meetings/index.js"
 import type { CodeCallContext, CodeGap, CodeListPage, CodeScope, CodeSource, CodeTruncation } from "../source.js"
@@ -149,6 +150,8 @@ const isText = (value: unknown) => typeof value === "string" && value.trim() !==
 const checkShape = (stream: CodeStream, record: Record<string, unknown>) => {
   const at = `${stream} ${codeRecordId(stream, record)}`
   noForbidden(at, record)
+  const extra = unknownCodeField(stream, record)
+  assert.equal(extra, undefined, `${at}: ${extra} is not a field of the code domain's ${stream}`)
   if (stream !== "relations") assert.ok(isText(record.externalId), `${stream}: a record has an id`)
   for (const field of ["createdAt", "updatedAt", "mergedAt", "closedAt", "submittedAt", "publishedAt", "pushedAt"])
     assert.ok(optionalTime(record[field]), `${at}: ${field} is epoch ms or null`)
@@ -185,6 +188,8 @@ const checkShape = (stream: CodeStream, record: Record<string, unknown>) => {
 }
 
 const checkFile = (at: string, file: Record<string, unknown>) => {
+  const extra = unknownCodeField("files", file)
+  assert.equal(extra, undefined, `${at}: ${extra} is not a field of a file`)
   assert.ok(isText(file.path), `${at}: a file has its path`)
   assert.ok(isText(file.status), `${at}: a file has its status`)
 }
@@ -229,7 +234,10 @@ export const codeSourceContract = (make: () => CodeSourceFixture | Promise<CodeS
           assert.ok(items !== undefined, `${change} ${part}: a part read without a gap gives a list, [] when empty`)
           for (const item of items as unknown as Record<string, unknown>[]) {
             if (part === "files") checkFile(`${change} files`, item)
-            if (part === "revisions") assert.ok(isText(item.revision), `${change} revisions: each names a revision`)
+            if (part === "revisions") {
+              assert.ok(isText(item.revision), `${change} revisions: each names a revision`)
+              assert.equal(unknownCodeField("changeRevisions", item), undefined, `${change} revisions: domain fields`)
+            }
             if (part === "reviews") checkShape("reviews", item)
             if (part === "comments") checkShape("comments", item)
           }

@@ -1,0 +1,340 @@
+import { CliError } from "@wirecat/cli-base"
+import type {
+  CodeChange,
+  CodeFile,
+  CodePart,
+  CodePartRecords,
+  CodeRecords,
+  CodeRepository,
+  CodeRevision,
+  CodeStream,
+  CodeVcs,
+} from "../../domain/code.js"
+import type { CacheDatabase } from "../driver.js"
+import type { AccountKey } from "../types.js"
+import { accountPk, findAccountPk } from "./accounts.js"
+import {
+  changeByExternalIdSql,
+  changeByNumberSql,
+  repositoriesByShortNameSql,
+  repositoryByNameSql,
+  revisionSql,
+  revisionsByPrefixSql,
+} from "./code-queries.js"
+import {
+  type CodeQueued,
+  countLive,
+  failQueued,
+  markListed,
+  nextQueued,
+  saveQueuedFiles,
+  saveQueuedPart,
+  sweepUnlisted,
+} from "./code-queue.js"
+import { type CodeTask, dropQueued, queueTask, repositoryRowOf } from "./code-rows.js"
+import { saveCodeRecords } from "./code-save.js"
+import type { StoreContext } from "./open.js"
+import { writeState } from "./sync.js"
+import { read, write } from "./transaction.js"
+
+export type { CodeQueued, CodeTask }
+
+export type CodeRepositoryStatus = "active" | "inaccessible" | "out-of-scope"
+
+/** A stored row with what the store keeps beside the record. */
+export interface CodeStored<T> {
+  id: number
+  record: T
+  deletedAt: number | null
+}
+
+export interface CodeStoredRepository extends CodeStored<CodeRepository> {
+  status: CodeRepositoryStatus
+  backfillFrom: number | null
+  backfillDoneAt: number | null
+}
+
+/** How one page of a queued read ends: `next` names the page after it; the provider capped the list. */
+export interface CodePageEnd {
+  next?: string
+  truncated?: boolean
+}
+
+/** The code domain's copy (docs/dev/CODE.md, The store): every method is one transaction. */
+export interface CodeStore {
+  /**
+   * Upserts one page of a stream in one repository (`null` for repositories); a field a record leaves out keeps its
+   * stored value, `null` clears it, and a key no domain type holds is refused. Resolves parents, ref heads, comment
+   * parents and relations to rows already stored, and those stored rows to it; queues a changed change's read and a
+   * revision's files. `state` is saved in the same transaction, as a cursor after the page. Answers how many changed.
+   */
+  save<S extends CodeStream>(
+    key: AccountKey,
+    stream: S,
+    repository: string | null,
+    records: readonly CodeRecords[S][],
+    now: number,
+    state?: Record<string, string>,
+  ): Promise<number>
+  /** One page of the part a queued task reads; `items` absent keeps the stored list (a refused read). */
+  savePart<P extends CodePart>(
+    key: AccountKey,
+    queued: CodeQueued,
+    items: readonly CodePartRecords[P][] | undefined,
+    end: CodePageEnd,
+    now: number,
+  ): Promise<number>
+  /** One page of a queued revision's files. */
+  saveFiles(
+    key: AccountKey,
+    queued: CodeQueued,
+    files: readonly CodeFile[],
+    end: CodePageEnd,
+    now: number,
+  ): Promise<number>
+  queue(
+    key: AccountKey,
+    repository: string,
+    task: { task: CodeTask; externalId: string; orderAt?: number },
+    now: number,
+  ): Promise<void>
+  nextQueued(key: AccountKey): Promise<CodeQueued | undefined>
+  failQueued(key: AccountKey, id: number, error: string, now: number): Promise<void>
+  dropQueued(key: AccountKey, id: number): Promise<void>
+  /** One page of a deletion pass over a stream in one repository: the ids the provider listed. */
+  markListed(
+    key: AccountKey,
+    stream: CodeStream,
+    repository: string | null,
+    ids: readonly string[],
+    now: number,
+  ): Promise<number>
+  /** Marks deleted the live rows the pass that began at `started` did not list; a dry run counts them. */
+  sweepUnlisted(
+    key: AccountKey,
+    stream: CodeStream,
+    repository: string | null,
+    started: number,
+    now: number,
+    options?: { dryRun?: boolean },
+  ): Promise<number>
+  count(key: AccountKey, stream: CodeStream, repository: string | null): Promise<number>
+  setStatus(key: AccountKey, repository: string, status: CodeRepositoryStatus, now: number): Promise<void>
+  /** By the provider's id, `org/app` in any letter case, or a name alone when one repository has it. */
+  repository(key: AccountKey, lookup: string): Promise<CodeStoredRepository | undefined>
+  /** By its id, or a hex prefix of 7 or more that one revision has. */
+  revision(key: AccountKey, repository: string, idOrPrefix: string): Promise<CodeStored<CodeRevision> | undefined>
+  /** By its number in the repository (`431`, `#431`) or the provider's id. */
+  change(key: AccountKey, repository: string, numberOrId: string): Promise<CodeStored<CodeChange> | undefined>
+}
+
+type Row = Record<string, unknown>
+
+const text = (value: unknown) => (value === null || value === undefined ? null : String(value))
+const time = (value: unknown) => (value === null || value === undefined ? null : Number(value))
+
+const repositoryOf = (row: Row): CodeStoredRepository => ({
+  id: Number(row.id),
+  record: {
+    externalId: String(row.external_id),
+    nodeId: text(row.node_id),
+    host: String(row.host),
+    fullName: String(row.full_name),
+    vcs: String(row.vcs) as CodeVcs,
+    defaultRef: text(row.default_ref),
+    visibility: text(row.visibility) as CodeRepository["visibility"],
+    archived: Number(row.archived) === 1,
+    forkOf: text(row.fork_of_external_id),
+    description: text(row.description),
+    language: text(row.language),
+    license: text(row.license),
+    url: text(row.url),
+    createdAt: time(row.external_created_at),
+    updatedAt: time(row.external_updated_at),
+    pushedAt: time(row.pushed_at),
+  },
+  deletedAt: time(row.deleted_at),
+  status: String(row.status) as CodeRepositoryStatus,
+  backfillFrom: time(row.backfill_from),
+  backfillDoneAt: time(row.backfill_done_at),
+})
+
+const revisionOf = (database: CacheDatabase, row: Row): CodeStored<CodeRevision> => ({
+  id: Number(row.id),
+  record: {
+    externalId: String(row.external_id),
+    author:
+      row.author_name === null && row.author_email === null
+        ? null
+        : { name: text(row.author_name), email: text(row.author_email) },
+    authoredAt: time(row.authored_at),
+    committer:
+      row.committer_name === null && row.committer_email === null
+        ? null
+        : { name: text(row.committer_name), email: text(row.committer_email) },
+    committedAt: Number(row.committed_at),
+    title: String(row.title),
+    body: text(row.body),
+    parents: database
+      .prepare("SELECT parent_external_id FROM code_revision_parents WHERE revision_id = ? ORDER BY position")
+      .all(Number(row.id))
+      .map((one) => String(one.parent_external_id)),
+    additions: time(row.additions),
+    deletions: time(row.deletions),
+    filesCount: time(row.files_count),
+    url: text(row.url),
+  },
+  deletedAt: time(row.deleted_at),
+})
+
+const changeOf = (row: Row): CodeStored<CodeChange> => ({
+  id: Number(row.id),
+  record: {
+    externalId: String(row.external_id),
+    nodeId: text(row.node_id),
+    number: Number(row.number),
+    title: String(row.title),
+    body: text(row.body),
+    status: String(row.status) as CodeChange["status"],
+    draft: Number(row.draft) === 1,
+    reviewDecision: text(row.review_decision),
+    sourceRef: text(row.source_ref),
+    sourceRepository: text(row.source_repository_external_id),
+    sourceRevision: text(row.source_revision_external_id),
+    targetRef: text(row.target_ref),
+    targetRevision: text(row.target_revision_external_id),
+    mergeRevision: text(row.merge_revision_external_id),
+    createdAt: Number(row.external_created_at),
+    updatedAt: Number(row.external_updated_at),
+    mergedAt: time(row.merged_at),
+    closedAt: time(row.closed_at),
+    additions: time(row.additions),
+    deletions: time(row.deletions),
+    filesCount: time(row.files_count),
+    revisionsCount: time(row.revisions_count),
+    url: text(row.url),
+  },
+  deletedAt: time(row.deleted_at),
+})
+
+export const codeStoreOver = (context: StoreContext): CodeStore => {
+  const { database } = context
+  const writing = <T>(key: AccountKey, body: (account: { id: number; provider: string }) => T) =>
+    write(database, () => body({ id: accountPk(context, key), provider: key.provider }))
+  /** A read for an account the store never saw answers nothing, and opens no row for it. */
+  const reading = <T>(key: AccountKey, body: (accountId: number) => T, none: T) =>
+    read(database, () => {
+      const accountId = findAccountPk(context, key)
+      return accountId === undefined ? none : body(accountId)
+    })
+  const repositoryRow = (accountId: number, lookup: string): Row | undefined => {
+    const byId = database
+      .prepare("SELECT * FROM code_repositories WHERE account_id = ? AND external_id = ?")
+      .get(accountId, lookup)
+    if (byId) return byId
+    if (lookup.includes("/")) {
+      const { sql, params } = repositoryByNameSql(accountId, lookup)
+      return database.prepare(sql).get(...params)
+    }
+    const { sql, params } = repositoriesByShortNameSql(accountId, lookup)
+    const found = database.prepare(sql).all(...params)
+    if (found.length > 1)
+      throw new CliError(
+        "validation_error",
+        `${lookup} names ${found.length} repositories: ${found.map((one) => one.full_name).join(", ")}`,
+        { reason: "code.ambiguous_repository" },
+      )
+    return found[0]
+  }
+
+  return {
+    save: async (key, stream, repository, records, now, state = {}) =>
+      writing(key, (account) => {
+        const changed = saveCodeRecords(database, account, stream, repository, records, now)
+        for (const [name, value] of Object.entries(state)) writeState(context, account.id, name, value)
+        return changed
+      }),
+    savePart: async (key, queued, items, end, now) =>
+      writing(key, (account) => saveQueuedPart(database, account.id, queued, items, end, now)),
+    saveFiles: async (key, queued, files, end, now) =>
+      writing(key, (account) => saveQueuedFiles(database, account.id, queued, files, end, now)),
+    queue: async (key, repository, task, now) =>
+      writing(key, (account) => {
+        queueTask(database, account.id, repositoryRowOf(database, account.id, repository).id, task, now)
+      }),
+    nextQueued: async (key) => reading(key, (accountId) => nextQueued(database, accountId), undefined),
+    failQueued: async (key, id, error, now) =>
+      writing(key, (account) => {
+        failQueued(database, account.id, id, error, now)
+      }),
+    dropQueued: async (key, id) =>
+      writing(key, (account) => {
+        dropQueued(database, account.id, id)
+      }),
+    markListed: async (key, stream, repository, ids, now) =>
+      writing(key, (account) => markListed(database, account.id, stream, repository, ids, now)),
+    sweepUnlisted: async (key, stream, repository, started, now, options = {}) =>
+      writing(key, (account) =>
+        sweepUnlisted(database, account.id, stream, repository, started, now, options.dryRun ?? false),
+      ),
+    count: async (key, stream, repository) =>
+      reading(key, (accountId) => countLive(database, accountId, stream, repository), 0),
+    setStatus: async (key, repository, status, now) =>
+      writing(key, (account) => {
+        const id = repositoryRowOf(database, account.id, repository).id
+        database
+          .prepare(
+            "UPDATE code_repositories SET status = ?, status_changed_at = ?, updated_at = ? WHERE id = ? AND status <> ?",
+          )
+          .run(status, now, now, id, status)
+      }),
+    repository: async (key, lookup) =>
+      reading(
+        key,
+        (accountId) => {
+          const row = repositoryRow(accountId, lookup)
+          return row ? repositoryOf(row) : undefined
+        },
+        undefined,
+      ),
+    revision: async (key, repository, idOrPrefix) =>
+      reading(
+        key,
+        (accountId) => {
+          const scope = repositoryRow(accountId, repository)
+          if (!scope) return undefined
+          const exact = revisionSql(Number(scope.id), idOrPrefix)
+          const row = database.prepare(exact.sql).get(...exact.params)
+          if (row) return revisionOf(database, row)
+          if (String(scope.vcs) !== "git" && String(scope.vcs) !== "hg") return undefined
+          if (!/^[0-9a-f]{7,40}$/i.test(idOrPrefix)) return undefined
+          const prefix = revisionsByPrefixSql(Number(scope.id), idOrPrefix)
+          const found = database.prepare(prefix.sql).all(...prefix.params)
+          if (found.length > 1)
+            throw new CliError(
+              "validation_error",
+              `${idOrPrefix} starts more than one revision: ${found.map((one) => one.external_id).join(", ")}`,
+              { reason: "code.ambiguous_revision" },
+            )
+          return found[0] ? revisionOf(database, found[0]) : undefined
+        },
+        undefined,
+      ),
+    change: async (key, repository, numberOrId) =>
+      reading(
+        key,
+        (accountId) => {
+          const scope = repositoryRow(accountId, repository)
+          if (!scope) return undefined
+          const number = /^#?(\d+)$/.exec(numberOrId)?.[1]
+          const lookup =
+            number === undefined
+              ? changeByExternalIdSql(accountId, numberOrId)
+              : changeByNumberSql(Number(scope.id), Number(number))
+          const row = database.prepare(lookup.sql).get(...lookup.params)
+          return row && Number(row.repository_id) === Number(scope.id) ? changeOf(row) : undefined
+        },
+        undefined,
+      ),
+  }
+}

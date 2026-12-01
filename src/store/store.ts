@@ -51,6 +51,7 @@ export {
   WHOLE_WORD_TIERS,
 } from "./sqlite/title-trigrams.js"
 
+import { codeStoreOver } from "./sqlite/code.js"
 import { logPruner } from "./sqlite/log-pruning.js"
 import { mailFindingsStoreOver } from "./sqlite/mail-findings.js"
 import { meetingFindingsStoreOver } from "./sqlite/meeting-findings.js"
@@ -190,6 +191,7 @@ const storeOver = (context: StoreContext): MessageStore => {
   const crm = once(() => crmCopiesOver(context, accountPeopleOver(context)))
   const crmFiles = once(() => crmFilesOver(context))
   const tracker = once(() => trackerStoreOver(context))
+  const code = once(() => codeStoreOver(context))
   const content = once(() => contentStoreOver(context))
   const relations = once(() => relationsStoreOver(context))
   const decisionRequests = once(() => decisionRequestStoreOver(context))
@@ -342,6 +344,9 @@ const storeOver = (context: StoreContext): MessageStore => {
     },
     get tracker() {
       return tracker()
+    },
+    get code() {
+      return code()
     },
     get content() {
       return content()

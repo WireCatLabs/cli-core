@@ -162,7 +162,6 @@ export interface CodeRelease {
   name?: string | null
   body?: string | null
   target?: string | null
-  draft?: boolean
   prerelease: boolean
   author?: CodeActor | null
   publishedAt?: number | null
@@ -207,6 +206,133 @@ export const codeRecordId = (stream: CodeStream, record: object): string => {
 export const codeRecordTime = (record: object): number | null => {
   const times = record as Partial<Record<"updatedAt" | "submittedAt" | "publishedAt" | "createdAt", number | null>>
   return times.updatedAt ?? times.submittedAt ?? times.publishedAt ?? times.createdAt ?? null
+}
+
+const ACTOR = ["externalId", "kind", "login", "name", "email"]
+const KEYS: Record<CodeStream | "files" | "changeRevisions", readonly string[]> = {
+  repositories: [
+    "externalId",
+    "nodeId",
+    "host",
+    "fullName",
+    "vcs",
+    "defaultRef",
+    "visibility",
+    "archived",
+    "forkOf",
+    "description",
+    "language",
+    "license",
+    "url",
+    "createdAt",
+    "updatedAt",
+    "pushedAt",
+  ],
+  refs: ["externalId", "kind", "name", "head"],
+  revisions: [
+    "externalId",
+    "author",
+    "authoredAt",
+    "committer",
+    "committedAt",
+    "title",
+    "body",
+    "parents",
+    "additions",
+    "deletions",
+    "filesCount",
+    "url",
+  ],
+  changes: [
+    "externalId",
+    "nodeId",
+    "number",
+    "title",
+    "body",
+    "status",
+    "draft",
+    "author",
+    "reviewDecision",
+    "sourceRef",
+    "sourceRepository",
+    "sourceRevision",
+    "targetRef",
+    "targetRevision",
+    "mergeRevision",
+    "createdAt",
+    "updatedAt",
+    "mergedAt",
+    "closedAt",
+    "additions",
+    "deletions",
+    "filesCount",
+    "revisionsCount",
+    "url",
+  ],
+  reviews: ["externalId", "change", "status", "author", "body", "revision", "submittedAt", "url"],
+  comments: [
+    "externalId",
+    "kind",
+    "on",
+    "review",
+    "thread",
+    "replyTo",
+    "author",
+    "body",
+    "path",
+    "side",
+    "line",
+    "startLine",
+    "originalLine",
+    "revision",
+    "originalRevision",
+    "outdated",
+    "url",
+    "createdAt",
+    "updatedAt",
+  ],
+  releases: [
+    "externalId",
+    "tagName",
+    "name",
+    "body",
+    "target",
+    "prerelease",
+    "author",
+    "publishedAt",
+    "createdAt",
+    "url",
+  ],
+  relations: ["kind", "from", "to", "createdAt"],
+  files: ["path", "oldPath", "status", "additions", "deletions"],
+  changeRevisions: ["revision", "position"],
+}
+const NESTED: Record<string, readonly string[]> = {
+  author: ACTOR,
+  committer: ACTOR,
+  on: ["type", "externalId"],
+  from: ["type", "externalId"],
+  to: ["type", "ref"],
+}
+
+/**
+ * The first key a record holds that its type does not, at the top or inside an actor or a pointer: a provider's raw
+ * field (`node_id`, `user`, a `head` object) that an adapter passed on would otherwise reach the store unread.
+ */
+export const unknownCodeField = (
+  kind: CodeStream | "files" | "changeRevisions",
+  record: object,
+): string | undefined => {
+  const allowed = KEYS[kind]
+  for (const [key, value] of Object.entries(record)) {
+    if (!allowed.includes(key)) return key
+    const inner = NESTED[key]
+    if (inner && value !== null && typeof value === "object" && !Array.isArray(value)) {
+      const extra = Object.keys(value).find((one) => !inner.includes(one))
+      if (extra) return `${key}.${extra}`
+    }
+  }
+  return undefined
 }
 
 /** What is never stored (NEED-2954): file contents, diffs and patches, under any key that holds them. */

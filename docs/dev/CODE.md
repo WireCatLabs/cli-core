@@ -1286,6 +1286,24 @@ done in G2 (2026-12-01):
 - **Left to G4-3.** `store.code`, `syncCode` and `codeSyncContract`, and the fake's sync faults: `review`, `gc`,
   `removeDuring`, `forcePush`, `deleteRef`.
 
+### Implementation notes (store writer and reads)
+
+G4-3 is split in two pull requests, as this file's order allows: `store.code`'s writer and reads first, then
+`syncCode`, `finishRound` and `codeSyncContract` (2026-12-01).
+
+- **Built.** `src/store/sqlite/code.ts` (the area and its reads), `code-save.ts` (`save`), `code-queue.ts` (the queue,
+  `savePart`, `saveFiles` and the deletion pass), `code-rows.ts` (the upsert, the allow-list and identities).
+- **The allow-list.** `save`, `savePart` and `saveFiles` refuse a key no domain type holds, such as a provider's raw
+  `node_id`, with `validation_error` and reason `code.unknown_field` (`unknownCodeField`); the source contract checks
+  the same.
+- **`savePart` takes the queued task**, not a change and a part: the task names both, and its page. The part's rows
+  are written at the time its first page was read (`part_started_at`); the last page removes the older rows, so a stop
+  between pages keeps the old list plus what was read.
+- **A row read again as stored is not changed.** `seen_at` and `read_at` still move, so a second sync of the same
+  pages answers 0.
+- **Left out here.** The revert and agent rules, chunks, `context`, `stats`, `find`, `nearest`, `ancestry`, `people`
+  and the list reads (G4-4, G4-5); forced and unreachable marks, generations and the walks (the second pull request).
+
 ## Other providers
 
 What each system changes. Hedges: a review read the vendors' docs for these points; this page has not checked them

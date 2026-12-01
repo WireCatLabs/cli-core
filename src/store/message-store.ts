@@ -25,6 +25,7 @@ import type { BotUpdateStore } from "./sqlite/bot-updates.js"
 import type { ContractsStore } from "./sqlite/business-contracts.js"
 import type { BusinessSearchStore } from "./sqlite/business-search.js"
 import type { CatalogStore } from "./sqlite/catalog.js"
+import type { CodeStore } from "./sqlite/code.js"
 import type { ContentStore } from "./sqlite/content.js"
 import type { CrmCopies } from "./sqlite/crm.js"
 import type { CrmFileStore } from "./sqlite/crm-files.js"
@@ -185,6 +186,11 @@ export interface MessageStoreAreas {
    * Issue trackers' copies: teams, users, states, labels, projects, issues and comments, as last synced. @experimental
    */
   readonly tracker: TrackerStore
+  /**
+   * Code hosts' copies: repositories, refs, revisions with their parents and files, changes with their parts,
+   * reviews, comments, releases and relations, with the sync queue. @experimental
+   */
+  readonly code: CodeStore
   /**
    * Blogs' and social accounts' copies: channels, authors, terms, posts with their versions, and metrics. @experimental
    */
