@@ -926,9 +926,13 @@ is the order of `(stream, scope)` pairs, the queue, the walks, the repository st
 **`cli-dev ready`** checks the contracts of the one category `docs/dev/DESIGN.md` names: `designCategory` reads the
 `**Category:**` line (cli-base `src/dev/ready.ts:69-72`), and `contractsRow` looks it up in `CATEGORY_CONTRACTS`
 (`:43-61`, `:205-213`); `tracker` names only `trackerSourceContract`. Adding the code contracts to that row would fail
-linear-cli. The mechanism is a cli-base change being written in parallel (a night agent's branch, no pull request yet
-on 2026-12-01): `ready` adds the contracts of every kind the CLI's provider entry holds (`code` →
-`codeSourceContract`, `codeSyncContract`) to the category's. This page depends on it and does not specify it.
+linear-cli. So cli-base #778 (merged 2026-12-01) adds a second line: `ready` reads an optional
+`- **Kinds:** tracker, documents, code` line in the CLI's `docs/dev/DESIGN.md` (`designKinds`, cli-base
+`src/dev/ready.ts:78-105`, used at `:271`) and adds each kind's contracts to the category's. It reads DESIGN.md, not
+the provider registry: cli-base cannot import cli-core, and a registry entry's `command` says which CLI opens a link,
+not what a CLI syncs. For `code` it requires `codeSourceContract` and `codeSyncContract` once the installed cli-core
+exports them from `@wirecat/cli-core/code/testing` or `/testing`, so a CLI built before the code domain is not held
+back. github-cli's DESIGN.md says `- **Kinds:** tracker, documents, code`.
 
 ## Identities and people
 
@@ -1171,10 +1175,10 @@ items, so G4 (with G14, the graph tables) and G5 stay apart, as in the plan's ga
   an `opens` command per type (after G3), `oneHitPerItem` moved; `src/code/agents.ts`.
 - **G5-1, mentions**: the code mention queue, `code-ref`, `revision` with its unresolved candidates, `tracker-key`,
   the `url` link rule, and its own migration for `key_folded` (a second migration number, taken as G4-0's is).
-- **cli-base**: the `cli-dev ready` change, from the parallel branch named above.
+- **cli-base**: the `cli-dev ready` change is done (cli-base #778, merged); it needs a cli-base release before
+  github-cli's first `cli-dev ready`.
 
-github-cli's slice 2 starts after G4 and G5 have merged, as the plan says; the cli-base change must be released before
-github-cli's first `cli-dev ready`.
+github-cli's slice 2 starts after G4 and G5 have merged, as the plan says.
 
 ## Other providers
 
@@ -1226,7 +1230,8 @@ Each with the answer this page assumes.
 8. **The sync extraction's order with G2**: whoever lands first extracts `src/sync/rounds.ts`, with the id pass's
    state as `{ started, page }` plus a listed mark, not a growing JSON list.
 9. **A code source from a manifest**: later, if a second code host could use it.
-10. **`cli-dev ready`**: contracts of the provider's kinds added to the category's (cli-base PR 7).
+10. **`cli-dev ready`**: settled by cli-base #778: a `- **Kinds:**` line in DESIGN.md, not the provider registry.
+
 11. **Refs**: `code:<provider>/<account>/<type>/<repository>/<id>`, a comment's kind in its type; checked against G3's
     final shape for `tracker:` so the two read alike.
 12. **Hit kind names** in `search all`: G1's vocabulary review may rename them.
