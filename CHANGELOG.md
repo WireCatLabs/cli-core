@@ -5,6 +5,44 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.8.12 — 01.12.2026
+
+### Added
+
+- **`serviceApiCall` takes the `api` group's `limits`.** Pass the same object the CLI gives `serviceApiPermissions`:
+  its `removedFields` leave every answer before a sync reads it, so a field the group never prints (a code diff, a
+  hook's secret) is not stored either. Without `limits` the answer is whole, as before.
+- **`readsAsIs` and `rollBackTo` from `@wirecat/cli-core/testing`.** A CLI's store test asks `readsAsIs()` for the
+  version a read-only open reads as it is, and rolls a store back with `rollBackTo(database, version)`, instead of a
+  store version written in the test or its own copy of the rollback. zoom-cli's copy broke on version 83 and stopped
+  the 3.8.7 release ([COORDINATION.md](docs/dev/COORDINATION.md#store-migrations)).
+- **`trackerIssueNamed` is exported.** A tracker CLI's own issue command (gthb's `issues context`) finds an issue the
+  way `issues show` does: by its id, its key in any case, or a `tracker:` ref that `search all` printed for the issue
+  or one of its comments.
+- **`knowledge.ownerProfile()` reads who the owner is in one call**: the owner's row, the about note, files and
+  folders, and every own company with its domains, the owner's role and position, and its own about note, files and
+  folders. It is what `wcat owner show` will print ([BUSINESS-CONTEXT.md](docs/dev/BUSINESS-CONTEXT.md)).
+- **`notes.addNote` and `notes.saveAddedSource` take a `role` for their `about` links.** `profile` marks the note or
+  source that tells who a person or company is. A note's subject gets the link too; a plain link already there takes
+  the role.
+- **`accounts.setOrganization(key, organization, scope?)`** files an account, such as a folder of a company's
+  documents, under an organization and makes it `work`.
+- **`folder:<id>` also names an import account**, so a folder `files import` read can be linked to what it is about.
+
+### Changed — experimental
+
+- **`Organization` carries `own` and `ownBy`** (`owner`, `crm` or `null`), and the `organization` entity `own` and
+  `own_by`; `organizations` takes `own:true` in its query. A fake that builds an `Organization` adds both.
+
+### Fixed
+
+- **The code store refuses source code.** `store.code` refuses a record holding a patch, a diff hunk or file contents
+  at any depth (`validation_error`, reason `code.forbidden-field`), so an adapter that forgot
+  `withoutForbiddenCodeFields` stores nothing instead of a diff. No released CLI writes code records yet.
+- **A CRM sync makes its users employees, and its typed companies customers, suppliers or partners, of every own
+  company the owner marked**, beside the ones the CRM itself flags; another CRM's own company stays that CRM's. Every
+  user's employee link is withdrawn once no such company is left.
+
 ## 3.8.11 — 01.12.2026
 
 ### Changed — experimental
