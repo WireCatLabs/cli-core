@@ -12,7 +12,7 @@ import type { ResolvedNode, ResolvedPredicate } from "../../search/lucene/resolv
 import { isStemmed } from "../../search/lucene/resolved.js"
 import { exhausted, outOfTime, QUERY_LIMITS, searchError } from "../../search/lucene/types.js"
 import { type Stemmer, wordStart } from "../../search/stem.js"
-import { isQueryOnly, type SqlValue } from "../driver.js"
+import { type CacheDatabase, isQueryOnly, type SqlValue } from "../driver.js"
 import { normalize } from "../normalize.js"
 import { contextDocumentTime } from "./context-document-source.js"
 import { type DocumentPictureStore, documentPicturesOver } from "./document-pictures.js"
@@ -207,18 +207,36 @@ const matchedRows = (context: StoreContext, query: NoteQuery): CorpusRow[] => {
   }))
 }
 
+/**
+ * The documents and notes of `keys`, by `document:<id>` or `note:<id>`: one query per table, however many there are.
+ * A row that is gone is left out.
+ */
+const notesByKey = (database: CacheDatabase, keys: { type: string; id: number }[]): Map<string, Note> => {
+  const found = new Map<string, Note>()
+  for (const type of ["document", "note"]) {
+    const ids = [...new Set(keys.flatMap((key) => (key.type === type ? [key.id] : [])))]
+    if (!ids.length) continue
+    const rows = database
+      .prepare(`SELECT * FROM ${type}s WHERE id IN (SELECT value FROM json_each(?))`)
+      .all(JSON.stringify(ids)) as Record<string, unknown>[]
+    for (const row of rows)
+      found.set(`${type}:${row.id}`, type === "document" ? documentOf(row) : noteOf(row, database))
+  }
+  return found
+}
+
 /** Notes matching a parsed query, by the same language as messages: files and written notes, merged. */
 export const searchNotes = (context: StoreContext, query: NoteQuery): { items: NoteHit[]; hasMore: boolean } => {
   const offset = query.offset ?? 0
   const rows = matchedRows(context, query)
-  const read = {
-    document: context.database.prepare("SELECT * FROM documents WHERE id = ?"),
-    note: context.database.prepare("SELECT * FROM notes WHERE id = ?"),
-  }
+  const page = rows.slice(offset, offset + query.limit)
+  const notes = notesByKey(
+    context.database,
+    page.map((row) => ({ type: row.type === "document" ? "document" : "note", id: Number(row.id) })),
+  )
   return {
-    items: rows.slice(offset, offset + query.limit).map((row) => {
-      const found = read[row.type === "document" ? "document" : "note"].get(row.id) as Record<string, unknown>
-      const note = row.type === "document" ? documentOf(found) : noteOf(found, context.database)
+    items: page.map((row) => {
+      const note = notes.get(`${row.type === "document" ? "document" : "note"}:${row.id}`) as Note
       return {
         ref: note.ref,
         note,
@@ -731,9 +749,11 @@ export const noteSearchOver = (context: StoreContext): NoteSearch => {
         const candidates = database.prepare(
           `SELECT ${columns} WHERE k.id IN (SELECT value FROM json_each(?))${scope.sql} ORDER BY k.id`,
         )
-        const first = database.prepare(
-          `SELECT min(k.id) AS first FROM chunks k JOIN embeddings v ON v.model = ? AND v.content_hash = k.content_hash
-            WHERE k.chunkable_type = ? AND k.chunkable_id = ?${scope.sql}`,
+        const firsts = database.prepare(
+          `SELECT k.chunkable_id AS owner, min(k.id) AS first
+             FROM chunks k JOIN embeddings v ON v.model = ? AND v.content_hash = k.content_hash
+            WHERE k.chunkable_type = ? AND k.chunkable_id IN (SELECT value FROM json_each(?))${scope.sql}
+            GROUP BY k.chunkable_id`,
         )
         const merged = new Map<string, Best>()
         for (const type of types)
@@ -750,10 +770,15 @@ export const noteSearchOver = (context: StoreContext): NoteSearch => {
                 const best = new Map<string, Best>()
                 for (const row of candidates.all(model, JSON.stringify([...hashes.keys()]), ...scope.params))
                   if (hashes.get(Number(row.id)) === row.hash) keep(best, row)
-                for (const [key, held] of best) {
-                  const [kind, owner] = key.split(":")
-                  held.first = Number(first.get(model, String(kind), Number(owner), ...scope.params)?.first)
+                const first = new Map<string, number>()
+                for (const kind of new Set([...best.keys()].map((key) => key.split(":")[0]))) {
+                  const owners = [...best.keys()].flatMap((key) =>
+                    key.startsWith(`${kind}:`) ? [Number(key.split(":")[1])] : [],
+                  )
+                  for (const row of firsts.all(model, String(kind), JSON.stringify(owners), ...scope.params))
+                    first.set(`${kind}:${row.owner}`, Number(row.first))
                 }
+                for (const [key, held] of best) held.first = first.get(key) ?? Number.NaN
                 const results = ranked(best)
                 return { results, best: results.map(([, { chunk }]) => chunk) }
               },
@@ -778,9 +803,13 @@ export const noteSearchOver = (context: StoreContext): NoteSearch => {
         return ranked(best)
       }
 
-      return (indexed() ?? scanned()).flatMap(([key, { score, start, end }]) => {
-        const [type, id] = key.split(":")
-        const note = read(String(type), Number(id))
+      const nearest = indexed() ?? scanned()
+      const notes = notesByKey(
+        database,
+        nearest.map(([key]) => ({ type: String(key.split(":")[0]), id: Number(key.split(":")[1]) })),
+      )
+      return nearest.flatMap(([key, { score, start, end }]) => {
+        const note = notes.get(key)
         return note ? [{ ref: note.ref, note, score, range: { start, end } }] : []
       })
     },

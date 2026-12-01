@@ -223,3 +223,48 @@ describe("chunksLeft on a large store", () => {
     expect(ms).toBeLessThan(Math.max(100, plainMs * 25))
   }, 60_000)
 })
+
+/** The SQL of every statement `search` executes. */
+const executed = async <T>(context: StoreContext, search: () => Promise<T>) => {
+  const sqls: string[] = []
+  const prepare = context.database.prepare.bind(context.database)
+  const spy = vi.spyOn(context.database, "prepare").mockImplementation((sql) => {
+    const statement = prepare(sql)
+    for (const call of ["get", "all", "run"] as const) {
+      const original = statement[call].bind(statement)
+      statement[call] = ((...values: Parameters<typeof original>) => {
+        sqls.push(sql)
+        return original(...values)
+      }) as never
+    }
+    return statement
+  })
+  try {
+    return { found: await search(), sqls }
+  } finally {
+    spy.mockRestore()
+  }
+}
+
+describe("reading the notes a search found", () => {
+  // `search all` read each of ~50 candidates by its own statements, three times: ~340 statements a search
+  // (cli-testing performance/memory/stale-facts/person).
+  it("**reads them in one statement per table**, however many it found, by the index and by a list of refs", async () => {
+    const { context } = await seed()
+    const notes = noteSearchOver(context)
+    const times = (sqls: string[], pattern: RegExp) => sqls.filter((sql) => pattern.test(sql)).length
+    const reads = /^SELECT \* FROM (documents|notes) WHERE id/
+
+    const nearest = await executed(context, () => notes.nearest(MODEL, unit(), { limit: 150 }))
+    expect(nearest.found.length).toBeGreaterThan(100)
+    expect(times(nearest.sqls, reads)).toBe(2)
+    // A note's first chunk breaks ties: one lookup per answer of the index, not one per note.
+    expect(times(nearest.sqls, /min\(k\.id\)/)).toBe(times(nearest.sqls, /^SELECT k\.id, k\.chunkable_type/))
+
+    const root = { kind: "predicate", field: "in", operator: "term", value: "notes", span: { start: 0, end: 0 } }
+    const refs = nearest.found.map(({ ref }) => ref)
+    const listed = await executed(context, async () => notes.search({ root: root as never, refs, limit: refs.length }))
+    expect(listed.found.items.map(({ ref }) => ref).sort()).toEqual([...refs].sort())
+    expect(times(listed.sqls, reads)).toBe(2)
+  })
+})
