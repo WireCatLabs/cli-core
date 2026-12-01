@@ -29,7 +29,7 @@ const csv = (text: string, type: string, batch: string, options?: { phone_region
   envelopeOfCsv(text, { type, source: source(batch), ...(options ? { options } : {}) })
 
 describe("people a role cell names by an identifier", () => {
-  it("imports messages whose people are e-mails and profile pages alone, makes each person once, and again unchanged", async () => {
+  it("imports messages whose people are e-mails and profile pages alone, each made once, and again unchanged", async () => {
     const { store, sql } = await recordsFixture(handles)
     const before = personCount(sql)
     const { envelope, placeOf } = csv(MESSAGES, "message", "b-1")
@@ -69,6 +69,51 @@ describe("people a role cell names by an identifier", () => {
     expect((await store.people.personOf({ provider: "email", id: "ilse@acme-test.org" }))?.displayName).toBe(
       "Ilse Varga",
     )
+  })
+
+  it("never names the owner's person from a later sheet", async () => {
+    const { store, sql } = await recordsFixture(handles)
+    await ingest(store, csv(MESSAGES, "message", "b-1").envelope, { account: ACCOUNT })
+    const owner = await store.people.personOf({ provider: "email", id: "ilse@acme-test.org" })
+    sql().prepare("UPDATE persons SET owner = 1 WHERE id = ?").run(Number(owner?.uid))
+    const people = "external_id,name,email\r\nP-7,Johnny,ilse@acme-test.org\r\n"
+    expect(await ingest(store, csv(people, "person", "b-2").envelope, { account: ACCOUNT })).toMatchObject({
+      created: 1,
+      errors: [],
+    })
+    expect(sql().prepare("SELECT name FROM persons WHERE id = ?").get(Number(owner?.uid))).toEqual({ name: null })
+  })
+
+  it("makes one person for a handle, and for an address both a message and an event sheet of a folder name", async () => {
+    const { store, sql } = await recordsFixture(handles)
+    const before = personCount(sql)
+    const folder = [
+      {
+        name: "messages.csv",
+        text:
+          "external_id,kind,direction,thread,body,sent_at,sender\r\n" +
+          "m-1,chat,in,t-1,Hello,2026-11-20T09:00:00Z,handle:@Zorvia\r\n" +
+          "m-2,chat,in,t-1,Hi,2026-11-20T09:10:00Z,email:lena@acme-test.org\r\n",
+      },
+      {
+        name: "events.csv",
+        text:
+          "external_id,kind,title,started_at,duration,attendees\r\n" +
+          "ev-1,meeting,Quay review,2026-11-27T10:00:00Z,3600,Lena@acme-test.org\r\n",
+      },
+      { name: "people.csv", text: "external_id,name\r\nemail:lena@acme-test.org,Lena Ortiz\r\n" },
+    ]
+    const { envelope } = envelopeOfFolder(folder, { source: source("b-1") })
+    expect(envelope.records.map(({ type, external_id }) => `${type}:${external_id}`)).toEqual([
+      "person:handle:zorvia",
+      "person:email:lena@acme-test.org",
+      "message:m-1",
+      "message:m-2",
+      "event:ev-1",
+    ])
+    expect(envelope.records[1]?.fields).toEqual({ name: "Lena Ortiz" })
+    expect(await ingest(store, envelope, { account: ACCOUNT })).toMatchObject({ created: 5, waiting: [], errors: [] })
+    expect(personCount(sql) - before).toBe(2)
   })
 
   it("imports a meeting whose attendees and organizer are e-mails", async () => {

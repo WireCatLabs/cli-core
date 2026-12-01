@@ -116,7 +116,7 @@ const roleColumn = (name: string, role: RecordRoleSpec): TableColumn => ({
   description:
     role.targets.length === 1
       ? role.linked
-        ? `The ${role.targets[0]}'s external id, or an e-mail, +phone, profile page, phone:, url: or handle:`
+        ? `The ${role.targets[0]}'s external id, or an e-mail, +phone, profile page, email:, phone:, url: or handle:`
         : `The ${role.targets[0]}'s external id`
       : `<type>:<external id>, the type one of ${role.targets.join(", ")}`,
   targets: role.targets,

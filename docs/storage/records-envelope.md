@@ -266,7 +266,7 @@ turns a receipt's pointer into the sheet's line and column.
   bare address (`Name <address>` gives the name), `phone:<number>` or a bare number starting with `+` or `00`,
   `url:<page>` or a bare `http(s)://` page, `handle:<name>` (this account's user name). The sheet then holds a person
   record keyed by the normalised identifier (`email:zorvia@acme-test.org`, `phone:+34600000001`,
-  `url:https://linkedin.com/in/zorvia-quell`, `handle:zorvia`) whose one field is that identifier, put before the
+  `url:https://linkedin.com/in/zorvia-quell`, `handle:zorvia`) whose fields are that identifier (and the name), put before the
   records, so it is matched or made as § Matching says: one person with that identifier links, none makes one,
   several leave it unmatched with the candidates. Never by name: the name is only kept. The same identifier again, in
   this sheet or a later one, is the same record, so a re-import is `unchanged`, and a later `people.csv` row with that
@@ -275,7 +275,8 @@ turns a receipt's pointer into the sheet's line and column.
   its external id, and a person row keyed `email:…` wins over the one the cell would make. A prefixed value that is no
   identifier (`email:nobody`) is refused at its cell. A JSON envelope's relations are not read this way: it sends its
   person records, as an `.ics` import does. Limit: a cell's person record replaces the fields of an earlier import's
-  record of the same external id (its identifiers stay, as they are only ever added).
+  record of the same external id (its identifiers stay, as they are only ever added), and an earlier import's person
+  keyed by a bare address with no `email` field is not found by that address: the cell makes another person.
 - **Lists.** A row that repeats an earlier row's `external_id` adds one item to the record's list, as an invoice
   exported a line a row does; its other cells may stay empty.
 - **What Excel writes.** The separator is read from the header (`;`, `,` or a tab); a byte-order mark is skipped;

@@ -166,10 +166,15 @@ export const recordWritesOver = (context: StoreContext) => {
         unmatched: { reason: match.reason, candidates: match.ids.map((id) => entityRef(type, id) as string) },
       }
     if (match.outcome === "one") {
-      // A person an earlier import made from an address alone takes the first name a source gives it.
+      // A person an earlier import made from an address alone takes the first name a source gives it; the owner's
+      // name is never a source's, as an export may list the owner among its recipients under any label.
       const name = typeof fields.name === "string" ? fields.name.trim() : ""
       if (type === "person" && name)
-        sql("UPDATE persons SET name = ?, updated_at = ? WHERE id = ? AND name IS NULL").run(name, now(), match.id)
+        sql("UPDATE persons SET name = ?, updated_at = ? WHERE id = ? AND name IS NULL AND owner = 0").run(
+          name,
+          now(),
+          match.id,
+        )
       const ref = entityRef(type, match.id) as string
       setEntity(Number(row.id), ref, false)
       return { ...ignored, made: ref, missing: [] }
