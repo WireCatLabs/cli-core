@@ -5,6 +5,51 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.8.8 — 01.12.2026
+
+### Added
+
+- **The code domain's source port and its contract kit.** `CodeSource` is what a code host adapter (gthb) implements:
+  streams read by `changes` per repository, revisions walked from ref heads, a change's parts read in full, `ids` for
+  deletions, and a context that takes `gap` and `truncated`. `fakeCodeSource` is a strict in-memory host, and
+  `codeSourceContract` checks an adapter: domain shapes, every held row, cursors, clock skew, deletions, capped parts,
+  refused parts that leave the list absent and never `[]`, refused repositories, the budget, and no `patch`,
+  `diff_hunk` or contents at any depth. `withoutForbiddenCodeFields` drops them from an answer. All `@experimental`,
+  from `@wirecat/cli-core` and `/testing` ([CODE.md](docs/dev/CODE.md#implementation-notes-port-and-kit)).
+- **Issue keys are mentions.** A new kind, `tracker-key`, finds `ENG-214` in messages, files, documents, notes, mail
+  and a tracker's own issues and comments, only when a tracker account of the text's scope holds the team `ENG`, so
+  `UTF-8` and `ISO-8601` make no row. It links to the one synced issue with that key, never by an API call; two
+  issues with one key in two accounts link neither. An issue synced later links the texts that named it, and a team
+  synced later makes the tracker's sync read the texts again once (`store.mentions.readNewTrackerKeys`). A tracker's
+  texts are read for `tracker-key` and `url` only. `mentions rebuild` counts `tracker_items`
+  ([MENTIONS.md](docs/dev/MENTIONS.md#the-rules), [TRACKER.md](docs/dev/TRACKER.md#storetracker)).
+
+- **Tracker issues have links, marked untrusted, and an issue is found by a pull request's URL.** `TrackerIssue.links`
+  holds what the tracker keeps on an issue (Linear's attachments): `{ url, title?, source?, metadata? }`. `issues
+  show` and `issues list` mark every text inside `links` untrusted, since a pull request's title is anyone's text. The links'
+  URLs are read as `url` mentions of the issue, so `store.tracker.issuesByUrl(url)` answers the issues that link or
+  name a pull request from the `mentions (kind, value)` index, never a scan of `tracker_items`
+  ([TRACKER.md](docs/dev/TRACKER.md#storetracker)).
+- **A tracker's own words for teams and sprints.** `addTrackerCommands({ words })` mounts the lists under the
+  tracker's words, as GitHub's `repos list` and `milestones list`; the store's kinds and query fields stay the same.
+- **`session start --owner <name>`** for a token that reads one user's or organization's data (`owner` in
+  `tokenSessionCommand`): the account is `<id>/<owner>` from sign-in on, so documents reads work before the first sync,
+  `session status` shows the owner, and `signedInOwner` reads it back (`<PREFIX>_TOKEN_OWNER` beside `<PREFIX>_TOKEN`).
+- **The tracker's sync rounds in the documents' `status`**, in the progress shape every sync has (WC-LIFE-14), for a
+  CLI that is a tracker too (`documentLibrary({ tracker: true })`); `trackerStatus` gives the same for any tracker.
+
+### Fixed
+
+- **A generated API parameter named `version` is `--version-name`**, so `--version` no longer hides it.
+- **A tracker read one repository at a time no longer marks a removed repository's issues deleted.** A source can now
+  name the kinds it reads per container (`traits.scoped`) and the containers chosen (`scopes()`); the sync then keeps a
+  cursor and an id pass per kind and container. A pass marks deleted only rows of the container it listed in full with
+  no refusal: a repository taken out of scope or refused by the token keeps its rows, and the answer names them in
+  `scopes.removed` and `scopes.refused`. Linear syncs as before. A removed repository's rows still show in reads and
+  search until the next store version hides them.
+- **An id pass no longer rewrites every id read so far on each page.** Each page's ids are kept under their own name,
+  so a pass over 100,000 issues writes each id once.
+
 ## 3.8.7 — 01.12.2026
 
 ### Added
