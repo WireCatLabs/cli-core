@@ -1,7 +1,7 @@
 import type { CommandInfo } from "@wirecat/cli-base/commands"
 import { type Cli, type CommandsJson, expected, type Manifest } from "./manifest.js"
 
-const optionsOf = (flags: string): string[] => flags.match(/--[a-z][a-z-]*/g) ?? []
+const optionsOf = (flags: string): string[] => flags.match(/--[a-z][a-z0-9-]*/g) ?? []
 
 /**
  * Every `<cli> <command> --option` on a user page whose option the command does not have. An option
@@ -29,7 +29,7 @@ export const pageProblems = (page: string, cli: Cli, manifest: Manifest, program
       .find((path) => commands.has(path))
     if (command === undefined) continue
     const planned = manifest.commands[command]?.options ?? {}
-    for (const option of (rest ?? "").match(/(?<![\w-])--[a-z][a-z-]*/g) ?? []) {
+    for (const option of (rest ?? "").match(/(?<![\w-])--[a-z][a-z0-9-]*/g) ?? []) {
       if (commands.get(command)?.has(option) || globals.has(option)) continue
       const entry = planned[option]
       if (entry !== undefined && expected(entry, cli) !== false) continue

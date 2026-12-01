@@ -26,7 +26,7 @@ const program: CommandsJson = {
       [],
       [
         command("api projects-v2", [], [command("api projects-v2 list", ["--per-page <n>"])]),
-        command("api reports", [], [command("api reports 1-day", ["--day <date>"])]),
+        command("api reports", [], [command("api reports 1-day", ["--day <date>", "--sha256 <hash>"])]),
       ],
     ),
   ],
@@ -75,6 +75,7 @@ describe("options a user page names", () => {
   it("reads command words that hold digits", () => {
     expect(problems("tg api projects-v2 list --per-page 5 --page 2")).toEqual(["tg api projects-v2 list --page"])
     expect(problems("tg api reports 1-day --day 2026-11-30 --days 2")).toEqual(["tg api reports 1-day --days"])
+    expect(problems("tg personal api reports 1-day --sha256 x --sha512 y")).toEqual(["tg api reports 1-day --sha512"])
   })
 
   it("reads only its own CLI's lines", () => {

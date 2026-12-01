@@ -81,6 +81,8 @@ describe("portable skill validation", () => {
     ])
     expect(check("fixture api reports 2-day")).toEqual(["unknown skill command path: fixture api reports 2-day"])
     expect(check("fixture api reports 2026")).toEqual([])
+    expect(check("fixture work api projects-v2 list")).toEqual([])
+    expect(check("fixture api 7d")).toEqual(["unknown skill command path: fixture api 7d"])
   })
   it("validates the task skill shipped by the shared package", () => {
     const file = new URL("../../skills/link-conversations/SKILL.md", import.meta.url)
