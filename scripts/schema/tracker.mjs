@@ -25,8 +25,16 @@ export const trackerTables = [
       c("archived_at", "integer", { note: "the tracker archived it; it still exists there" }),
       c("deleted_at", "integer", { note: "the tracker no longer lists it; sync never hard-deletes" }),
       c("synced_at", "integer", { notnull: true }),
+      c("key_folded", "text", {
+        generated: "upper(json_extract(data, '$.key'))",
+        note: "an issue's key in upper case (`ENG-12`), computed by SQLite from `data` and never written",
+      }),
     ],
-    keys: ["UNIQUE (account_id, kind, external_id)", "INDEX (account_id, kind, parent_id)"],
+    keys: [
+      "UNIQUE (account_id, kind, external_id)",
+      "INDEX (account_id, kind, parent_id)",
+      "INDEX (account_id, key_folded) WHERE kind = 'issue'",
+    ],
   },
   fts(
     "tracker_item_words",

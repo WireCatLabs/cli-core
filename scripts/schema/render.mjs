@@ -18,12 +18,15 @@ const CONVENTIONS = [
   "Booleans without `is_`. Times are epoch milliseconds, integers: they sort and range without a format to agree on.",
   "One search index per corpus: messages, emails, attachments, documents, notes, memories, meetings.",
   "Every foreign key and every polymorphic pair is indexed; listed under each table as *Indexes*.",
+  "A `generated` column is `VIRTUAL`: SQLite computes it from the row when read or indexed, so no write sets it and rows an older build writes have it too.",
   "Every base table with an integer `id` key is `AUTOINCREMENT` (store version 73): an id is never handed out twice, so an old reference never names another row.",
   "`CHECK` constraints hold only rules that never change: a JSON column holds valid JSON, a pointer pair is whole or empty, an amount is not negative. Evolving rules stay in triggers.",
 ]
 
 const flags = (col) =>
-  [col.pk ? "PK" : "", col.notnull ? "not null" : "", col.unique ? "unique" : ""].filter(Boolean).join(", ")
+  [col.pk ? "PK" : "", col.notnull ? "not null" : "", col.unique ? "unique" : "", col.generated ? "generated" : ""]
+    .filter(Boolean)
+    .join(", ")
 const mdEsc = (s) =>
   String(s ?? "")
     .replace(/\|/g, "\\|")

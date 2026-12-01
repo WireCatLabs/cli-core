@@ -209,6 +209,7 @@ for (const t of model) {
     if (c.pk) s += c.name === "id" && autoIncrements(t) ? ".primaryKey({ autoIncrement: true })" : ".primaryKey()"
     else if (c.notnull || keyed.has(c.name)) s += ".notNull()"
     if (c.unique) s += ".unique()"
+    if (c.generated) s += `.generatedAlwaysAs(sql\`${c.generated}\`, { mode: "virtual" })`
     const d = DEFAULTS[`${t.name}.${c.name}`]
     if (d !== undefined) s += `.default(${JSON.stringify(d)})`
     if (c.ref) {

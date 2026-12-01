@@ -18,7 +18,7 @@ it("gives a version 82 file the code tables, with their word and title indexes k
   await (await openStore({ path })).close()
   const database = await openCache(path)
   try {
-    expect(database.prepare("SELECT max(version) AS v FROM schema_migrations").get()?.v).toBe(83)
+    expect(database.prepare("SELECT max(version) AS v FROM schema_migrations").get()?.v).toBeGreaterThanOrEqual(83)
     seedCodeStore(database, { revisions: 20, changes: 4, releasesPerRepository: 1 })
     const match = (index: string, query: string) =>
       Number(database.prepare(`SELECT count(*) AS n FROM ${index} WHERE ${index} MATCH ?`).get(query)?.n)

@@ -100,7 +100,8 @@ A save merges: a field the read left out keeps its stored value, so a partial se
 
 ## `store.tracker`
 
-`save`, `removeUnlisted`, `get`, `issueByKey` (`ENG-12`, any case), `list` with issue filters (team, project, assignee
+`save`, `removeUnlisted`, `get`, `issueByKey` (`ENG-12`, any case, read from the index on `key_folded`, a `VIRTUAL`
+column SQLite computes from the issue's `key`, so no write sets it; store version 84), `list` with issue filters (team, project, assignee
 or none, sprint or none, state, state types through the state rows, label, archived), `find` over titles, descriptions
 and comment bodies, `count`, and `people`: the tracker users whose e-mail an identity linked to a person has, joined
 when read. Nothing is written to the people graph.

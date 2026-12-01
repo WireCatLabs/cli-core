@@ -59,7 +59,9 @@ const built = (database: CacheDatabase): Record<string, string[]> => {
     .map((row) => String(row.name))
     .filter((name) => !shadows.has(name))
   const columns = (table: string): string[] => {
-    const info = rows(`SELECT name, type, "notnull", pk FROM pragma_table_info('${table}') ORDER BY cid`)
+    const info = rows(
+      `SELECT name, type, "notnull", pk, hidden FROM pragma_table_xinfo('${table}') WHERE hidden <> 1 ORDER BY cid`,
+    )
     const singleKey = info.filter((row) => Number(row.pk) > 0).length === 1
     const references = new Map(
       rows(`SELECT "from", "table", "to" FROM pragma_foreign_key_list('${table}')`).map((row) => [
@@ -76,7 +78,12 @@ const built = (database: CacheDatabase): Record<string, string[]> => {
     return info.map((row) => {
       const name = String(row.name)
       const key = singleKey && Number(row.pk) > 0
-      const flags = [key ? "PK" : "", Number(row.notnull) && !key ? "not null" : "", unique.has(name) ? "unique" : ""]
+      const flags = [
+        key ? "PK" : "",
+        Number(row.notnull) && !key ? "not null" : "",
+        unique.has(name) ? "unique" : "",
+        Number(row.hidden) > 1 ? "generated" : "",
+      ]
       return column(name, String(row.type).toLowerCase(), flags, references.get(name))
     })
   }
@@ -92,9 +99,10 @@ const writesReachingEveryTrigger = (database: CacheDatabase): string[] => {
   const rows = (sql: string) => database.prepare(sql).all()
   return rows(`SELECT DISTINCT tbl_name FROM sqlite_schema WHERE type = 'trigger' ORDER BY tbl_name`).flatMap((row) => {
     const table = String(row.tbl_name)
+    // A generated column is never written, and `SELECT *` would still read it.
     const names = rows(`SELECT name FROM pragma_table_info('${table}')`).map((column) => `"${String(column.name)}"`)
     return [
-      `INSERT INTO ${table} SELECT * FROM ${table} WHERE 0`,
+      `INSERT INTO ${table} (${names.join(", ")}) SELECT ${names.join(", ")} FROM ${table} WHERE 0`,
       `UPDATE ${table} SET ${names.map((name) => `${name} = ${name}`).join(", ")} WHERE 0`,
       `DELETE FROM ${table} WHERE 0`,
     ]

@@ -2479,5 +2479,12 @@ export const GENERATED: { name: string; statements: string[] }[] = [
       "CREATE TRIGGER code_repository_names_fts_au AFTER UPDATE OF full_name ON code_repositories BEGIN\n  INSERT INTO code_repository_names_fts (code_repository_names_fts, rowid, full_name) VALUES ('delete', old.id, old.full_name);\n  INSERT INTO code_repository_names_fts (rowid, full_name) VALUES (new.id, new.full_name);\nEND;",
       "CREATE TRIGGER code_repository_names_fts_ad AFTER DELETE ON code_repositories BEGIN\n  INSERT INTO code_repository_names_fts (code_repository_names_fts, rowid, full_name) VALUES ('delete', old.id, old.full_name);\nEND;"
     ]
+  },
+  {
+    "name": "20261201035008_version-84-tracker-key-folded",
+    "statements": [
+      "ALTER TABLE `tracker_items` ADD `key_folded` text GENERATED ALWAYS AS (upper(json_extract(data, '$.key'))) VIRTUAL;",
+      "CREATE INDEX `tracker_items_by_account_id_key_folded` ON `tracker_items` (`account_id`,`key_folded`) WHERE kind = 'issue';"
+    ]
   }
 ]

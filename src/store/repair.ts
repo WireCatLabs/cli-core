@@ -111,14 +111,42 @@ const columnDiffers = (one: Column, other: Column) =>
   one.pk !== other.pk ||
   one.hidden !== other.hidden
 
-/** A column `ALTER TABLE ADD COLUMN` can add as it is: nullable or defaulted, not a key, not generated. */
+const VIRTUAL_GENERATED = 2
+
+/**
+ * A column `ALTER TABLE ADD COLUMN` can add as it is: nullable or defaulted, not a key; generated only when
+ * `VIRTUAL`, since SQLite refuses to add a `STORED` one.
+ */
 const addable = (column: Column, expected: Shape) =>
   (!column.notNull || column.defaultValue !== null) &&
   column.pk === 0 &&
-  column.hidden === 0 &&
+  (column.hidden === 0 || (column.hidden === VIRTUAL_GENERATED && generatedDefinition(expected.sql, column.name))) &&
   !expected.foreignKeys.some((key) => key.startsWith(`${column.name}→`))
 
-const definitionOf = (column: Column) =>
+/** A generated column's definition as the table's `CREATE TABLE` writes it, up to the comma or bracket ending it. */
+const generatedDefinition = (sql: string, name: string): string | undefined => {
+  const start = new RegExp(`[(,]\\s*([\`"]?)${name}\\1\\s`).exec(sql)
+  if (!start) return undefined
+  const from = start.index + 1
+  let depth = 0
+  let quoted: string | undefined
+  for (let at = from; at < sql.length; at += 1) {
+    const char = sql[at] as string
+    if (quoted) {
+      if (char === quoted) quoted = undefined
+    } else if (char === "'" || char === '"' || char === "`") quoted = char
+    else if (char === "(") depth += 1
+    else if (char === ")" && depth > 0) depth -= 1
+    else if (depth === 0 && (char === "," || char === ")")) {
+      const definition = sql.slice(from, at).trim()
+      return /\bGENERATED ALWAYS AS\b[\s\S]*\bVIRTUAL$/i.test(definition) ? definition : undefined
+    }
+  }
+  return undefined
+}
+
+const definitionOf = (column: Column, expected: Shape) =>
+  (column.hidden === VIRTUAL_GENERATED ? generatedDefinition(expected.sql, column.name) : undefined) ??
   [
     quote(column.name),
     column.type,
@@ -259,7 +287,7 @@ export const repairStore = (
       }
       if (plan.kind === "add") {
         for (const column of plan.columns)
-          database.exec(`ALTER TABLE ${quote(plan.table)} ADD COLUMN ${definitionOf(column)}`)
+          database.exec(`ALTER TABLE ${quote(plan.table)} ADD COLUMN ${definitionOf(column, shape)}`)
         report.repaired.push({
           table: plan.table,
           action: "columns-added",
@@ -302,7 +330,9 @@ export const repairStore = (
         copy,
         rowsInCopy,
         rowsCopied,
-        onlyInCopy: old.columns.filter((column) => !writable.includes(column.name)).map((column) => column.name),
+        onlyInCopy: old.columns
+          .filter((column) => column.hidden === 0 && !writable.includes(column.name))
+          .map((column) => column.name),
         droppedFromCopy: dropped,
       })
     }

@@ -41,6 +41,11 @@ import { read, write } from "./transaction.js"
 import { dropUnusedVectors } from "./vector-index.js"
 import { SOURCE_WORDS } from "./words.js"
 
+/** A live issue before a deleted one; `kind = 'issue'` is written out, or SQLite cannot use the partial index. */
+export const ISSUE_BY_KEY =
+  "FROM tracker_items t WHERE t.account_id = ? AND t.kind = 'issue' AND t.key_folded = upper(?) " +
+  "ORDER BY t.deleted_at IS NOT NULL LIMIT 1"
+
 /** One stored tracker record with what the store keeps beside it. */
 export interface TrackerItem<K extends TrackerKind = TrackerKind> {
   kind: K
@@ -652,12 +657,7 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
     issueByKey: async (key, issueKey) => {
       const accountId = findAccountPk(context, key)
       if (accountId === undefined) return undefined
-      const row = database
-        .prepare(
-          `SELECT ${COLUMNS} FROM tracker_items t WHERE t.account_id = ? AND t.kind = 'issue' ` +
-            "AND upper(json_extract(t.data, '$.key')) = upper(?) ORDER BY t.deleted_at IS NOT NULL LIMIT 1",
-        )
-        .get(accountId, issueKey)
+      const row = database.prepare(`SELECT ${COLUMNS} ${ISSUE_BY_KEY}`).get(accountId, issueKey)
       return row ? itemOf<"issue">(row) : undefined
     },
     list: async (key, kind, filter) => list(key, kind, filter),

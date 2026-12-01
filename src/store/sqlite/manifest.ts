@@ -340,6 +340,7 @@ export const MANIFEST: ManifestEntry[] = [
   { name: "20261130044328_version-82-search-indexes", version: 82, minCompatible: 79, readsWithout: true },
   { name: "20261201015807_version-83-code", version: 83, minCompatible: 79 },
   { name: "20261201015809_version-83-code-words", version: 83, minCompatible: 79 },
+  { name: "20261201035008_version-84-tracker-key-folded", version: 84, minCompatible: 79 },
 ]
 
 export const generatedMigrations = (

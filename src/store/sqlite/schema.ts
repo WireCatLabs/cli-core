@@ -3172,10 +3172,13 @@ export const trackerItems = sqliteTable(
     /** The tracker no longer lists it. */
     deletedAt: integer("deleted_at"),
     syncedAt: integer("synced_at").notNull(),
+    /** Computed by SQLite from `data`, so a row an older build writes has it too. */
+    keyFolded: text("key_folded").generatedAlwaysAs(sql`upper(json_extract(data, '$.key'))`, { mode: "virtual" }),
   },
   (table) => [
     unique().on(table.accountId, table.kind, table.externalId),
     index("tracker_items_by_account_id_kind_parent_id").on(table.accountId, table.kind, table.parentId),
+    index("tracker_items_by_account_id_key_folded").on(table.accountId, table.keyFolded).where(sql`kind = 'issue'`),
     check("tracker_items_data_json", sql`"data" IS NULL OR json_valid("data")`),
   ],
 )

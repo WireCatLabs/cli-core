@@ -1,0 +1,2 @@
+ALTER TABLE `tracker_items` ADD `key_folded` text GENERATED ALWAYS AS (upper(json_extract(data, '$.key'))) VIRTUAL;--> statement-breakpoint
+CREATE INDEX `tracker_items_by_account_id_key_folded` ON `tracker_items` (`account_id`,`key_folded`) WHERE kind = 'issue';

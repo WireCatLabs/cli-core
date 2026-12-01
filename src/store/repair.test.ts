@@ -254,4 +254,24 @@ describe("store repair", () => {
     expect(copiesIn(database)).toHaveLength(2)
     database.close()
   })
+
+  it("adds a missing generated column in place, computed for the rows already there", async () => {
+    const database = await openCache(join(mkdtempSync(join(tmpdir(), "repair-")), "messages.db"))
+    migrate(database)
+    database.exec("DROP INDEX tracker_items_by_account_id_key_folded; ALTER TABLE tracker_items DROP COLUMN key_folded")
+    const account = insert(database, "accounts", { provider: "linear", external_id: "workspace" })
+    insert(database, "tracker_items", { account_id: account, kind: "issue", data: '{"key":"eng-7"}' })
+
+    const report = await repair(database)
+
+    expect(report.repaired.find((one) => one.table === "tracker_items")).toEqual({
+      table: "tracker_items",
+      action: "columns-added",
+      columnsAdded: ["key_folded"],
+    })
+    expect(report.indexesCreated).toContain("tracker_items_by_account_id_key_folded")
+    expect(database.prepare("SELECT key_folded FROM tracker_items").get()?.key_folded).toBe("ENG-7")
+    expect(shapeOf(database)).toEqual(await publishedShape())
+    database.close()
+  })
 })

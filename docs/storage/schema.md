@@ -18,6 +18,7 @@ checks every table and column of a new store against this page.
 - Booleans without `is_`. Times are epoch milliseconds, integers: they sort and range without a format to agree on.
 - One search index per corpus: messages, emails, attachments, documents, notes, memories, meetings.
 - Every foreign key and every polymorphic pair is indexed; listed under each table as *Indexes*.
+- A `generated` column is `VIRTUAL`: SQLite computes it from the row when read or indexed, so no write sets it and rows an older build writes have it too.
 - Every base table with an integer `id` key is `AUTOINCREMENT` (store version 73): an id is never handed out twice, so an old reference never names another row.
 - `CHECK` constraints hold only rules that never change: a JSON column holds valid JSON, a pointer pair is whole or empty, an amount is not negative. Evolving rules stay in triggers.
 
@@ -3328,8 +3329,9 @@ One team, user, workflow state, label, project, issue or comment of an issue tra
 | `archived_at` | integer |  |  | the tracker archived it; it still exists there |
 | `deleted_at` | integer |  |  | the tracker no longer lists it; sync never hard-deletes |
 | `synced_at` | integer | not null |  |  |
+| `key_folded` | text | generated |  | an issue's key in upper case (`ENG-12`), computed by SQLite from `data` and never written |
 
-*Keys and indexes:* `UNIQUE (account_id, kind, external_id)`, `INDEX (account_id, kind, parent_id)`
+*Keys and indexes:* `UNIQUE (account_id, kind, external_id)`, `INDEX (account_id, kind, parent_id)`, `INDEX (account_id, key_folded) WHERE kind = 'issue'`
 
 *Checks:* `CHECK ("data" IS NULL OR json_valid("data"))`
 
