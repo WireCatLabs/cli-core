@@ -459,8 +459,8 @@ export const syncCode = async (
   }
 
   /** The queue and the files, which are no round of a stream: a failure is named and the run goes on. */
-  const unit = async (key: "queue" | "files", body: () => Promise<BudgetStop | null>): Promise<BudgetStop | null> => {
-    const name = `code:${key}`
+  const unit = async (step: "queue" | "files", body: () => Promise<BudgetStop | null>): Promise<BudgetStop | null> => {
+    const name = `code:${step}`
     if (done.has(name)) return null
     try {
       const stop = await stopping(body)
@@ -470,7 +470,7 @@ export const syncCode = async (
       report.complete = false
       report.state = "partial"
       report.synced.push({
-        stream: key,
+        stream: step,
         repository: null,
         round: "changes",
         reset: false,
