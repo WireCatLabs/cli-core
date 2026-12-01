@@ -1,1 +1,8 @@
-[]
+[
+  {
+    "repo": "zoom-cli",
+    "pr": 3561,
+    "until": "2026-12-08",
+    "reason": "Store version 83 (#3561, the code domain's tables) is on purpose. zoom-cli's src/read-only-store.test.ts rolls its fixture back only from version 82 to 81 (its own copy of cli-core's undo), so with 83 the store stays at 83 and the version checks fail. zoom-cli copies the version 83 undo from cli-core's src/testing/older-store.ts when it adopts this cli-core."
+  }
+]
