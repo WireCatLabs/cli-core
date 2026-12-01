@@ -66,7 +66,7 @@ describe("the provider registry", () => {
     expect(documentAccountProviders()).not.toContain("linkedin")
     expect(providerLabel("linkedin")).toBe("LinkedIn")
     try {
-      addProvider({ name: "linkedin", kind: "messages", aliases: ["lnkd"], command: "lnkd" })
+      addProvider({ name: "linkedin", kind: "messages", aliases: ["lnkd"], command: "lnkd", imported: true })
       expect(isImportedProvider("linkedin")).toBe(true)
       expect(providerNamed("lnkd")?.name).toBe("linkedin")
     } finally {

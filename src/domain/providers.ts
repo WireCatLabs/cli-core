@@ -83,7 +83,7 @@ export const PROVIDERS: readonly ProviderEntry[] = [
   // A phone export's records: its SMS and its calls in the one account the import names.
   { name: "phone", kind: "messages", kinds: ["messages", "events"], aliases: [], imported: true },
   // LinkedIn has no live chat engine: every sync is a full snapshot of the member's data, written as an import is.
-  { name: "linkedin", kind: "messages", kinds: ["messages", "documents"], aliases: [], imported: true },
+  { name: "linkedin", kind: "messages", aliases: [], imported: true },
   // Any other import: a folder of notes, a CRM's export, a script's records, under `import:<what it is>`.
   { name: "import", kind: "documents", kinds: ["documents", "messages", "events"], aliases: [], imported: true },
 ]

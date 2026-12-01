@@ -331,7 +331,7 @@ organizations, deals and call events, by external id or by their store ref (`eve
 ## Messages and events
 
 A `message` or an `event` is a copy of what a messenger, a mail box or a calendar holds, so it is taken only under an
-import-only provider (`import`, `phone`; § Phone data). Its kind says what it is: a message is `sms` (§ Phone data),
+import-only provider (`import`, `phone`, `linkedin`; § Phone data). Its kind says what it is: a message is `sms` (§ Phone data),
 `chat`, `email`, `linkedin`, `whatsapp`, `facebook` or `other`; an event is `call` (§ Phone data), `meeting`,
 `calendar` or `other`. A field only one kind needs is refused on that kind alone (`record.invalid`): an SMS's and a
 call's `phone`, a call's `direction`, any other message's `thread`, any other event's `title`.
@@ -393,8 +393,8 @@ every row or file left out or read otherwise than it says is an `ImportIssue` (`
 1). `detectExport(files)` names the kind by file names and shape only (`linkedin`, `google-contacts`, `vcard`, `ics`,
 `whatsapp`), never by sending content anywhere; `undefined` when none fits. `ingestLinkedin`, `ingestGoogleContacts`,
 `ingestIcs` and `ingestWhatsapp` convert and import in one call, their receipt with the reader's issues under `export`.
-All are meant for an import account (`--account import:linkedin`): messages and documents are taken only under an
-import-only provider.
+All are meant for an import account (`--account import:linkedin`, or `linkedin:<member urn>` for a LinkedIn CLI's
+snapshot): messages and documents are taken only under an import-only provider.
 
 ### LinkedIn archive
 
@@ -535,7 +535,7 @@ calls among the calendars' events. No column is added.
 
 **Only an import-only provider takes them.** A messenger's or a calendar's account belongs to its sync, so a
 `message` or `event` record under any provider whose entry is not marked `imported` is refused
-(`record.provider-not-imported`) before anything is written: the seeded `phone` and `import` are marked, `telegram`, a calendar
+(`record.provider-not-imported`) before anything is written: the seeded `phone`, `import` and `linkedin` (a full snapshot, no live engine) are marked, `telegram`, a calendar
 provider or an unregistered `sheet` are not. A built-in's flag is its own; another provider takes it only from the
 first entry of its name, and a later entry can neither strip nor add it. An SMS is never written into a chat of the account whose membership is not `imported` (`record.chat`),
 and its counterpart's identity is under the import's own provider.
@@ -601,7 +601,7 @@ imports it in one call, its receipt with the converter's `vcard` issues beside t
   `member-of` it; `TITLE` is the person's `fields.position` (and kept in `fields.title`), and is the relation's `as`
   when it reads as a word (`cto`).
   Each account gets its own organization for an `ORG` name: a name never matches across accounts or entities.
-- `NOTE` is kept in `fields.note`. Under an import-only provider (`import`, `phone`) it is also a `document` about the
+- `NOTE` is kept in `fields.note`. Under an import-only provider (`import`, `phone`, `linkedin`) it is also a `document` about the
   person (`external_id` `note:<card id>`, titled with the name), so notes search and `search all` find its words.
   Known limit: a card that loses its `NOTE` leaves that document as it was.
 - The file goes into a phone's account (`phone:pixel`) or an import's (`import:contacts`) alike.

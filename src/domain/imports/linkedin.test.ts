@@ -195,7 +195,7 @@ describe("envelopeOfLinkedin, edge cases", () => {
 
   it("keeps two byte-identical message rows as two messages, with the same ids on every read", () => {
     const row =
-      "c-7,Vera Holm,https://linkedin.com/in/vera-holm,Ann Lee,https://linkedin.com/in/ann-lee,2026-11-21 08:00:00 UTC,ok,\n"
+      "c-7,Vera Holm,https://linkedin.com/in/vera-holm-acme,Ann Lee,https://linkedin.com/in/ann-lee-acme,2026-11-21 08:00:00 UTC,ok,\n"
     const files = [{ name: "messages.csv", text: `${MESSAGES}\n${row}${row}` }]
     const ids = () =>
       envelopeOfLinkedin(files, SOURCE)

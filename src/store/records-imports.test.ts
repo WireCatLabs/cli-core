@@ -83,7 +83,7 @@ it.each([
 it("keeps two byte-identical LinkedIn message rows as two messages of the chat, unchanged on the next sync", async () => {
   const { store, sql } = await recordsFixture(handles)
   const row =
-    "c-7,Vera Holm,https://linkedin.com/in/vera-holm,Ann Lee,https://linkedin.com/in/ann-lee,2026-11-21 08:00:00 UTC,ok\n"
+    "c-7,Vera Holm,https://linkedin.com/in/vera-holm-acme,Ann Lee,https://linkedin.com/in/ann-lee-acme,2026-11-21 08:00:00 UTC,ok\n"
   const header = "CONVERSATION ID,FROM,SENDER PROFILE URL,TO,RECIPIENT PROFILE URLS,DATE,CONTENT\n"
   const files = [{ name: "messages.csv", text: `${header}${row}${row}` }]
   const options = { provider: "linkedin", account: "urn:li:person:Ab3dE-fg", batchId: "li-1" }
