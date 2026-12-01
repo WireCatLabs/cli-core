@@ -4585,7 +4585,7 @@ serviceApiCall · const · export declare const serviceApiCall: (options: Servic
 serviceApiCall · const · withHeaders: ServiceApiCallWithHeaders;
 serviceApiCall · const · };
 serviceApiCommand · const · export declare const serviceApiCommand: (options: import("./service-api.js").ServiceApiOptions) => import("commander").Command;
-serviceApiOperations · const · export declare const serviceApiOperations: (manifest: ServiceApiManifest, limits?: ServiceApiLimits) => {
+serviceApiOperations · const · export declare const serviceApiOperations: (manifest: ServiceApiManifest) => {
 serviceApiOperations · const · offered: readonly ManifestOperation[];
 serviceApiOperations · const · left: readonly {
 serviceApiOperations · const · id: string;

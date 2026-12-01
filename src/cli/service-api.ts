@@ -124,12 +124,9 @@ export interface ServiceApiOptions extends ServiceApiPermissionsInput {
  */
 export const serviceApiOperations = (
   manifest: ServiceApiManifest,
-  limits?: ServiceApiLimits,
 ): { offered: readonly ManifestOperation[]; left: readonly { id: string; reason: string }[] } => {
   const reasonOf = (operation: ManifestOperation) =>
-    operation.response?.sensitive
-      ? "it returns a credential, which is never printed"
-      : (unsendableBody(operation) ?? limitedOut(operation, limits))
+    operation.response?.sensitive ? "it returns a credential, which is never printed" : unsendableBody(operation)
   return {
     offered: manifest.operations.filter((operation) => reasonOf(operation) === undefined),
     left: manifest.operations.flatMap((operation) => {
@@ -363,7 +360,15 @@ const API_QUERY = {
  */
 const serviceApiCore = (options: ServiceApiOptions) => {
   const { app, configuration, manifest } = options
-  const { offered: operations, left } = serviceApiOperations(manifest, options.limits)
+  const usable = serviceApiOperations(manifest)
+  const operations = usable.offered.filter((operation) => !limitedOut(operation, options.limits))
+  const left = [
+    ...usable.left,
+    ...usable.offered.flatMap((operation) => {
+      const reason = limitedOut(operation, options.limits)
+      return reason ? [{ id: operation.id, reason }] : []
+    }),
+  ]
   // Without variables the server is known now, and a CLI built against a manifest it cannot reach fails at once.
   if (!options.serverVariables) manifestBaseUrl(manifest, options.baseUrl)
   const baseUrlOf = (command: Command) => manifestBaseUrl(manifest, options.baseUrl, options.serverVariables?.(command))
