@@ -4,7 +4,7 @@
 # actions/runner-images#15296). A container's own lookups failed then even with host networking. apt still checks
 # every package's signature, so an address from here cannot slip in a package.
 set -u
-for host in archive.ubuntu.com security.ubuntu.com; do
+for host in archive.ubuntu.com security.ubuntu.com azure.archive.ubuntu.com; do
   # Every address, not the first: apt tries the next one when a mirror does not answer (it failed on one dead
   # address on 2026-11-16).
   ips=$(getent ahostsv4 "$host" 2>/dev/null | awk '!seen[$1]++ { print $1 }')
