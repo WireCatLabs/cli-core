@@ -5,6 +5,46 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.8.5 — 01.12.2026
+
+### Added
+
+- **A records import takes messages and events of any kind, not only SMS and calls.** A `message` is of kind `sms`,
+  `chat`, `email`, `linkedin`, `whatsapp`, `facebook` or `other`. It names its conversation (`thread`), its `sender`
+  and its `recipients` (person records), and may carry a `subject`. It lands as a chat of the import's account: a
+  dialog, or a group once more than one other person is in it. The sender is the author identity, so
+  `search messages` and the person's context read it as that person's message. An `event` of kind `meeting`,
+  `calendar` or `other` lands in the account's calendar named by `fields.calendar` (`imported` when left out). It
+  links to its `attendees` and its `organizer`, so `events list person:` lists it. `phone` is required only for an SMS
+  or a call. Import-only providers stay the rule: a message under `telegram` is still refused.
+- **A person record is matched by `profile_url` and `handle` too.** A profile page is read without `www.`, a tracking
+  query key, the fragment or a trailing `/` and kept as a `profile-url` identity, so another account's record with the same page
+  links to the same person. A handle is a user name at the source, matched within its own account. A name never
+  matches.
+- **Messages and events have tables and templates** (`recordTemplate("message", "csv")`), and a person sheet takes an
+  `organization` column as a shortcut for `member-of`.
+- **A vCard keeps `NOTE` and reads `TITLE` as the person's position.** Under an import-only provider (`import`,
+  `phone`), the note is also a document about the person, so `search all` finds its words.
+- **A folder of tables is one import.** `envelopeOfFolder(files, { source })` reads every `.csv` and `.json` file of a
+  folder as one envelope of one account, the type from each file's name (`people.csv`, `companies.csv`, `deals.csv`,
+  `tableTypeOfFile`), organizations first, then people, then projects. A relation between files resolves in the same
+  run, and a dry run checks every file in one transaction. An unknown name refuses the whole folder before anything is
+  written. `envelopeOfJsonRows` reads a JSON array of rows keyed by the template's columns as that type's sheet, and
+  `isJsonRows` tells such a file from an envelope. `TablePlace` carries the `file`, so every refusal names its file,
+  line and column. `envelopeOfRows` is what the CSV and JSON readers share.
+- **`import` is planned for tg in the parity list.** `tg <profile> import <result.json>` loads a Telegram Desktop
+  export into the profile's own history; other exports go to wcat's `import:` accounts.
+
+### Fixed
+
+- **A person's e-mails and phones in a sheet split on `|`.** `marta@acme-test.org|mq@acme-test.org` was one value that
+  read as no address, so the person was linked by neither. One value stays a value, so a sheet read before keeps its
+  fingerprints.
+- **People a records import made are its account's people.** `people.people(provider, { account })` read only
+  identities an account had seen in a chat or mail, and an import's people are never seen that way, so a search of
+  people by account (wcat `search people`) found none of them. It now also reads the contacts of the account's live
+  person records, so imports made before this version are found too, and a deleted record's person is not.
+
 ## 3.8.4 — 01.12.2026
 
 ### Added
