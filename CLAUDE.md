@@ -52,9 +52,10 @@ date — and do the removals in one batch after the owner confirms. Never kill a
 
 ## Committing
 
-**Versions (owner's decision 29.11.2026, WC-REL-7).** A fix or an addition is a patch, a break ("Changed — may break
-callers", "Removed") is a minor, and a major only when the owner says so: never pass `bin/release --major` on your
-own, and never raise the version in `package.json` to get a bigger number.
+**Versions (owner's decisions 29.11.2026 and 01.12.2026, WC-REL-7).** A fix or an addition is a patch, a break
+("Changed — may break callers", "Removed") is a minor, and a major only when the owner says so: never pass
+`bin/release --major` or `--minor` on your own, and never raise the version in `package.json` to get a bigger number.
+Run `bin/release` from a worktree with `pnpm install` done: it refuses a `node_modules` older than the cli-base pin.
 
 Conventional commits. The pre-commit hook checks staged lint and secrets; no other local checks are required by default.
 

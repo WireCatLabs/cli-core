@@ -7,6 +7,7 @@
 #   bin/release           # publishes from GitHub Actions (.github/workflows/release.yml)
 #   bin/release --local   # publishes from this machine: NPM_TOKEN if exported, else the keyring
 #   bin/release --app-ref <branch>   # Parity builds each downstream CLI at <branch>, or its main when it lacks one
+#   bin/release --minor   # raises the minor even when the changelog needs only a patch (WC-REL-7)
 #   bin/release --major   # also allows a new major version; without it, a version that raises the major stops
 #
 # The npm token is never printed and never written to a file — not on success, not in an error.
@@ -28,12 +29,14 @@ package=@wirecat/cli-core
 mode=ci
 app_ref=main
 major=""
-usage() { echo 'usage: bin/release [--local] [--app-ref <branch>] [--major]' >&2; exit 2; }
+minor=""
+usage() { echo 'usage: bin/release [--local] [--app-ref <branch>] [--minor] [--major]' >&2; exit 2; }
 # A function, so the arguments survive for the exec after the merge below.
 parse() {
   while [ $# -gt 0 ]; do
     case "$1" in
       --local) mode=local ;;
+      --minor) minor=--minor ;;
       --major) major=1 ;;
       --app-ref) [ $# -gt 1 ] || usage; app_ref=$2; shift ;;
       *) usage ;;
@@ -133,7 +136,7 @@ rerun_if_changed "$@"
 latest=$(npm view "$package" version --prefer-online 2>/dev/null || true)
 versions=$(npm view "$package" versions --json --prefer-online 2>/dev/null || true)
 # With the root, the number also rises to the level the changelog and the changes/ fragments need.
-next=$(node scripts/next-version.mjs "$version" "$latest" "$versions" .)
+next=$(node scripts/next-version.mjs "$version" "$latest" "$versions" . $minor)
 fragments=$(find changes -maxdepth 1 -type f -name '*.md' ! -name README.md 2>/dev/null | wc -l)
 if [ "$next" != "$version" ]; then
   taken=""
