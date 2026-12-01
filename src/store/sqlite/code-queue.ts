@@ -1,7 +1,16 @@
 import { CliError } from "@wirecat/cli-base"
 import type { CodeChangeRevision, CodeFile, CodePart, CodePartRecords, CodeStream } from "../../domain/code.js"
 import type { CacheDatabase } from "../driver.js"
-import { CODE_TABLES, type CodeTask, checkCodeRecord, dropQueued, PARTS, scopeWhere, upsertRow } from "./code-rows.js"
+import {
+  CODE_TABLES,
+  type CodeTask,
+  checkCodeRecord,
+  dropQueued,
+  PARTS,
+  PRIORITY,
+  scopeWhere,
+  upsertRow,
+} from "./code-rows.js"
 import { saveComment, saveReview } from "./code-save.js"
 
 const MAX_ATTEMPTS = 3
@@ -18,6 +27,8 @@ export interface CodeQueued {
   /** The page of it to read, or none for its first. */
   page?: string
   attempts: number
+  /** Why its last read failed, while it waits to be read again. */
+  error?: string
 }
 
 /**
@@ -25,13 +36,24 @@ export interface CodeQueued {
  * their revision's time, then the oldest queued (`code_sync_queue_next`), so no repository waits behind another's.
  */
 export const NEXT_QUEUED =
-  "SELECT q.id, q.task, q.external_id, q.part, q.page, q.attempts, r.external_id AS repository " +
+  "SELECT q.id, q.task, q.external_id, q.part, q.page, q.attempts, q.error, r.external_id AS repository " +
   "FROM code_sync_queue q JOIN code_repositories r ON r.id = q.repository_id " +
-  "WHERE q.account_id = ? AND q.given_up_at IS NULL AND r.status = 'active' AND r.deleted_at IS NULL " +
+  "WHERE q.account_id = ?1 AND q.given_up_at IS NULL AND q.priority <= ?2 " +
+  "AND q.id NOT IN (SELECT value FROM json_each(?3)) AND r.status = 'active' AND r.deleted_at IS NULL " +
   "ORDER BY q.priority, q.order_at DESC, q.id LIMIT 1"
 
-export const nextQueued = (database: CacheDatabase, accountId: number): CodeQueued | undefined => {
-  const row = database.prepare(NEXT_QUEUED).get(accountId)
+/** Which tasks the drain may take: up to a task's priority, and none of those this run already failed on. */
+export interface CodeQueueFilter {
+  upTo?: CodeTask
+  skip?: readonly number[]
+}
+
+export const nextQueued = (
+  database: CacheDatabase,
+  accountId: number,
+  { upTo = "files", skip = [] }: CodeQueueFilter = {},
+): CodeQueued | undefined => {
+  const row = database.prepare(NEXT_QUEUED).get(accountId, PRIORITY[upTo], JSON.stringify(skip))
   if (!row) return undefined
   const task = String(row.task) as CodeTask
   return {
@@ -42,6 +64,7 @@ export const nextQueued = (database: CacheDatabase, accountId: number): CodeQueu
     ...(PARTS[task] ? { part: (row.part ?? PARTS[task]?.[0]) as CodePart } : {}),
     ...(row.page === null ? {} : { page: String(row.page) }),
     attempts: Number(row.attempts),
+    ...(row.error === null ? {} : { error: String(row.error) }),
   }
 }
 
@@ -339,8 +362,11 @@ export const markListed = (
   passed(stream, kind)
   const scope = scoped(database, accountId, stream, repository)
   if (scope === undefined || ids.length === 0) return 0
+  // A repository listed again is readable again; one the owner took out of scope stays out.
+  const status =
+    stream === "repositories" ? ", status = CASE status WHEN 'inaccessible' THEN 'active' ELSE status END" : ""
   const mark = database.prepare(
-    `UPDATE ${CODE_TABLES[stream]} SET seen_at = ?, deleted_at = NULL WHERE ${scopeWhere(stream, kind)} ` +
+    `UPDATE ${CODE_TABLES[stream]} SET seen_at = ?, deleted_at = NULL${status} WHERE ${scopeWhere(stream, kind)} ` +
       "AND external_id = ?",
   )
   let marked = 0
@@ -350,7 +376,9 @@ export const markListed = (
 
 /**
  * The end of a pass over one repository: its live rows the pass did not see are deleted at the source. A deleted ref
- * ends its head. A dry run counts them and writes nothing.
+ * ends its head. A repository is never marked deleted: GitHub answers 404 for a deleted one and for one the sign-in
+ * lost alike, so an unlisted one is `inaccessible` and its rows stay as they are. A dry run counts them and writes
+ * nothing.
  */
 export const sweepUnlisted = (
   database: CacheDatabase,
@@ -364,7 +392,8 @@ export const sweepUnlisted = (
   passed(stream, kind)
   const scope = scoped(database, accountId, stream, repository)
   if (scope === undefined) return 0
-  const where = `${scopeWhere(stream, kind)} AND deleted_at IS NULL AND seen_at < ?`
+  const lost = stream === "repositories" ? " AND status = 'active'" : ""
+  const where = `${scopeWhere(stream, kind)} AND deleted_at IS NULL${lost} AND seen_at < ?`
   const params = [scope, ...(kind === undefined ? [] : [kind]), started]
   const table = CODE_TABLES[stream]
   if (dryRun) return Number(database.prepare(`SELECT count(*) AS n FROM ${table} WHERE ${where}`).get(...params)?.n)
@@ -374,7 +403,35 @@ export const sweepUnlisted = (
         `UPDATE code_ref_heads SET ended_at = ? WHERE ended_at IS NULL AND ref_id IN (SELECT id FROM code_refs WHERE ${where})`,
       )
       .run(now, ...params)
+  if (stream === "repositories")
+    return Number(
+      database
+        .prepare(`UPDATE ${table} SET status = 'inaccessible', status_changed_at = ?1, updated_at = ?1 WHERE ${where}`)
+        .run(now, ...params).changes,
+    )
   return Number(database.prepare(`UPDATE ${table} SET deleted_at = ? WHERE ${where}`).run(now, ...params).changes)
+}
+
+/** The ids of live rows a pass that began at `started` has not listed yet, for a source to confirm one by one. */
+export const unlistedIds = (
+  database: CacheDatabase,
+  accountId: number,
+  stream: CodeStream,
+  repository: string | null,
+  started: number,
+  { limit, kind }: { limit: number; kind?: string },
+): string[] => {
+  passed(stream, kind)
+  const scope = scoped(database, accountId, stream, repository)
+  if (scope === undefined) return []
+  const lost = stream === "repositories" ? " AND status = 'active'" : ""
+  return database
+    .prepare(
+      `SELECT external_id FROM ${CODE_TABLES[stream]} WHERE ${scopeWhere(stream, kind)} AND deleted_at IS NULL${lost} ` +
+        "AND seen_at < ? ORDER BY id LIMIT ?",
+    )
+    .all(scope, ...(kind === undefined ? [] : [kind]), started, limit)
+    .map((row) => String(row.external_id))
 }
 
 /** Live rows of a stream in one repository (the account's, for repositories): the guard against a short list. */

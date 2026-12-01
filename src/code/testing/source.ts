@@ -78,6 +78,19 @@ export interface FakeCodeSource extends CodeSource {
   denyPart(part: CodePart): void
   /** Refuses one repository, as GitHub answers 404 for one the token no longer reaches. */
   deny(repository: string): void
+  /** A review given on a change that moves no `updatedAt` of the change, nor shows up as new anywhere else. */
+  review(repository: string, review: CodeReview): void
+  /** The host no longer has one revision: a walk or a files read from it answers 404. */
+  gc(repository: string, revision: string): void
+  /** Deletes `row` right after the `page`-th page of its stream's ids (from 0) is read: an offset pass skips a row. */
+  removeDuring(row: FakeCodeRow, page: number): void
+  /**
+   * Points a ref at `head`, making it a branch when the host has no such ref, and adds `revisions` the host lacks: a
+   * push, a force-push or a new branch alike. Revisions the ref no longer reaches stay on the host, as on GitHub.
+   */
+  forcePush(repository: string, ref: string, head: string, revisions?: (CodeRevision & { files?: CodeFile[] })[]): void
+  /** Deletes a ref; its revisions stay on the host. */
+  deleteRef(repository: string, ref: string): void
   /** The same host, read from a computer whose clock is `ms` off. */
   skewed(ms: number): FakeCodeSource
 }
@@ -97,6 +110,7 @@ export const fakeCodeSource = (options: FakeCodeSourceOptions): FakeCodeSource =
   const caps = new Map<string, number>()
   const deniedParts = new Set<CodePart>()
   const denied = new Set<string>()
+  const removals: { row: FakeCodeRow; page: number }[] = []
 
   const holding = (repository: string) => {
     const found = repositories.find((one) => one.repository.externalId === repository)
@@ -149,6 +163,34 @@ export const fakeCodeSource = (options: FakeCodeSourceOptions): FakeCodeSource =
     const found = repository.changes.find((one) => one.change.externalId === change)
     if (!found) throw new CliError("not_found", `the fake code host has no change ${change}`)
     return found
+  }
+
+  const removeRow = ({ stream, scope, id }: FakeCodeRow) => {
+    if (stream === "repositories") {
+      const at = repositories.findIndex((one) => one.repository.externalId === id)
+      if (at < 0) throw new Error(`the fake code host has no repository ${id}`)
+      repositories.splice(at, 1)
+      return
+    }
+    const repository = holding(scope.repository ?? "")
+    const lists: object[][] =
+      stream === "changes"
+        ? [repository.changes]
+        : stream === "reviews"
+          ? repository.changes.map((one) => one.reviews)
+          : stream === "comments"
+            ? [...repository.changes.map((one) => one.comments), repository.comments]
+            : [repository[stream as "refs" | "revisions" | "releases" | "relations"]]
+    for (const list of lists) {
+      const at = list.findIndex(
+        (one) => codeRecordId(stream, stream === "changes" ? (one as FakeCodeChange).change : one) === id,
+      )
+      if (at >= 0) {
+        list.splice(at, 1)
+        return
+      }
+    }
+    throw new Error(`the fake code host has no ${stream} ${id}`)
   }
 
   const make = (skew: number): FakeCodeSource => ({
@@ -231,7 +273,17 @@ export const fakeCodeSource = (options: FakeCodeSourceOptions): FakeCodeSource =
     async ids(stream, scope, page, context): Promise<CodeIdPage> {
       named(stream)
       const all = rowsOf(stream, scope, context).map((record) => codeRecordId(stream, record))
-      const { items, hasMore, nextCursor } = pageOf(all, offsetOf(page, `${stream} ids`).offset)
+      const { offset } = offsetOf(page, `${stream} ids`)
+      const { items, hasMore, nextCursor } = pageOf(all, offset)
+      for (const removal of removals.filter(
+        (one) =>
+          one.row.stream === stream &&
+          one.row.scope.repository === scope.repository &&
+          one.page === Math.floor(offset / size),
+      )) {
+        removals.splice(removals.indexOf(removal), 1)
+        removeRow(removal.row)
+      }
       return hasMore ? { items, hasMore, nextCursor } : { items, hasMore }
     },
     async exists(stream, scope, id) {
@@ -247,33 +299,7 @@ export const fakeCodeSource = (options: FakeCodeSourceOptions): FakeCodeSource =
       modified.set(keyOf(stream, scope.repository, id), at)
       if ("updatedAt" in record) Object.assign(record, { updatedAt: at })
     },
-    remove({ stream, scope, id }) {
-      if (stream === "repositories") {
-        const at = repositories.findIndex((one) => one.repository.externalId === id)
-        if (at < 0) throw new Error(`the fake code host has no repository ${id}`)
-        repositories.splice(at, 1)
-        return
-      }
-      const repository = holding(scope.repository ?? "")
-      const lists: object[][] =
-        stream === "changes"
-          ? [repository.changes]
-          : stream === "reviews"
-            ? repository.changes.map((one) => one.reviews)
-            : stream === "comments"
-              ? [...repository.changes.map((one) => one.comments), repository.comments]
-              : [repository[stream as "refs" | "revisions" | "releases" | "relations"]]
-      for (const list of lists) {
-        const at = list.findIndex(
-          (one) => codeRecordId(stream, stream === "changes" ? (one as FakeCodeChange).change : one) === id,
-        )
-        if (at >= 0) {
-          list.splice(at, 1)
-          return
-        }
-      }
-      throw new Error(`the fake code host has no ${stream} ${id}`)
-    },
+    remove: (row) => removeRow(row),
     cap(repository, change, part, cap) {
       changeOf(holding(repository), change)
       caps.set(`${repository}\u0000${change}\u0000${part}`, cap)
@@ -284,6 +310,35 @@ export const fakeCodeSource = (options: FakeCodeSourceOptions): FakeCodeSource =
     deny(repository) {
       holding(repository)
       denied.add(repository)
+    },
+    review(repository, review) {
+      const change = changeOf(holding(repository), review.change)
+      change.reviews.push(structuredClone(review))
+      modified.set(keyOf("reviews", repository, review.externalId), change.change.updatedAt)
+    },
+    gc(repository, revision) {
+      const held = holding(repository)
+      const at = held.revisions.findIndex((one) => one.externalId === revision)
+      if (at < 0) throw new Error(`the fake code host has no revision ${revision}`)
+      held.revisions.splice(at, 1)
+    },
+    removeDuring(row, page) {
+      removals.push({ row, page })
+    },
+    forcePush(repository, ref, head, revisions = []) {
+      const held = holding(repository)
+      for (const revision of revisions)
+        if (!held.revisions.some((one) => one.externalId === revision.externalId))
+          held.revisions.push(structuredClone(revision))
+      if (!held.revisions.some((one) => one.externalId === head))
+        throw new Error(`the fake code host has no revision ${head}`)
+      const found = held.refs.find((one) => one.externalId === ref)
+      if (found) found.head = head
+      else held.refs.push({ externalId: ref, kind: "branch", name: ref.replace(/^branch:/, ""), head })
+      modified.set(keyOf("refs", repository, ref), clock())
+    },
+    deleteRef(repository, ref) {
+      removeRow({ stream: "refs", scope: { repository }, id: ref })
     },
     skewed: (ms) => make(ms),
   })

@@ -15,6 +15,15 @@ import type { CacheDatabase } from "../driver.js"
 import type { AccountKey } from "../types.js"
 import { accountPk, findAccountPk } from "./accounts.js"
 import {
+  type CodeRoundEnd,
+  finishCodeRound,
+  queueReviews,
+  removeChange,
+  saveWalkPage,
+  setFloor,
+  walkGone,
+} from "./code-graph.js"
+import {
   changeByExternalIdSql,
   changeByNumberSql,
   repositoriesByShortNameSql,
@@ -24,6 +33,7 @@ import {
 } from "./code-queries.js"
 import {
   type CodeQueued,
+  type CodeQueueFilter,
   countLive,
   failQueued,
   markListed,
@@ -31,14 +41,15 @@ import {
   saveQueuedFiles,
   saveQueuedPart,
   sweepUnlisted,
+  unlistedIds,
 } from "./code-queue.js"
 import { type CodeTask, dropQueued, queueTask, repositoryRowOf } from "./code-rows.js"
 import { saveCodeRecords } from "./code-save.js"
 import type { StoreContext } from "./open.js"
-import { writeState } from "./sync.js"
+import { syncStateOf, writeState } from "./sync.js"
 import { read, write } from "./transaction.js"
 
-export type { CodeQueued, CodeTask }
+export type { CodeQueued, CodeQueueFilter, CodeRoundEnd, CodeTask }
 
 export type CodeRepositoryStatus = "active" | "inaccessible" | "out-of-scope"
 
@@ -53,6 +64,44 @@ export interface CodeStoredRepository extends CodeStored<CodeRepository> {
   status: CodeRepositoryStatus
   backfillFrom: number | null
   backfillDoneAt: number | null
+}
+
+export interface CodeStoredRevision extends CodeStored<CodeRevision> {
+  /** Corrected commit date; `null` until the repository's backfill is done, which means "no pruning". */
+  generation: number | null
+  /** When a force-push or a deleted branch left no live ref reaching it. */
+  unreachableAt: number | null
+  filesStatus: "none" | "complete" | "truncated"
+}
+
+/** One head a ref had, oldest first: the open one is its head now. */
+export interface CodeRefHead {
+  revision: string
+  observedAt: number
+  endedAt: number | null
+  /** `true`: the next head does not descend from this one; `null`: not known. */
+  forced: boolean | null
+}
+
+/** What a change holds beyond its card, as last read. */
+export interface CodeChangeParts {
+  files: (CodeFile & { position: number })[]
+  filesStatus: "none" | "complete" | "truncated"
+  revisions: CodePartRecords["revisions"][]
+  revisionsStatus: "none" | "complete" | "truncated"
+  /** Live reviews' ids. */
+  reviews: string[]
+  /** Live comments' ids. */
+  comments: string[]
+  readAt: number | null
+  reviewsReadAt: number | null
+}
+
+/** A repository's waiting work. */
+export interface CodeQueueCount {
+  repository: string
+  waiting: number
+  givenUp: number
 }
 
 /** How one page of a queued read ends: `next`, the page after it; `truncated`, the provider capped the list. */
@@ -99,7 +148,42 @@ export interface CodeStore {
     task: { task: CodeTask; externalId: string; orderAt?: number },
     now: number,
   ): Promise<void>
-  nextQueued(key: AccountKey): Promise<CodeQueued | undefined>
+  /** The task to read next: changes first, files last, newest first; `filter` keeps the drain to some of them. */
+  nextQueued(key: AccountKey, filter?: CodeQueueFilter): Promise<CodeQueued | undefined>
+  /** One page of a queued walk from a head or a parent, saved with the task moved on or ended. */
+  saveWalk(
+    key: AccountKey,
+    queued: CodeQueued,
+    revisions: readonly CodeRevision[],
+    next: string | undefined,
+    now: number,
+  ): Promise<number>
+  /** A walk's start the provider no longer has (404): given up at once, its edges a boundary of the stored history. */
+  walkGone(key: AccountKey, queued: CodeQueued, error: string, now: number): Promise<void>
+  /**
+   * The oldest commit time the walks reach (`--since-time`). A lower one than stored clears the boundaries and the
+   * done mark, so the walks go on below; a higher one keeps the stored floor. Answers the floor in force.
+   */
+  floor(key: AccountKey, repository: string, since: number): Promise<number>
+  /**
+   * The end of a repository's revisions round: queues walks from edges still open (`queued` > 0: drain and call
+   * again), else marks the backfill done, writes generations and checks moved heads for force-pushes.
+   */
+  finishRound(key: AccountKey, repository: string, now: number, options?: { graph?: boolean }): Promise<CodeRoundEnd>
+  /** A change the provider says is gone: marked deleted, its tasks dropped. */
+  removeChange(key: AccountKey, repository: string, change: string, now: number): Promise<void>
+  /**
+   * Queues a reviews read for open and recently closed changes read longer than `every` ago, at least 20 and `share`
+   * of those due. Answers how many were due and queued.
+   */
+  queueReviews(
+    key: AccountKey,
+    now: number,
+    options: { every: number; share: number },
+  ): Promise<{ due: number; queued: number }>
+  /** `--rescan`: tasks given up are read again. */
+  rescanQueue(key: AccountKey): Promise<void>
+  queueCounts(key: AccountKey): Promise<CodeQueueCount[]>
   failQueued(key: AccountKey, id: number, error: string, now: number): Promise<void>
   dropQueued(key: AccountKey, id: number): Promise<void>
   /**
@@ -114,15 +198,26 @@ export interface CodeStore {
     now: number,
     options?: { kind?: CodeComment["kind"] },
   ): Promise<number>
-  /** Marks deleted the live rows the pass that began at `started` did not list; a dry run counts them. */
+  /**
+   * Marks deleted the live rows the pass that began at `started` did not list (an unlisted repository becomes
+   * `inaccessible`), with `state` in the same transaction; a dry run counts them.
+   */
   sweepUnlisted(
     key: AccountKey,
     stream: CodeStream,
     repository: string | null,
     started: number,
     now: number,
-    options?: { dryRun?: boolean; kind?: CodeComment["kind"] },
+    options?: { dryRun?: boolean; kind?: CodeComment["kind"]; state?: Record<string, string> },
   ): Promise<number>
+  /** The ids of up to `limit` live rows the pass that began at `started` has not listed yet. */
+  unlisted(
+    key: AccountKey,
+    stream: CodeStream,
+    repository: string | null,
+    started: number,
+    options: { limit: number; kind?: CodeComment["kind"] },
+  ): Promise<string[]>
   /** Live rows of a stream in one repository (the account's, for repositories and relations), comments of one kind. */
   count(
     key: AccountKey,
@@ -134,7 +229,15 @@ export interface CodeStore {
   /** By the provider's id, `org/app` in any letter case, or a name alone when one repository has it. */
   repository(key: AccountKey, lookup: string): Promise<CodeStoredRepository | undefined>
   /** By its id, or a hex prefix of 7 or more that one revision has. */
-  revision(key: AccountKey, repository: string, idOrPrefix: string): Promise<CodeStored<CodeRevision> | undefined>
+  revision(key: AccountKey, repository: string, idOrPrefix: string): Promise<CodeStoredRevision | undefined>
+  /** A ref by its id in the repository (`branch:main`), with every head it had. */
+  ref(
+    key: AccountKey,
+    repository: string,
+    ref: string,
+  ): Promise<{ name: string; deletedAt: number | null; heads: CodeRefHead[] } | undefined>
+  /** A change's files, revisions, reviews and comments as last read. */
+  changeParts(key: AccountKey, repository: string, numberOrId: string): Promise<CodeChangeParts | undefined>
   /** By its number in the repository (`431`, `#431`) or the provider's id. */
   change(key: AccountKey, repository: string, numberOrId: string): Promise<CodeStored<CodeChange> | undefined>
 }
@@ -170,7 +273,7 @@ const repositoryOf = (row: Row): CodeStoredRepository => ({
   backfillDoneAt: time(row.backfill_done_at),
 })
 
-const revisionOf = (database: CacheDatabase, row: Row): CodeStored<CodeRevision> => ({
+const revisionOf = (database: CacheDatabase, row: Row): CodeStoredRevision => ({
   id: Number(row.id),
   record: {
     externalId: String(row.external_id),
@@ -196,7 +299,13 @@ const revisionOf = (database: CacheDatabase, row: Row): CodeStored<CodeRevision>
     url: text(row.url),
   },
   deletedAt: time(row.deleted_at),
+  generation: time(row.generation),
+  unreachableAt: time(row.unreachable_at),
+  filesStatus: String(row.files_status) as CodeStoredRevision["filesStatus"],
 })
+
+/** The sync state that keeps when a repository's moved heads were last checked. */
+const graphState = (repository: string) => `code:graph:${repository}`
 
 const changeOf = (row: Row): CodeStored<CodeChange> => ({
   id: Number(row.id),
@@ -238,9 +347,14 @@ export const codeStoreOver = (context: StoreContext): CodeStore => {
       const accountId = findAccountPk(context, key)
       return accountId === undefined ? none : body(accountId)
     })
-  /** A live repository first: a renamed or re-created one keeps its deleted row under the same name. */
+  /**
+   * A live and readable repository first: a renamed or re-created one keeps its old row, `inaccessible` once a pass
+   * missed it, under the same name.
+   */
   const onlyLive = (lookup: string, found: Row[]): Row | undefined => {
     const live = found.filter((one) => one.deleted_at === null)
+    const active = live.filter((one) => one.status === "active")
+    if (active.length > 0 && active.length < live.length) return onlyLive(lookup, active)
     if (live.length > 1)
       throw new CliError(
         "validation_error",
@@ -260,6 +374,20 @@ export const codeStoreOver = (context: StoreContext): CodeStore => {
     return onlyLive(lookup, database.prepare(sql).all(...params))
   }
 
+  const changeRow = (accountId: number, repository: string, numberOrId: string): Row | undefined => {
+    const scope = repositoryRow(accountId, repository)
+    if (!scope) return undefined
+    const number = /^#?(\d+)$/.exec(numberOrId)?.[1]
+    const byNumber = number === undefined ? undefined : changeByNumberSql(Number(scope.id), Number(number))
+    // A provider's id is often all digits too (GitHub's REST id): a number no change has is tried as one.
+    const byId = numberOrId.startsWith("#") ? undefined : changeByExternalIdSql(accountId, numberOrId)
+    for (const lookup of [byNumber, byId]) {
+      const row = lookup && database.prepare(lookup.sql).get(...lookup.params)
+      if (row && Number(row.repository_id) === Number(scope.id)) return row
+    }
+    return undefined
+  }
+
   return {
     save: async (key, stream, repository, records, now, state = {}) =>
       writing(key, (account) => {
@@ -275,7 +403,53 @@ export const codeStoreOver = (context: StoreContext): CodeStore => {
       writing(key, (account) => {
         queueTask(database, account.id, repositoryRowOf(database, account.id, repository).id, task, now)
       }),
-    nextQueued: async (key) => reading(key, (accountId) => nextQueued(database, accountId), undefined),
+    nextQueued: async (key, filter) => reading(key, (accountId) => nextQueued(database, accountId, filter), undefined),
+    saveWalk: async (key, queued, revisions, next, now) =>
+      writing(key, (account) => saveWalkPage(database, account, queued, revisions, next, now)),
+    walkGone: async (key, queued, error, now) =>
+      writing(key, (account) => walkGone(database, account.id, queued, error, now)),
+    floor: async (key, repository, since) =>
+      writing(key, (account) => setFloor(database, account.id, repository, since)),
+    finishRound: async (key, repository, now, { graph = true } = {}) =>
+      writing(key, (account) => {
+        const name = graphState(repository)
+        const kept = syncStateOf(context, account.id, name)?.value
+        const end = finishCodeRound(database, account.id, repository, now, {
+          graph,
+          checkedSince: kept === undefined ? undefined : Number(kept),
+        })
+        // Heads that ended at this round's time are checked now; the next round starts after it.
+        if (end.backfillDone && graph) writeState(context, account.id, name, String(now + 1))
+        return end
+      }),
+    removeChange: async (key, repository, change, now) =>
+      writing(key, (account) => removeChange(database, account.id, repository, change, now)),
+    queueReviews: async (key, now, options) =>
+      writing(key, (account) => queueReviews(database, account.id, now, options)),
+    rescanQueue: async (key) =>
+      writing(key, (account) => {
+        database
+          .prepare("UPDATE code_sync_queue SET given_up_at = NULL, attempts = 0, error = NULL WHERE account_id = ?")
+          .run(account.id)
+      }),
+    queueCounts: async (key) =>
+      reading(
+        key,
+        (accountId) =>
+          database
+            .prepare(
+              "SELECT r.external_id, count(q.id) AS waiting, count(q.given_up_at) AS given_up " +
+                "FROM code_repositories r LEFT JOIN code_sync_queue q ON q.repository_id = r.id " +
+                "WHERE r.account_id = ? GROUP BY r.id ORDER BY r.id",
+            )
+            .all(accountId)
+            .map((row) => ({
+              repository: String(row.external_id),
+              waiting: Number(row.waiting) - Number(row.given_up),
+              givenUp: Number(row.given_up),
+            })),
+        [],
+      ),
     failQueued: async (key, id, error, now) =>
       writing(key, (account) => {
         failQueued(database, account.id, id, error, now)
@@ -286,8 +460,15 @@ export const codeStoreOver = (context: StoreContext): CodeStore => {
       }),
     markListed: async (key, stream, repository, ids, now, options = {}) =>
       writing(key, (account) => markListed(database, account.id, stream, repository, ids, now, options.kind)),
-    sweepUnlisted: async (key, stream, repository, started, now, options = {}) =>
-      writing(key, (account) => sweepUnlisted(database, account.id, stream, repository, started, now, options)),
+    sweepUnlisted: async (key, stream, repository, started, now, { state = {}, ...options } = {}) =>
+      writing(key, (account) => {
+        const swept = sweepUnlisted(database, account.id, stream, repository, started, now, options)
+        if (!options.dryRun)
+          for (const [name, value] of Object.entries(state)) writeState(context, account.id, name, value)
+        return swept
+      }),
+    unlisted: async (key, stream, repository, started, options) =>
+      reading(key, (accountId) => unlistedIds(database, accountId, stream, repository, started, options), []),
     count: async (key, stream, repository, options = {}) =>
       reading(key, (accountId) => countLive(database, accountId, stream, repository, options.kind), 0),
     setStatus: async (key, repository, status, now) =>
@@ -335,17 +516,75 @@ export const codeStoreOver = (context: StoreContext): CodeStore => {
       reading(
         key,
         (accountId) => {
+          const row = changeRow(accountId, repository, numberOrId)
+          return row ? changeOf(row) : undefined
+        },
+        undefined,
+      ),
+    ref: async (key, repository, ref) =>
+      reading(
+        key,
+        (accountId) => {
           const scope = repositoryRow(accountId, repository)
-          if (!scope) return undefined
-          const number = /^#?(\d+)$/.exec(numberOrId)?.[1]
-          const byNumber = number === undefined ? undefined : changeByNumberSql(Number(scope.id), Number(number))
-          // A provider's id is often all digits too (GitHub's REST id): a number no change has is tried as one.
-          const byId = numberOrId.startsWith("#") ? undefined : changeByExternalIdSql(accountId, numberOrId)
-          for (const lookup of [byNumber, byId]) {
-            const row = lookup && database.prepare(lookup.sql).get(...lookup.params)
-            if (row && Number(row.repository_id) === Number(scope.id)) return changeOf(row)
+          const row =
+            scope &&
+            database
+              .prepare("SELECT id, name, deleted_at FROM code_refs WHERE repository_id = ? AND external_id = ?")
+              .get(Number(scope.id), ref)
+          if (!row) return undefined
+          const heads = database
+            .prepare("SELECT * FROM code_ref_heads WHERE ref_id = ? ORDER BY id")
+            .all(Number(row.id))
+            .map((one) => ({
+              revision: String(one.revision_external_id),
+              observedAt: Number(one.observed_at),
+              endedAt: time(one.ended_at),
+              forced: one.forced === null ? null : Number(one.forced) === 1,
+            }))
+          return { name: String(row.name), deletedAt: time(row.deleted_at), heads }
+        },
+        undefined,
+      ),
+    changeParts: async (key, repository, numberOrId) =>
+      reading(
+        key,
+        (accountId) => {
+          const row = changeRow(accountId, repository, numberOrId)
+          if (!row) return undefined
+          const id = Number(row.id)
+          const ids = (sql: string) =>
+            database
+              .prepare(sql)
+              .all(id)
+              .map((one) => String(one.external_id))
+          return {
+            files: database
+              .prepare("SELECT * FROM code_change_files WHERE change_id = ? ORDER BY position, path")
+              .all(id)
+              .map((one) => ({
+                path: String(one.path),
+                oldPath: text(one.old_path),
+                status: String(one.status) as CodeFile["status"],
+                additions: time(one.additions),
+                deletions: time(one.deletions),
+                position: Number(one.position),
+              })),
+            filesStatus: String(row.files_status) as CodeChangeParts["filesStatus"],
+            revisions: database
+              .prepare(
+                "SELECT revision_external_id, position FROM code_change_revisions WHERE change_id = ? ORDER BY position",
+              )
+              .all(id)
+              .map((one) => ({ revision: String(one.revision_external_id), position: Number(one.position) })),
+            revisionsStatus: String(row.revisions_status) as CodeChangeParts["revisionsStatus"],
+            reviews: ids("SELECT external_id FROM code_reviews WHERE change_id = ? AND deleted_at IS NULL ORDER BY id"),
+            comments: ids(
+              "SELECT external_id FROM code_comments WHERE commentable_type = 'code_change' AND commentable_id = ? " +
+                "AND deleted_at IS NULL ORDER BY id",
+            ),
+            readAt: time(row.read_at),
+            reviewsReadAt: time(row.reviews_read_at),
           }
-          return undefined
         },
         undefined,
       ),

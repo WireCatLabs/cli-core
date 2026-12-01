@@ -186,7 +186,9 @@ describe("store.code queue", () => {
       .all(1)
       .map((row) => String(row.detail))
     database.close()
-    expect(plan).toContainEqual(expect.stringContaining("USING INDEX code_sync_queue_next (account_id=?)"))
+    expect(plan).toContainEqual(
+      expect.stringContaining("USING INDEX code_sync_queue_next (account_id=? AND priority<?)"),
+    )
     expect(plan.join(" ")).not.toContain("TEMP B-TREE")
 
     for (let queued = first; queued?.task === "change"; queued = await store.code.nextQueued(account))
@@ -406,7 +408,8 @@ describe("store.code passes and lookups", () => {
       NOW,
     )
     await store.code.sweepUnlisted(other, "repositories", null, started, started)
-    expect(await store.code.count(other, "repositories", null)).toBe(0)
+    expect((await store.code.repository(other, "repo-1"))?.status).toBe("inaccessible")
+    expect((await store.code.repository(other, "repo-1"))?.deletedAt).toBeNull()
     expect(await store.code.count(account, "repositories", null)).toBe(2)
   })
 
@@ -445,7 +448,7 @@ describe("store.code passes and lookups", () => {
     ])
   })
 
-  it("answers the live repository of a name a deleted one had, and refuses two live ones", async () => {
+  it("answers the readable repository of a name an unlisted one had, and refuses two readable ones", async () => {
     const { store } = await opened()
     await saveAll(store, fakeCodeSource({ repositories: exampleCodeRows() }))
     const [app] = exampleCodeRows().map((one) => one.repository)

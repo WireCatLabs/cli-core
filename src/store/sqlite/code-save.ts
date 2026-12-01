@@ -161,6 +161,15 @@ export const saveCodeRecords = <S extends CodeStream>(
       changed += Number(saved.changed)
       if (text === undefined && saved.changed)
         refreshText(database, "code_repositories", saved.id, ["full_name", "description"])
+      // The repository's own read answered it: readable again, unless the owner took it out of scope.
+      changed += Number(
+        database
+          .prepare(
+            "UPDATE code_repositories SET status = 'active', status_changed_at = ?1, updated_at = ?1 " +
+              "WHERE id = ?2 AND status = 'inaccessible'",
+          )
+          .run(now, saved.id).changes,
+      )
     }
 
     if (stream === "refs") {
@@ -177,12 +186,15 @@ export const saveCodeRecords = <S extends CodeStream>(
         .get(saved.id)
       if (head?.revision_external_id !== one.head) {
         if (head) database.prepare("UPDATE code_ref_heads SET ended_at = ? WHERE id = ?").run(now, Number(head.id))
+        const revision = rowIn(database, "revision", repositoryId, one.head)
         database
           .prepare(
             "INSERT INTO code_ref_heads (ref_id, revision_external_id, revision_id, observed_at, created_at) " +
               "VALUES (?, ?, ?, ?, ?)",
           )
-          .run(saved.id, one.head, rowIn(database, "revision", repositoryId, one.head), now, now)
+          .run(saved.id, one.head, revision, now, now)
+        // A new head the store lacks is where the revisions walk starts; one it holds has its history below it.
+        if (revision === null) queueTask(database, accountId, repositoryId, { task: "walk", externalId: one.head }, now)
       }
       changed += Number(saved.changed || head?.revision_external_id !== one.head)
     }

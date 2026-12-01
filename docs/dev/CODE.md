@@ -1,7 +1,9 @@
 # Code
 
-**Status: the tables are built (store version 83, G4-1); the rest is design.** See
-[Implementation notes](#implementation-notes-g4-1) for what G4-1 built and where it departs from this page. It settles the provider-neutral code domain
+**Status: the tables (store version 83, G4-1), the port and source kit, `store.code` and `syncCode` with its contract
+are built (G4-3); reads, search and mentions are design.** Each part's implementation notes below say what was built
+and where it departs from this page: [G4-1](#implementation-notes-g4-1), [port and kit](#implementation-notes-port-and-kit),
+[store writer](#implementation-notes-store-writer-and-reads), [sync engine](#implementation-notes-sync-engine). It settles the provider-neutral code domain
 that a code-host CLI (github-cli first, then GitLab, Gerrit, Mercurial, Subversion, Perforce) writes an adapter for:
 the tables, the indexes, search, the port, the sync engine, the contract kit and the commit graph. It answers gap
 items G4, G14 and the cli-core part of G5 of the
@@ -1284,7 +1286,7 @@ done in G2 (2026-12-01):
   `codeSyncContract`.
 - **A refused repository.** It leaves the repository list, and every other stream in it calls `gap` and gives no rows.
 - **Left to G4-3.** `store.code`, `syncCode` and `codeSyncContract`, and the fake's sync faults: `review`, `gc`,
-  `removeDuring`, `forcePush`, `deleteRef`.
+  `removeDuring`, `forcePush`, `deleteRef` (built: [sync engine](#implementation-notes-sync-engine)).
 
 ### Implementation notes (store writer and reads)
 
@@ -1311,7 +1313,55 @@ G4-3 is split in two pull requests, as this file's order allows: `store.code`'s 
 - **A row read again as stored is not changed.** `seen_at` and `read_at` still move, so a second sync of the same
   pages answers 0.
 - **Left out here.** The revert and agent rules, chunks, `context`, `stats`, `find`, `nearest`, `ancestry`, `people`
-  and the list reads (G4-4, G4-5); forced and unreachable marks, generations and the walks (the second pull request).
+  and the list reads (G4-4, G4-5); forced and unreachable marks, generations and the walks (the second pull request,
+  [sync engine](#implementation-notes-sync-engine)).
+
+### Implementation notes (sync engine)
+
+The second pull request of G4-3 (2026-12-01): `syncCode` (`src/code/sync.ts`), `store.code.finishRound` and the walks
+(`src/store/sqlite/code-graph.ts`), `codeSyncContract` (`src/code/testing/sync-contract.ts`, exported from `/testing`
+beside the source kit, `@experimental`), and the fake's sync faults `review`, `gc`, `removeDuring`, `forcePush` and
+`deleteRef`. Where it departs from the text above, or settles what the text left open:
+
+- **The run's order.** Repositories; per repository its refs and changes; the queue across every repository (reviews
+  on the clock, change parts, walks and the closing step, then each repository's round end); per repository its
+  reviews, comments, releases and relations; file lists last. Relations come after the walks because a relation whose
+  source revision is not stored is skipped, and a cursor round never lists it again.
+- **Walks start where a head is new.** A ref saved with a head the store lacks queues a walk in the same transaction,
+  once per head, not every round: a tag older than the floor costs one request, once. A walk ends on its last page or
+  on a page with no new revision; a first page with nothing on it, or a 404, makes every edge to its start a boundary,
+  and the 404 gives the task up at once.
+- **The backfill is done** when no walk waits and no edge above the floor is open; an edge whose parent has a given-up
+  walk does not count, so a lost parent never holds the backfill. `--since-time` lower than the stored floor clears the
+  boundaries and the done mark; a higher one keeps the stored floor. Without `--since-time` a first sync reaches 90
+  days back (a default taken in night mode, `BACKFILL` in `sync.ts`).
+- **Generations** are written by `finishRound` once the backfill is done, parents first, then raised upwards where an
+  older round arrived below stored rows. A source with `traits.graph: false` gets none.
+- **Force-pushes** are checked once per moved head after the backfill is done (the sync state
+  `code:graph:<repository>` keeps when the last check ran), by painting both heads newest first by generation, as git
+  paints `old..new`. What the old head reaches and no live ref does is marked `unreachable_at`; a head that appears
+  or moves clears the marks on what it reaches. A walk past its bound, or an open edge, marks nothing and leaves
+  `forced` `NULL`.
+- **A repository is never marked deleted.** A repositories pass marks an unlisted one `inaccessible`; a save or a pass
+  that lists it again makes it `active` again, except one the owner took out of scope. A name lookup prefers the active
+  row. The first pull request marked an unlisted repository deleted; that is changed here.
+- **A refused repository** (a gap with no part) is skipped for the rest of the run: its rounds fail without moving a
+  cursor, its tasks wait, its passes are held, its round does not end. Its next repositories pass makes it
+  `inaccessible`.
+- **Passes** run on `passRound`: each ids page marks its rows seen, and the sweep marks what the pass did not see.
+  `passRound` still keeps each page's ids in the sync state, as the tracker's pass does. A source without
+  `stablePaging` has the unlisted rows confirmed with `exists`, at most 50, each from the budget; more holds the pass. A
+  source without `exists` sweeps them unconfirmed. Commit and release comments share one weekly pass.
+- **A change that answers 404** is not confirmed in the same run: its task notes the 404, and the task's next read is
+  the `exists` call, so a run of one request still gets there. Gone: marked deleted, its tasks dropped. Still listed:
+  an attempt.
+- **A run of one request finishes.** A stream whose changes were read and whose pass stopped goes on next run with the
+  pass alone (`rounded` in `code:resume`), else each run would spend its one request reading the changes again.
+- **Reviews on the clock** take `roundEvery` (an hour by default) over `reviewsEvery` as their share, at least 20.
+- **Status** is per repository (`report.repositories`): its status, whether the backfill is done, the queue's waiting
+  tasks as `remaining` in `progressOf`'s shape, and the given-up tasks. Gaps are not kept between runs yet.
+- **Left to G4-4**: the merge method and the rebase-match rule, release revisions as `contains` relations, and the
+  ancestry read. **Left to a later change**: `git log --numstat` from a linked clone.
 
 ## Other providers
 

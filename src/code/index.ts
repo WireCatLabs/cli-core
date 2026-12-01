@@ -34,3 +34,11 @@ export type {
   CodeSourceTraits,
   CodeTruncation,
 } from "./source.js"
+export {
+  type CodeRepositoryProgress,
+  type CodeSyncOptions,
+  type CodeSyncReport,
+  type CodeSyncResult,
+  codeCursorName,
+  syncCode,
+} from "./sync.js"

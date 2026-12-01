@@ -14,3 +14,10 @@ export {
   type CodeSourceRow,
   codeSourceContract,
 } from "./source-contract.js"
+export {
+  type CodeSyncChange,
+  type CodeSyncFaults,
+  type CodeSyncFixture,
+  codeSyncContract,
+  type ForcePush,
+} from "./sync-contract.js"
