@@ -16,6 +16,8 @@ export * from "../mail/testing/index.js"
 export * from "../meetings/testing/index.js"
 export * from "../skills/validate.js"
 /** @experimental */
+export { type RollbackDatabase, readsAsIs, rollBackTo } from "../store/testing/older-store.js"
+/** @experimental */
 export * from "../tasks/testing/index.js"
 /** @experimental */
 export * from "../tracker/testing/index.js"

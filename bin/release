@@ -103,11 +103,21 @@ land() {
   case "$state" in CLEAN|HAS_HOOKS|UNSTABLE) ;; *) echo "$pr is $state after 30 minutes" >&2; exit 1 ;; esac
   # main takes it through the merge queue, which checks it again on the main it lands on: wait until it lands.
   gh pr merge "$pr" --squash --auto
+  # A failed queue run takes the pull request out of the queue and leaves it open: waiting the hour held the lock.
+  queued=""
   for _ in $(seq 360); do
     case "$(gh pr view "$pr" --json state -q .state)" in
       MERGED) break ;;
       CLOSED) echo "$pr was closed without merging" >&2; exit 1 ;;
     esac
+    entry=$(gh api graphql -f query='query($url: URI!) { resource(url: $url) { ... on PullRequest {
+      mergeQueueEntry { state } } } }' -f url="$pr" --jq '.data.resource.mergeQueueEntry.state // ""' 2>/dev/null) ||
+      entry=$queued
+    if [ -n "$entry" ]; then queued=$entry
+    elif [ -n "$queued" ] && [ "$(gh pr view "$pr" --json state -q .state)" = OPEN ]; then
+      echo "$pr left the merge queue without merging: see its failed checks (gh pr checks $pr), fix them, run bin/release again" >&2
+      exit 1
+    fi
     sleep 10
   done
   [ "$(gh pr view "$pr" --json state -q .state)" = MERGED ] ||
@@ -198,13 +208,14 @@ if [ "$mode" = ci ]; then
   gh run watch "$run" --exit-status
   # A green run is not proof: on 2026-10-25 a run passed with publish skipped and nothing reached npm.
   seen=""
+  # Both packages, so "main free" means a CLI can adopt it: `cli-dev adopt` installs the -dev one.
   for _ in $(seq 36); do
-    if published; then seen=1; break; fi
+    if published && npm view "$package@$version-dev" version --prefer-online >/dev/null 2>&1; then seen=1; break; fi
     sleep 5
   done
-  [ -n "$seen" ] || { echo "the release run passed but npm does not show $version — see gh run view $run" >&2; exit 1; }
+  [ -n "$seen" ] || { echo "the release run passed but npm does not show $version and $version-dev — see gh run view $run" >&2; exit 1; }
   git fetch -q --tags origin
-  echo "published $package@$version"
+  echo "published $package@$version and $version-dev"
   exit 0
 fi
 

@@ -211,7 +211,7 @@ So B lands after the plain-search-coverage change, or in the same release with t
    and the removal of `--language` to [STANDARD.md](STANDARD.md) in its own PR. Owner approves.
 2. **Vocabulary union.** Whole-word check and correction candidates over every field plain search
    covers. Reuse the existing trigram tables; no migration unless the file words lack trigrams
-   (then reserve a number in [COORDINATION.md](COORDINATION.md#store-migrations) first).
+   (then it takes the next free version, as [COORDINATION.md](COORDINATION.md#store-migrations) says).
 3. **Narrow step in the service.** After strict returns nothing, for implicit-AND plain words only:
    a whole archive word stays; a known beginning of 3+ letters becomes a prefix; an unknown word
    gets its nearest archive words at one edit. Explicit syntax, phrases, fields, exclusions, AST,
