@@ -4,6 +4,8 @@ export * from "../calendar/testing/index.js"
 /** @experimental */
 export * from "../cli/documents/testing/index.js"
 /** @experimental */
+export * from "../code/testing/index.js"
+/** @experimental */
 export * from "../content/testing/index.js"
 /** @experimental */
 export * from "../crm/testing/index.js"

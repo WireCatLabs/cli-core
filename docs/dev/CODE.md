@@ -923,7 +923,7 @@ is the order of `(stream, scope)` pairs, the queue, the walks, the repository st
 
 ## The contract kit
 
-`src/code/testing/`, exported as `/code/testing`, modelled on the tracker kit (`src/tracker/testing/`):
+`src/code/testing/`, exported from `/testing` (see the port and kit's implementation notes), modelled on the tracker kit (`src/tracker/testing/`):
 
 - **`fakeCodeSource(rows, options)`**: an in-memory code host read the way a REST host is, as `fakeTrackerSource`
   (`src/tracker/testing/source.ts:46`): changes by updated time from the cursor less an overlap, pages by offset
@@ -939,8 +939,8 @@ is the order of `(stream, scope)` pairs, the queue, the walks, the repository st
   `diff_hunk`, `contents`, any key holding them) at any depth; a full list holds every held row; a cursor reads again;
   a dead cursor answers reset; a clock off by ten minutes either way loses nothing; `ids()` covers the full list; a
   removed row leaves `ids()`; a capped part calls `truncated`; a denied part calls `gap` and leaves the field absent,
-  never `[]`; a denied repository answers on the repository read only; `walk` gives parents and files inline and
-  reaches every revision behind a head; a spent budget ends a call that pages inside.
+  never `[]`; a denied repository answers on the repository read only; `walk` gives parents and no files, newest
+  first, and reaches every revision behind a head; a spent budget ends a call that pages inside.
 - **`codeSyncContract(make)`**: over the fake and a fresh store: a second sync saves 0; a run stopped by a budget of
   one request goes on and finishes; a run stopped inside a change's part goes on there; the late-merged branch and the
   second-parent branch are stored; a first sync stops at `backfill_from`; a review that moved no `updatedAt` is stored
@@ -1266,6 +1266,25 @@ What G4-1 built differs from the text above in these points (2026-12-01):
   (`readsAsIs()` in `src/testing/older-store.ts`), and a unit test covers the read-without tail on a made-up list.
 - **File-size ratchets.** `biome.json` raises the line limits of `schema.ts` (the 16 tables cannot move to a module
   without an import cycle through `accounts`) and `scripts/schema/spec.mjs` (two lines), as the content domain did.
+
+### Implementation notes (port and kit)
+
+The coordinator's G4-2 took the port and the source kit out of G4-3, since the extraction this file calls G4-2 was
+done in G2 (2026-12-01):
+
+- **Built.** `src/domain/code.ts` (the records, `CODE_STREAMS`, `CODE_PARTS`, `codeRecordId`, `forbiddenCodeField`
+  and `withoutForbiddenCodeFields`, which an adapter runs its answers through, since `serviceApiCall` hands a
+  provider's JSON over whole), `src/code/source.ts` (`CodeSource` and its pages and context),
+  `src/code/testing/` (`fakeCodeSource`, `exampleCodeRows`, `codeSourceContract`).
+- **Exported from `/testing`, not `/code/testing`.** `cli-dev ready` reads both (cli-base `src/dev/ready.ts:94`) and
+  requires each code contract only once it is exported, so `codeSourceContract` alone holds no CLI back. The kit is
+  `@experimental`, as the tracker's, so the stable API report does not change.
+- **Absent and empty.** A part's page has `items` absent when the read was refused (`CodeListPage`): the store keeps
+  the old list. `[]` on the last page clears it. The source half is in the contract; the store half waits for
+  `codeSyncContract`.
+- **A refused repository.** It leaves the repository list, and every other stream in it calls `gap` and gives no rows.
+- **Left to G4-3.** `store.code`, `syncCode` and `codeSyncContract`, and the fake's sync faults: `review`, `gc`,
+  `removeDuring`, `forcePush`, `deleteRef`.
 
 ## Other providers
 
