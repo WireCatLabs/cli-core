@@ -81,7 +81,13 @@ export {
   type GoogleContactsOptions,
   isGoogleContactsCsv,
 } from "./domain/imports/google-contacts.js"
-export { envelopeOfLinkedin, isLinkedinArchive, type LinkedinOptions } from "./domain/imports/linkedin.js"
+export {
+  envelopeOfLinkedin,
+  isLinkedinArchive,
+  type LinkedinOptions,
+  type LinkedinSnapshotPage,
+  linkedinSnapshotFiles,
+} from "./domain/imports/linkedin.js"
 export { type DateOrder, envelopeOfWhatsapp, isWhatsappChat, type WhatsappOptions } from "./domain/imports/whatsapp.js"
 export {
   DEFAULT_LINK_CONFIG,

@@ -1,5 +1,6 @@
 import { profileUrlOf } from "../profile-url.js"
 import type { EnvelopeRecord, RecordRelation, RecordsEnvelope } from "../records.js"
+import { csvCell } from "../records-table.js"
 import { foldedName, hashed, organizationId } from "../vcard.js"
 import { baseName, clipped, type ExportFile, fitted, type ImportIssue, tableOf, textOfFile, unpacked } from "./files.js"
 
@@ -9,6 +10,14 @@ export interface LinkedinOptions {
   account: string
   batchId: string
 }
+
+/** The archive's files `envelopeOfLinkedin` maps, by the snapshot domain that holds the same rows. */
+const FILES = {
+  CONNECTIONS: "Connections.csv",
+  INBOX: "messages.csv",
+  PROFILE: "Profile.csv",
+  INVITATIONS: "Invitations.csv",
+} as const
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 const NAME_MAX = 200
@@ -29,8 +38,40 @@ const fileNamed = (files: ExportFile[], name: string) =>
  * @experimental
  */
 export const isLinkedinArchive = (files: ExportFile[]): boolean => {
-  const connections = fileNamed(unpacked(files), "connections.csv")
+  const connections = fileNamed(unpacked(files), FILES.CONNECTIONS)
   return connections !== undefined && tableOf(textOfFile(connections), isConnectionsHeader) !== undefined
+}
+
+/**
+ * One page of LinkedIn's member snapshot (`memberSnapshotData`'s `elements`): a domain and its rows, keyed by the
+ * archive's column names.
+ * @experimental
+ */
+export interface LinkedinSnapshotPage {
+  snapshotDomain: string
+  snapshotData: readonly Readonly<Record<string, string | undefined>>[]
+}
+
+/**
+ * Snapshot pages as the archive's files, for `envelopeOfLinkedin`: a domain's pages make one file, its rows in page
+ * order under the union of their keys. The text is plain RFC 4180, with no spreadsheet guard: a guard would change
+ * message bodies and the ids made from them. A domain the archive has no file for is `<DOMAIN>.csv`; one with no rows
+ * makes no file.
+ * @experimental
+ */
+export const linkedinSnapshotFiles = (pages: readonly LinkedinSnapshotPage[]): ExportFile[] => {
+  const domains = [...new Set(pages.map(({ snapshotDomain }) => snapshotDomain))]
+  return domains.flatMap((domain) => {
+    const rows = pages
+      .filter(({ snapshotDomain }) => snapshotDomain === domain)
+      .flatMap(({ snapshotData }) => snapshotData)
+    const header = [...new Set(rows.flatMap((row) => Object.keys(row)))]
+    if (header.length === 0) return []
+    const line = (cells: string[]) => cells.map((cell) => csvCell(cell, ",")).join(",")
+    const text = [line(header), ...rows.map((row) => line(header.map((key) => String(row[key] ?? ""))))].join("\r\n")
+    const name = Object.hasOwn(FILES, domain) ? FILES[domain as keyof typeof FILES] : `${domain}.csv`
+    return [{ name, text: `${text}\r\n` }]
+  })
 }
 
 const pad = (value: string | number) => String(value).padStart(2, "0")
@@ -91,7 +132,7 @@ export const envelopeOfLinkedin = (
   const issues: ImportIssue[] = []
   const opened = unpacked(given, issues)
   // An archive's files sit in a top folder named after the export day: ids leave it out, so a re-export is the same.
-  const root = fileNamed(opened, "connections.csv")?.name.replace(/[^\\/]*$/, "") ?? ""
+  const root = fileNamed(opened, FILES.CONNECTIONS)?.name.replace(/[^\\/]*$/, "") ?? ""
   const files = opened.map((file) =>
     root && file.name.startsWith(root) ? { ...file, name: file.name.slice(root.length) } : file,
   )
@@ -121,7 +162,7 @@ export const envelopeOfLinkedin = (
     else if (!known.name && name) known.name = name
   }
 
-  const connections = table("connections.csv", isConnectionsHeader, "First Name, Last Name and URL")
+  const connections = table(FILES.CONNECTIONS, isConnectionsHeader, "First Name, Last Name and URL")
   if (connections && !["email address", "company", "position"].some((one) => connections.header.includes(one)))
     connections.report(
       undefined,
@@ -170,7 +211,7 @@ export const envelopeOfLinkedin = (
     }
 
   const profile = table(
-    "profile.csv",
+    FILES.PROFILE,
     (cells) => cells.includes("first name") && cells.includes("last name"),
     "First Name and Last Name",
     false,
@@ -183,7 +224,7 @@ export const envelopeOfLinkedin = (
   const connected = new Set(people.keys())
 
   const invitations = table(
-    "invitations.csv",
+    FILES.INVITATIONS,
     (cells) => cells.includes("from") && cells.includes("to") && cells.includes("sent at"),
     "From, To and Sent At",
   )
@@ -202,7 +243,7 @@ export const envelopeOfLinkedin = (
   }
 
   const messageFile = table(
-    "messages.csv",
+    FILES.INBOX,
     (cells) => cells.includes("conversation id") && cells.includes("date"),
     "CONVERSATION ID and DATE",
   )
@@ -222,7 +263,7 @@ export const envelopeOfLinkedin = (
   }
   if (owner.size === 0 && (messageFile?.rows.length || invitations?.rows.length))
     issues.push({
-      file: messageFile?.file ?? invitations?.file ?? "Profile.csv",
+      file: messageFile?.file ?? invitations?.file ?? FILES.PROFILE,
       message:
         "the owner's profile page was not found (no name in Profile.csv that sent a message, no sent invitation): " +
         "every message is read as incoming, the owner's own as from a person",

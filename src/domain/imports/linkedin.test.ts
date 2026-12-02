@@ -1,8 +1,10 @@
 import { zipSync } from "fflate"
 import { describe, expect, it } from "vitest"
 import { exportFixture, exportFolder } from "../../testing/export-fixtures.js"
+import { csvRows } from "../records-table.js"
 import { detectExport } from "./detect.js"
-import { envelopeOfLinkedin, instantOf, isLinkedinArchive } from "./linkedin.js"
+import { textOfFile } from "./files.js"
+import { envelopeOfLinkedin, instantOf, isLinkedinArchive, linkedinSnapshotFiles } from "./linkedin.js"
 
 const SOURCE = { provider: "import", account: "linkedin", batchId: "b-1" }
 
@@ -266,4 +268,79 @@ it("reads LinkedIn's times as UTC and refuses a day past the month's end", () =>
   expect(instantOf("11/28/2026, 12:05 PM")).toBe("2026-11-28T12:05:00Z")
   expect(instantOf("02/30/26, 9:00 AM")).toBeUndefined()
   expect(instantOf("soon")).toBeUndefined()
+})
+
+describe("linkedinSnapshotFiles", () => {
+  const rowsOf = (text: string) => {
+    const all = csvRows(text, ",")
+    // Connections.csv opens with a one-cell `Notes:` preamble the snapshot does not have.
+    const at = all.findIndex(({ cells }) => cells.length > 1)
+    const header = all[at]?.cells ?? []
+    return all
+      .slice(at + 1)
+      .map(({ cells }) => Object.fromEntries(header.map((key, index) => [key, cells[index] ?? ""])))
+  }
+
+  it("quotes a quote, a comma and a line break, and keeps a leading = + - @ as written", () => {
+    const row = {
+      "CONVERSATION ID": 'say "hi"',
+      FROM: "Lee, Ada",
+      CONTENT: "line one\nline two\r\nline three",
+      SUBJECT: "=SUM(A1)",
+      TO: "+34 600",
+      FOLDER: "-INBOX",
+      ATTACHMENTS: "@mention",
+    }
+    const [file] = linkedinSnapshotFiles([{ snapshotDomain: "INBOX", snapshotData: [row] }])
+    expect(file?.text).toBe(
+      "CONVERSATION ID,FROM,CONTENT,SUBJECT,TO,FOLDER,ATTACHMENTS\r\n" +
+        '"say ""hi""","Lee, Ada","line one\nline two\r\nline three",=SUM(A1),+34 600,-INBOX,@mention\r\n',
+    )
+    expect(csvRows(file?.text ?? "", ",")[1]?.cells).toEqual(Object.values(row))
+  })
+
+  it("merges a domain's pages in order under the union of their keys, and names each domain's file", () => {
+    const files = linkedinSnapshotFiles([
+      { snapshotDomain: "INBOX", snapshotData: [{ A: "1", B: "2" }] },
+      { snapshotDomain: "CONNECTIONS", snapshotData: [{ URL: "u" }] },
+      { snapshotDomain: "INBOX", snapshotData: [{ C: "3", A: "4" }, { B: "5" }] },
+      { snapshotDomain: "PROFILE", snapshotData: [{ X: "p" }] },
+      { snapshotDomain: "INVITATIONS", snapshotData: [{ X: "i" }] },
+      { snapshotDomain: "ARTICLES", snapshotData: [{ X: "a" }] },
+      { snapshotDomain: "constructor", snapshotData: [{ X: "c" }] },
+      { snapshotDomain: "EMPTY", snapshotData: [] },
+    ])
+    expect(files.map(({ name }) => name)).toEqual([
+      "messages.csv",
+      "Connections.csv",
+      "Profile.csv",
+      "Invitations.csv",
+      "ARTICLES.csv",
+      "constructor.csv",
+    ])
+    expect(files[0]?.text).toBe("A,B,C\r\n1,2,\r\n4,,3\r\n,5,\r\n")
+  })
+
+  it("gives envelopeOfLinkedin the same people, organizations and messages as the archive", () => {
+    const formula =
+      "\r\n2-Zm9y,,Mira Kovac,https://www.linkedin.com/in/mira-kovac-acme,Noor Haddad," +
+      'https://www.linkedin.com/in/noor-haddad-acme,2026-11-23 09:00:00 UTC,,"=1+1, as agreed",INBOX,\r\n'
+    const archive = exportFolder("linkedin").map((file) =>
+      file.name === "messages.csv" ? { name: file.name, text: textOfFile(file).trimEnd() + formula } : file,
+    )
+    const text = (name: string) => textOfFile(archive.find((file) => file.name === name) ?? { name })
+    const inbox = rowsOf(text("messages.csv"))
+    const pages = [
+      { snapshotDomain: "PROFILE", snapshotData: rowsOf(text("Profile.csv")) },
+      { snapshotDomain: "INBOX", snapshotData: inbox.slice(0, 2) },
+      { snapshotDomain: "CONNECTIONS", snapshotData: rowsOf(text("Connections.csv")) },
+      { snapshotDomain: "INVITATIONS", snapshotData: rowsOf(text("Invitations.csv")) },
+      { snapshotDomain: "INBOX", snapshotData: inbox.slice(2) },
+    ]
+    const mapped = (files: typeof archive) =>
+      envelopeOfLinkedin(files, SOURCE).envelope.records.filter(({ type }) => type !== "document")
+    const fromSnapshot = mapped(linkedinSnapshotFiles(pages))
+    expect(fromSnapshot).toEqual(mapped(archive))
+    expect(fromSnapshot.find(({ fields }) => fields?.thread === "2-Zm9y")?.fields?.body).toBe("=1+1, as agreed")
+  })
 })

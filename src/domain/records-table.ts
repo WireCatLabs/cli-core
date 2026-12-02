@@ -153,7 +153,7 @@ export const recordColumns = (type: string): TableColumn[] => {
   ]
 }
 
-const csvCell = (value: string, separator: string) =>
+export const csvCell = (value: string, separator: string) =>
   /["\r\n]/.test(value) || value.includes(separator) ? `"${value.replaceAll('"', '""')}"` : value
 
 const example = (column: TableColumn): unknown => {
