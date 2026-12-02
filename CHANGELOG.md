@@ -5,6 +5,20 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.8.13 — 02.12.2026
+
+### Added
+
+- **`accounts.setPath(key, path)`** keeps the folder on this computer an account was read from in its settings
+  (`settings.path`), and `null` forgets it; the account's other settings stay. `files import --subject` writes it, and
+  `knowledge.ownerProfile()` shows it with the owner's and his companies' folders
+  ([cli-private#565](https://github.com/WireCatLabs/cli-private/issues/565)).
+- **`linkedin` is a built-in provider, kept like an import.** A LinkedIn CLI can write `envelopeOfLinkedin`'s people,
+  messages (kind `linkedin`) and documents under `linkedin:<member id>`, and they show where an `import:` account's do:
+  the people list, `search all`, `--source` lists and account groups. LinkedIn has no live chat engine, so its
+  accounts are import-only (`imported`): a records import may write messages there, and no sync coverage is asked of
+  them. Its label is "LinkedIn".
+
 ## 3.8.12 — 01.12.2026
 
 ### Added
