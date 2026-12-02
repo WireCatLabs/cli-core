@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs"
-import { CliError } from "@wirecat/cli-base"
+import { CliError, isCliError } from "@wirecat/cli-base"
 import { metaOf } from "@wirecat/cli-base/commands"
 import type { Command } from "commander"
 import { servingProfiles } from "../../background/lock.js"
@@ -784,7 +784,7 @@ const OFFLINE_HINT = "; to read what this computer already holds, add --offline"
 
 /** Keeps the code and reason: `unknownProfile` and the CLIs' restart rules branch on them. */
 const namingOffline = (error: unknown): unknown =>
-  error instanceof CliError && error.code === "authentication_error" && !error.message.includes("--offline")
+  isCliError(error) && error.code === "authentication_error" && !error.message.includes("--offline")
     ? new CliError(error.code, `${error.message}${OFFLINE_HINT}`, error.details)
     : error
 
