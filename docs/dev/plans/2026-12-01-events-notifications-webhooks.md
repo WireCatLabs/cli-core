@@ -2,7 +2,8 @@
 
 <!-- cspell:words dont HMAC rowid -->
 
-Status: design, rewritten after the owner's direction of 2026-12-01. Nothing here is built. It replaces the
+Status: design, rewritten after the owner's direction of 2026-12-01. Decided by the owner on 2026-12-03: NEED-9 A,
+NEED-10 A, NEED-11 A, NEED-12 B, NEED-13 A, NEED-14 A, NEED-15 A, each as this plan picked. Nothing here is built. It replaces the
 2026-11-01 "events and push" design of this PR; what carried over and what was dropped is under
 [What changed from the first design](#what-changed-from-the-first-design).
 
@@ -391,7 +392,11 @@ Each slice ships on its own and is useful alone.
 - The `data_version` measurement ([cli-testing#281](https://github.com/WireCatLabs/cli-testing/pull/281)) still
   decides how `events watch` and `store watch` learn of a change.
 
-## Open questions
+## Decisions
+
+All answered on 2026-12-03, as picked below. NEED-9: the owner asked to see the v1 list; it was shown
+the same day.
+
 
 - **NEED-9 · Is the v1 event list right?** A: the about 12 types in [Which events v1 emits](#which-events-v1-emits-and-why).
   B: also memory, fact and task changes now. Pick **A**: it is what the owner asked ("only important stuff"), and B
