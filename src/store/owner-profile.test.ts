@@ -264,4 +264,36 @@ describe("the owner's own writes", () => {
       code: "not_found",
     })
   })
+
+  it("keeps the registrable domain and finds a company by an address at its subdomain", async () => {
+    const { store, sql } = await setup()
+    const byMail = await store.knowledge.addOrganization({ kind: "company", name: "mail.northwind.example" })
+    await sql(
+      "INSERT INTO identities (provider, external_id, created_at, updated_at) VALUES ('email', 'bot@mail.northwind.example', 1, 1)",
+    )
+    await sql(
+      "INSERT INTO organization_identities (identity_id, organization_id, method, author, created_at, updated_at) " +
+        "SELECT id, ?, 'domain', 'rules', 1, 1 FROM identities WHERE external_id = 'bot@mail.northwind.example'",
+      Number(byMail.id),
+    )
+    expect(
+      await store.knowledge.addOwnCompany({ name: "Northwind", domains: ["App.Northwind.example:8080/x"] }),
+    ).toEqual({
+      ref: byMail.ref,
+      created: false,
+    })
+    expect(await store.knowledge.addOrganizationDomains(byMail.ref, ["münchen.example."])).toEqual({
+      ref: byMail.ref,
+      domains: ["northwind.example", "xn--mnchen-3ya.example"],
+    })
+    await expect(store.knowledge.addOrganizationDomains(byMail.ref, ["co.uk"])).rejects.toMatchObject({
+      details: { reason: "organization.domain-invalid" },
+    })
+  })
+
+  it("matches a name only to a company, never a team or a family", async () => {
+    const { store } = await setup()
+    await store.knowledge.addOrganization({ kind: "team", name: "Northwind" })
+    expect(await store.knowledge.addOwnCompany({ name: "Northwind" })).toMatchObject({ created: true })
+  })
 })

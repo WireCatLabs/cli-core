@@ -109,12 +109,12 @@ about text, files and folders. Only the owner's confirmed links count. Texts are
 `accounts.setOrganization(key, organization, scope?)` files an account under an organization and makes it `work`.
 
 The owner's writes, for `wcat owner update` and `wcat owner companies`: `knowledge.renameOwner(name)` sets the owner's
-row's name, which no sync changes. `knowledge.addOwnCompany({ name, domains })` looks before it makes: the
-organization holding one of the domains (a `domain` identity, or an `email` or `org-email` address at it), else the one
-of exactly that folded name, else a new `company` of scope `work`; more than one match is `organization.ambiguous`
-with `candidates`. It then adds the domains and marks it own as `setOwnOrganization` does.
-`knowledge.addOrganizationDomains(organization, domains)` adds `domain` identities (method `owner`). Both normalise a
-domain (lower case, no scheme, `www.` or path) and refuse free mail and sending platforms
+row's name, which no sync changes (a merge or split may). `knowledge.addOwnCompany({ name, domains })` looks before it
+makes: the organization holding one of the domains (a `domain` identity, or an `email` or `org-email` address at it or
+at a subdomain), else the company of exactly that folded name, else a new `company` of scope `work`; more than one
+match is `organization.ambiguous` with `candidates`. It then adds the domains and marks it own as `setOwnOrganization`
+does. `knowledge.addOrganizationDomains(organization, domains)` adds `domain` identities (method `owner`). Both keep a
+domain as mail groups it (the registrable part, lower case, punycode) and refuse free mail and sending platforms
 (`organization.domain-free-mail`, by `companyDomainOf`) and a domain another organization holds
 (`organization.domain-held`, naming it), before anything is written.
 

@@ -68,11 +68,11 @@ export interface OwnerProfile {
 export interface OwnerProfileStore {
   /** Who the owner is and the owner's own companies, with what tells about each: one read for an agent. */
   ownerProfile(): Promise<OwnerProfile>
-  /** The owner's name, as the owner gives it; no sync renames the owner's row. */
+  /** The owner's name, as the owner gives it; a sync never renames the owner's row, only a merge or split may. */
   renameOwner(name: string): Promise<{ ref: string; name: string }>
   /**
    * Marks the company the owner names as his own, looking before it makes one: the organization that holds one of
-   * `domains` (as a domain or an address at it), else the one of exactly this name, else a new company of scope
+   * `domains` (as a domain or an address at it), else the company of exactly this name, else a new company of scope
    * `work`. More than one match is refused (`organization.ambiguous`, with `candidates`) for the owner to name the one
    * meant. The domains then join it, refused as `addOrganizationDomains` refuses them, with nothing written.
    */
@@ -187,7 +187,7 @@ export const ownerProfileOver = (context: StoreContext): OwnerProfileStore => {
         if (found.length > 1) throw ambiguous(name, found)
         if (!found.length)
           found = database
-            .prepare("SELECT id, name FROM organizations WHERE deleted_at IS NULL ORDER BY id")
+            .prepare("SELECT id, name FROM organizations WHERE deleted_at IS NULL AND kind = 'company' ORDER BY id")
             .all()
             .filter((row) => fold(String(row.name)).trim() === fold(name))
             .map((row) => Number(row.id))
