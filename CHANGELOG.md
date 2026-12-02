@@ -5,6 +5,35 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.10.0 — 02.12.2026
+
+### Added
+
+- **`knowledge.removeOrganizationDomains(organization, domains)` takes website domains back from an organization**,
+  next to `addOrganizationDomains`. A domain is kept as `addOrganizationDomains` keeps it (the registrable part, lower
+  case, punycode); one the organization does not hold is skipped, and an unknown organization is
+  `organization.not-found`. Answers the domains it keeps. Addresses at the domain that mail linked to the organization
+  stay, so the domain still points to it. See [business context](docs/dev/BUSINESS-CONTEXT.md).
+- **`search all` finds a deal or a lead by the values of its CRM fields and the reason it was lost.** A word only
+  in a custom field (a text, a number, a list option, one option of a multi-select) or in `closed_reason` now finds
+  it; a field's label never does, since every deal carries it. The hit's `matched` names the new part `field`.
+- **`search all` finds invoices by their line descriptions and wallet transactions by their description,
+  counterparty and reference**, in the `business` lane. A transaction hit has kind `transaction` and ref
+  `transaction:<id>`. Order lines were already searched. These lanes read the rows at query time and keep no index,
+  so stores written by an older version are found in full with no rebuild; a store with 100,000 transactions
+  spends about 0.2 s more per search.
+
+### Changed — may break callers
+
+- **`BusinessKind` and the `search all` hit kinds include `transaction`, and `DealPart` includes `field`.** A caller
+  that switches over every kind or part needs a branch for the new one.
+
+### Security
+
+- **A profile that may not read CRM activities no longer finds deals by their words.** `searchAll` with
+  `crmActivities: false` already skipped the search by meaning; it now passes `activities: false` to
+  `store.deals.find`, which leaves the activities' text out of the words matched.
+
 ## 3.9.0 — 02.12.2026
 
 ### Added
