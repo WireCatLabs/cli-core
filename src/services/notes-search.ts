@@ -33,6 +33,7 @@ import type { AccountKey, EnrichmentSubject, MessageStore, StoredAccount } from 
 import { openPictureEmbedderFor } from "./document-pictures.js"
 import { documentSource } from "./document-source.js"
 import { type EnrichOptions, type EnrichRun, enrichRecords } from "./enrichment.js"
+import { queryWords, stemWord } from "./excerpt.js"
 import { meaningModel } from "./meaning-model.js"
 import { equalTitleFirst, plainQueryText, plainQueryWords, titleLane, withTitleHits } from "./notes-title-tier.js"
 import { PICTURE_FLOOR, plainWords } from "./pictures.js"
@@ -495,15 +496,17 @@ const bodyLines = (lines: readonly string[]): string[] =>
   lines.filter((line) => line.trim() !== "" && !/^#{1,6}\s/.test(line.trim()))
 
 const excerptOf = (text: string, query: string): string => {
-  const words = query
-    .toLowerCase()
-    .split(/\s+/)
-    .map((word) => word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""))
-    .filter((word) => word.length > 2 && !["and", "or", "not"].includes(word))
+  const words = queryWords(query)
+  const wanted = new Set(words.map(stemWord))
+  const wordsIn = (line: string) =>
+    new Set((line.match(/[\p{L}\p{N}]+/gu) ?? []).map(stemWord).filter((stem) => wanted.has(stem))).size
   const all = withoutFrontMatter(text).split("\n")
   const body = bodyLines(all)
   const lines = body.length ? body : all
-  const at = lines.findIndex((line) => words.some((word) => line.toLowerCase().includes(word)))
+  // The line holding the most of the words, in any form; else the first that holds one as typed.
+  const counts = lines.map(wordsIn)
+  const most = counts.reduce((best, count) => Math.max(best, count), 0)
+  const at = most ? counts.indexOf(most) : lines.findIndex((line) => words.some((w) => line.toLowerCase().includes(w)))
   const from = at >= 0 ? at : lines.findIndex((line) => line.trim() !== "")
   const line = (lines[from] ?? "").trim()
   if (line.length >= SHORT_LINE) return line.slice(0, MAX_LINE)

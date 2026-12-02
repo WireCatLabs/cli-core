@@ -272,6 +272,11 @@ describe("a note hit's excerpt", () => {
     expect(await excerpt(`${line}\nSpace B2-117`, "parking")).toBe(line)
   })
 
+  it("**shows the line holding the most query words**, not the first that holds one", async () => {
+    const text = `Перед матчем разминка обязательна, это правило клуба для всех.\n${"Состав обсудим позже. ".repeat(5)}\nСбор команды перед матчем: клуб, разминочная зона.`
+    expect(await excerpt(text, "команды перед матчем")).toBe("Сбор команды перед матчем: клуб, разминочная зона.")
+  })
+
   it("**stops near 240 characters**", async () => {
     const found = await excerpt(`Parking\n${"level two by the lift, ".repeat(20)}`, "parking")
     expect(found?.length).toBe(240)

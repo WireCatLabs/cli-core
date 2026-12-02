@@ -1,6 +1,7 @@
 import type { Vocabulary } from "../search/correct.js"
 import type { Stemmers } from "../search/stem.js"
 import { isQueryOnly } from "./driver.js"
+import { type WordHolders, wordHolders } from "./sqlite/context-words.js"
 import { drainEmailIndex } from "./sqlite/email-index.js"
 import { storeMailTypes } from "./sqlite/email-types.js"
 import { type LaterIndex, laterIndexOver } from "./sqlite/later.js"
@@ -94,6 +95,8 @@ export interface SearchIndexStore {
   stemsState(): Promise<StemsState | undefined>
   /** Of these stems, those some message's words were stemmed to. */
   heldStems(stems: string[]): Promise<Set<string>>
+  /** For each word, the chats whose title and the people whose name hold it, in any form of its stem. */
+  wordHolders(words: readonly string[], stem?: (token: string) => string): Promise<WordHolders[]>
   /**
    * Builds the stems towards "ready" in short batches until done or `until` says stop; never rebuilds. Then the
    * voice-note transcripts written since, which are few, so they keep up with any stemmer choice.
@@ -134,6 +137,7 @@ export const searchIndexStoreOver = (context: StoreContext): SearchIndexStore =>
         : searchIndex.fillSearchIndex(database, { now: context.now, ...(until ? { until } : {}) }),
     stemsState: async () => stems.stemsState(database),
     heldStems: async (held) => stems.heldStems(database, held),
+    wordHolders: async (words, stem) => wordHolders(context, words, stem),
     fillStems: async ({ until } = {}) => {
       if (isQueryOnly(database)) return { stemmed: 0, drained: 0 }
       const filled = fillStems(database, { now: context.now, ...(until ? { until } : {}) })

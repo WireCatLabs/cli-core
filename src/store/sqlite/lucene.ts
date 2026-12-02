@@ -7,6 +7,7 @@ import { isStemmed } from "../../search/lucene/resolved.js"
 import { exhausted, outOfTime, QUERY_LIMITS, searchError, sqliteLimit, tooWideTerm } from "../../search/lucene/types.js"
 import { type SqlValue, TIME_LIMIT_FUNCTION, TimeLimitReached } from "../driver.js"
 import { noMessagesOf, pageFromCut, scoped } from "./candidate-cut.js"
+import { placesOf } from "./context-words.js"
 import { typeCondition, typesCurrent } from "./email-types.js"
 import { emailHitsByPk } from "./emails.js"
 import { placeHits } from "./hit-places.js"
@@ -126,16 +127,15 @@ const compileQuery = (context: StoreContext, execution: QueryExecution, boundedA
       transcripts.get(node) ?? { match: ftsMatch(node), widened: [], from: node.value },
       part,
     )
-  /** A bare word also matches a transcript, a file's text and a word of a file's name. */
+  /** A bare word also matches a transcript, a file's text, a word of a file's name, and where its item is. */
   const everywhere = (node: ResolvedPredicate, fragment: Fragment, start?: string, forms = !start): Fragment => {
     if (!node.implicit || (fragment.sql === "0" && start === undefined)) return fragment
     const match = start === undefined ? ftsMatch(node) : `${quoted(start)} *`
     const files = attachmentWords(match, start === undefined ? "file" : "any")
     const spoken = forms ? said(node) : undefined
-    const elsewhere = {
-      sql: `${files.sql}${spoken ? ` UNION ${spoken.sql}` : ""} UNION ${namedSql}`,
-      params: [...files.params, ...(spoken?.params ?? []), match],
-    }
+    const named = [files, ...(spoken ? [spoken] : []), { sql: namedSql, params: [match] }]
+    const sets = named.concat(placesOf(execution, corpus, mail, node))
+    const elsewhere = { sql: sets.map(({ sql }) => sql).join(" UNION "), params: sets.flatMap(({ params }) => params) }
     return {
       ...fragment,
       sql: `(${fragment.sql} OR m.id IN (${elsewhere.sql}))`,

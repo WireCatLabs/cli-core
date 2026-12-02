@@ -37,7 +37,12 @@ vi.mock("../embeddings/models.js", async (original) => {
   return { ...real, textModel: (id: string) => (id === "e5-small" ? tiny : real.textModel(id)) }
 })
 
-const opened = vi.hoisted(() => ({ models: 0, queries: [] as string[], readAs: undefined as string | undefined }))
+const opened = vi.hoisted(() => ({
+  models: 0,
+  queries: [] as string[],
+  passages: [] as string[],
+  readAs: undefined as string | undefined,
+}))
 vi.mock("../embeddings/embed.js", async (original) => {
   const real = await original<typeof import("../embeddings/embed.js")>()
   return {
@@ -48,7 +53,10 @@ vi.mock("../embeddings/embed.js", async (original) => {
       return {
         ...embedder,
         embed: (texts: string[], kind: "query" | "passage") => {
-          if (kind !== "query") return embedder.embed(texts, kind)
+          if (kind !== "query") {
+            opened.passages.push(...texts)
+            return embedder.embed(texts, kind)
+          }
           opened.queries.push(...texts)
           // The fixture model reads only a few words; a test that records a whole question gives it one of them.
           return embedder.embed(opened.readAs === undefined ? texts : texts.map(() => opened.readAs as string), kind)
@@ -165,6 +173,21 @@ describe("discovery by meaning", () => {
     expect(byId.get("1")).toEqual(["words", "meaning"])
     expect(byId.get("2")).toEqual(["meaning"])
     expect(found.items[0]?.id).toBe("1")
+  })
+
+  it("**embeds each message under its chat title and day**, and again when the chat is renamed", async () => {
+    download()
+    const { store, embeddings } = await setUp()
+    opened.passages = []
+
+    await embeddings.refresh({ threads: 1 })
+    expect(opened.passages).toContain("Chat 9 · 2026-10-01\ncat dog")
+
+    await store.chats.saveChats(account, [
+      { id: "9", title: "Pets", kind: "group", unreadCount: 0, lastMessageAt: null, participantsCount: null },
+    ])
+    expect((await embeddings.refresh({ threads: 1 })).messages).toEqual({ embedded: 3, left: 0 })
+    expect(opened.passages).toContain("Pets · 2026-10-01\ncat dog")
   })
 
   it("keeps the question's filters on the meaning hits", async () => {

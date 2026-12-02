@@ -11,6 +11,11 @@ export type ResolvedPredicate = Predicate & {
     outgoing?: boolean
     date?: DateRange
     source?: string
+    /**
+     * Where else a bare word may be found for a message that holds another query word in its own text: its chat's
+     * title, its sender's name (by store pk), or its local date ([from, to) epoch ms).
+     */
+    context?: { chats: number[]; senders: number[]; dates: [number, number][] }
   }
 }
 export type ResolvedNode =

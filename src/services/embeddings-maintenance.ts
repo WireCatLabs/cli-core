@@ -1,4 +1,5 @@
 import { CliError } from "@wirecat/cli-base"
+import { timezoneOf } from "@wirecat/cli-base/query"
 import { CHUNK_CHARS, chunkHash, chunkTextOf } from "../conversations/chunks.js"
 import { RULES_VERSION } from "../conversations/link.js"
 import type { Id } from "../domain/models.js"
@@ -29,9 +30,31 @@ const MESSAGE_PAGE = 5_000
 
 interface MessageVector {
   messagePk: number
+  /** What is embedded: the message's text under its chat, sender and day. */
   text: string
+  /** The message's own text, which its chunk spans. */
+  length: number
   hash: string
   occurredAt: number
+}
+
+/**
+ * A message as it is embedded: its chat title, sender and local day above its text. A short reply («уйдёт в 9:40»)
+ * says what it is about only through where it was said, so a question naming the chat or the month finds it by meaning.
+ * A renamed chat or sender changes the hash, and the message is embedded again.
+ */
+export const messagePassage = (
+  {
+    text,
+    chatTitle,
+    senderName,
+    sentAt,
+  }: { text: string; chatTitle: string | null; senderName: string | null; sentAt: number },
+  zone: string,
+): string => {
+  const day = new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(sentAt)
+  const head = [chatTitle?.trim(), senderName?.trim(), day].filter(Boolean).join(" · ")
+  return `${head}\n${text}`
 }
 
 /** Chunks per batch for one local session; one short transaction writes each batch. */
@@ -285,6 +308,7 @@ export const embeddingsMaintenance = (
     const account = await deps.account()
     await store.vectors.dropGoneMessages(account)
     const items: MessageVector[] = []
+    const zone = timezoneOf()
     let beyond = 0
     let after = 0
     for (;;) {
@@ -298,10 +322,12 @@ export const embeddingsMaintenance = (
       const last = page.at(-1)
       if (!last) break
       after = last.messagePk
-      for (const { messagePk, text, sentAt, hash: held, embedded } of page) {
-        const hash = chunkHash(text)
-        if (hash === held && embedded) continue
-        if (items.length < budget) items.push({ messagePk, text, hash, occurredAt: sentAt })
+      for (const one of page) {
+        const passage = messagePassage(one, zone)
+        const hash = chunkHash(passage)
+        if (hash === one.hash && one.embedded) continue
+        if (items.length < budget)
+          items.push({ messagePk: one.messagePk, text: passage, length: one.text.length, hash, occurredAt: one.sentAt })
         else beyond++
       }
     }
@@ -327,10 +353,10 @@ export const embeddingsMaintenance = (
         account,
         target.key,
         target.dims,
-        batch.map(({ messagePk, hash, text, occurredAt }, index) => ({
+        batch.map(({ messagePk, hash, length, occurredAt }, index) => ({
           messagePk,
           hash,
-          length: text.length,
+          length,
           occurredAt,
           vector: vectors[index] as Float32Array,
         })),

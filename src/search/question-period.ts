@@ -146,3 +146,24 @@ export const questionPeriod = (text: string, now: number, zone: string): Period 
     to: dayBoundary(iso(inner.reduce((max, [, last]) => Math.max(max, last), -Infinity)), zone, true, SPAN),
   }
 }
+
+/** The first year a word's month is looked for in; a message store holds nothing older. */
+const FIRST_YEAR = 2000
+
+/**
+ * The local periods one word names, as [from, to) epoch ms: a month («декабрьский», "December") in every year up to
+ * next year, or a year ("2025"). None for any other word, and none for "may", which is mostly not the month.
+ */
+export const datesNamed = (word: string, now: number, zone: string): [number, number][] => {
+  const typed = word.normalize("NFC").toLowerCase()
+  const iso = (year: number, month: number) => new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 10)
+  const span = (year: number, month: number, months: number): [number, number] => [
+    dayBoundary(iso(year, month), zone, false, SPAN),
+    dayBoundary(iso(year, month + months), zone, false, SPAN),
+  ]
+  if (/^(?:19|20)\d\d$/u.test(typed)) return [span(Number(typed), 0, 12)]
+  const month = typed === "may" ? -1 : MONTHS.findIndex(({ source }) => new RegExp(`^(?:${source})$`, "u").test(typed))
+  if (month < 0) return []
+  const last = new Date(now).getUTCFullYear() + 1
+  return Array.from({ length: last - FIRST_YEAR + 1 }, (_, at) => span(FIRST_YEAR + at, month, 1))
+}

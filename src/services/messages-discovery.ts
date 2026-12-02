@@ -7,6 +7,7 @@ import type { MessengerTraits } from "../ports/traits.js"
 import { fieldsOfQuery, meaningWords } from "../search/lucene/meaning-parts.js"
 import { validateFields } from "../search/lucene/registry.js"
 import { exhausted, MESSAGE_PARSING, outOfTime, QUERY_LIMITS } from "../search/lucene/types.js"
+import { datesNamed } from "../search/question-period.js"
 import { anyOfTerms, joinedHyphens, lookupTerms, planQuestion, questionText, words } from "../search/question-plan.js"
 import type { AccountKey, MessageStore } from "../store/store.js"
 import type { FoundMessage, SearchFound, SearchQuery } from "./messages.js"
@@ -19,6 +20,8 @@ const RRF_K = 60
 
 /** How many of discovery's first hits the reranker reads, and its share of their order: the benchmark's winner. */
 export const RERANK_DEPTH = 50
+/** A query word found in the message's chat title, sender's name or date counts this much of one in its text. */
+const PLACE_WEIGHT = 0.5
 const RERANK_WEIGHT = 0.7
 /** Pairs scored between two looks at the clock. */
 const RERANK_CHUNK = 5
@@ -252,6 +255,8 @@ export const searchDiscovery = async (
   replyCount = candidates.filter((m) => !originals.has(m.locator)).length
   const stem = (w: string) => original.execution.stemmer?.stemToken(w) ?? w
   const stems = terms.map(stem)
+  const now = Date.now()
+  const dates = terms.map((term) => datesNamed(term, now, original.timezone))
   let bytes = 0
   const described = (m: FoundMessage & { fused: number }) => {
     check()
@@ -263,9 +268,19 @@ export const searchDiscovery = async (
     const matchedTerms = terms.filter((_, i) => tokens.has(stems[i] ?? ""))
     const missingTerms = terms.filter((_, i) => !tokens.has(stems[i] ?? ""))
     const coverage = matchedTerms.length / terms.length
+    // The chat, the sender and the day count for less than the message's own words, and only beside one of them.
+    const around = new Set(words(`${m.chatTitle ?? ""} ${m.senderName ?? ""}`).map(stem))
+    const sent = Date.parse(m.timestamp)
+    const placed = matchedTerms.length
+      ? terms.filter(
+          (_, i) =>
+            !tokens.has(stems[i] ?? "") &&
+            (around.has(stems[i] ?? "") || (dates[i] ?? []).some(([from, to]) => sent >= from && sent < to)),
+        ).length
+      : 0
     return {
       ...m,
-      score: coverage * 4 + m.fused,
+      score: (coverage + (placed / terms.length) * PLACE_WEIGHT) * 4 + m.fused,
       discovery: {
         coverage,
         matchedTerms,

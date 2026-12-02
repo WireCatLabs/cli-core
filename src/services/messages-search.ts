@@ -45,6 +45,7 @@ import {
   walkQuery,
 } from "@wirecat/cli-base/query"
 import { MESSAGE_PARSING, searchError } from "../search/lucene/types.js"
+import { datesNamed } from "../search/question-period.js"
 import { rangeOf } from "../search/service-query.js"
 import type { SearchRefreshed } from "./search-refresh.js"
 
@@ -287,8 +288,9 @@ export const prepareLucene = async (
   const { stemmer, unstemmed } = hasStems(ast.root)
     ? await searchStemming(store, messenger.app?.command, root, request.reads)
     : {}
+  const placed = request.quick ? root : await withContext(store, root, stemmer, timezone)
   const execution: QueryExecution = {
-    root,
+    root: placed,
     accounts: scopeAccounts,
     limit: request.limit,
     ...(request.senders === undefined ? {} : { senders: request.senders }),
@@ -349,6 +351,43 @@ export const searchStemming = async (
     },
   }
 }
+/**
+ * Each bare word of a query of two or more with where it may be found besides a message's text: the chats whose title
+ * and the people whose name hold it, and the local dates it names. The compiler takes them only for a message whose
+ * own text holds another of the words, so the text still decides what is found.
+ */
+const withContext = async (
+  store: MessageStore,
+  root: ResolvedNode,
+  stemmer: Stemmer | undefined,
+  zone: string,
+): Promise<ResolvedNode> => {
+  const bare = walkQuery(root as QueryNode).filter(
+    (leaf) => leaf.kind === "predicate" && leaf.implicit === true && leaf.operator === "term" && isStemmed(leaf),
+  ) as ResolvedPredicate[]
+  if (bare.length < 2) return root
+  const holders = await store.searchIndex.wordHolders(
+    bare.map(({ value }) => value),
+    stemmer ? (token) => stemmer.stemToken(token) : undefined,
+  )
+  const now = Date.now()
+  const contexts = new Map(
+    bare.flatMap((leaf, at) => {
+      const { chats = [], senders = [] } = holders[at] ?? {}
+      const dates = datesNamed(leaf.value, now, zone)
+      return chats.length || senders.length || dates.length ? [[leaf, { chats, senders, dates }] as const] : []
+    }),
+  )
+  if (!contexts.size) return root
+  const place = (node: ResolvedNode): ResolvedNode => {
+    if (node.kind === "boolean")
+      return { ...node, clauses: node.clauses.map((one) => ({ ...one, node: place(one.node) })) }
+    const context = contexts.get(node)
+    return context ? { ...node, resolution: { ...node.resolution, context } } : node
+  }
+  return place(root)
+}
+
 /** Sets the stemming `searchStemming` chose on an execution built without `prepareLucene`. */
 export const stemExecution = async (execution: QueryExecution, store: MessageStore): Promise<void> => {
   if (!hasStems(execution.root)) return

@@ -3,11 +3,13 @@ import type { StoreContext } from "./open.js"
 import { dropUnusedVectors, searchIndex } from "./vector-index.js"
 import { dot } from "./vectors.js"
 
-/** A live message with text, and the chunk and vector it already has, if any. */
+/** A live message with text, where it was said and by whom, and the chunk and vector it already has, if any. */
 export interface MessageToEmbed {
   messagePk: number
   text: string
   sentAt: number
+  chatTitle: string | null
+  senderName: string | null
   hash: string | null
   embedded: boolean
 }
@@ -19,10 +21,21 @@ export const messagesToEmbed = (
   { chatKey, model, after, limit }: { chatKey?: number; model: string; after: number; limit: number },
 ): MessageToEmbed[] =>
   orm
-    .all<{ messagePk: number; text: string; sentAt: number; hash: string | null; embedded: number }>(
-      sql`SELECT m.id AS messagePk, m.text, m.sent_at AS sentAt, k.content_hash AS hash,
+    .all<{
+      messagePk: number
+      text: string
+      sentAt: number
+      chatTitle: string | null
+      senderName: string | null
+      hash: string | null
+      embedded: number
+    }>(
+      sql`SELECT m.id AS messagePk, m.text, m.sent_at AS sentAt, c.title AS chatTitle, i.name AS senderName,
+          k.content_hash AS hash,
           EXISTS (SELECT 1 FROM embeddings v WHERE v.model = ${model} AND v.content_hash = k.content_hash) AS embedded
         FROM messages m
+          JOIN chats c ON c.id = m.chat_id
+          LEFT JOIN identities i ON i.id = m.sender_identity_id
           LEFT JOIN chunks k ON k.chunkable_type = 'message' AND k.chunkable_id = m.id AND k.position = 0
         WHERE m.account_id = ${accountPk} AND m.deleted_at IS NULL AND trim(m.text) <> '' AND m.id > ${after}
           ${chatKey === undefined ? sql`` : sql`AND m.chat_id = ${chatKey}`}

@@ -3,7 +3,7 @@
   "truncation": null,
   "padding": null,
   "added_tokens": [],
-  "normalizer": null,
+  "normalizer": { "type": "Replace", "pattern": { "Regex": "^[^\\n]*\\d{4}-\\d{2}-\\d{2}\\n" }, "content": "" },
   "pre_tokenizer": { "type": "Whitespace" },
   "post_processor": null,
   "decoder": null,
