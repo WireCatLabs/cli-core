@@ -944,6 +944,8 @@ Delivery · type · export type Delivery = "delivered" | "read";
 DiagnosticEvent · type · export type DiagnosticEvent = RequestEvent | CacheEvent | WarningEvent | StoreEvent | ProgressEvent;
 DiscoveredCommand · interface · export interface DiscoveredCommand extends CommandInfo {
 DiscoveredCommand · interface · availability?: CommandAvailability;
+DiscoveredCommand · interface · help_bytes?: number;
+DiscoveredCommand · interface · help_lines?: number;
 DiscoveredCommand · interface · commands: readonly DiscoveredCommand[];
 DiscoveredCommand · interface · }
 Discussion · interface · export interface Discussion {
