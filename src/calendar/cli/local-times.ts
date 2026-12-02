@@ -1,5 +1,5 @@
 import { renderPretty } from "@wirecat/cli-base"
-import { UTC_TIME, wallClock } from "../../cli/local-times.js"
+import { shownTime, UTC_TIME, wallClock } from "../../cli/local-times.js"
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
@@ -13,7 +13,7 @@ export const localTimesView = (value: unknown, zone: string, color: boolean): st
   let shown = false
   const local = (text: string, dateOnly: boolean) => {
     shown = true
-    return dateOnly ? clock.date(text) : clock.time(text)
+    return dateOnly ? clock.date(text) : shownTime(text, zone)
   }
   const walk = (one: unknown, allDay = false): unknown => {
     if (typeof one === "string") return UTC_TIME.test(one) ? local(one, allDay) : one

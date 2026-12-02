@@ -1,14 +1,14 @@
 import { timezoneOf } from "@wirecat/cli-base/query"
 import type { Command } from "commander"
-import { localIso, UTC_TIME } from "../domain/moment.js"
+import { shownTime, UTC_TIME } from "../domain/moment.js"
 import { environmentOf } from "./context.js"
 import { type AnswerOutput, type Body, renderAnswer } from "./envelope.js"
 
 export { localIso, shownDay, shownSpan, shownTime, UTC_TIME } from "../domain/moment.js"
 
 /**
- * `YYYY-MM-DD HH:MM +02:00` on the wall clock of `zone`, with the offset (WC-TIME-4); `date` alone is `YYYY-MM-DD`.
- * @experimental
+ * `YYYY-MM-DD HH:MM` on the wall clock of `zone`, with no offset: a value to compute with, such as a provider's local
+ * time. A person reads `shownTime`, which adds the offset. @experimental
  */
 export const wallClock = (zone: string) => {
   const format = new Intl.DateTimeFormat("en-CA", {
@@ -30,7 +30,7 @@ export const wallClock = (zone: string) => {
     date,
     time: (iso: string) => {
       const part = parts(iso)
-      return `${part.year}-${part.month}-${part.day} ${part.hour}:${part.minute} ${localIso(iso, zone).slice(23)}`
+      return `${part.year}-${part.month}-${part.day} ${part.hour}:${part.minute}`
     },
   }
 }
@@ -64,12 +64,11 @@ export const answerLocally = <T>(
     return
   }
   const inUse = timezoneOf(zone)
-  const clock = wallClock(inUse)
   let seen = false
   const shown: ShownTime = (value) => {
     if (!UTC_TIME.test(value)) return value
     seen = true
-    return clock.time(value)
+    return shownTime(value, inUse)
   }
   if (view) renderAnswer(command, output, body, () => view(shown))
   else

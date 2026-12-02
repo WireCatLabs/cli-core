@@ -12,6 +12,6 @@
   `withLocalTimes`. `shownTime`, `shownDay`, `shownSpan` and `localIso` draw a time the same way in a CLI's own text.
 - **A compact row prints the whole date with its year and offset.** `--compact` rows printed `06-10 12:33`, month and
   day with no year, and an agent read it as 6 October instead of 10 June. A time is now `2026-06-10 14:33 +02:00`, a
-  day `2026-06-10`, and a time under a `# 2026-06-10` day line `14:33 +02:00`. `wallClock(zone).time` adds the offset
-  too, so mail, calendar and runs text shows it. Invoice, payment and transaction titles give their day as
+  day `2026-06-10`, and a time under a `# 2026-06-10` day line `14:33 +02:00`. Mail, calendar and runs text,
+  drawn by `answerLocally`, shows the offset too; `wallClock` stays as it was, a wall time to compute with. Invoice, payment and transaction titles give their day as
   `2026-11-05`, not `05.11`.
