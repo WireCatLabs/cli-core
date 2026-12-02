@@ -133,7 +133,7 @@ it("lists every business proposal in the inbox and lets only the owner decide th
   expect([...summaries.values()].map(refLabel)).toEqual([
     "Contract «K-2026-14 · Rental agreement, 120 000.00 RUB (active)»",
     "Subscription «Поддержка every 1-month (active)»",
-    "Transaction «10 000.00 RUB in · ООО Пример, 05.11» (Счёт)",
+    "Transaction «10 000.00 RUB in · ООО Пример, 2026-11-05» (Счёт)",
   ])
 })
 

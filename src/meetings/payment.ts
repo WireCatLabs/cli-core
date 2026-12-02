@@ -130,7 +130,7 @@ export const paymentTitle = (fact: { payment: Payment | null }): string => {
   const who = payment.counterparty_name ?? payment.counterparty
   const way = payment.direction === "to_us" ? "to us" : "from us"
   const party = who === null ? "" : payment.direction === "to_us" ? ` from ${who}` : ` to ${who}`
-  const due = payment.due_at === null ? "" : `, due ${payment.due_at.slice(8, 10)}.${payment.due_at.slice(5, 7)}`
+  const due = payment.due_at === null ? "" : `, due ${payment.due_at.slice(0, 10)}`
   const item = payment.item === null ? "" : ` for ${payment.item}`
   return `${grouped(payment.amount)} ${payment.currency} ${way}${party}${item}${due} (${payment.state})`
 }

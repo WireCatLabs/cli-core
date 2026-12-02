@@ -54,7 +54,7 @@ const schemaFields = (schema: unknown): string[] | undefined => {
 /** The fields of the answer a command declares (`annotate(…, { output })`); nothing until it declares one. */
 export const answerFields = (command: Command | undefined, resolve?: JsonFieldsResolver): string[] | undefined => {
   const own = resolve?.(command)
-  if (own !== undefined) return [...new Set(own)]
+  if (own !== undefined) return withLocalNames(own)
   const schema = answerProjectionSchema(command) ?? answerEntitySchema(command)
   return schemaFields(schema)
 }

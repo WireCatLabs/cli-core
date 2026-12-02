@@ -71,7 +71,7 @@ it("confirms the owner's invoice at once, totals its lines and titles it with Cy
     source: "owner",
     counterparty: { ref: f.romashka.ref, name: "ООО Ромашка" },
     projectName: "Демо",
-    title: "Invoice 42 · 50 000.00 RUB to ООО Ромашка, due 15.11 (issued)",
+    title: "Invoice 42 · 50 000.00 RUB to ООО Ромашка, due 2026-11-15 (issued)",
     lines: [
       { position: 1, quantity: "2", unitPrice: "20000.00", amount: "40000.00" },
       { position: 2, quantity: "1", unitPrice: "10000.00", amount: "10000.00" },
@@ -80,7 +80,7 @@ it("confirms the owner's invoice at once, totals its lines and titles it with Cy
   const summary = (await f.store.refs.summaries([invoice.ref])).get(invoice.ref)
   expect(summary).toMatchObject({ kind: "invoice", in: "Демо", state: "available" })
   expect(refLabel(summary as NonNullable<typeof summary>)).toBe(
-    "Invoice «42 · 50 000.00 RUB to ООО Ромашка, due 15.11 (issued)» (Демо)",
+    "Invoice «42 · 50 000.00 RUB to ООО Ромашка, due 2026-11-15 (issued)» (Демо)",
   )
 })
 
@@ -176,7 +176,7 @@ it("keeps exact minor units for RUB and JPY and refuses a currency it does not k
   })
   expect(yen).toMatchObject({ currency: "JPY", total: "120000", lines: [{ unitPrice: "40000", amount: "120000" }] })
   const kopecks = await f.payment("0.01")
-  expect(kopecks).toMatchObject({ amount: "0.01", title: "Payment · 0.01 RUB from ООО Ромашка, 14.11" })
+  expect(kopecks).toMatchObject({ amount: "0.01", title: "Payment · 0.01 RUB from ООО Ромашка, 2026-11-14" })
   const database = await openCache(f.path)
   expect(
     database.prepare("SELECT total, typeof(total) AS kind FROM invoices WHERE id = ?").get(Number(yen.id)),
@@ -217,7 +217,7 @@ it("makes an agent's payment a proposal that counts only once the owner confirms
       kind: "payment",
       status: "proposed",
       object: f.romashka.ref,
-      summary: "Payment · 50 000.00 RUB from ООО Ромашка, 14.11 (proposed)",
+      summary: "Payment · 50 000.00 RUB from ООО Ромашка, 2026-11-14 (proposed)",
       reason: "Анна написала: оплатили счёт 42",
       proposedBy: { type: "agent", name: "claude-code", kind: "agent" },
     },

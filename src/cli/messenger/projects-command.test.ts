@@ -301,10 +301,10 @@ describe("projects evidence purposes and proposed links", () => {
     const { call, proposal } = await withChats()
     const { code, stdout } = await call("projects", "evidence", "Harbour", ...WINDOW, "--include-proposed", "--compact")
     expect(code).toBe(0)
-    expect(stdout).toContain("# items: 5 · at: 01-01 · context: linked-chat")
+    expect(stdout).toContain("# items: 5 · at: 2026-01-01 · context: linked-chat")
     expect(stdout).toContain(`msg:chat/500/11/3 · proposed ${proposal} · crew note 3`)
     expect(stdout).toContain(`#11 · proposed ${proposal} · 3 items`)
-    expect(stdout).toContain(`chat:chat/500/8 · sales · 3 messages · 01-01 · 01-01 · ${read}`)
+    expect(stdout).toContain(`chat:chat/500/8 · sales · 3 messages · 2026-01-01 · 2026-01-01 · ${read}`)
     expect(stdout).toContain("# missing: linked_chats: chat:chat/500/8, purpose sales, not read: 3 messages")
   })
 

@@ -125,7 +125,7 @@ it("splits a transaction by category within its amount and totals the categories
   })
   expect(groceries).toMatchObject({
     uncategorized: "250.00",
-    title: "Transaction · 1 000.00 RUB out · Пятёрочка, 05.11",
+    title: "Transaction · 1 000.00 RUB out · Пятёрочка, 2026-11-05",
   })
   expect(
     await reasonOf(f.store.transactions.addSplit(groceries.ref, { by: "owner", amount: "250.01", category: "Прочее" })),

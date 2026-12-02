@@ -831,7 +831,7 @@ takes it, else the computer's (WC-TIME-2). `renderAnswer` adds them; the shared 
 `entityFields` declare them, so `--json=ref,timestamp_local` picks one. Read the day from the `_local` field: a message
 sent at 00:30 in Madrid is 23:30 the day before in UTC. Text lines show the local time with its offset,
 `2026-01-15 00:30 +01:00`, drawn by `shownTime`, `shownDay` and `shownSpan`. A CLI that checks its own strict schema
-against an answer wraps it in `withLocalTimes`. Compact rows (`--compact`) show local times and name the zone once.
+against an answer wraps it in `withLocalTimes`. Compact rows (`--compact`) show the whole local date with its year and offset, never a bare `MM-DD`.
 
 ## The store schema a version speaks
 

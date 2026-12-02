@@ -210,7 +210,7 @@ describe("mail review", () => {
       const paid = local.format(Date.now() - 2 * HOUR).replace(",", "")
       expect(shown.out).toContain(paid)
       expect(shown.out).not.toMatch(/\d{2}:\d{2}:\d{2}(\.\d+)?Z/)
-      expect(shown.err).toMatch(/from \d{4}-\d{2}-\d{2} \d{2}:\d{2} to \d{4}-\d{2}-\d{2} \d{2}:\d{2}/)
+      expect(shown.err).toMatch(/from \d{4}-\d{2}-\d{2} \d{2}:\d{2} \+10:00 to \d{4}-\d{2}-\d{2} \d{2}:\d{2} \+10:00/)
       expect(shown.err).toContain("times in Asia/Vladivostok")
     } finally {
       process.env.TZ = before

@@ -225,7 +225,7 @@ describe("project status payments", () => {
     expect(rows[0]?.data).toMatchObject({ status: "confirmed", amount: "1200.00", counterparty_name: "Ana Studio" })
     const line = (step: { why?: string }) => step.why ?? ""
     expect(projectStatusText(after, { sync: () => ({}) as never, read: () => ({}) as never, line })).toContain(
-      `  payment Payment · 1 200.00 EUR from Ana Studio, 30.10 · ${paid} [confirmed]`,
+      `  payment Payment · 1 200.00 EUR from Ana Studio, 2026-10-30 · ${paid} [confirmed]`,
     )
   })
 })

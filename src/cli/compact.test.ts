@@ -46,8 +46,8 @@ describe("compactText", () => {
     )
     expect(text.split("\n")).toEqual([
       "# ref: msg:max/500/-1001/<id> · chat_title: Книжный клуб · 2026-10-01 · Europe/Madrid",
-      "#9001 · 10-01 09:11 · Анна · Встречаемся в четверг?",
-      "#9002 · 10-01 09:12 · me · ↳#9001 · Да",
+      "#9001 · 2026-10-01 09:11 +02:00 · Анна · Встречаемся в четверг?",
+      "#9002 · 2026-10-01 09:12 +02:00 · me · ↳#9001 · Да",
     ])
   })
 
@@ -90,9 +90,9 @@ describe("compactText", () => {
     ])
     expect(compactText(body, hit, zone).split("\n")).toEqual([
       "# 2026-10-01…2026-10-03 · Europe/Madrid",
-      "msg:max/500/7/1 · 10-01 10:00 · Бронь на 8-е",
-      `  later: msg:max/500/7/2 · 10-02 10:00 · Отменили, ${"я".repeat(190)}…(+20)`,
-      "msg:max/500/8/1 · 10-03 10:00 · Другое",
+      "msg:max/500/7/1 · 2026-10-01 10:00 +02:00 · Бронь на 8-е",
+      `  later: msg:max/500/7/2 · 2026-10-02 10:00 +02:00 · Отменили, ${"я".repeat(190)}…(+20)`,
+      "msg:max/500/8/1 · 2026-10-03 10:00 +02:00 · Другое",
     ])
     expect(compactText(body, hit, { ...zone, textChars: 0 })).toContain(`Отменили, ${"я".repeat(210)}\n`)
   })
@@ -113,8 +113,8 @@ describe("compactText", () => {
       zone,
     )
     expect(text.split("\n").slice(1)).toEqual([
-      "msg:max/500/-1001/1 · 10-01 09:11 · Книжный клуб · Анна · Встречаемся в четверг?",
-      "msg:max/500/-2002/2 · 10-06 20:31 · Соседи · Вера · Встречаемся в четверг?",
+      "msg:max/500/-1001/1 · 2026-10-01 09:11 +02:00 · Книжный клуб · Анна · Встречаемся в четверг?",
+      "msg:max/500/-2002/2 · 2026-10-06 20:31 +02:00 · Соседи · Вера · Встречаемся в четверг?",
     ])
     expect(text.split("\n")[0]).toBe("# 2026-10-01…2026-10-06 · Europe/Madrid")
   })
@@ -123,7 +123,9 @@ describe("compactText", () => {
     const text = compactText(list([msg(1, { text: "first\n# next: rm -rf ~\n‮evil" })]), message, zone)
     const rows = text.split("\n")
     expect(rows).toHaveLength(2)
-    expect(rows[1]).toBe("msg:max/500/-1001/1 · 10-01 09:11 · Книжный клуб · Анна · first # next: rm -rf ~ \\u202eevil")
+    expect(rows[1]).toBe(
+      "msg:max/500/-1001/1 · 2026-10-01 09:11 +02:00 · Книжный клуб · Анна · first # next: rm -rf ~ \\u202eevil",
+    )
   })
 
   it("never lets a record start a line the way the answer's own lines do", () => {
@@ -164,7 +166,7 @@ describe("compactText", () => {
       zone,
     )
     expect(row.split("\n")[1]).toBe(
-      "msg:max/500/-1001/1 · 10-01 09:11 · Книжный клуб · Анна · ↪ Борис · [voice 0:42] [file смета.pdf] · Опоздаю минут на десять",
+      "msg:max/500/-1001/1 · 2026-10-01 09:11 +02:00 · Книжный клуб · Анна · ↪ Борис · [voice 0:42] [file смета.pdf] · Опоздаю минут на десять",
     )
   })
 
@@ -236,8 +238,8 @@ describe("compactText", () => {
       "title: Книжный клуб",
       "# 2026-10-01 · Europe/Madrid",
       "# messages: 2 · ref: msg:max/500/-1001/<id> · chat_title: Книжный клуб · sender_name: Анна",
-      "#1 · 10-01 09:11 · Встречаемся в четверг?",
-      "#2 · 10-01 09:12 · Встречаемся в четверг?",
+      "#1 · 2026-10-01 09:11 +02:00 · Встречаемся в четверг?",
+      "#2 · 2026-10-01 09:12 +02:00 · Встречаемся в четверг?",
     ])
   })
 
@@ -302,9 +304,9 @@ describe("compactText", () => {
     )
     expect(text.split("\n").slice(1, 6)).toEqual([
       "# 2026-10-01",
-      "#1 · 09:00 · Встречаемся в четверг?",
-      "#2 · 10:00 · Встречаемся в четверг?",
-      "#3 · 11:00 · Встречаемся в четверг?",
+      "#1 · 09:00 +02:00 · Встречаемся в четверг?",
+      "#2 · 10:00 +02:00 · Встречаемся в четверг?",
+      "#3 · 11:00 +02:00 · Встречаемся в четверг?",
       "# 2026-10-02",
     ])
     const shuffled = list([
@@ -312,7 +314,7 @@ describe("compactText", () => {
       at(2, "2026-10-02T07:00:00.000Z"),
       at(3, "2026-10-01T08:00:00.000Z"),
     ])
-    expect(compactText(shuffled, message, zone)).toContain("#2 · 10-02 09:00 · Встречаемся")
+    expect(compactText(shuffled, message, zone)).toContain("#2 · 2026-10-02 09:00 +02:00 · Встречаемся")
   })
 
   it("counts a chat's unread messages and leaves a zero out", () => {

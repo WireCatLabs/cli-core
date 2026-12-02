@@ -173,8 +173,8 @@ describe("the compact form", () => {
   it("draws each signal with its own row and never prints a message beyond its excerpt", async () => {
     const compact = compactOf(await statusOf())
     expect(compact).toContain("# amounts: 2 · data.currency: EUR · data.state: asked · basis: pattern")
-    expect(compact).toContain("msg:max/11/-900/3 · to_us · 1200.00 · 10-19 · 2 asks")
-    expect(compact).toContain("chat:telegram/22/555 · Lev · contractor · next owner · 10-21 · overdue · 3 held")
+    expect(compact).toContain("msg:max/11/-900/3 · to_us · 1200.00 · 2026-10-19 · 2 asks")
+    expect(compact).toContain("chat:telegram/22/555 · Lev · contractor · next owner · 2026-10-21 · overdue · 3 held")
     expect(compact).not.toMatch(/^(window|signals|purposes):/m)
     expect(compact).not.toContain("Напоминаю")
     expect(compact).toContain("# next: your move, money asked, held in part: messages sync")

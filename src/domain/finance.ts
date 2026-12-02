@@ -25,7 +25,8 @@ export const settledStatus = (current: InvoiceStatus, total: number, paid: numbe
   return paid < total ? "partly_paid" : "paid"
 }
 
-export const dayMonth = (date: string | null) => (date === null ? null : `${date.slice(8, 10)}.${date.slice(5, 7)}`)
+// The whole date: a day and month alone read either way round, and without a year.
+export const dayMonth = (date: string | null) => (date === null ? null : date.slice(0, 10))
 
 export const notes = (...words: (string | null)[]) => {
   const kept = words.filter((word): word is string => word !== null)

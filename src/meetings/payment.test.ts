@@ -42,7 +42,7 @@ describe("validatePayment", () => {
 describe("paymentTitle", () => {
   it("says the amount, the direction, who, what for, the due day and the state", () => {
     const payment = validatePayment({ ...expected, counterparty_name: "Ana", due_at: "2026-10-31" })
-    expect(paymentTitle({ payment })).toBe("1 200 EUR to us from Ana, due 31.10 (expected)")
+    expect(paymentTitle({ payment })).toBe("1 200 EUR to us from Ana, due 2026-10-31 (expected)")
     const paid = validatePayment({
       amount: "300.50",
       currency: "EUR",

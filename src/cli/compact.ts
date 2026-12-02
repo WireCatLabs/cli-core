@@ -2,6 +2,7 @@ import { visibleControls } from "@wirecat/cli-base"
 import { metaOf } from "@wirecat/cli-base/commands"
 import type { NextStep } from "@wirecat/cli-base/standards"
 import type { Command } from "commander"
+import { localIso } from "../domain/moment.js"
 import { ENTITIES } from "../entities/index.js"
 import { answerRow } from "./answer-entity.js"
 import type { Body } from "./envelope.js"
@@ -242,7 +243,7 @@ const cut = (text: string, chars: number): string => {
 
 interface Clock {
   zone: string
-  parts: (iso: string) => { date: string; time: string } | undefined
+  parts: (iso: string) => { date: string; time: string; offset: string } | undefined
 }
 
 const clockFor = (zone: string): Clock => {
@@ -261,7 +262,11 @@ const clockFor = (zone: string): Clock => {
       const ms = Date.parse(iso)
       if (Number.isNaN(ms)) return undefined
       const part = Object.fromEntries(format.formatToParts(ms).map(({ type, value }) => [type, value]))
-      return { date: `${part.year}-${part.month}-${part.day}`, time: `${part.hour}:${part.minute}` }
+      return {
+        date: `${part.year}-${part.month}-${part.day}`,
+        time: `${part.hour}:${part.minute}`,
+        offset: localIso(ms, zone).slice(23),
+      }
     },
   }
 }
@@ -298,10 +303,11 @@ const cellOf = (item: Fields, column: RowColumn, clock: Clock): Cell | undefined
       if (typeof iso !== "string") return undefined
       const parts = clock.parts(iso)
       if (!parts) return { text: clean(iso) }
-      const day = parts.date.slice(5)
+      // The whole date with its year, and the offset: an agent read `06-10` as 6 October.
+      const time = `${parts.time} ${parts.offset}`
       return column.as === "day"
-        ? { text: day, date: parts.date }
-        : { text: `${day} ${parts.time}`, date: parts.date, time: parts.time }
+        ? { text: parts.date, date: parts.date }
+        : { text: `${parts.date} ${time}`, date: parts.date, time }
     }
     case "count":
       return typeof value === "number" && value !== 0
