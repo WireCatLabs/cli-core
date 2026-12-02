@@ -2951,7 +2951,7 @@ TokenSessionOptions · interface · export interface TokenSessionOptions {
 TokenSessionOptions · interface · app: AppIdentity;
 TokenSessionOptions · interface · service: string;
 TokenSessionOptions · interface · resolveSettings: (flags: GlobalFlags, options?: ResolveOptions) => Settings;
-TokenSessionOptions · interface · verify: (command: Command, token: string, events: EventSink, site: string | undefined) => Promise<{
+TokenSessionOptions · interface · verify: (command: Command, token: string, events: EventSink, site: string | undefined, mode?: "start" | "check") => Promise<{
 TokenSessionOptions · interface · id: string;
 TokenSessionOptions · interface · account: Readonly<Record<string, unknown>>;
 TokenSessionOptions · interface · }>;

@@ -33,6 +33,7 @@ const setup = (keyring: KeyringStore = memoryKeyring()) => {
     PAGES_CACHE_DIR: join(root, "cache"),
   }
   const checked: string[] = []
+  const modes: (string | undefined)[] = []
   const cli = async (
     argv: string[],
     stdin?: string,
@@ -54,8 +55,9 @@ const setup = (keyring: KeyringStore = memoryKeyring()) => {
             ...(claim ? { claim } : {}),
             ...(entry ? { entry } : {}),
             ...(owner ? { owner } : {}),
-            verify: async (_command, token) => {
+            verify: async (_command, token, _events, _site, mode) => {
               checked.push(token)
+              modes.push(mode)
               if (token !== "good-token") throw new CliError("authentication_error", "Pages refused the token")
               return { id: "workspace-1", account: { user: { id: "u1", name: "Synthetic" } } }
             },
@@ -74,7 +76,7 @@ const setup = (keyring: KeyringStore = memoryKeyring()) => {
       error: err.startsWith("{") ? JSON.parse(err).error : undefined,
     }
   }
-  return { env, cli, checked }
+  return { env, cli, checked, modes }
 }
 
 it("session list names every profile when the keyring cannot be reached", async () => {
@@ -99,6 +101,14 @@ it("session list names every profile when the keyring cannot be reached", async 
     { profile: "work", signed_in: null, state: "unknown", token_from: null },
   ])
   expect(listed.err.match(/keyring did not answer/g)).toHaveLength(1)
+})
+
+it("tells verify whether session start or session status --check asks", async () => {
+  const { cli, modes } = setup()
+  expect((await cli(["personal", "session", "start", "--json"], "good-token\n")).code).toBe(0)
+  expect((await cli(["personal", "session", "status", "--json"])).code).toBe(0)
+  expect((await cli(["personal", "session", "status", "--check", "--json"])).code).toBe(0)
+  expect(modes).toEqual(["start", "check"])
 })
 
 describe("entry", () => {

@@ -30,13 +30,15 @@ export interface TokenSessionOptions {
   resolveSettings: (flags: GlobalFlags, options?: ResolveOptions) => Settings
   /**
    * Asks the service whose the token is. `id` names the account, so one profile stays one account; `account` is what
-   * `session start` and `session status --check` show.
+   * `session start` and `session status --check` show. `mode` says which of the two asks: `start` before the token is
+   * kept, `check` for one already kept.
    */
   verify: (
     command: Command,
     token: string,
     events: EventSink,
     site: string | undefined,
+    mode?: "start" | "check",
   ) => Promise<{ id: string; account: Readonly<Record<string, unknown>> }>
   /**
    * The service runs on the owner's own site, its server's `{site}`: `session start` takes `--site`, verifies the
@@ -258,7 +260,7 @@ const tokenSessionCommandDefinition = (options: TokenSessionOptions): Command =>
     const secret = (await readSecret(`${service} ${word}: `, secretInputOf(this))).trim()
     if (!secret) throw new CliError("validation_error", `no ${word} was given`)
     const token = login === undefined ? secret : `${login}:${secret}`
-    const verified = await run((events) => options.verify(this, token, events, site))
+    const verified = await run((events) => options.verify(this, token, events, site, "start"))
     const { id, account } = verified
     ;(options.claim ?? ((at, name, key) => rememberAccount(app, name, key, at)))(
       env,
@@ -310,7 +312,7 @@ const tokenSessionCommandDefinition = (options: TokenSessionOptions): Command =>
       if (!args.check || !found) return answer(this, { ...state, verified: false })
       if (options.site && site === undefined) throw noSite(app, profile)
       refuseOffline(this, service)
-      const { account } = await run((events) => options.verify(this, found.token, events, site))
+      const { account } = await run((events) => options.verify(this, found.token, events, site, "check"))
       answer(this, { ...state, verified: true, ...account })
     })
 
