@@ -55,6 +55,11 @@ export interface AccountsStore extends AccountAccounts {
     organization: string | null,
     scope?: StoredAccount["scope"],
   ): Promise<StoredAccount & { organization: string | null }>
+  /**
+   * The folder on this computer an account was read from (`settings.path`), as `files import` keeps it for the owner's
+   * profile; `null` forgets it. A missing account is `not_found`.
+   */
+  setPath(key: AccountKey, path: string | null): Promise<string | null>
   /** The account groups `--source group:<name>` reads: each group's entries as saved, store-wide. */
   accountGroups(): Promise<AccountGroups>
   /** Saves one group's entries; `undefined` removes the group. */
@@ -112,6 +117,7 @@ export const accountsStoreOver = (context: StoreContext, keyed: AccountAccounts)
     setScope: async (key, scope) => write(database, () => accounts.setAccountScope(context, key, scope)),
     setOrganization: async (key, organization, scope) =>
       write(database, () => accounts.setAccountOrganization(context, key, organization, scope)),
+    setPath: async (key, path) => write(database, () => accounts.setAccountPath(context, key, path)),
     accountGroups: async () => accountGroupsOf(database),
     profiles: async () => profilesOf(database),
     saveProfile: async (app, profile, key) =>

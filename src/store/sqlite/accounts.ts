@@ -149,6 +149,23 @@ export const setAccountOrganization = (
   return { ...after, organization: id === null ? null : `organization:${id}` }
 }
 
+/**
+ * Only `settings.path` is written, so a folder's `format` and a moved folder's `movedFrom` can never be lost here.
+ * Settings that are not a JSON object hold nothing a reader understands, so they start again from `{}`.
+ */
+export const setAccountPath = (context: StoreContext, key: AccountKey, path: string | null): string | null => {
+  const held = storedAccount(context, key)
+  const settings = "CASE WHEN json_valid(settings) AND json_type(settings) = 'object' THEN settings ELSE '{}' END"
+  context.database
+    .prepare(
+      path === null
+        ? `UPDATE accounts SET settings = json_remove(${settings}, '$.path'), updated_at = ? WHERE id = ?`
+        : `UPDATE accounts SET settings = json_set(${settings}, '$.path', ?), updated_at = ? WHERE id = ?`,
+    )
+    .run(...((path === null ? [context.now(), held.id] : [path, context.now(), held.id]) as never[]))
+  return path
+}
+
 /** Identity and person rows a person's own record keeps, not evidence that anyone saw them. */
 export const OWN = new Set(["identity_links", "identity_link_events", "identity_revisions"])
 

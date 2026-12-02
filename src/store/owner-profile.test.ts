@@ -23,7 +23,7 @@ const setup = async () => {
       database.close()
     }
   }
-  return { store, sql }
+  return { store, sql, path }
 }
 
 const IMPORT = { provider: "import", account: "northwind-docs" }
@@ -78,7 +78,7 @@ describe("the owner's profile", () => {
       Number(northwind.id),
     )
     const account = await store.accounts.saveAccount(IMPORT, { name: "Northwind docs" })
-    await sql(`UPDATE accounts SET settings = '{"path":"/home/noor/Docs/Northwind"}' WHERE id = ?`, account)
+    await store.accounts.setPath(IMPORT, "/home/noor/Docs/Northwind")
     await store.notes.addLink({
       from: `folder:${account}`,
       to: northwind.ref,
@@ -149,6 +149,33 @@ describe("an account's organization", () => {
       expect.objectContaining({ scope: "personal", organization: northwind.ref }),
     )
     await expect(store.accounts.setOrganization(IMPORT, "organization:999")).rejects.toMatchObject({
+      code: "not_found",
+    })
+  })
+})
+
+describe("an account's path", () => {
+  it("writes and forgets settings.path alone, and starts from {} over settings that are not an object", async () => {
+    const { store, sql, path } = await setup()
+    const account = await store.accounts.saveAccount(IMPORT, { name: null })
+    const read = async () => {
+      const database = await openCache(path)
+      try {
+        return JSON.parse(String(database.prepare("SELECT settings FROM accounts WHERE id = ?").get(account)?.settings))
+      } finally {
+        database.close()
+      }
+    }
+    await sql(`UPDATE accounts SET settings = '{"format":"markdown","movedFrom":{"id":1}}' WHERE id = ?`, account)
+    await store.accounts.setPath(IMPORT, "/home/noor/Docs")
+    await store.accounts.setPath(IMPORT, "/home/noor/Docs/Northwind")
+    expect(await read()).toEqual({ format: "markdown", movedFrom: { id: 1 }, path: "/home/noor/Docs/Northwind" })
+    await store.accounts.setPath(IMPORT, null)
+    expect(await read()).toEqual({ format: "markdown", movedFrom: { id: 1 } })
+    await sql(`UPDATE accounts SET settings = '[1]' WHERE id = ?`, account)
+    await store.accounts.setPath(IMPORT, "/home/noor/Docs")
+    expect(await read()).toEqual({ path: "/home/noor/Docs" })
+    await expect(store.accounts.setPath({ provider: "import", account: "missing" }, "/x")).rejects.toMatchObject({
       code: "not_found",
     })
   })

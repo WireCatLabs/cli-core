@@ -73,6 +73,7 @@ AccountsStore · interface · setScope(key: AccountKey, scope: StoredAccount["sc
 AccountsStore · interface · setOrganization(key: AccountKey, organization: string | null, scope?: StoredAccount["scope"]): Promise<StoredAccount & {
 AccountsStore · interface · organization: string | null;
 AccountsStore · interface · }>;
+AccountsStore · interface · setPath(key: AccountKey, path: string | null): Promise<string | null>;
 AccountsStore · interface · accountGroups(): Promise<AccountGroups>;
 AccountsStore · interface · saveAccountGroup(name: string, members: string[] | undefined): Promise<void>;
 AccountsStore · interface · changeAccountGroups(change: AccountGroupChange): Promise<{
