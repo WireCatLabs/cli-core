@@ -7,7 +7,7 @@ import { refuseDomainsOf } from "./domain-organizations.js"
 import type { ORGANIZATION_KINDS, SCOPES } from "./knowledge.js"
 import type { StoreContext } from "./open.js"
 import { categorySql, type OrganizationFilter } from "./organization-categories.js"
-import { companyDomain, holdDomains } from "./organization-domains.js"
+import { companyDomain, holdDomains, releaseDomains } from "./organization-domains.js"
 import { eraseOrganization, type OrganizationErasure } from "./organization-erase.js"
 import { queryFilter } from "./query-filter.js"
 import { thingOf } from "./things.js"
@@ -63,6 +63,11 @@ export interface OrganizationsStore {
    * naming it); nothing is written then. Answers all its domains.
    */
   addOrganizationDomains(organization: string, domains: readonly string[]): Promise<{ ref: string; domains: string[] }>
+  /** The owner takes website domains back from an organization; one it does not hold is skipped. Answers its domains. */
+  removeOrganizationDomains(
+    organization: string,
+    domains: readonly string[],
+  ): Promise<{ ref: string; domains: string[] }>
   /**
    * Deletes an organization and what memo knows of it alone; see `eraseOrganization`. `apply: false` answers what
    * would go and changes nothing. The owner's alone; refused for the owner's own companies.
@@ -99,6 +104,15 @@ export const markOwn = (
   if (!row) return undefined
   const metadata = JSON.parse(String(row.metadata ?? "{}")) as { own?: unknown }
   return { ref: `organization:${row.id}`, own: metadata.own === true }
+}
+
+const liveOrganization = (database: StoreContext["database"], organization: string): number => {
+  const thing = thingOf(database, organization.includes(":") ? organization : `organization:${organization}`)
+  const live =
+    thing?.type === "organization" &&
+    database.prepare("SELECT id FROM organizations WHERE id = ? AND deleted_at IS NULL").get(thing.id)
+  if (!live) throw new CliError("not_found", `no organization ${organization}`, { reason: "organization.not-found" })
+  return Number(live.id)
 }
 
 const organizationsReadsOver = ({ database, now }: StoreContext): Omit<OrganizationsStore, "eraseOrganization"> => ({
@@ -166,12 +180,20 @@ const organizationsReadsOver = ({ database, now }: StoreContext): Omit<Organizat
   addOrganizationDomains: async (organization, domains) =>
     write(database, () => {
       const wanted = domains.map(companyDomain)
-      const thing = thingOf(database, organization.includes(":") ? organization : `organization:${organization}`)
-      const live =
-        thing?.type === "organization" &&
-        database.prepare("SELECT id FROM organizations WHERE id = ? AND deleted_at IS NULL").get(thing.id)
-      if (!live)
-        throw new CliError("not_found", `no organization ${organization}`, { reason: "organization.not-found" })
-      return { ref: `organization:${live.id}`, domains: holdDomains({ database, now }, Number(live.id), wanted) }
+      const id = liveOrganization(database, organization)
+      return { ref: `organization:${id}`, domains: holdDomains({ database, now }, id, wanted) }
+    }),
+  removeOrganizationDomains: async (organization, domains) =>
+    write(database, () => {
+      // A domain kept before a free-mail pack or a suffix list named it is refused by `companyDomain`, yet still listed.
+      const wanted = domains.map((domain) => {
+        try {
+          return companyDomain(domain)
+        } catch {
+          return domain.trim().toLowerCase()
+        }
+      })
+      const id = liveOrganization(database, organization)
+      return { ref: `organization:${id}`, domains: releaseDomains(database, id, wanted) }
     }),
 })

@@ -82,11 +82,23 @@ export const holdDomains = (
       )
       .run(organization, BY_OWNER, at, at, domain)
   }
-  return database
+  return domainsOf(database, organization)
+}
+
+export const releaseDomains = (database: CacheDatabase, organization: number, domains: readonly string[]): string[] => {
+  const release = database.prepare(
+    "DELETE FROM organization_identities WHERE organization_id = ? AND identity_id IN " +
+      "(SELECT id FROM identities WHERE provider = 'domain' AND external_id = ?)",
+  )
+  for (const domain of domains) release.run(organization, domain)
+  return domainsOf(database, organization)
+}
+
+const domainsOf = (database: CacheDatabase, organization: number): string[] =>
+  database
     .prepare(
       "SELECT i.external_id FROM organization_identities oi JOIN identities i ON i.id = oi.identity_id " +
         "WHERE oi.organization_id = ? AND i.provider = 'domain' ORDER BY i.external_id",
     )
     .all(organization)
     .map((row) => String(row.external_id))
-}

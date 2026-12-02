@@ -265,6 +265,38 @@ describe("the owner's own writes", () => {
     })
   })
 
+  it("takes a domain back from a company, skips one it does not hold, and frees it for another", async () => {
+    const { store, sql } = await setup()
+    const acme = await store.knowledge.addOrganization({ kind: "company", name: "Acme Test" })
+    const northwind = await store.knowledge.addOrganization({ kind: "company", name: "Northwind" })
+    await store.knowledge.addOrganizationDomains(acme.ref, ["acme-test.org", "acme-test.net"])
+
+    expect(await store.knowledge.removeOrganizationDomains(acme.ref, ["WWW.Acme-Test.org", "other.example"])).toEqual({
+      ref: acme.ref,
+      domains: ["acme-test.net"],
+    })
+    expect(await store.knowledge.addOrganizationDomains(northwind.ref, ["acme-test.org"])).toEqual({
+      ref: northwind.ref,
+      domains: ["acme-test.org"],
+    })
+    await sql(
+      "INSERT INTO identities (provider, external_id, created_at, updated_at) VALUES ('domain', 'gmail.com', 1, 1)",
+    )
+    await sql(
+      "INSERT INTO organization_identities (identity_id, organization_id, method, author, created_at, updated_at) " +
+        "SELECT id, ?, 'owner', 'owner', 1, 1 FROM identities WHERE provider = 'domain' AND external_id = 'gmail.com'",
+      Number(acme.id),
+    )
+    expect(await store.knowledge.removeOrganizationDomains(acme.ref, ["gmail.com"])).toEqual({
+      ref: acme.ref,
+      domains: ["acme-test.net"],
+    })
+    await expect(store.knowledge.removeOrganizationDomains("organization:999", ["x.example"])).rejects.toMatchObject({
+      code: "not_found",
+      details: { reason: "organization.not-found" },
+    })
+  })
+
   it("keeps the registrable domain and finds a company by an address at its subdomain", async () => {
     const { store, sql } = await setup()
     const byMail = await store.knowledge.addOrganization({ kind: "company", name: "mail.northwind.example" })

@@ -116,7 +116,9 @@ match is `organization.ambiguous` with `candidates`. It then adds the domains an
 does. `knowledge.addOrganizationDomains(organization, domains)` adds `domain` identities (method `owner`). Both keep a
 domain as mail groups it (the registrable part, lower case, punycode) and refuse free mail and sending platforms
 (`organization.domain-free-mail`, by `companyDomainOf`) and a domain another organization holds
-(`organization.domain-held`, naming it), before anything is written.
+(`organization.domain-held`, naming it), before anything is written. `knowledge.removeOrganizationDomains(organization,
+domains)` takes the owner's `domain` identities back, kept the same way; one the organization does not hold is skipped.
+An address at the domain that a mail rule linked to it stays, so another organization is still refused it then.
 
 ## Testing
 
