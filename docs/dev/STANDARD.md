@@ -302,6 +302,7 @@ table. "Not" lists the words a term replaces. How `cli-dev lint` runs over a CLI
 | `projects` | collection | the owner's work units with a task key |  |
 | `annotations` | collection | derived records attached to a selected entity, with explicit coverage of included and omitted facets |  |
 | `organizations` | collection | companies, teams, families or communities |  |
+| `companies` | collection | the old name of owner organizations, the businesses the owner runs or works for; kept only as a hidden alias |  |
 | `records` | collection | documents of the owner's business, such as an invoice or a receipt, kept with the things they are about |  |
 | `invoices` | collection | bills the owner sends or receives, with their amounts and due dates |  |
 | `orders` | collection | what a customer asked for and the owner owes or delivers |  |
@@ -396,6 +397,7 @@ table. "Not" lists the words a term replaces. How `cli-dev lint` runs over a CLI
 | `privacy` | singular | who may find, see, call or add the account |  |
 | `metadata` | singular | a profile's cached source attributes |  |
 | `auth` | singular | the credentials a bot profile uses: its token and the secrets beside it |  |
+| `owner` | singular | the person the store belongs to, with the owner's own companies; not an account, which me names |  |
 | `scheduled` | singular | a chat's messages the messenger will send later; their ids are their own, never the ids of sent messages |  |
 | `schedule` | singular | a profile's timers the owner saved, each running a command of this tool or an agent; the tool's own background work is jobs |  |
 
@@ -805,6 +807,7 @@ table. "Not" lists the words a term replaces. How `cli-dev lint` runs over a CLI
 | `--do` | `<actions>` | list | what a rule does when it matches, comma-separated; the command lists the actions |  |
 | `--sender` | `<address>` | string | a sender, by email address |  |
 | `--domain` | `<domain>` | string | an internet domain, such as example.com |  |
+| `--remove-domain` | `<domain>` | string | a domain to take away |  |
 | `--list-id` | `<id>` | id | a mailing list, by its List-Id header |  |
 | `--category` | `<name>` | choice | what it is about; the command lists the categories |  |
 | `--holder` | `<name>` | string | who takes or holds a claim: a session or chat id; the command says its default |  |
@@ -862,6 +865,7 @@ table. "Not" lists the words a term replaces. How `cli-dev lint` runs over a CLI
 | `--amount` | `<decimal>` | string | a sum of money as a decimal, such as 1500.50, in --currency |  |
 | `--currency` | `<code>` | string | an ISO 4217 code, such as EUR |  |
 | `--close-date` | `<date>` | time | the day a deal or lead is expected to close, YYYY-MM-DD |  |
+| `--own` | `<on\|off>` | choice | the owner's word that it is one of the owner's own companies, or not; a CRM's word never undoes it |  |
 | `--position` | `<title>` | string | a person's job title on a relationship, stored as position; never the role |  |
 | `--owner` | `<user>` | id | the CRM user a record is assigned to, by the CRM's id |  |
 | `--status` | `<state>` | choice | the state to put it in; the command lists the states |  |
@@ -934,6 +938,13 @@ table. "Not" lists the words a term replaces. How `cli-dev lint` runs over a CLI
 | `undeclared-host` | medium | source | every `http(s)://` host in the CLI's own source is in the manifest's `network.hosts` |
 | `result-shape` | medium | type | a list or search in the published TypeScript API returns `{ items, hasMore, nextOffset?, total? }`: no bare array, no `hits` or `has_more` |
 | `reserved-shared-command` | high | command | `session start\|status\|end\|list`, `doctor`, `mcp`, `account remove`, `mirrors` and `complete` are cli-core's shared commands, never built by the CLI |
+| `skill-description-size` | medium | skill | a skill's description is at most 400 characters: what it does and when to use it (WC-GUIDE-2) |
+| `skill-size` | medium | skill | a SKILL.md is at most 6,144 bytes; detail goes into references it links (WC-GUIDE-3) |
+| `skill-reference-size` | medium | skill | a reference file is at most 12,288 bytes, and one over 100 lines opens with a contents list (WC-GUIDE-6) |
+| `skill-wcat-line` | medium | skill | a CLI that joins wcat says in its skill to search with `wcat search` first (WC-GUIDE-4) |
+| `skill-description-wcat` | medium | skill | a CLI that joins wcat names wcat in its skill's description, which the agent picks a skill by (WC-GUIDE-4) |
+| `help-first-screen-size` | medium | command | `<cli> --help` is at most 2,048 bytes and 30 lines (WC-GUIDE-7) |
+| `help-command-size` | medium | command | a command's `--help`, estimated from the commands document, is at most 4,096 bytes and 80 lines (WC-GUIDE-8) |
 
 <!-- lint rules: end -->
 
