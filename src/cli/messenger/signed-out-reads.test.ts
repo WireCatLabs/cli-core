@@ -82,20 +82,32 @@ const NO_SESSION = new CliError("authentication_error", 'no session for profile 
 
 describe("a read with no session", () => {
   it("answers `messages list` from the store and says so", async () => {
+    connect.mockRejectedValue(NO_SESSION)
+
     const result = await invoke("signed-out", ["messages", "list", CHAT])
 
     expect(result.code).toBe(0)
     expect(result.out.items.map((one: { text: string }) => one.text)).toEqual(["kept from the last sync"])
     expect(result.stderr).toContain("not signed in — answering from the local store only, as with --offline")
-    expect(connect).not.toHaveBeenCalled()
+    expect(connect).toHaveBeenCalledTimes(1)
   })
 
   it("answers `chats list` from the store", async () => {
+    connect.mockRejectedValue(NO_SESSION)
+
     const result = await invoke("signed-out", ["chats", "list"])
 
     expect(result.code).toBe(0)
     expect(result.out.items.map((one: { title: string }) => one.title)).toEqual(["Book club"])
-    expect(connect).not.toHaveBeenCalled()
+  })
+
+  it("keeps a network failure when the profile looks signed out", async () => {
+    connect.mockRejectedValue(new CliError("network_error", "the messenger did not answer"))
+
+    const result = await invoke("signed-out", ["messages", "list", CHAT])
+
+    expect(JSON.parse(result.stderr).error.code).toBe("network_error")
+    expect(result.stderr).not.toContain("answering from the local store")
   })
 
   it("still connects for a command the store cannot answer", async () => {

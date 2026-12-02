@@ -1066,10 +1066,11 @@ connections. Either way a command and its tool run the same method, and so answe
 error for the same input. Each caller still parses its own input, so an error names `--since` in a
 command and `since` in a tool.
 
-**A profile with no session reads its store.** When `Messenger.profileState` says `signed-out` and the account is
-remembered, `chats list|show`, `messages list|show|context`, `contacts list|show` and `review` run as with
-`--offline` and warn that the answer is the local copy (`messengerContext`). A profile that has a session keeps
-connecting; when that fails to sign in, these reads add `--offline` to the error's message, code and reason unchanged.
+**A profile with no session reads its store.** When the connect of `chats list|show`, `messages list|show|context`,
+`contacts list|show` or `review` fails to sign in, `Messenger.profileState` says `signed-out` and the account is
+remembered, the read runs again as with `--offline` and warns that the answer is the local copy (`messengerContext`).
+The connect comes first because a CLI's test hands in an adapter with no session behind it. A profile that has a
+session keeps the failure, with `--offline` added to its message, code and reason unchanged.
 
 **A messenger that pushes its history reads it from the store.** `Messenger.history: "store"` sets
 `ServiceDeps.reads`, and every read that `--offline` answers from the store — `chats list|show`,
