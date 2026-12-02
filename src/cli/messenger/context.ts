@@ -765,21 +765,60 @@ export const refuseLocalWrite = (context: MessengerContext, command: string, per
   )
 }
 
+/**
+ * The reads `--offline` serves from the store as they are. `messages download` is left out: offline it copies only
+ * the files named by `--attachment`, a different command.
+ */
+const STORED_READS = new Set([
+  "chats list",
+  "chats show",
+  "messages list",
+  "messages show",
+  "messages context",
+  "contacts list",
+  "contacts show",
+  "review",
+])
+
+const OFFLINE_HINT = "; to read what this computer already holds, add --offline"
+
+/** Keeps the code and reason: `unknownProfile` and the CLIs' restart rules branch on them. */
+const namingOffline = (error: unknown): unknown =>
+  error instanceof CliError && error.code === "authentication_error" && !error.message.includes("--offline")
+    ? new CliError(error.code, `${error.message}${OFFLINE_HINT}`, error.details)
+    : error
+
 export const messengerContext = (
   command: Command,
   messenger: Messenger,
   resolving: Pick<ResolveOptions, "needsProfile"> = {},
 ): MessengerContext => {
   const { app, provider } = messenger
-  const base = baseContext(command, (flags, options) => messenger.resolveSettings(flags, { ...options, ...resolving }))
-  const { profile } = base.settings
+  const resolved = baseContext(command, (flags, options) =>
+    messenger.resolveSettings(flags, { ...options, ...resolving }),
+  )
+  const { profile } = resolved.settings
+  const knownAccount = () => messenger.accountOf?.(command) ?? recalledAccount(app, provider, profile, resolved.env)
+  // A store-history messenger's reads never connect, so they have no sign-in to miss.
+  const storedRead =
+    !resolved.settings.offline && messenger.history !== "store" && STORED_READS.has(pathOf(command).join(" "))
+  // With no session at all a read can only fail; the store still holds what was synced (cli-testing PR #474).
+  const signedOut =
+    storedRead && messenger.profileState?.(profile, resolved.env) === "signed-out" && knownAccount() !== undefined
+  const base = signedOut ? { ...resolved, settings: { ...resolved.settings, offline: true } } : resolved
+  const hinted = <T>(work: Promise<T>): Promise<T> =>
+    storedRead && !signedOut && knownAccount() !== undefined
+      ? work.catch((error: unknown) => Promise.reject(namingOffline(error)))
+      : work
   refuseDenied(command, base.settings)
   refuseLacking(messenger, pathOf(command))
   refuseUnknownPermissionKeys(command, base.settings, app.command, messenger.permissionKey)
+  if (signedOut)
+    base.renderer.warn(`profile "${profile}" is not signed in — answering from the local store only, as with --offline`)
   // Read when warning, not now: serve swaps the renderer's methods for log records after this.
   const warn: Warn = (text, warning) => (base.renderer.warn as Warn)(text, warning)
   const accountFor = (): AccountKey => {
-    const account = messenger.accountOf?.(command) ?? recalledAccount(app, provider, profile, base.env)
+    const account = knownAccount()
     if (!account) throw unrecorded(command, messenger, profile, base.settings, base.env)
     return account
   }
@@ -801,18 +840,20 @@ export const messengerContext = (
     engineInstall: engineInstall(command),
     guard,
     withMessenger: (work, options = {}) =>
-      base.run(
-        async (events) => {
-          if (base.settings.offline) throw new CliError("validation_error", OFFLINE)
-          const { connection, adapter, close } = await connectedFor(command, messenger, base, { ...options, events })
-          base.track(connection)
-          try {
-            return await work(adapter)
-          } finally {
-            await close()
-          }
-        },
-        { unbounded: options.listen === true },
+      hinted(
+        base.run(
+          async (events) => {
+            if (base.settings.offline) throw new CliError("validation_error", OFFLINE)
+            const { connection, adapter, close } = await connectedFor(command, messenger, base, { ...options, events })
+            base.track(connection)
+            try {
+              return await work(adapter)
+            } finally {
+              await close()
+            }
+          },
+          { unbounded: options.listen === true },
+        ),
       ),
     withStore: (work, { name, readOnly = localRead } = {}) =>
       base.run(
@@ -833,80 +874,82 @@ export const messengerContext = (
         name === undefined ? {} : { name },
       ),
     withServices: (work, { name, readOnly = localRead } = {}) =>
-      base.run(
-        async (events) => {
-          let held: ReturnType<typeof connected> | undefined
-          let store: Promise<MessageStore> | undefined
-          let warned: Promise<MessageStore> | undefined
-          let released: Promise<void> | undefined
-          const releaseConnection = () => (released ??= held?.close() ?? Promise.resolve())
-          const openOnce = () =>
-            (store ??= openStore({
+      hinted(
+        base.run(
+          async (events) => {
+            let held: ReturnType<typeof connected> | undefined
+            let store: Promise<MessageStore> | undefined
+            let warned: Promise<MessageStore> | undefined
+            let released: Promise<void> | undefined
+            const releaseConnection = () => (released ??= held?.close() ?? Promise.resolve())
+            const openOnce = () =>
+              (store ??= openStore({
+                env: base.env,
+                command: app.command,
+                version: app.version,
+                ...(readOnly && existsSync(storePath(base.env)) ? { readOnly } : {}),
+              }))
+            const deps: ServiceDeps = {
+              messenger,
+              profile,
               env: base.env,
-              command: app.command,
-              version: app.version,
-              ...(readOnly && existsSync(storePath(base.env)) ? { readOnly } : {}),
-            }))
-          const deps: ServiceDeps = {
-            messenger,
-            profile,
-            env: base.env,
-            offline: base.settings.offline,
-            reads: messenger.history ?? "server",
-            // Turning recording off by name (--no-record, or record: false) keeps no search history either.
-            history: base.settings.record,
-            searchCatchUp: base.settings.searchCatchUp,
-            ...(base.settings.historyLimits ? { historyLimits: base.settings.historyLimits } : {}),
-            historyMuted: base.settings.historyMuted,
-            pictures: base.settings.pictureSearch,
-            reranker: base.settings.searchReranker,
-            guard,
-            ...(embedders ? { embedders } : {}),
-            connection: async () => {
-              if (base.settings.offline) throw new CliError("validation_error", OFFLINE)
-              if (released) throw new CliError("validation_error", "the read connection has already been released")
-              if (!held) {
-                let connection: MessengerAdapter | undefined
-                connection = await connectFor(command, messenger, base, {
-                  events,
-                  stored: storedMessages(messenger.provider, openOnce, () => connection?.self()),
-                })
-                if (released) {
-                  await connection.close()
-                  throw new CliError("validation_error", "the read connection has already been released")
+              offline: base.settings.offline,
+              reads: messenger.history ?? "server",
+              // Turning recording off by name (--no-record, or record: false) keeps no search history either.
+              history: base.settings.record,
+              searchCatchUp: base.settings.searchCatchUp,
+              ...(base.settings.historyLimits ? { historyLimits: base.settings.historyLimits } : {}),
+              historyMuted: base.settings.historyMuted,
+              pictures: base.settings.pictureSearch,
+              reranker: base.settings.searchReranker,
+              guard,
+              ...(embedders ? { embedders } : {}),
+              connection: async () => {
+                if (base.settings.offline) throw new CliError("validation_error", OFFLINE)
+                if (released) throw new CliError("validation_error", "the read connection has already been released")
+                if (!held) {
+                  let connection: MessengerAdapter | undefined
+                  connection = await connectFor(command, messenger, base, {
+                    events,
+                    stored: storedMessages(messenger.provider, openOnce, () => connection?.self()),
+                  })
+                  if (released) {
+                    await connection.close()
+                    throw new CliError("validation_error", "the read connection has already been released")
+                  }
+                  base.track(connection)
+                  held = connected(connection, messenger, base, events, undefined, waitsOf(command))
                 }
-                base.track(connection)
-                held = connected(connection, messenger, base, events, undefined, waitsOf(command))
-              }
-              return held.adapter
-            },
-            account: async () => accountFor(),
-            // The connect's stored lookup opens the store too; only a service reading its answer there warns.
-            store: () => {
-              warned ??= openOnce().then(async (opened) => {
-                if (messenger.history === "store") await warnUnserved(messenger, profile, base, opened)
-                return opened
-              })
-              return warned
-            },
-          }
-          try {
-            return await work(servicesFor(deps), async (read) => {
-              try {
-                return await read(await deps.connection())
-              } finally {
-                await releaseConnection()
-              }
-            })
-          } finally {
-            try {
-              await releaseConnection()
-            } finally {
-              if (store) await (await store.catch(() => undefined))?.close()
+                return held.adapter
+              },
+              account: async () => accountFor(),
+              // The connect's stored lookup opens the store too; only a service reading its answer there warns.
+              store: () => {
+                warned ??= openOnce().then(async (opened) => {
+                  if (messenger.history === "store") await warnUnserved(messenger, profile, base, opened)
+                  return opened
+                })
+                return warned
+              },
             }
-          }
-        },
-        name === undefined ? {} : { name },
+            try {
+              return await work(servicesFor(deps), async (read) => {
+                try {
+                  return await read(await deps.connection())
+                } finally {
+                  await releaseConnection()
+                }
+              })
+            } finally {
+              try {
+                await releaseConnection()
+              } finally {
+                if (store) await (await store.catch(() => undefined))?.close()
+              }
+            }
+          },
+          name === undefined ? {} : { name },
+        ),
       ),
   }
 }
