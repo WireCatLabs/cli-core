@@ -127,7 +127,8 @@ export const piecesInside = <P extends string>(
   const holds = ({ literal: piece }: { literal: string }) => {
     if ([...piece].length < TITLE_PIECE_LETTERS) return false
     const where = parts.filter(
-      ({ part, words }) => part !== "activity" && words.some(({ literal }) => literal.includes(piece)),
+      ({ part, words }) =>
+        part !== "activity" && part !== "field" && words.some(({ literal }) => literal.includes(piece)),
     )
     for (const { part } of where) held.add(part)
     return where.length > 0

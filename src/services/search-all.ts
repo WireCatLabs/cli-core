@@ -271,8 +271,8 @@ export interface SearchAllRequest {
   /** `crm` also reads the text of downloaded CRM files under the same viewers; false when the profile denies it. */
   crmFiles?: boolean
   /**
-   * `crm` also finds deals and leads by the meaning of their activities' text, shown in the hit; false when the
-   * profile denies reading activities.
+   * `crm` also finds deals and leads by the words and the meaning of their activities' text, shown in the hit; false
+   * when the profile denies reading activities.
    */
   crmActivities?: boolean
   /**
@@ -716,6 +716,7 @@ export const searchAll = async (
             without,
             ...(request.exact ? { exact: true } : {}),
             ...(request.crmKinds === undefined ? {} : { kinds: request.crmKinds }),
+            ...(request.crmActivities === false ? { activities: false } : {}),
             viewers,
             limit: Math.min(depth, 500),
             ...(chosen === undefined ? {} : { accounts: chosen }),

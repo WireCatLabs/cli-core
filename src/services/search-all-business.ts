@@ -6,8 +6,8 @@ import type { SearchAllItem } from "./search-all.js"
 export const OWN_BUSINESS: AccountKey = { provider: "business", account: INTERNAL_NOTES }
 
 export const BUSINESS_WORDS_ONLY =
-  "invoices, payments, orders, contracts, subscriptions, products and wallets are found by the words of their " +
-  "numbers and names only"
+  "invoices, payments, orders, contracts, subscriptions, products, wallets and wallet transactions are found by the " +
+  "words of their numbers, names, lines and descriptions only"
 
 export interface BusinessLane {
   items: SearchAllItem[]

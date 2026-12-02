@@ -48,13 +48,13 @@ export const addCrmSearchAll = (
   const all = annotate(new Command("all"), { effects: LOCAL_READ, partial: true, output: { entity: "hit" } })
     .summary(`search stored ${deals}, messages, notes, calendar events and meetings`)
     .description(
-      `search the CRM's ${deals} by the words of their title, company, contacts and activities, and the ` +
+      `search the CRM's ${deals} by the words of their title, company, contacts, activities and field values, and the ` +
         "messages, notes, calendar events and meetings other WireCat tools stored — best match first. Use it when " +
         "you do not know where something was written",
     )
     .argument(
       "<query...>",
-      `words and "phrases"; ${deals} match the words of their title, company, contacts and activities`,
+      `words and "phrases"; ${deals} match the words of their title, company, contacts, activities and field values`,
     )
     .addHelpText(
       "after",

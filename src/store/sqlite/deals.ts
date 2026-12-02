@@ -36,6 +36,7 @@ import { type CopyViewer, seenBy, viewerSql } from "./copy-viewer.js"
 import { activityTexts } from "./crm-activities.js"
 import { crmAccountPrefix } from "./crm-rows.js"
 import { stageEntriesOf } from "./crm-stage-entries.js"
+import { fieldTextsOf, jsonField, providerMetadataOf } from "./deal-metadata.js"
 import { linkKind } from "./link-kinds.js"
 import { type Author, authorActor, authorOf, evidenceOf, linkEvidence, projectId, projectOf } from "./memories.js"
 import { requiredThing } from "./notes.js"
@@ -225,8 +226,8 @@ export interface DealFilter {
 
 export interface DealSearch {
   /**
-   * Words of the title, the company or a contact's name, e-mail or phone, each in any letter case; a word may be a
-   * phrase, whose words must follow each other.
+   * Words of the title, the company, a contact's name, e-mail or phone, an activity, a CRM field's value or the reason
+   * it was closed, each in any letter case; a word may be a phrase, whose words must follow each other.
    */
   words: string[]
   /** A row holding any of the words matches, those holding more first; otherwise every word is needed. */
@@ -239,14 +240,19 @@ export interface DealSearch {
   accounts?: AccountKey[]
   /** Only these kinds; absent, deals and leads. */
   kinds?: readonly DealKind[]
+  /** False leaves the activities' words out, for a profile that may not read them. */
+  activities?: boolean
   viewers?: CopyViewer[]
   /** 1–500, 100 by default. */
   limit?: number
   offset?: number
 }
 
-/** Where a deal's or a lead's words are searched: its title, its company, the people on it, its CRM activities. */
-export type DealPart = "title" | "company" | "contact" | "activity"
+/**
+ * Where a deal's or a lead's words are searched: its title, its company, the people on it, its CRM activities, and
+ * the values of its CRM fields with the reason it was closed or lost.
+ */
+export type DealPart = "title" | "company" | "contact" | "activity" | "field"
 
 export interface FoundDeal extends Deal {
   /** Where the query's words were found, in the order of `DealPart`. */
@@ -324,34 +330,10 @@ const MAX_PEOPLE = 20
 
 const iso = (value: unknown) => new Date(Number(value)).toISOString()
 
-const jsonField = (metadata: unknown, key: string): string | null => {
-  if (metadata == null) return null
-  try {
-    const value = (JSON.parse(String(metadata)) as Record<string, unknown>)[key]
-    return typeof value === "string" ? value : null
-  } catch {
-    return null
-  }
-}
-
-const isValue = (value: unknown): value is CrmValue =>
-  typeof value === "object" && value !== null && !Array.isArray(value) && "label" in value && "value" in value
-
-const providerMetadataOf = (metadata: unknown): Record<string, CrmValue> => {
-  if (metadata == null) return {}
-  try {
-    return Object.fromEntries(
-      Object.entries(JSON.parse(String(metadata)) as Record<string, unknown>).filter(([, value]) => isValue(value)),
-    ) as Record<string, CrmValue>
-  } catch {
-    return {}
-  }
-}
-
 const accountOf = (provider: unknown, external: unknown) =>
   provider == null ? null : { provider: String(provider), account: String(external) }
 
-const DEAL_PARTS: readonly DealPart[] = ["title", "company", "contact", "activity"]
+const DEAL_PARTS: readonly DealPart[] = ["title", "company", "contact", "activity", "field"]
 /** Below five letters one edit turns too many names into each other (Ivan, Ivas). */
 const NEAR_NAME = 5
 const listOf = (json: unknown): string[] => {
@@ -801,6 +783,7 @@ export const dealOperationsOver = (context: StoreContext) => {
     },
     find: async (wanted: DealSearch): Promise<ListResult<FoundDeal>> => {
       const { words, anyWord, without = [], exact = false, accounts, kinds = DEAL_KINDS, limit, offset = 0 } = wanted
+      const withActivities = wanted.activities !== false
       const clauses = clausesOf(words)
       const excluded = clausesOf(without).map((clause) => clause.map((token) => [probeOf(token)]))
       const most = Math.min(Math.max(limit ?? 100, 1), 500)
@@ -851,10 +834,10 @@ export const dealOperationsOver = (context: StoreContext) => {
           // `+7 916 123-45-67` is one number to whoever types `79161234567`.
           for (const phone of phones) texts.add(phone.replace(/\D/g, ""))
         }
-        const activities = activityTexts(database, kind)
+        const activities = withActivities ? activityTexts(database, kind) : new Map<string, string[]>()
         return database
           .prepare(
-            `SELECT d.id, d.account_id, d.external_id, d.title, d.updated_at, a.provider, a.external_id AS account, o.name AS company, ` +
+            `SELECT d.id, d.account_id, d.external_id, d.title, d.updated_at, d.metadata, a.provider, a.external_id AS account, o.name AS company, ` +
               "CASE WHEN json_valid(d.metadata) THEN json_extract(d.metadata, '$.company_name') END AS own_company, " +
               "CASE WHEN json_valid(d.metadata) THEN json_extract(d.metadata, '$.contact_name') END AS own_contact, " +
               "CASE WHEN json_valid(d.metadata) THEN json_extract(d.metadata, '$.assignee') END AS assignee " +
@@ -879,6 +862,7 @@ export const dealOperationsOver = (context: StoreContext) => {
                 part: "activity" as const,
                 words: wordsOf(text),
               })),
+              ...fieldTextsOf(row.metadata).map((text) => ({ part: "field" as const, words: wordsOf(text) })),
             ],
           }))
           .filter(({ parts }) => !excluded.some((not) => parts.some(({ words: held }) => clauseIn(not, held, exact))))
@@ -937,7 +921,7 @@ export const dealOperationsOver = (context: StoreContext) => {
         const names = new Set<string>()
         for (const { parts } of records)
           for (const { part, words: held } of parts)
-            if (part !== "activity")
+            if (part !== "activity" && part !== "field")
               for (const word of held) if (word.literal.length >= NEAR_NAME) names.add(word.literal)
         for (const literal of new Set(probes.flat().map((probe) => probe.literal))) {
           if (literal.length < NEAR_NAME) continue

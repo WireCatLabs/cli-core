@@ -76,10 +76,11 @@ it("skips deals with the reason when the query names a field a title does not ha
     {
       resource: "crm",
       code: "validation_error",
-      reason: "deals and leads are found by the words of their title, company, contacts and activities only",
+      reason:
+        "deals and leads are found by the words of their title, company, contacts, activities and field values only",
     },
   ])
-  expect(() => titleWords("клиник title:/x/")).toThrow(/activities only/)
+  expect(() => titleWords("клиник title:/x/")).toThrow(/field values only/)
   expect(() => titleWords("NOT клиника")).toThrow(/beside the words a hit must not hold/)
 })
 

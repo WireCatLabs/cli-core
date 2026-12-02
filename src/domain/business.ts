@@ -4,8 +4,17 @@ import { moneyLabel } from "./money.js"
 
 /** @experimental */
 export const CATALOG_KINDS = ["product", "service"] as const
-/** What the `business` lane of `search all` reads; transactions are too many to fold per query. @experimental */
-export const BUSINESS_KINDS = ["invoice", "payment", "order", "contract", "subscription", "product", "wallet"] as const
+/** What the `business` lane of `search all` reads. @experimental */
+export const BUSINESS_KINDS = [
+  "invoice",
+  "payment",
+  "order",
+  "contract",
+  "subscription",
+  "product",
+  "wallet",
+  "transaction",
+] as const
 /** @experimental */
 export type BusinessKind = (typeof BUSINESS_KINDS)[number]
 /** @experimental */

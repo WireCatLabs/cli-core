@@ -389,7 +389,9 @@ Its messages take the same server step as `search messages` (`--backend`, defaul
 `messages.searchAll`); mail and notes are always the local store's. The `crm` and `business` lanes fold short
 titles in memory per query, with no index. `deals.find` reads deal and lead titles, their company's name and their
 contacts' names, e-mails and phones (not the owner's; for a CRM copy, only that CRM's contact record), and the person
-and company a CRM keeps on the item itself (`CrmItem.contactName`, `companyName`: a lead with nobody linked), and matches
+and company a CRM keeps on the item itself (`CrmItem.contactName`, `companyName`: a lead with nobody linked), the
+words of its activities (left out with `activities: false`, for a profile that may not read them), and the values of
+its CRM fields (`CrmValue.value`, never the label) with the reason it was closed or lost, and matches
 whole words: a query word matches a stored word it begins (four letters or more) or one of the same stem; a phrase's
 words must follow each other; when nothing matches, `correctWords` corrects a misspelt word against those same words
 once, and the hits say `match: corrected`. The `crm` lane also reads the text of downloaded CRM files
@@ -399,8 +401,9 @@ gets each copy's own rule for deals, leads and files ([CRM.md § Client files](C
 The `tracker` lane reads every tracker account's issues, projects and comments through `store.tracker.find` over
 `tracker_item_words` ([TRACKER.md](TRACKER.md#search-all)), hits `issue`, `project` and `issue_comment` with ref
 `tracker:<provider>/<account>/<kind>/<id>`.
-`store.business.find` (`src/store/sqlite/business-search.ts`) reads the numbers and names of invoices, payments,
-orders, contracts, subscriptions, products and wallets ([KNOWLEDGE.md § Money](KNOWLEDGE.md#money)), each word at a
+`store.business.find` (`src/store/sqlite/business-search.ts`) reads the numbers, names and line descriptions of
+invoices, payments, orders, contracts, subscriptions, products, wallets and wallet transactions
+([KNOWLEDGE.md § Money](KNOWLEDGE.md#money)), each word at a
 word start. A business hit's
 account is one record's: the oldest live one of `records.entity_type`/`entity_id`, else the oldest deleted one, and
 only for a row whose `source` is `import:<provider>`; under `--source` the lane reads the import accounts the list names,

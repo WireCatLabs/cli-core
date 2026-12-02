@@ -15,7 +15,7 @@ export const QUICK_WORDS_ONLY = "--quick searches words only"
  */
 export const titleWords = (
   text: string,
-  refused = "deals and leads are found by the words of their title, company, contacts and activities only",
+  refused = "deals and leads are found by the words of their title, company, contacts, activities and field values only",
 ): WordsQuery => wordsQueryOf(parseLucene(text, SEARCH_QUERY).root, refused)
 
 /** A question finds by any of its words, so «что», «кто» or "the" would match nearly every record. */

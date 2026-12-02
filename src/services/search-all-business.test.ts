@@ -14,7 +14,7 @@ const ALPHA = { provider: "sheet", account: "alpha" }
 const BETA = { provider: "sheet", account: "beta" }
 const org = (role: string, id = "c-1") => ({ role, type: "organization", external_id: id })
 
-/** One record of each lane type, each found by "nimbus", and a transaction and a custom record that must not be. */
+/** One record of each lane type, each found by "nimbus", and a custom record that must not be. */
 const ALPHA_RECORDS = [
   upsert("organization", "c-1", { name: "Nimbus Labs" }),
   upsert(
@@ -60,7 +60,14 @@ const ALPHA_RECORDS = [
   upsert(
     "transaction",
     "t-1",
-    { direction: "out", amount: "1.00", date: "2026-11-01", description: "Nimbus fee" },
+    {
+      direction: "out",
+      amount: "1.00",
+      date: "2026-11-01",
+      description: "Nimbus fee",
+      counterparty_name: "Orbital Post",
+      reference: "REF-5521",
+    },
     { relations: [{ role: "wallet", type: "wallet", external_id: "w-1" }] },
   ),
   upsert("custom:quote", "q-1", { title: "Nimbus quote" }),
@@ -114,12 +121,23 @@ describe("search all, business lane", () => {
     expect(RESOURCES_SEARCHED).toContain("business")
   })
 
-  it("finds every lane type by its number or name, and neither transactions nor custom records", async () => {
+  it("finds every lane type by its number or name, and no custom record", async () => {
     const store = await fixture()
     const found = await business(store, "nimbus")
     expect(found.searched).toEqual(["business"])
     expect(found.items.map(({ kind }) => kind).sort()).toEqual(
-      ["contract", "invoice", "invoice", "order", "payment", "product", "product", "subscription", "wallet"].sort(),
+      [
+        "contract",
+        "invoice",
+        "invoice",
+        "order",
+        "payment",
+        "product",
+        "product",
+        "subscription",
+        "transaction",
+        "wallet",
+      ].sort(),
     )
     expect(found.items.every(({ foundBy }) => foundBy.join() === "title")).toBe(true)
     expect(found.accounts).toEqual([
@@ -131,6 +149,7 @@ describe("search all, business lane", () => {
 
   it.each([
     ["INV-77", "invoice"],
+    ["rent", "invoice"],
     ["wire 4410", "payment"],
     ["PO-12", "order"],
     ["acme supply", "order"],
@@ -142,6 +161,9 @@ describe("search all, business lane", () => {
     ["nimbus-r1", "product"],
     ["main card", "wallet"],
     ["nimbus bank", "wallet"],
+    ["fee", "transaction"],
+    ["orbital post", "transaction"],
+    ["REF-5521", "transaction"],
   ])("finds %s in the %s it names", async (text, kind) => {
     const store = await fixture()
     const found = await business(store, `"${text}"`, [ALPHA])
@@ -165,7 +187,7 @@ describe("search all, business lane", () => {
       account: "alpha",
       review: "proposed",
       sourceRecord: { provider: "sheet", account: "alpha", externalId: "i-1" },
-      text: "INV-77 · Nimbus Labs",
+      text: "INV-77 · Nimbus Labs · Rent",
     })
     expect(hit?.title).toBe((await store.refs.summaries([invoice])).get(invoice)?.title)
     expect(hit?.title).toContain("INV-77")
@@ -280,7 +302,7 @@ describe("search all, business lane", () => {
     expect(direct.skipped).toEqual([])
     await store.accounts.saveAccountGroup("books", ["sheet:alpha"])
     const grouped = await search("group:books")
-    expect(grouped.items.length).toBe(7)
+    expect(grouped.items.length).toBe(8)
     expect(grouped.items.every(({ account }) => account === "alpha")).toBe(true)
     expect(grouped.accounts).toEqual([{ resource: "business", provider: "sheet", account: "alpha" }])
   })
