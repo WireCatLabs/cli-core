@@ -393,6 +393,9 @@ headings.
 | `order.status` | `validation_error` | a rejected or deleted order's status does not change |  |
 | `order.total` | `validation_error` | an order with lines names its currency and totals their sum |  |
 | `organization.ambiguous` | `validation_error` | more than one organization matches; name the one meant as a reference |  |
+| `organization.domain-free-mail` | `validation_error` | a free mail or sending domain names no company: anyone has an address there |  |
+| `organization.domain-held` | `conflict` | another organization holds the domain; one domain names one company |  |
+| `organization.domain-invalid` | `validation_error` | the value is not an internet domain, such as example.com |  |
 | `organization.erase-blocked` | `validation_error` | an invoice, order, subscription or a row the organization wrote still names it; change those first, nothing was deleted |  |
 | `organization.not-found` | `not_found` | no stored organization has that id |  |
 | `organization.own` | `validation_error` | the organization is one of your own companies and is never deleted |  |

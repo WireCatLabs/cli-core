@@ -108,6 +108,16 @@ company by id with its `domain` identities, the owner's role and position from a
 about text, files and folders. Only the owner's confirmed links count. Texts are whole; a caller cuts them.
 `accounts.setOrganization(key, organization, scope?)` files an account under an organization and makes it `work`.
 
+The owner's writes, for `wcat owner update` and `wcat owner companies`: `knowledge.renameOwner(name)` sets the owner's
+row's name, which no sync changes. `knowledge.addOwnCompany({ name, domains })` looks before it makes: the
+organization holding one of the domains (a `domain` identity, or an `email` or `org-email` address at it), else the one
+of exactly that folded name, else a new `company` of scope `work`; more than one match is `organization.ambiguous`
+with `candidates`. It then adds the domains and marks it own as `setOwnOrganization` does.
+`knowledge.addOrganizationDomains(organization, domains)` adds `domain` identities (method `owner`). Both normalise a
+domain (lower case, no scheme, `www.` or path) and refuse free mail and sending platforms
+(`organization.domain-free-mail`, by `companyDomainOf`) and a domain another organization holds
+(`organization.domain-held`, naming it), before anything is written.
+
 ## Testing
 
 `acmeScenario(store)` in `@wirecat/cli-core/testing` builds plan §8's synthetic scenario through the CRM sync

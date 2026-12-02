@@ -7,6 +7,7 @@ import { refuseDomainsOf } from "./domain-organizations.js"
 import type { ORGANIZATION_KINDS, SCOPES } from "./knowledge.js"
 import type { StoreContext } from "./open.js"
 import { categorySql, type OrganizationFilter } from "./organization-categories.js"
+import { companyDomain, holdDomains } from "./organization-domains.js"
 import { eraseOrganization, type OrganizationErasure } from "./organization-erase.js"
 import { queryFilter } from "./query-filter.js"
 import { thingOf } from "./things.js"
@@ -57,6 +58,12 @@ export interface OrganizationsStore {
   /** The owner's own companies: the owner's mark, else a CRM's own-company flag (`metadata.own`). */
   ownOrganizations(): Promise<Organization[]>
   /**
+   * The owner gives an organization its website domains, as `domain` identities. Free mail is refused
+   * (`organization.domain-free-mail`), and so is a domain another organization holds (`organization.domain-held`,
+   * naming it); nothing is written then. Answers all its domains.
+   */
+  addOrganizationDomains(organization: string, domains: readonly string[]): Promise<{ ref: string; domains: string[] }>
+  /**
    * Deletes an organization and what memo knows of it alone; see `eraseOrganization`. `apply: false` answers what
    * would go and changes nothing. The owner's alone; refused for the owner's own companies.
    */
@@ -73,6 +80,26 @@ export const organizationsStoreOver = (context: StoreContext): OrganizationsStor
     }),
   ...organizationsReadsOver(context),
 })
+
+/** The owner's word that an organization is his own, or not; `null` hands it back to a CRM's flag. */
+export const markOwn = (
+  { database, now }: Pick<StoreContext, "database" | "now">,
+  id: number,
+  own: boolean | null,
+): { ref: string; own: boolean } | undefined => {
+  const set =
+    own === null
+      ? "json_remove(coalesce(metadata, '{}'), '$.own', '$.own_by')"
+      : `json_set(coalesce(metadata, '{}'), '$.own', json('${own}'), '$.own_by', 'owner')`
+  const row = database
+    .prepare(
+      `UPDATE organizations SET metadata = ${set}, updated_at = ? WHERE id = ? AND deleted_at IS NULL RETURNING id, metadata`,
+    )
+    .get(now(), id)
+  if (!row) return undefined
+  const metadata = JSON.parse(String(row.metadata ?? "{}")) as { own?: unknown }
+  return { ref: `organization:${row.id}`, own: metadata.own === true }
+}
 
 const organizationsReadsOver = ({ database, now }: StoreContext): Omit<OrganizationsStore, "eraseOrganization"> => ({
   organizations: async (query, filter = {}) => {
@@ -132,19 +159,19 @@ const organizationsReadsOver = ({ database, now }: StoreContext): Omit<Organizat
   setOwnOrganization: async (organization, own) =>
     write(database, () => {
       const thing = thingOf(database, organization.includes(":") ? organization : `organization:${organization}`)
-      const set =
-        own === null
-          ? "json_remove(coalesce(metadata, '{}'), '$.own', '$.own_by')"
-          : `json_set(coalesce(metadata, '{}'), '$.own', json('${own}'), '$.own_by', 'owner')`
-      const row =
-        thing?.type === "organization" &&
-        database
-          .prepare(
-            `UPDATE organizations SET metadata = ${set}, updated_at = ? WHERE id = ? AND deleted_at IS NULL RETURNING id, metadata`,
-          )
-          .get(now(), thing.id)
+      const row = thing?.type === "organization" && markOwn({ database, now }, thing.id, own)
       if (!row) throw new CliError("not_found", `no organization ${organization}`)
-      const metadata = JSON.parse(String(row.metadata ?? "{}")) as { own?: unknown }
-      return { ref: `organization:${row.id}`, own: metadata.own === true }
+      return row
+    }),
+  addOrganizationDomains: async (organization, domains) =>
+    write(database, () => {
+      const wanted = domains.map(companyDomain)
+      const thing = thingOf(database, organization.includes(":") ? organization : `organization:${organization}`)
+      const live =
+        thing?.type === "organization" &&
+        database.prepare("SELECT id FROM organizations WHERE id = ? AND deleted_at IS NULL").get(thing.id)
+      if (!live)
+        throw new CliError("not_found", `no organization ${organization}`, { reason: "organization.not-found" })
+      return { ref: `organization:${live.id}`, domains: holdDomains({ database, now }, Number(live.id), wanted) }
     }),
 })

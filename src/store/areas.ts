@@ -44,6 +44,14 @@ export type { TransactionFilter } from "./sqlite/money-transactions.js"
 export type { Link, LinkInput, LinkListFilter, Note } from "./sqlite/notes.js"
 export type { OrderFilter } from "./sqlite/orders.js"
 export type { OrganizationErasure } from "./sqlite/organization-erase.js"
+export {
+  type OwnerProfile,
+  PROFILE_ROLE,
+  type ProfileCompany,
+  type ProfileFile,
+  type ProfileFolder,
+  type ProfileText,
+} from "./sqlite/owner-profile.js"
 export { type ListedPerson, PEOPLE_SORTS, type PeopleSort } from "./sqlite/people-list.js"
 export type { PersonDoubt } from "./sqlite/person-doubts.js"
 export type { PersonErasure } from "./sqlite/person-erase.js"

@@ -180,3 +180,88 @@ describe("an account's path", () => {
     })
   })
 })
+
+describe("the owner's own writes", () => {
+  it("renames the owner, even on a fresh store", async () => {
+    const { store } = await setup()
+    const me = (await store.knowledge.ownerProfile()).person.ref
+    expect(await store.knowledge.renameOwner("  Noor Haddad ")).toEqual({ ref: me, name: "Noor Haddad" })
+    expect((await store.knowledge.ownerProfile()).person).toMatchObject({ ref: me, name: "Noor Haddad" })
+    await expect(store.knowledge.renameOwner(" ")).rejects.toMatchObject({ code: "validation_error" })
+  })
+
+  it("finds the company by an address at its domain before its name, and makes none twice", async () => {
+    const { store, sql } = await setup()
+    const byMail = await store.knowledge.addOrganization({ kind: "company", name: "acme-test.org" })
+    await store.knowledge.addOrganization({ kind: "company", name: "Acme Test" })
+    await sql(
+      "INSERT INTO identities (provider, external_id, created_at, updated_at) VALUES ('email', 'bob@acme-test.org', 1, 1)",
+    )
+    await sql(
+      "INSERT INTO organization_identities (identity_id, organization_id, method, author, created_at, updated_at) " +
+        "SELECT id, ?, 'domain', 'rules', 1, 1 FROM identities WHERE external_id = 'bob@acme-test.org'",
+      Number(byMail.id),
+    )
+
+    expect(await store.knowledge.addOwnCompany({ name: "Acme Test", domains: ["https://www.Acme-Test.org/"] })).toEqual(
+      {
+        ref: byMail.ref,
+        created: false,
+      },
+    )
+    expect((await store.knowledge.ownerProfile()).companies).toEqual([
+      expect.objectContaining({ ref: byMail.ref, ownBy: "owner", domains: ["acme-test.org"] }),
+    ])
+    expect(await store.knowledge.addOwnCompany({ name: "Other name", domains: ["acme-test.org"] })).toEqual({
+      ref: byMail.ref,
+      created: false,
+    })
+  })
+
+  it("marks the one of that name, makes a work company when none, and refuses two", async () => {
+    const { store } = await setup()
+    const northwind = await store.knowledge.addOrganization({ kind: "company", name: "Northwind" })
+    expect(await store.knowledge.addOwnCompany({ name: "northwind" })).toEqual({ ref: northwind.ref, created: false })
+
+    const made = await store.knowledge.addOwnCompany({ name: "Harbour Labs", domains: ["harbour-labs.example"] })
+    expect(made.created).toBe(true)
+    expect(await store.knowledge.organizations(parseLucene(`id:${made.ref.split(":")[1]}`))).toEqual([
+      expect.objectContaining({ kind: "company", scope: "work", own: true, ownBy: "owner" }),
+    ])
+
+    await store.knowledge.addOrganization({ kind: "company", name: "Twin Co" })
+    await store.knowledge.addOrganization({ kind: "company", name: "Twin Co" })
+    await expect(store.knowledge.addOwnCompany({ name: "Twin Co" })).rejects.toMatchObject({
+      details: { reason: "organization.ambiguous", candidates: [expect.any(String), expect.any(String)] },
+    })
+  })
+
+  it("refuses free mail and a domain another organization holds, and writes nothing then", async () => {
+    const { store } = await setup()
+    const acme = await store.knowledge.addOrganization({ kind: "company", name: "Acme Test" })
+    const northwind = await store.knowledge.addOrganization({ kind: "company", name: "Northwind" })
+    await store.knowledge.addOrganizationDomains(acme.ref, ["acme-test.org"])
+
+    await expect(store.knowledge.addOwnCompany({ name: "Fresh Co", domains: ["gmail.com"] })).rejects.toMatchObject({
+      details: { reason: "organization.domain-free-mail" },
+    })
+    await expect(store.knowledge.addOwnCompany({ name: "Fresh Co", domains: ["not a domain"] })).rejects.toMatchObject({
+      details: { reason: "organization.domain-invalid" },
+    })
+    expect(await store.knowledge.organizations(parseLucene("name:Fresh*"))).toEqual([])
+
+    await expect(
+      store.knowledge.addOrganizationDomains(northwind.ref, ["northwind.example", "acme-test.org"]),
+    ).rejects.toMatchObject({
+      code: "conflict",
+      details: { reason: "organization.domain-held", organization: acme.ref },
+    })
+    expect(await store.knowledge.addOrganizationDomains(northwind.ref, ["northwind.example"])).toEqual({
+      ref: northwind.ref,
+      domains: ["northwind.example"],
+    })
+    await expect(store.knowledge.addOrganizationDomains("organization:999", ["x.example"])).rejects.toMatchObject({
+      code: "not_found",
+    })
+  })
+})

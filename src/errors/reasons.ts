@@ -750,6 +750,12 @@ const OTHERS: Entry[] = [
   ),
   validation("organization.unnamed", "a free mailbox names no company; name the organization or the company"),
   validation("organization.ambiguous", "more than one organization matches; name the one meant as a reference"),
+  validation("organization.domain-invalid", "the value is not an internet domain, such as example.com"),
+  validation(
+    "organization.domain-free-mail",
+    "a free mail or sending domain names no company: anyone has an address there",
+  ),
+  ["organization.domain-held", "conflict", "another organization holds the domain; one domain names one company"],
   validation("identity.shared-phone", "more than six people share the phone number, so it proposes no one"),
   validation("identity.common-name", "more than six people have the name, so it proposes no one"),
   validation("identity.not-a-person", "a bot, a program or an organization is never proposed as a person by name"),

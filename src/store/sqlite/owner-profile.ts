@@ -1,11 +1,15 @@
+import { CliError } from "@wirecat/cli-base"
 import { ADDED_ACCOUNT, ADDED_PROVIDER } from "../../domain/providers.js"
 import { usableLinkSql } from "../../domain/relations.js"
+import { fold } from "../normalize.js"
 import type { PersonRecord } from "../types.js"
 import { ownerPerson } from "./actors.js"
 import { linkKind } from "./link-kinds.js"
 import type { StoreContext } from "./open.js"
-import { organizationOf } from "./organizations.js"
+import { companyDomain, domainHolders, holdDomains } from "./organization-domains.js"
+import { markOwn, organizationOf } from "./organizations.js"
 import { personByUid } from "./person-links.js"
+import { write } from "./transaction.js"
 
 type Row = Record<string, unknown>
 
@@ -64,9 +68,24 @@ export interface OwnerProfile {
 export interface OwnerProfileStore {
   /** Who the owner is and the owner's own companies, with what tells about each: one read for an agent. */
   ownerProfile(): Promise<OwnerProfile>
+  /** The owner's name, as the owner gives it; no sync renames the owner's row. */
+  renameOwner(name: string): Promise<{ ref: string; name: string }>
+  /**
+   * Marks the company the owner names as his own, looking before it makes one: the organization that holds one of
+   * `domains` (as a domain or an address at it), else the one of exactly this name, else a new company of scope
+   * `work`. More than one match is refused (`organization.ambiguous`, with `candidates`) for the owner to name the one
+   * meant. The domains then join it, refused as `addOrganizationDomains` refuses them, with nothing written.
+   */
+  addOwnCompany(input: { name: string; domains?: readonly string[] }): Promise<{ ref: string; created: boolean }>
 }
 
 const iso = (value: unknown) => new Date(Number(value)).toISOString()
+
+const nameOf = (input: string): string => {
+  const name = input.trim()
+  if (!name || name.length > 200) throw new CliError("validation_error", "a name takes 1–200 characters")
+  return name
+}
 
 export const ownerProfileOver = (context: StoreContext): OwnerProfileStore => {
   const { database, now } = context
@@ -145,7 +164,49 @@ export const ownerProfileOver = (context: StoreContext): OwnerProfileStore => {
       position: typeof row?.position === "string" ? row.position : null,
     }
   }
+  const ambiguous = (name: string, ids: number[]) =>
+    new CliError(
+      "validation_error",
+      `${ids.length} organizations match ${name} (${ids.map((id) => `organization:${id}`).join(", ")}); ` +
+        "name the one meant as a reference",
+      { reason: "organization.ambiguous", candidates: ids.map((id) => `organization:${id}`) },
+    )
   return {
+    renameOwner: async (input) =>
+      write(database, () => {
+        const name = nameOf(input)
+        const owner = ownerPerson(database).id
+        database.prepare("UPDATE persons SET name = ?, updated_at = ? WHERE id = ?").run(name, now(), owner)
+        return { ref: `person:${owner}`, name }
+      }),
+    addOwnCompany: async ({ name: input, domains = [] }) =>
+      write(database, () => {
+        const name = nameOf(input)
+        const wanted = [...new Set(domains.map(companyDomain))]
+        let found = [...new Set(wanted.flatMap((domain) => domainHolders(database, domain)))]
+        if (found.length > 1) throw ambiguous(name, found)
+        if (!found.length)
+          found = database
+            .prepare("SELECT id, name FROM organizations WHERE deleted_at IS NULL ORDER BY id")
+            .all()
+            .filter((row) => fold(String(row.name)).trim() === fold(name))
+            .map((row) => Number(row.id))
+        if (found.length > 1) throw ambiguous(name, found)
+        const at = now()
+        const id =
+          found[0] ??
+          Number(
+            database
+              .prepare(
+                "INSERT INTO organizations (kind, name, scope, created_at, updated_at) VALUES ('company', ?, 'work', ?, ?) " +
+                  "RETURNING id",
+              )
+              .get(name, at, at)?.id,
+          )
+        holdDomains(context, id, wanted)
+        markOwn(context, id, true)
+        return { ref: `organization:${id}`, created: found[0] === undefined }
+      }),
     ownerProfile: async () => {
       const owner = ownerPerson(database).id
       const record = personByUid(context, String(owner)) ?? { uid: String(owner), name: null, identities: [] }
