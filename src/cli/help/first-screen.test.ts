@@ -6,6 +6,7 @@ import { commandsCommand } from "../commands-command.js"
 import { NO_EFFECTS } from "../effects.js"
 import { type ProgramDefinition, run } from "../program.js"
 import { firstScreen, installHelp } from "./first-screen.js"
+import { GROUP_HELP_BYTES } from "./group-help.js"
 
 const app = { command: "tg", appName: "tg-cli", envPrefix: "TG", description: "Telegram for scripts", version: "1.0.0" }
 
@@ -39,7 +40,7 @@ const call = async (argv: string[], definition: ProgramDefinition = fakeTool, tt
 }
 
 describe("the first screen", () => {
-  it("shows the pitch, what the tool does, the other tools and where to go next on --help", async () => {
+  it("shows the pitch, the skill for agents, what the tool does, wcat's search and where to go next on --help", async () => {
     const { code, stdout } = await call(["--help"])
 
     expect(code).toBe(0)
@@ -48,35 +49,19 @@ describe("the first screen", () => {
 
       Usage: tg <profile> <command> [options]
       Account commands start with your profile, a name you choose; none is ever assumed.
+      For agents: tg skill show — read it before anything else
 
       What you can do:
         review --since 1d       who owes whom what, across every chat
         search all "invoice"    messages, files and voice notes as text, offline
 
-      Works with:
-        max                     MAX in the same local store: search, review and tasks offline
-        wa                      WhatsApp in the same local store: search, review and tasks offline
-        zm                      Zoom meetings: transcripts and summaries, searchable with your other WireCat data
-        drive                   Google Drive and Docs as local text, searchable with your other WireCat data
-        gcal                    Google Calendar events, searchable with your other WireCat data
-        wcat context <person>   one person across messengers, mail, notes and meetings
-        files                   notes folders, Obsidian vaults, PDF and Word files, searchable with your other WireCat data
-        mail                    IMAP mail in the same local store: search your mailbox offline, next to your other WireCat data
-        b24                     Bitrix24 CRM: deals, leads and pipelines, searchable with your other WireCat data
-        amo                     amoCRM and Kommo: deals, contacts and companies, searchable with your other WireCat data
-        attio                   Attio CRM: deals, people and companies, searchable with your other WireCat data
-        pbx                     Asterisk PBX calls and recordings, searchable with your other WireCat data
-        notion                  Notion pages and databases as local text, searchable with your other WireCat data
-        ydisk                   Yandex Disk folders as local text, searchable with your other WireCat data
-        wordpress               WordPress posts and pages, searchable with your other WireCat data
-        linear                  Linear issues and projects, searchable with your other WireCat data
-        hubspot                 HubSpot CRM: deals, contacts, companies and pipelines, searchable with your other WireCat data
+      Search everything:    wcat search all '<words>' --compact   this tool's data with mail, chats and notes
+      Other WireCat tools:  wcat --help
 
       Start here:   tg personal setup  (any profile name works)
                     tg session list    your profiles and their logged-in accounts
       Next:         tg commands        every command, by section
-                    tg help options    output, offline, timeouts, dry run
-      For agents:   tg skill show      rules and the discovery loop"
+                    tg help options    output, offline, timeouts, dry run"
     `)
   })
 
@@ -185,6 +170,43 @@ describe("the first screen", () => {
     expect(out.join("")).not.toContain("profile")
     expect(out.join("")).not.toContain("  wcat context <person>")
     expect(out.join("")).toMatch(/wcat help options\s+the options every command takes/)
+  })
+
+  it("names the other tools in one wrapped line on wcat's own screen", () => {
+    const program = new Command("wcat").description("context about people")
+    program.addCommand(leaf("context", "one person"))
+    const screen = firstScreen(program, { profile: false })
+
+    expect(screen).toMatch(/\nWorks with: tg, max, wa, zm, drive,/)
+    expect(screen).not.toContain("wcat search all")
+    expect(screen.split("\n").every((line) => line.length <= 100)).toBe(true)
+  })
+
+  it("lists a big group's sub-groups on its --help, not every command", async () => {
+    const api = new Command("api").description("the service's own API")
+    for (const name of ["issues", "teams"]) {
+      const group = new Command(name).description(`${name} operations`)
+      for (let at = 0; at < 60; at++) group.addCommand(leaf(`${name}-${at}`, `the ${name} operation number ${at}`))
+      api.addCommand(group)
+    }
+    for (let at = 0; at < 100; at++) api.addCommand(leaf(`op-${at}`, `the operation number ${at}`))
+    const flat = new Command("bots").description("bot API")
+    for (let at = 0; at < 120; at++) flat.addCommand(leaf(`call-${at}`, `the bot operation number ${at}`))
+    const { stdout } = await call(["api", "--help"], { ...fakeTool, commands: () => [api, flat] })
+
+    expect(Buffer.byteLength(stdout)).toBeLessThan(GROUP_HELP_BYTES)
+    expect(stdout).toContain("Usage: tg <profile> api")
+    expect(stdout).toMatch(/220 commands, in 2 groups:\n {2}issues {2}60 commands {3}issues operations\n/)
+    expect(stdout).toContain("and 100 more on their own: tg commands api")
+    expect(stdout).toContain("One group's commands: tg commands api <group>")
+    expect(stdout).not.toContain("op-0")
+
+    const bots = (await call(["bots", "--help"], { ...fakeTool, commands: () => [api, flat] })).stdout
+    expect(bots).toContain(
+      "120 commands, too many to list here.\n\nThe list, one line each: tg commands bots\nOne command: tg bots <command> --help",
+    )
+    expect(bots).not.toContain("call-0")
+    expect((await call(["chats", "--help"])).stdout).toContain("chats, newest first")
   })
 
   it("names only the option topics the program has", () => {

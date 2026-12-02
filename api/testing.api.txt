@@ -31,6 +31,7 @@ McpToolResult · interface · export interface McpToolResult {
 McpToolResult · interface · isError: boolean;
 McpToolResult · interface · body: unknown;
 McpToolResult · interface · }
+REFERENCE_BYTES · const · export declare const REFERENCE_BYTES = 12288;
 RunScopeCase · interface · export interface RunScopeCase {
 RunScopeCase · interface · name: string;
 RunScopeCase · interface · run(): Promise<void>;
@@ -43,6 +44,7 @@ RunScopeOptions · interface · answering: () => RunOptions;
 RunScopeOptions · interface · silent: () => RunOptions;
 RunScopeOptions · interface · timeoutMs?: number;
 RunScopeOptions · interface · }
+SKILL_BYTES · const · export declare const SKILL_BYTES = 6144;
 Seed · interface · export interface Seed {
 Seed · interface · account: Account | null;
 Seed · interface · people: Contact[];
@@ -60,6 +62,7 @@ SkillValidation · interface · file?: string;
 SkillValidation · interface · version?: string;
 SkillValidation · interface · program?: Command;
 SkillValidation · interface · maxBytes?: number;
+SkillValidation · interface · maxDescription?: number;
 SkillValidation · interface · }
 SyncAfterInstallCase · interface · export interface SyncAfterInstallCase {
 SyncAfterInstallCase · interface · name: string;

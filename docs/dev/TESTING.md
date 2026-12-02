@@ -174,7 +174,9 @@ CLI.
 
 The `skill-validation` export reads YAML frontmatter, checks portable names/description/metadata,
 local references and literal command paths against a supplied program, in SKILL.md and in every Markdown file it
-links (problems name that file), and with `maxBytes` the size of SKILL.md itself. Consumers validate the
+links (problems name that file), and the size of the file given: `maxBytes`, else 6,144 bytes for SKILL.md (or no
+`file`) and 12,288 for any other file (`SKILL_BYTES`, `REFERENCE_BYTES`). `maxDescription` (a repository opts in,
+400 by the WireCat standard) also limits the description's characters. Consumers validate the
 source skill and the version prepared for installation against their own command discovery. It
 never executes a skill example or opens a messenger session.
 

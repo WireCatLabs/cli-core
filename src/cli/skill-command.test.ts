@@ -77,6 +77,17 @@ describe("skill show", () => {
     expect(out).not.toContain("{{command}}")
   })
 
+  it("**prints each part follow-ups links to** by the name its index gives", async () => {
+    const skill = (await show(["skill", "show", "follow-ups"])).stdout.join("\n")
+    for (const part of ["follow-ups-agenda", "follow-ups-tasks"]) {
+      expect(skill).toContain(`chat skill show ${part}`)
+      const { code, stdout } = await show(["skill", "show", part])
+      expect(code).toBe(0)
+      expect(stdout.join("\n")).toMatch(/^# Follow-ups: /)
+      expect(stdout.join("\n")).not.toContain("{{command}}")
+    }
+  })
+
   it("has the agent send the skill's own version with every answer, so links can be told apart by prompt", async () => {
     const out = (await show(["skill", "show", "link-conversations"])).stdout.join("\n")
 

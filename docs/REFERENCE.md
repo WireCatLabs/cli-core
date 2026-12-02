@@ -437,10 +437,14 @@ To discover arguments without reading the whole command tree, run
 `<cli> commands messages --json` includes its descendants. The response retains global options
 and exit codes, includes options inherited from ancestor groups, and resolves command aliases.
 Give one command path per call; inspect other groups in separate calls.
-`<cli> commands --json` still returns the full tree.
+`<cli> commands --json` still returns the full tree. Each command in it carries `help_bytes` and `help_lines`: what its
+`--help` prints in a piped run, text the tool adds by hand included, so cli-base's lint checks the real help against
+its cap. They are worked out only for `--json`, never when a command starts.
 
-`<cli> --help` and a bare `<cli>` show the first screen: the tool's pitch, the profile rule once, what the tool
-can do, the other WireCat tools and pointers to `commands`, `help options` and `skill show`. A tool on
+`<cli> --help` and a bare `<cli>` show the first screen (at most 2,048 bytes and 30 lines): the tool's pitch, the
+profile rule once, "For agents: `<cli> skill show`" right below the usage, what the tool can do, one line on
+`wcat search all` and one to `wcat --help` (wcat's own screen names the other tools in one wrapped line), and
+pointers to `commands`, `guide` and `help options`. A tool on
 `createProgram` passes `firstScreen: { pitch, can }` in its definition; a tool that builds its own commander program
 calls `installHelp(program, { pitch, can, profile?, start? })`. `<cli> help options` prints the options for
 every command, and `<cli> --help-all` the full commander help.
@@ -450,7 +454,14 @@ Organise, Automate, Set up, Other); `<cli> commands <path>` narrows it. cli-core
 tool puts its own groups in one with `inSection(command, "setup")`. A tool that builds its own program and keeps its own
 `commands` command gets the same list from `commandsText(program, describeProgram(program), scope?)` (`scope` is the
 path asked for, with `describeProgram` narrowed to it) and prints it when `--json` is not given; its `--json` stays
-cli-base's `commandsDocument`, which is the same document.
+cli-base's `commandsDocument`, which is the same document. A list over 8,192 bytes (`COMMANDS_TEXT_BYTES`) becomes an
+index: one line per group with its command count and summary, and where to go next (`<cli> commands <group>`). A
+scoped list indexes its sub-groups the same way; a flat group has nothing to index by and is listed whole.
+
+A group's `--help` over 4,096 bytes or 80 lines keeps its usage, description and options, and lists its sub-groups
+with their command counts instead of every command, then points to `<cli> commands <group>` and
+`<cli> <group> <command> --help`. A flat group (a generated `api` with no resource groups) gets only the count and
+the pointers; grouping it by resource is the CLI's change (cli-base WC-CMD-33).
 
 Each leaf command's `--help` ends with **Returns** (the declared output entity and its first fields, or the
 description), **Next usually** (up to three commands whose arguments take what it returns; `nextUsually(command,

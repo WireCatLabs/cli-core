@@ -3,7 +3,7 @@ import { annotate, describeProgram } from "@wirecat/cli-base/commands"
 import { Command } from "commander"
 import { describe, expect, it, vi } from "vitest"
 import { commandsCommand } from "./commands-command.js"
-import { commandsText } from "./help/commands-text.js"
+import { COMMANDS_TEXT_BYTES, commandsText } from "./help/commands-text.js"
 import { inSection } from "./help/sections.js"
 import { run } from "./program.js"
 
@@ -226,6 +226,55 @@ describe("commands as text", () => {
 
     expect(listed).toMatch(/Automate\n {2}memo mcp serve .*\n {2}memo templates list /)
     expect(listed).toContain("Other\n  memo people show")
+  })
+
+  it("prints an index of groups instead of a list over 8 KiB, and a sub-group index for a big group", () => {
+    const many = (group: string, count: number) =>
+      Array.from({ length: count }, (_, at) => leaf(`${group}-${at}`, `the ${group} operation number ${at}`))
+    const api = new Command("api").description("the service's own API")
+    for (const name of ["issues", "teams"]) api.addCommand(new Command(name).description(`${name} operations`))
+    for (const group of api.commands) for (const one of many(group.name(), 60)) group.addCommand(one)
+    const program = new Command("big")
+      .addCommand(api)
+      .addCommand(leaf("search", "search everything").argument("<query>"))
+      .addCommand(new Command("tags").description("labels").addCommand(leaf("list", "what is tagged")))
+
+    const index = commandsText(program, describeProgram(program))
+    expect(Buffer.byteLength(index)).toBeLessThan(COMMANDS_TEXT_BYTES)
+    expect(index).toMatch(/^big has 122 commands, too many for one list/)
+    expect(index).toMatch(/\n {2}api +120 commands +the service's own API\n/)
+    expect(index).toMatch(/\n {2}search +search everything\n/)
+    expect(index).toMatch(/\n {2}tags +1 command +labels\n/)
+    expect(index).toContain("One group's commands: big commands <group as listed>; one command: big <command> --help.")
+
+    const [scoped] = describeProgram(program).filter(({ name }) => name === "api")
+    const scopedIndex = commandsText(program, scoped ? [scoped] : [], ["api"])
+    expect(scopedIndex).toMatch(/^big api has 120 commands/)
+    expect(scopedIndex).toMatch(/\n {2}api issues +60 commands +issues operations\n/)
+  })
+
+  it("lists a flat group whole however long, having nothing to index it by", () => {
+    const flat = new Command("api")
+    for (let at = 0; at < 200; at++) flat.addCommand(leaf(`operation-${at}`, `the operation number ${at}`))
+    const program = new Command("big").addCommand(flat)
+    const [api] = describeProgram(program)
+
+    const listed = commandsText(program, api ? [api] : [], ["api"])
+    expect(Buffer.byteLength(listed)).toBeGreaterThan(COMMANDS_TEXT_BYTES)
+    expect(listed).toContain("big api operation-199")
+  })
+
+  it("says in the JSON how big each command's --help is, as --help prints it, and never in the text", async () => {
+    const document = JSON.parse((await text(["commands", "--json"])).stdout)
+    const send = document.commands
+      .find(({ name }: { name: string }) => name === "messages")
+      .commands.find(({ name }: { name: string }) => name === "send")
+    const printed = (await text(["messages", "send", "--help"])).stdout
+
+    expect(printed).toContain("Example:")
+    expect(send.help_bytes).toBe(Buffer.byteLength(`${printed}\n`))
+    expect(send.help_lines).toBe(printed.split("\n").length)
+    expect((await text(["commands"])).stdout).not.toContain("help_bytes")
   })
 
   it("keeps discovery as one JSON document and refuses JSONL before printing", async () => {

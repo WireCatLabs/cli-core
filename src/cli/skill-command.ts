@@ -59,5 +59,8 @@ export const skillCommand = upkeepCommand((app: AppIdentity, skill: URL): Comman
  */
 const SHARED_SKILLS = {
   "follow-ups": new URL("../../skills/follow-ups/SKILL.md", import.meta.url),
+  // A shared skill has no folder of its own to show parts from, so its linked files get names here.
+  "follow-ups-agenda": new URL("../../skills/follow-ups/references/agenda.md", import.meta.url),
+  "follow-ups-tasks": new URL("../../skills/follow-ups/references/tasks.md", import.meta.url),
   "link-conversations": new URL("../../skills/link-conversations/SKILL.md", import.meta.url),
 }

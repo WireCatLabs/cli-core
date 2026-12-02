@@ -8,9 +8,18 @@ export interface SkillValidation {
   file?: string
   version?: string
   program?: Command
-  /** The most SKILL.md may weigh, in bytes: an agent carries it in every later turn, the linked files only when read. */
+  /**
+   * The most the file may weigh, in bytes: an agent carries SKILL.md in every later turn, a linked file only when
+   * read. Unset, `SKILL_BYTES` for SKILL.md (or no `file`) and `REFERENCE_BYTES` for any other file.
+   */
   maxBytes?: number
+  /** The longest description, in characters, where a repository opts in; unset, only the specification's 1,024. */
+  maxDescription?: number
 }
+
+/** The WireCat caps (cli-base `docs/standards/guidance.md`): about 1,500 and 3,000 tokens. */
+export const SKILL_BYTES = 6144
+export const REFERENCE_BYTES = 12288
 
 // The Agent Skills specification asks for string values; OpenClaw and ClawHub read their install and requirement
 // declarations only from an object at `metadata.openclaw`, so that one key is a mapping.
@@ -36,6 +45,10 @@ export const validateSkill = (content: string, options: SkillValidation = {}): s
   if (options.folder && fields.name !== options.folder) problems.push("skill name must match its folder")
   if (typeof fields.description !== "string" || !fields.description.trim() || fields.description.length > 1024)
     problems.push("skill description must be 1–1024 characters")
+  else if (options.maxDescription !== undefined && fields.description.length > options.maxDescription)
+    problems.push(
+      `skill description is ${fields.description.length} characters, over ${options.maxDescription}: say what and when, no more`,
+    )
   if (
     fields.compatibility !== undefined &&
     (typeof fields.compatibility !== "string" || fields.compatibility.length > 500)
@@ -56,13 +69,11 @@ export const validateSkill = (content: string, options: SkillValidation = {}): s
   if (options.version && (fields.metadata as Record<string, unknown> | undefined)?.version !== options.version)
     problems.push("emitted skill version must match the binary")
 
-  if (options.maxBytes !== undefined) {
-    const bytes = Buffer.byteLength(content)
-    if (bytes > options.maxBytes)
-      problems.push(
-        `SKILL.md is ${bytes} bytes, over ${options.maxBytes}: move what only some tasks need into linked files`,
-      )
-  }
+  const name = options.file ? basename(options.file) : "SKILL.md"
+  const maxBytes = options.maxBytes ?? (name === "SKILL.md" ? SKILL_BYTES : REFERENCE_BYTES)
+  const bytes = Buffer.byteLength(content)
+  if (bytes > maxBytes)
+    problems.push(`${name} is ${bytes} bytes, over ${maxBytes}: move what only some tasks need into linked files`)
   const seen = new Set(options.file ? [options.file] : [])
   for (const problem of bodyProblems(content.slice(match[0].length), options, seen)) problems.push(problem)
   return [...new Set(problems)]

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Command } from "commander"
 import { describe, expect, it } from "vitest"
-import { validateSkill } from "./validate.js"
+import { REFERENCE_BYTES, SKILL_BYTES, validateSkill } from "./validate.js"
 
 const source = (front = "name: fixture\ndescription: A focused synthetic skill", body = "") =>
   `---\n${front}\n---\n${body}`
@@ -106,6 +106,24 @@ describe("portable skill validation", () => {
     expect(validateSkill(content, { maxBytes: 1000 })).toEqual([])
     expect(validateSkill(content, { maxBytes: 50 })).toEqual([
       `SKILL.md is ${content.length} bytes, over 50: move what only some tasks need into linked files`,
+    ])
+  })
+  it("caps SKILL.md at 6 KiB and a linked file at 12 KiB when no limit is given", () => {
+    const sized = (bytes: number) => source(undefined, "x".repeat(bytes - source().length))
+    expect(validateSkill(sized(SKILL_BYTES))).toEqual([])
+    expect(validateSkill(sized(SKILL_BYTES + 1))).toEqual([
+      `SKILL.md is ${SKILL_BYTES + 1} bytes, over ${SKILL_BYTES}: move what only some tasks need into linked files`,
+    ])
+    expect(validateSkill(sized(SKILL_BYTES + 1), { file: "/skill/references/tasks.md" })).toEqual([])
+    expect(validateSkill(sized(REFERENCE_BYTES + 1), { file: "/skill/references/tasks.md" })).toEqual([
+      `tasks.md is ${REFERENCE_BYTES + 1} bytes, over ${REFERENCE_BYTES}: move what only some tasks need into linked files`,
+    ])
+  })
+  it("checks the description against a shorter limit only when asked", () => {
+    const long = source(`name: fixture\ndescription: '${"x".repeat(401)}'`)
+    expect(validateSkill(long)).toEqual([])
+    expect(validateSkill(long, { maxDescription: 400 })).toEqual([
+      "skill description is 401 characters, over 400: say what and when, no more",
     ])
   })
 })

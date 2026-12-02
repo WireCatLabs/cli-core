@@ -210,7 +210,9 @@ describe("command effects", () => {
   })
 
   it("let through every task write the follow-ups skill makes on a timer, but the owner's tasks reject", () => {
-    const skill = readFileSync(new URL("../../skills/follow-ups/SKILL.md", import.meta.url), "utf8")
+    const skill = ["SKILL.md", "references/agenda.md", "references/tasks.md"]
+      .map((file) => readFileSync(new URL(`../../skills/follow-ups/${file}`, import.meta.url), "utf8"))
+      .join("\n")
     const named = [
       ...new Set([...skill.matchAll(/`(?:\{\{command\}\} )?(tasks (?:duplicates )?[a-z]+)/g)].map((m) => m[1])),
     ]

@@ -18,6 +18,9 @@ import type { CommandPermissions } from "./permission-keys.js"
 export type AvailabilityCommand = Pick<CommandInfo, "path" | "effects" | "lifetime" | "reaches">
 export interface DiscoveredCommand extends CommandInfo {
   availability?: CommandAvailability
+  /** What `--help` prints, in `commands --json` only, so a lint can check the help against its cap. */
+  help_bytes?: number
+  help_lines?: number
   commands: readonly DiscoveredCommand[]
 }
 

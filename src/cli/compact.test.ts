@@ -204,6 +204,13 @@ describe("compactText", () => {
     expect(compactText(body, message, zone)).toContain("# more: --cursor before:1")
   })
 
+  it("asks for other words, not a bigger limit, when more match and there is no next page", () => {
+    const paged = listOf("search all", { items: [msg(1)], limit: 1, has_more: true })
+    const body = { ...paged, page: { mode: "page" as const, limit: 1, has_more: true } }
+
+    expect(compactText(body, message, zone)).toContain("# more: change the words")
+  })
+
   it("carries every ref the JSON answer carries", () => {
     const items = [msg(1), msg(2), { ...msg(3), ref: "msg:max/500/-2002/3" }]
     const json = JSON.stringify(list(items))

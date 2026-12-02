@@ -516,7 +516,7 @@ const footerOf = (body: Body): string[] => {
             ? `--cursor ${page.next_cursor}`
             : page.mode === "page" && page.next_page
               ? `--page ${page.next_page}`
-              : "raise --limit"),
+              : "change the words"),
       )}`,
     )
   }

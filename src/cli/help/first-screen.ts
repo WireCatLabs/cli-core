@@ -6,6 +6,7 @@ import { WIRECAT_TOOLS } from "../../ports/wirecat-tools.js"
 import { NO_EFFECTS } from "../effects.js"
 import { commandAt } from "../steps.js"
 import { EXAMPLE_PROFILE, installCommandHelp } from "./command-help.js"
+import { fitGroupHelp } from "./group-help.js"
 
 export interface FirstScreenLine {
   /** The command without the tool's name or the profile: `review --since 1d`. */
@@ -28,6 +29,7 @@ export interface FirstScreen {
 export { WIRECAT_TOOLS }
 
 const WIDTH = 100
+const WCAT = "wcat"
 
 const widest = (texts: readonly string[]) => texts.reduce((most, text) => Math.max(most, text.length), 0)
 
@@ -67,15 +69,15 @@ const pointers = (program: Command, cli: string, start: string | undefined, prof
     ...(start ? [["Start here:", start, profile ? "(any profile name works)" : ""] as const] : []),
     ...(start && sessions ? [["", ...sessions] as const] : []),
     ...next.map(([command = "", does = ""], at) => [at === 0 ? "Next:" : "", command, does] as const),
-    ...(has("skill show") ? [["For agents:", `${cli} skill show`, "rules and the discovery loop"] as const] : []),
   ]
   const width = widest(rows.map(([, command]) => command)) + 2
   return ["", ...rows.map(([label, command, does]) => `${label.padEnd(14)}${command.padEnd(width)}${does}`.trimEnd())]
 }
 
 /**
- * The screen `<tool> --help` and a bare `<tool>` show: what the tool is for, what it does that a client would not,
- * the other tools, and where the full list, the scenarios and the options are. It never lists every command.
+ * The screen `<tool> --help` and a bare `<tool>` show: what the tool is for, the skill for agents, what it does that a
+ * client would not, wcat's search over every tool, and where the full list, the scenarios and the options are. It
+ * never lists every command.
  * @experimental
  */
 export const firstScreen = (program: Command, screen: FirstScreen = {}): string => {
@@ -83,21 +85,49 @@ export const firstScreen = (program: Command, screen: FirstScreen = {}): string 
   const profile = screen.profile !== false
   const pitch = screen.pitch ?? program.description().split("\n")[0] ?? ""
   const can = (screen.can ?? []).map(({ command, does }) => [command, does] as const)
-  const works = WIRECAT_TOOLS.filter((tool) => tool.command !== cli).map(
-    ({ command, shown, does }) => [shown ?? command, does] as const,
-  )
-  const column = Math.max(22, widest([...can, ...works].map(([left]) => left))) + 2
+  const column = Math.max(22, widest(can.map(([left]) => left))) + 2
   const start = screen.start ?? (commandAt(program, "setup") ? `${cli} ${EXAMPLE_PROFILE} setup` : undefined)
   return [
     wrapAnsi(`${cli} — ${pitch}`, WIDTH),
     "",
     `Usage: ${cli} ${profile ? "<profile> " : ""}<command> [options]`,
     ...(profile ? ["Account commands start with your profile, a name you choose; none is ever assumed."] : []),
+    // Agents that read the skill before the full command list did best in the benchmark, so it comes first.
+    ...(commandAt(program, "skill show") ? [`For agents: ${cli} skill show — read it before anything else`] : []),
     ...block("What you can do", can, column),
-    ...block("Works with", works, column),
+    "",
+    ...otherTools(cli),
     ...pointers(program, cli, start, profile),
     "",
   ].join("\n")
+}
+
+/** wcat searches every tool's data at once; its own screen names the tools that feed it instead. */
+const otherTools = (cli: string): string[] =>
+  cli === WCAT
+    ? wrapAnsi(
+        `Works with: ${WIRECAT_TOOLS.filter((tool) => tool.command !== cli)
+          .map((tool) => tool.command)
+          .join(", ")}`,
+        WIDTH,
+      ).split("\n")
+    : [
+        `Search everything:    ${WCAT} search all '<words>' --compact   this tool's data with mail, chats and notes`,
+        `Other WireCat tools:  ${WCAT} --help`,
+      ]
+
+const groupsOf = (command: Command): Command[] =>
+  command.commands.filter((child) => child.commands.length > 0).flatMap((child) => [child, ...groupsOf(child)])
+
+const installGroupHelp = (program: Command): void => {
+  for (const group of groupsOf(program)) {
+    const own = group.configureHelp()
+    group.configureHelp({
+      ...own,
+      formatHelp: (command, helper) =>
+        fitGroupHelp(command, (own.formatHelp ?? Help.prototype.formatHelp).call(helper, command, helper)),
+    })
+  }
 }
 
 const optionsScreen = (program: Command): string => {
@@ -131,6 +161,7 @@ export const installHelp = (program: Command, screen: FirstScreen = {}): Command
         : (own.formatHelp ?? Help.prototype.formatHelp).call(helper, command, helper),
   })
   installCommandHelp(program, { profile: screen.profile !== false })
+  installGroupHelp(program)
   program.addOption(new Option("--help-all", "the full help: every command and option").hideHelp())
   program.on("option:help-all", () => {
     full = true

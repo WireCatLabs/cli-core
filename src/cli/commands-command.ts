@@ -11,6 +11,7 @@ import { DISCOVERY_DESCRIPTIONS } from "./discovery-descriptions.js"
 import { NO_EFFECTS } from "./effects.js"
 import { renderDocument } from "./envelope.js"
 import { commandsText } from "./help/commands-text.js"
+import { helpSize } from "./help/group-help.js"
 import { notLocalPaths } from "./path-options.js"
 import { rootOf } from "./profile.js"
 import { hasSharedContract } from "./shared-contracts.js"
@@ -44,6 +45,8 @@ export const commandsCommand = upkeepCommand((app: AppIdentity): Command => {
       const root = rootOf(this)
       const output = outputFor(this)
       const available = environmentOf(this).discoveryAvailability
+      const { json, jsonl } = this.optsWithGlobals<{ json?: unknown; jsonl?: boolean }>()
+      const asText = json === undefined && !jsonl && !environmentOf(this).agent
       const annotateAvailability = (infos: readonly CommandInfo[], parent: Command | undefined): DiscoveredCommand[] =>
         infos.map((info) => {
           const availability = available?.(info)
@@ -51,6 +54,7 @@ export const commandsCommand = upkeepCommand((app: AppIdentity): Command => {
           return {
             ...info,
             ...(availability ? { availability } : {}),
+            ...(own && !asText ? helpSize(own) : {}),
             ...(own && hasSharedContract(own) && info.origin !== "generated" ? { origin: "cli-core" as const } : {}),
             commands: annotateAvailability(info.commands, own),
           }
@@ -58,10 +62,8 @@ export const commandsCommand = upkeepCommand((app: AppIdentity): Command => {
       const all = annotateAvailability(describeProgram(root), root)
       const scoped = path.length > 0 ? scopeOf(root, all, path) : undefined
       const commands = scoped ? [scoped.command] : all
-      const { json, jsonl } = this.optsWithGlobals<{ json?: unknown; jsonl?: boolean }>()
-
       // Asked by format, not by terminal: piped, an agent got the whole JSON tree it never asked for.
-      if (json === undefined && !jsonl && !environmentOf(this).agent) {
+      if (asText) {
         output.streams.data(commandsText(root, commands, scoped?.command.path).replace(/\n$/, ""))
         return
       }
