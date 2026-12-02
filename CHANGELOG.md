@@ -5,6 +5,53 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.9.0 — 02.12.2026
+
+### Added
+
+- **`commands --json` says how big each command's `--help` is**: `help_bytes` and `help_lines`, as a piped
+  `--help` prints it, with the text a tool adds by hand. cli-base's `help-command-size` lint reads them when present
+  ([reference](docs/REFERENCE.md)).
+
+### Changed — may break callers
+
+- **`validateSkill` caps the file's size when no `maxBytes` is given.** SKILL.md (or content with no `file`) may weigh
+  6,144 bytes and any other file 12,288 (`SKILL_BYTES`, `REFERENCE_BYTES`), the WireCat skill standard: an agent
+  carries SKILL.md in every later turn. A CLI whose `check:agent-docs` passes no `maxBytes` now fails on a bigger
+  skill: move what only some tasks need into `references/`, or pass `maxBytes` until it does. `maxDescription`
+  (opt-in) limits the description's characters too.
+- **A search answer with more hits and no next page says `# more: change the words`**, not `raise --limit`, so the
+  hint agrees with the skills: a wider limit only pays for more of the same hits.
+- **The first screen points agents to the skill first and drops the 17-line "Works with" block.**
+  "For agents: `<cli> skill show`" now sits right under the usage: in the benchmark, agents that read `--help`
+  before the skill went to the whole `commands` list instead. The tools list is replaced by one `wcat search all`
+  line and `wcat --help`; wcat's own screen names the tools in one wrapped line. tg's screen goes from 3,355 to
+  about 1,540 bytes ([reference](docs/REFERENCE.md)).
+- **`<cli> commands` over 8,192 bytes prints an index of its groups**, one line each with its command count, and
+  `<cli> commands <group>` the same for a big group's sub-groups. tg's list goes from 69 KB to about 3.7 KB.
+- **A group's `--help` over 4,096 bytes or 80 lines lists its sub-groups, not every command.** A flat generated
+  `api` group prints its count and where the list is: `linear api --help` goes from 64 KB to about 320 bytes.
+- **The follow-ups skill is 3.5 KB, with the detail in two parts** that `<cli> skill show follow-ups-agenda` and
+  `<cli> skill show follow-ups-tasks` print. It sends searches to `wcat search all` first.
+
+### Fixed
+
+- **Times come in your own time zone, with the offset.** Text lines printed stored times in UTC with no mark, so a
+  message sent at 00:30 in Madrid read as the day before: a message's title in ref summaries (`show`), the batch
+  `conversations batches show` gives an agent, conversation lists, `tasks` lines, `schedule` runs, background sync
+  jobs, saved searches, mention and tracking dates and the "held from" days of a search. They now show the
+  computer's zone as `2026-01-15 00:30 +01:00`. A `--json` or `--jsonl` answer keeps every UTC field as it was and adds
+  `<field>_local` beside it, such as `timestamp_local: "2026-01-15T00:30:00.000+01:00"`, in the zone `--timezone`
+  names where the command takes it, else the computer's, with that zone in `meta.timezone` (WC-TIME-2).
+  `answerFields`, `entityFields` and `answerEntity` list each companion, so `--json=ref,timestamp_local` works in every
+  CLI, and the shared entity schemas accept it. A CLI that checks its own strict schema against an answer wraps it in
+  `withLocalTimes`. `shownTime`, `shownDay`, `shownSpan` and `localIso` draw a time the same way in a CLI's own text.
+- **A compact row prints the whole date with its year and offset.** `--compact` rows printed `06-10 12:33`, month and
+  day with no year, and an agent read it as 6 October instead of 10 June. A time is now `2026-06-10 14:33 +02:00`, a
+  day `2026-06-10`, and a time under a `# 2026-06-10` day line `14:33 +02:00`. Mail, calendar and runs text,
+  drawn by `answerLocally`, shows the offset too; `wallClock` stays as it was, a wall time to compute with. Invoice, payment and transaction titles give their day as
+  `2026-11-05`, not `05.11`.
+
 ## 3.8.14 — 02.12.2026
 
 ### Added
