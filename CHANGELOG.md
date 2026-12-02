@@ -5,6 +5,18 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.8.14 — 02.12.2026
+
+### Added
+
+- **The owner's own writes for `wcat owner`.** `knowledge.renameOwner(name)` names the owner's row.
+  `knowledge.addOwnCompany({ name, domains })` marks the owner's company as his own, finding it first by a domain it
+  holds (a `domain` identity or an address at it), then by its exact name, and makes a `work` company only when none
+  matches; two matches are refused with `organization.ambiguous` and the candidates.
+  `knowledge.addOrganizationDomains(organization, domains)` gives an organization its website domains. Free mail and a
+  domain another organization holds are refused (`organization.domain-free-mail`, `organization.domain-held`), and
+  nothing is written then. See [the owner's profile](docs/dev/BUSINESS-CONTEXT.md#the-owners-profile--knowledgeownerprofile).
+
 ## 3.8.13 — 02.12.2026
 
 ### Added
