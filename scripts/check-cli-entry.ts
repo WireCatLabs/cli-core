@@ -10,9 +10,9 @@ import { pathToFileURL } from "node:url"
 /**
  * Measured 2026-11-28: `.` loads 10.9 MB of the bundle, `./start` 0.02 MB. 2026-12-03: 11.30 MB with the speech decode
  * reasons; the transcription engine itself loads on first use. Then 11.33 MB with system events, 11.49 MB with the
- * recordings runner.
+ * recordings runner, 11.61 MB with its destinations.
  */
-export const ENTRY_BYTES = { index: 11_600_000, start: 200_000 }
+export const ENTRY_BYTES = { index: 11_700_000, start: 200_000 }
 
 const HOOK = (bundle: string) => `import { registerHooks } from "node:module"
 let bytes = 0
