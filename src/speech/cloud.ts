@@ -42,6 +42,8 @@ export interface CloudSpeech {
   leavesComputer: boolean
   /** The exact command that stores the key for this address, with the shared model as it is now. */
   keyCommand: string
+  /** Storing the key that way also makes OpenAI WireCat's shared AI model, in place of the one chosen now. */
+  keyChangesModel: boolean
 }
 
 /**
@@ -52,11 +54,17 @@ const addressOf = (setting: AiSetting | undefined): string =>
   setting?.provider === "openai" && setting.base_url ? setting.base_url : OPENAI_URL
 
 /**
+ * wcat has no command that stores a key alone: with no OpenAI shared model yet, storing the key chooses this one,
+ * which the messages say.
+ */
+const KEY_ONLY_MODEL = "gpt-5-mini"
+
+/**
  * `models ai` lives in wcat alone, so a call or meeting CLI names wcat's. With the shared model already on this
  * address it is repeated as it is, image consent included, so storing the key changes nothing else.
  */
 const keyCommandOf = (setting: AiSetting | undefined, baseUrl: string): string => {
-  if (setting?.provider !== "openai") return "wcat models ai set openai --model <model> --secret-stdin"
+  if (setting?.provider !== "openai") return `wcat models ai set openai --model ${KEY_ONLY_MODEL} --secret-stdin`
   return [
     "wcat models ai set openai",
     `--model ${setting.model}`,
@@ -88,7 +96,7 @@ export const cloudSpeech = (deps: CloudSpeechDeps): CloudSpeech | null => {
   if (!apiKey && leavesComputer)
     throw new CliError(
       "authentication_error",
-      `no key for ${host} — \`${setKey}\`${official ? ", or OPENAI_API_KEY" : ""}`,
+      `no key for ${host} — \`${setKey}\`${shared?.provider === "openai" ? "" : " (it also makes OpenAI the shared AI model)"}${official ? ", or OPENAI_API_KEY" : ""}`,
       {
         reason: "transcription.no-key",
       },
@@ -101,6 +109,7 @@ export const cloudSpeech = (deps: CloudSpeechDeps): CloudSpeech | null => {
     baseUrl,
     leavesComputer,
     keyCommand: setKey,
+    keyChangesModel: shared?.provider !== "openai",
     recognition: { engine: official ? "openai" : host, model },
     recognize: async (audio, options = {}) => {
       if (!told) {

@@ -187,7 +187,7 @@ describe("the engine a profile transcribes with", () => {
   it("**without a key for an address off this computer, refuses before any audio**, naming wcat's command", () => {
     const { deps } = setUp({ transcribe_engine: "openai" })
     expect(() => transcriptionEngine(deps)).toThrow(
-      "no key for api.openai.com — `wcat models ai set openai --model <model> --secret-stdin`, or OPENAI_API_KEY",
+      "no key for api.openai.com — `wcat models ai set openai --model gpt-5-mini --secret-stdin` (it also makes OpenAI the shared AI model), or OPENAI_API_KEY",
     )
   })
 
@@ -203,8 +203,12 @@ describe("the engine a profile transcribes with", () => {
     })
     expect(failed("network.failed")?.message).toContain("api.openai.com could not be reached")
     expect(failed("provider.rate-limited")?.message).toContain("api.openai.com (gpt-transcribe) is limiting")
-    expect(failed("audio.unreadable")).toMatchObject({ stopsRun: false, fix: "beeline work meetings transcribe id:7" })
+    expect(failed("audio.unreadable")).toMatchObject({ stopsRun: false, fix: null })
     expect(failed("audio.needs-ffmpeg")?.message).toContain("install ffmpeg")
+    expect(failed("transcription.model-unknown")).toMatchObject({
+      fix: "beeline work config unset transcribe_model",
+      stopsRun: true,
+    })
     expect(engine.failure(new Error("library text"), "meetings transcribe id:7")).toBeUndefined()
   })
 

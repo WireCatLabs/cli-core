@@ -12,6 +12,7 @@ export {
 } from "./decode.js"
 export {
   TRANSCRIBE_ENGINES,
+  TRANSCRIBE_SETTINGS,
   type TranscribeEngineName,
   type TranscriptionEngine,
   type TranscriptionEngineDeps,

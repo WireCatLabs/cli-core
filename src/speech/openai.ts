@@ -170,6 +170,14 @@ const send = async (wav: Uint8Array, options: OpenAITranscription): Promise<stri
       throw new CliError("validation_error", `${who} refused the audio as too large (${said})`, {
         reason: "transcription.too-large",
       })
+    if (status === 404 || code === "model_not_found")
+      throw new CliError(
+        "validation_error",
+        `${who} does not know the model ${options.model ?? OPENAI_TRANSCRIBE_MODEL} (${said})`,
+        {
+          reason: "transcription.model-unknown",
+        },
+      )
     if (EXHAUSTED.has(code ?? "") || EXHAUSTED.has(type ?? ""))
       throw new CliError(
         "permission_error",

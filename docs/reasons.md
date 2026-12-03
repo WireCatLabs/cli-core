@@ -688,8 +688,9 @@ headings.
 | `transaction.ref` | `validation_error` | the reference names no transaction or wallet |  |
 | `transaction.split` | `validation_error` | the splits come to more than the transaction, or name no category |  |
 | `transcription.engine` | `validation_error` | transcribe_engine is local or openai |  |
+| `transcription.model-unknown` | `validation_error` | the transcription service does not know the model |  |
 | `transcription.no-key` | `authentication_error` | no OpenAI key is set for transcription |  |
-| `transcription.quota-exhausted` | `permission_error` | the transcription provider account has no credit left |  |
+| `transcription.quota-exhausted` | `permission_error` | the transcription account has no credit or spend limit left |  |
 | `transcription.too-large` | `validation_error` | the audio is over the transcription provider's size limit |  |
 | `upgrade.install-failed` | `provider_error` | the installer failed; the old version stays |  |
 | `upload.mismatch` | `conflict` | the uploaded file reads back with other content; the local file changed meanwhile |  |

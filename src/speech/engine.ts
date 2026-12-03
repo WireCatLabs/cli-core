@@ -13,6 +13,9 @@ import type { TimedText } from "./recognize.js"
 export const TRANSCRIBE_ENGINES = ["local", "openai"] as const
 export type TranscribeEngineName = (typeof TRANSCRIBE_ENGINES)[number]
 
+/** Where a profile's recordings go and what it pays for is the owner's choice: an agent changes neither. */
+export const TRANSCRIBE_SETTINGS = ["transcribe_engine", "transcribe_model"] as const
+
 export interface TranscriptionSpeech {
   findModel: typeof findModel
   isInstalled: typeof isInstalled
@@ -21,6 +24,7 @@ export interface TranscriptionSpeech {
   recognizeLocalPieces: typeof recognizeLocalPieces
   cloudSpeech: typeof cloudSpeech
   vadPath: typeof vadPath
+  existsSync: (path: string) => boolean
 }
 
 export interface TranscriptionEngineDeps {
@@ -53,8 +57,8 @@ export interface TranscriptionFailure {
   reason: string
   /** Fixed wording built from the reason: the engine, the cause and what to do; never a provider's or library's text. */
   message: string
-  /** The exact command that fixes the cause, or that runs the recording again. */
-  fix: string
+  /** The exact command that fixes the cause, or that runs the recording again; `null` when no command can. */
+  fix: string | null
   /** The same cause refuses every other recording too, so the run stops instead of listing it again for each. */
   stopsRun: boolean
 }
@@ -72,22 +76,26 @@ export interface TranscriptionEngine {
   failure(error: unknown, rerun: string): TranscriptionFailure | undefined
 }
 
+const isEngine = (value: unknown): value is TranscribeEngineName =>
+  TRANSCRIBE_ENGINES.some((engine) => engine === value)
+
 const nameOf = (value: unknown, command: string): TranscribeEngineName => {
   if (value === undefined || value === null || value === "") return "local"
-  if (TRANSCRIBE_ENGINES.includes(value as TranscribeEngineName)) return value as TranscribeEngineName
+  if (isEngine(value)) return value
   throw new CliError("validation_error", `transcribe_engine is local or openai — \`${command}\``, {
     reason: "transcription.engine",
   })
 }
 
-const fixed = (reason: string, message: string, fix: string, stopsRun: boolean): TranscriptionFailure => ({
+const fixed = (reason: string, message: string, fix: string | null, stopsRun: boolean): TranscriptionFailure => ({
   reason,
-  message: `${message}: \`${fix}\``,
+  message: fix ? `${message}: \`${fix}\`` : message,
   fix,
   stopsRun,
 })
 
-const audioFailure = (reason: string, rerun: string, toLocal?: string): TranscriptionFailure | undefined => {
+/** The decoder's limits hold for every engine, so neither another engine nor a rerun helps. */
+const audioFailure = (reason: string, rerun: string): TranscriptionFailure | undefined => {
   if (reason === "audio.needs-ffmpeg")
     return fixed(
       reason,
@@ -96,13 +104,13 @@ const audioFailure = (reason: string, rerun: string, toLocal?: string): Transcri
       false,
     )
   if (reason === "audio.unreadable")
-    return fixed(reason, "the recording's audio format cannot be read; it was left as it is", rerun, false)
-  if (reason === "audio.empty") return fixed(reason, "the recording has no audio; it was left as it is", rerun, false)
+    return fixed(reason, "the recording's audio format cannot be read; it was left as it is", null, false)
+  if (reason === "audio.empty") return fixed(reason, "the recording has no audio; it was left as it is", null, false)
   if (reason === "audio.too-long" || reason === "file.too-large")
     return fixed(
       reason,
-      "the recording is longer or larger than one transcription reads; transcribe a shorter one",
-      toLocal ?? rerun,
+      "the recording is longer or larger than one transcription reads; it was left as it is",
+      null,
       false,
     )
   return undefined
@@ -112,14 +120,15 @@ const cloudFailure = (
   cloud: CloudSpeech,
   label: string,
   host: string,
-  commands: { rerun: string; toLocal: string; model: string },
+  commands: { rerun: string; toLocal: string; unsetModel: string },
   reason: string,
 ): TranscriptionFailure | undefined => {
-  const { rerun, toLocal, model } = commands
+  const { rerun, toLocal } = commands
+  const store = cloud.keyChangesModel ? "store it (this also makes OpenAI WireCat's shared AI model)" : "store it"
   if (reason === "transcription.no-key")
-    return fixed(reason, `${label} needs a key and none is stored for ${host}; store it`, cloud.keyCommand, true)
+    return fixed(reason, `${label} needs a key and none is stored for ${host}; ${store}`, cloud.keyCommand, true)
   if (reason === "auth.failed")
-    return fixed(reason, `${label} refused the key; store the right one`, cloud.keyCommand, true)
+    return fixed(reason, `${label} refused the key; ${store.replace("it", "the right one")}`, cloud.keyCommand, true)
   if (reason === "transcription.quota-exhausted")
     return fixed(
       reason,
@@ -128,12 +137,19 @@ const cloudFailure = (
       toLocal,
       true,
     )
+  if (reason === "transcription.model-unknown")
+    return fixed(
+      reason,
+      `${label} does not know that speech model; go back to the default one`,
+      commands.unsetModel,
+      true,
+    )
   if (reason === "access.denied")
     return fixed(
       reason,
       `${label} refused the request: the key's project may not use the model, or the region is not served; choose ` +
-        "another model, or transcribe on this computer",
-      model,
+        "another model with transcribe_model, or transcribe on this computer",
+      toLocal,
       true,
     )
   if (reason === "transcription.too-large")
@@ -173,6 +189,7 @@ export const transcriptionEngine = (deps: TranscriptionEngineDeps): Transcriptio
     recognizeLocalPieces,
     cloudSpeech,
     vadPath,
+    existsSync,
     ...deps.speech,
   }
   const command = (words: string) => typedCommand(deps.app.command, words, deps.profile)
@@ -241,7 +258,7 @@ export const transcriptionEngine = (deps: TranscriptionEngineDeps): Transcriptio
   if (!cloud) throw new CliError("configuration_error", "transcribe_engine openai did not choose a service")
   const host = new URL(cloud.baseUrl).host
   const label = `${host} (${cloud.recognition.model})`
-  if (!deps.bundle && !deps.cutter && !existsSync(speech.vadPath(directory)))
+  if (!deps.bundle && !deps.cutter && !speech.existsSync(speech.vadPath(directory)))
     throw new CliError(
       "not_found",
       `the voice detector that finds the speech before it goes to ${host} is not on this computer; it comes with ` +
@@ -258,7 +275,7 @@ export const transcriptionEngine = (deps: TranscriptionEngineDeps): Transcriptio
       const commands = {
         rerun: command(rerun),
         toLocal,
-        model: command("config set transcribe_model <model>"),
+        unsetModel: command("config unset transcribe_model"),
       }
       if (reason === "model.not-downloaded")
         return fixed(
@@ -267,7 +284,7 @@ export const transcriptionEngine = (deps: TranscriptionEngineDeps): Transcriptio
           download(deps.model),
           true,
         )
-      return cloudFailure(cloud, label, host, commands, reason) ?? audioFailure(reason, commands.rerun, toLocal)
+      return cloudFailure(cloud, label, host, commands, reason) ?? audioFailure(reason, commands.rerun)
     },
   }
 }
