@@ -2342,6 +2342,7 @@ RowColumn · interface · }
 RowShape · interface · export interface RowShape {
 RowShape · interface · columns: readonly RowColumn[];
 RowShape · interface · text?: readonly string[];
+RowShape · interface · chars?: number;
 RowShape · interface · sections?: Readonly<Record<string, string>>;
 RowShape · interface · whole?: readonly string[];
 RowShape · interface · hidden?: readonly string[];
