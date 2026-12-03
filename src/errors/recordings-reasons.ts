@@ -21,9 +21,24 @@ export const RECORDINGS: Entry[] = [
   ["recordings.rule-not-found", "not_found", "there is no recording rule by that name or id"],
   ["recordings.owner-only", "permission_error", "only the owner changes recording rules, not an agent"],
   ["recordings.prompt-conflict", "conflict", "an imported prompt has other text than the one saved here"],
+  ["recordings.recording-not-found", "not_found", "there is no stored call or meeting with that ref"],
+  ["recordings.busy", "conflict", "another run is processing recordings now"],
+  ["recordings.limit-reached", "rate_limited", "a limit of the rule, per run or per day, stopped it"],
+  ["recordings.model-not-set", "configuration_error", "a step uses the shared AI model, and none is chosen"],
+  ["recordings.model-not-allowed", "permission_error", "local only or chat sending stops the step's model"],
+  ["recordings.model-failed", "invalid_response", "the step's model gave no answer"],
+  ["recordings.answer-invalid", "invalid_response", "the model's answer does not fit the step's output"],
+  ["recordings.prompt-failed", "invalid_response", "a step's prompt could not be filled in for the recording"],
+  ["recordings.source-unavailable", "configuration_error", "WireCat no longer knows a source's profile"],
+  ["recordings.no-transcript", "not_found", "the recording has no transcript"],
+  ["recordings.no-summary", "not_found", "the step needs the provider's own summary, and there is none"],
+  ["recordings.transcription-failed", "invalid_response", "the source's own CLI could not transcribe the recording"],
+  ["recordings.agent-pending", "conflict", "a step waits for the owner's agent to write it"],
 ]
 
 const PROBLEMS = ["rule", "problems", "fix"]
+/** Every field of a `RecordingFailure` but its message. */
+const FAILURE = ["rule", "recording", "step", "why", "fix", "next", "desktop", "limit"]
 
 export const RECORDINGS_DETAILS: Record<string, readonly string[]> = {
   "recordings.rule-invalid": PROBLEMS,
@@ -33,4 +48,19 @@ export const RECORDINGS_DETAILS: Record<string, readonly string[]> = {
   "recordings.destination-unsupported": PROBLEMS,
   "recordings.rule-exists": ["rule"],
   "recordings.prompt-conflict": ["rule", "prompts"],
+  ...Object.fromEntries(
+    [
+      "limit-reached",
+      "model-not-set",
+      "model-not-allowed",
+      "model-failed",
+      "answer-invalid",
+      "prompt-failed",
+      "source-unavailable",
+      "no-transcript",
+      "no-summary",
+      "transcription-failed",
+      "agent-pending",
+    ].map((reason) => [`recordings.${reason}`, FAILURE]),
+  ),
 }

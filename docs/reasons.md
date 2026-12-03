@@ -515,17 +515,30 @@ headings.
 | `record.relation-ambiguous` | `validation_error` | the record names more than one target for a role that takes one |  |
 | `record.separated` | `validation_error` | the owner told the one entity these identifiers match apart from them |  |
 | `record.stale-revision` | `validation_error` | the store holds a newer revision of the record |  |
+| `recordings.agent-pending` | `conflict` | a step waits for the owner's agent to write it | `rule`, `recording`, `step`, `why`, `fix`, `next`, `desktop`, `limit` |
+| `recordings.answer-invalid` | `invalid_response` | the model's answer does not fit the step's output | `rule`, `recording`, `step`, `why`, `fix`, `next`, `desktop`, `limit` |
+| `recordings.busy` | `conflict` | another run is processing recordings now |  |
 | `recordings.destination-unsupported` | `validation_error` | the rule sends to a place WireCat cannot write to yet | `rule`, `problems`, `fix` |
 | `recordings.file-exists` | `validation_error` | the file is there already; an export never replaces a file |  |
 | `recordings.file-unreadable` | `validation_error` | the file given cannot be read; check the path |  |
+| `recordings.limit-reached` | `rate_limited` | a limit of the rule, per run or per day, stopped it | `rule`, `recording`, `step`, `why`, `fix`, `next`, `desktop`, `limit` |
+| `recordings.model-failed` | `invalid_response` | the step's model gave no answer | `rule`, `recording`, `step`, `why`, `fix`, `next`, `desktop`, `limit` |
+| `recordings.model-not-allowed` | `permission_error` | local only or chat sending stops the step's model | `rule`, `recording`, `step`, `why`, `fix`, `next`, `desktop`, `limit` |
+| `recordings.model-not-set` | `configuration_error` | a step uses the shared AI model, and none is chosen | `rule`, `recording`, `step`, `why`, `fix`, `next`, `desktop`, `limit` |
 | `recordings.no-sources` | `validation_error` | the recording rule names no source, so it would never run | `rule`, `problems`, `fix` |
+| `recordings.no-summary` | `not_found` | the step needs the provider's own summary, and there is none | `rule`, `recording`, `step`, `why`, `fix`, `next`, `desktop`, `limit` |
+| `recordings.no-transcript` | `not_found` | the recording has no transcript | `rule`, `recording`, `step`, `why`, `fix`, `next`, `desktop`, `limit` |
 | `recordings.owner-only` | `permission_error` | only the owner changes recording rules, not an agent |  |
 | `recordings.prompt-conflict` | `conflict` | an imported prompt has other text than the one saved here | `rule`, `prompts` |
+| `recordings.prompt-failed` | `invalid_response` | a step's prompt could not be filled in for the recording | `rule`, `recording`, `step`, `why`, `fix`, `next`, `desktop`, `limit` |
 | `recordings.prompt-unknown` | `validation_error` | a step of the rule names a prompt that does not exist | `rule`, `problems`, `fix` |
+| `recordings.recording-not-found` | `not_found` | there is no stored call or meeting with that ref |  |
 | `recordings.rule-exists` | `conflict` | a recording rule by that name exists already | `rule` |
 | `recordings.rule-invalid` | `validation_error` | the recording rule has a wrong or missing field; nothing was saved | `rule`, `problems`, `fix` |
 | `recordings.rule-not-found` | `not_found` | there is no recording rule by that name or id |  |
+| `recordings.source-unavailable` | `configuration_error` | WireCat no longer knows a source's profile | `rule`, `recording`, `step`, `why`, `fix`, `next`, `desktop`, `limit` |
 | `recordings.source-unknown` | `validation_error` | a source or profile the rule names is not known to WireCat | `rule`, `problems`, `fix` |
+| `recordings.transcription-failed` | `invalid_response` | the source's own CLI could not transcribe the recording | `rule`, `recording`, `step`, `why`, `fix`, `next`, `desktop`, `limit` |
 | `ref.malformed` | `validation_error` | the reference has a known kind but not its shape |  |
 | `ref.unknown-kind` | `validation_error` | the text names no kind of reference |  |
 | `ref.wrong-account` | `validation_error` | the reference belongs to another account than this profile's |  |

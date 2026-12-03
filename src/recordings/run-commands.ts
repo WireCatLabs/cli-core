@@ -1,0 +1,544 @@
+import { existsSync } from "node:fs"
+import { CliError } from "@wirecat/cli-base"
+import { annotate } from "@wirecat/cli-base/commands"
+import { type QueryRegistry, queryFieldsOf } from "@wirecat/cli-base/query"
+import type { Command } from "commander"
+import { lastRun, scheduleFile } from "../background/schedules.js"
+import { type ServerSystem, thisMachine } from "../background/system.js"
+import { type BaseEnvironment, environmentOf } from "../cli/context.js"
+import {
+  FETCH,
+  grantsAuthority,
+  LOCAL_READ,
+  LOCAL_WRITE,
+  ownerOnlyOption,
+  reachesOtherService,
+  refuseUnderReadOnly,
+} from "../cli/effects.js"
+import { itemOf, listOf } from "../cli/envelope.js"
+import { type QueryWords, queryTerms, withQuery } from "../cli/list-query.js"
+import { positiveCount } from "../cli/paging.js"
+import {
+  commandSchedule,
+  removeSchedule,
+  type ScheduleSite,
+  scheduleState,
+  writeSchedule,
+} from "../cli/schedule/schedule-command.js"
+import { recordingRun } from "../entities/recording-rule.js"
+import { acquireLock } from "../files/lock.js"
+import { parseMeetingReference } from "../meetings/index.js"
+import type { AppIdentity } from "../ports/app.js"
+import { momentOf } from "../services/moment.js"
+import { storePath } from "../store/path.js"
+import type { RecordingOutcome, StoredRecording } from "../store/sqlite/recording-outcomes.js"
+import type { StoredRecordingRule } from "../store/sqlite/recording-rules.js"
+import type { MessageStore } from "../store/store.js"
+import { type RecordingsOptions, refuseAgent, ruleOf, withStore } from "./command-support.js"
+import { failureError, failureText, lastMidnight, recordingRef } from "./failures.js"
+import { providerSummaryOf, sourcesOf, subjectOf, transcriptOf } from "./recording-view.js"
+import { type RuleBody, raiseLimitCommand, ruleArgument } from "./rule.js"
+import { askModel, matching, modelOf, type RuleRun, type RunnerDeps, requestOf, runRule, takenOf } from "./runner.js"
+import { modelName, type StepOutput } from "./steps.js"
+
+const JOB = "recordings"
+const EVERY_MINUTES = 15
+
+const STATUS_HELP = "done, failed, skipped, pending (your agent writes it) or waiting (the next run goes on)"
+
+const RUNS_QUERY: QueryRegistry = {
+  entity: "recording_run",
+  backend: "native",
+  fields: queryFieldsOf(recordingRun, {
+    native: ["status", "rule", "provider"],
+    exclude: ["ref", "title", "started_at", "steps", "tokens", "cost_usd", "problem", "updated_at", "untrusted"],
+    examples: { status: "status:failed", rule: 'rule:"sales calls"', provider: "provider:beeline" },
+  }).map((field) => ({
+    ...field,
+    operators: field.operators.filter((operator) => operator === "term" || operator === "phrase"),
+  })),
+}
+
+const stateOf = (rows: RecordingOutcome[]): string => {
+  const marker = rows.find((one) => one.kind === "recording")
+  if (marker && marker.status !== "pending") return marker.status
+  return rows.some((one) => one.kind === "step" && one.status === "pending") ? "pending" : "waiting"
+}
+
+const problemOf = (row: RecordingOutcome | undefined) => {
+  const error = row?.error as { message?: string; why?: string } | null | undefined
+  return error ? [error.message, error.why].filter(Boolean).join(": ") : null
+}
+
+const iso = (at: number | null) => (at === null ? null : new Date(at).toISOString())
+
+const runItem = (recording: StoredRecording, rule: string, rows: RecordingOutcome[]) => ({
+  ref: recordingRef(recording),
+  title: recording.title,
+  provider: recording.provider,
+  started_at: iso(recording.startedAt),
+  rule,
+  status: stateOf(rows),
+  steps: Object.fromEntries(rows.filter((one) => one.kind === "step").map((one) => [one.what, one.status])),
+  tokens: rows.reduce((sum, one) => sum + (one.tokens ?? 0), 0),
+  cost_usd: rows.some((one) => one.tokens !== null && one.cost === null)
+    ? null
+    : rows.reduce((sum, one) => sum + (one.cost ?? 0), 0),
+  problem: problemOf(rows.find((one) => one.kind === "recording") ?? rows.findLast((one) => one.error !== null)),
+  updated_at: new Date(rows.reduce((latest, one) => Math.max(latest, one.updatedAt), 0)).toISOString(),
+  untrusted: ["title"],
+})
+
+/** The stored recording a `meeting:<account>/<id>` reference names. */
+const recordingFor = (store: MessageStore, ref: string): StoredRecording => {
+  const { meetingId, accountId } = parseMeetingReference(ref)
+  const found = store.recordingOutcomes.recording({ meetingId })
+  if (found && found.accountId === accountId) return found
+  throw new CliError("not_found", `there is no stored recording ${ref}; list calls and meetings to find its ref`, {
+    reason: "recordings.recording-not-found",
+  })
+}
+
+/** The recording with the rule's source it came from; a rule never works on another account's recordings. */
+const takenBy = async (store: MessageStore, rule: StoredRecordingRule, ref: string) => {
+  const recording = recordingFor(store, ref)
+  const { sources } = rule.body as RuleBody
+  const source = (await sourcesOf(store, rule.body as RuleBody)).find((one) =>
+    one.accountIds.includes(recording.accountId),
+  )
+  if (source) return { recording, source }
+  throw new CliError(
+    "validation_error",
+    `${ref} is from ${recording.provider} ${recording.account}, and rule ${ruleArgument(rule.name)} does not take it; its sources are ${sources.map((one) => `${one.tool} ${one.profile}`).join(", ")}`,
+    { reason: "recordings.source-unknown", rule: rule.name },
+  )
+}
+
+/** `recordings list|show|start|stop|status` and `recordings rules test|run`. */
+export const addRunCommands = (
+  recordings: Command,
+  rules: Command,
+  app: AppIdentity,
+  options: RecordingsOptions,
+): void => {
+  const now = () => Date.now()
+  const systemOf = (command: Command) =>
+    environmentOf<BaseEnvironment & { system?: ServerSystem }>(command).system ?? thisMachine()
+  const siteOf = (command: Command): ScheduleSite => ({
+    app,
+    system: systemOf(command),
+    env: options.env(),
+    profile: "",
+  })
+  const depsOf = (command: Command, store: MessageStore, sendAllowed = false): RunnerDeps => ({
+    app,
+    env: options.env(),
+    store,
+    system: systemOf(command),
+    now,
+    sendAllowed,
+    ...(options.fetch ? { fetch: options.fetch } : {}),
+    ...(options.keyring ? { keyring: options.keyring } : {}),
+    ...(environmentOf(command).signal ? { signal: environmentOf(command).signal } : {}),
+  })
+  const sinceOf = (given: string | undefined) => (given === undefined ? undefined : momentOf(given, "--since", now()))
+
+  withQuery(
+    annotate(recordings.command("list"), {
+      effects: LOCAL_READ,
+      examples: [`${app.command} recordings list`, `${app.command} recordings list status:failed`],
+    }),
+    RUNS_QUERY,
+  )
+    .summary("the recordings your rules worked on, with what each rule did")
+    .description(`the recordings your rules worked on, newest first. The status is ${STATUS_HELP}`)
+    .option("--limit <n>", "how many to return", positiveCount("--limit"), 50)
+    .action(async function (this: Command, words: QueryWords, given: { limit: number }) {
+      const terms = [...queryTerms(words, RUNS_QUERY, "recordings list")]
+      const found = await withStore(
+        options.env(),
+        (store) => {
+          const outcomes = store.recordingOutcomes
+          const names = new Map(store.recordingRules.list().map((one) => [one.id, one.name]))
+          const items: ReturnType<typeof runItem>[] = []
+          for (const { ruleId, recordingKey, meetingId } of outcomes.taken()) {
+            if (items.length > given.limit) break
+            const known = meetingId === null ? undefined : outcomes.recording({ meetingId })
+            // A recording synced again has a new id, and the key finds it.
+            const recording = known?.key === recordingKey ? known : outcomes.recording({ key: recordingKey })
+            if (!recording) continue
+            const item = runItem(recording, names.get(ruleId) ?? String(ruleId), outcomes.latest(ruleId, recordingKey))
+            const fits = ([field, value]: [string, string]) =>
+              String(item[field as keyof typeof item]).toLowerCase() === value.toLowerCase()
+            if (terms.every(fits)) items.push(item)
+          }
+          return items
+        },
+        { readOnly: true },
+      )
+      options.output(
+        listOf("recordings list", {
+          items: found.slice(0, given.limit),
+          limit: given.limit,
+          has_more: found.length > given.limit,
+        }),
+        this,
+      )
+    })
+
+  annotate(recordings.command("show"), {
+    effects: LOCAL_READ,
+    examples: [`${app.command} recordings show meeting:1/42`],
+  })
+    .summary("one recording's run log: each step, what it made, its cost, and where it went")
+    .description(
+      "one recording's run log: for each rule every step and delivery, with its output, prompt version, model, tokens and cost, and why it failed",
+    )
+    .argument("<recording>", "the recording, as recordings list or meetings list gives it")
+    .action(async function (this: Command, ref: string) {
+      const item = await withStore(
+        options.env(),
+        (store) => {
+          const recording = recordingFor(store, ref)
+          const rows = store.recordingOutcomes.history(recording.key)
+          const names = new Map(store.recordingRules.list().map((one) => [one.id, one.name]))
+          return {
+            ref: recordingRef(recording),
+            title: recording.title,
+            provider: recording.provider,
+            started_at: iso(recording.startedAt),
+            rules: [...new Set(rows.map((one) => one.ruleId))].map((id) => ({
+              rule: names.get(id) ?? String(id),
+              status: stateOf(store.recordingOutcomes.latest(id, recording.key)),
+              log: rows
+                .filter((one) => one.ruleId === id)
+                .map((one) => ({
+                  id: one.id,
+                  kind: one.kind,
+                  what: one.what,
+                  attempt: one.attempt,
+                  status: one.status,
+                  output: one.output,
+                  result: one.ref,
+                  error: one.error,
+                  prompt_version: one.promptVersion,
+                  model: one.model,
+                  tokens: one.tokens,
+                  cost_usd: one.cost,
+                  at: new Date(one.updatedAt).toISOString(),
+                })),
+            })),
+            untrusted: ["title", "rules.log.output"],
+          }
+        },
+        { readOnly: true },
+      )
+      options.output(itemOf(item), this)
+    })
+
+  const statusOf = async (command: Command, store: MessageStore) => {
+    const file = scheduleFile(scheduleState(siteOf(command)), JOB)
+    const deps = depsOf(command, store)
+    const last = lastRun(file)
+    return {
+      on: existsSync(file),
+      every_minutes: EVERY_MINUTES,
+      last_run_at: last?.at ?? null,
+      last_exit_code: last?.exitCode ?? null,
+      rules: await Promise.all(
+        store.recordingRules
+          .list()
+          .filter((rule) => rule.enabled)
+          .map(async (rule) => {
+            const body = rule.body as RuleBody
+            const refusal = body.steps
+              .filter((step) => step.model !== "agent" && step.provider_summary !== "only")
+              .map((step) => modelOf(step, deps).refusal)
+              .find((one) => one !== undefined)
+            return {
+              rule: rule.name,
+              waiting: (await takenOf(rule, await matching(deps, rule))).length,
+              tokens_today: store.recordingOutcomes.tokensSince(rule.id, lastMidnight(now())),
+              tokens_per_day: body.limits.tokens_per_day,
+              problem: refusal ? `${refusal.message}: ${refusal.why}. Fix: ${refusal.fix}` : null,
+            }
+          }),
+      ),
+    }
+  }
+  const report = (status: Awaited<ReturnType<typeof statusOf>>) => {
+    for (const rule of status.rules)
+      if (rule.problem) options.diagnostic(`rule ${ruleArgument(rule.rule)}: ${rule.problem}`)
+  }
+
+  grantsAuthority(
+    annotate(recordings.command("start"), { effects: LOCAL_WRITE, examples: [`${app.command} recordings start`] }),
+  )
+    .summary("process recordings in the background from now on; owner only")
+    .description(
+      `process recordings in the background: every ${EVERY_MINUTES} minutes each enabled rule takes the recordings that arrived since it was made. It is off until you start it, and then asks nothing unless a rule says so. Owner only`,
+    )
+    .action(async function (this: Command) {
+      const env = options.env()
+      refuseAgent(this, env, "starts or stops processing recordings")
+      const site = siteOf(this)
+      await writeSchedule(site, commandSchedule(site, JOB, ["recordings", "rules", "run"], EVERY_MINUTES))
+      const status = await withStore(env, (store) => statusOf(this, store))
+      options.diagnostic(
+        status.rules.length === 0
+          ? `recordings processing is on, and there is no enabled rule; make one with: ${app.command} recordings rules create <name> --file <rule.json>`
+          : "recordings processing is on",
+      )
+      report(status)
+      options.output(itemOf(status), this)
+    })
+
+  grantsAuthority(
+    annotate(recordings.command("stop"), { effects: LOCAL_WRITE, examples: [`${app.command} recordings stop`] }),
+  )
+    .summary("stop processing recordings in the background; owner only")
+    .description("stop processing recordings in the background; rules, prompts and what was made stay. Owner only")
+    .action(async function (this: Command) {
+      const env = options.env()
+      refuseAgent(this, env, "starts or stops processing recordings")
+      const site = siteOf(this)
+      if (existsSync(scheduleFile(scheduleState(site), JOB))) await removeSchedule(site, JOB)
+      options.diagnostic("recordings processing is off")
+      options.output(itemOf(await withStore(env, (store) => statusOf(this, store))), this)
+    })
+
+  annotate(recordings.command("status"), {
+    effects: LOCAL_READ,
+    examples: [`${app.command} recordings status`],
+  })
+    .summary("whether recordings are processed in the background, the last run, and what waits")
+    .description(
+      "whether recordings are processed in the background, the last run, and for each enabled rule how many recordings wait, the tokens used today and what stops it",
+    )
+    .action(async function (this: Command) {
+      const status = await withStore(options.env(), (store) => statusOf(this, store), { readOnly: true })
+      report(status)
+      options.output(itemOf(status), this)
+    })
+
+  grantsAuthority(
+    reachesOtherService(
+      annotate(rules.command("test"), {
+        effects: FETCH,
+        examples: [
+          `${app.command} recordings rules test "sales calls" --since 7d`,
+          `${app.command} recordings rules test "sales calls" --meeting meeting:1/42 --draft`,
+        ],
+      }),
+    ),
+  )
+    .summary("what a rule would do with stored recordings; saves and sends nothing")
+    .description(
+      "what a rule would do with stored recordings: which it takes, whether each has a transcript, about how many tokens, and for one recording the whole prompt. Nothing is saved, and no model is called without --draft. Owner only",
+    )
+    .argument("<rule>", "the rule's name or id")
+    .option("--meeting <id>", "only this recording, with the whole prompt: its ref from recordings list")
+    .option("--since <time>", "recordings from this time on: 7d ago, or a date", "7d")
+    .addOption(
+      ownerOnlyOption("--draft", "with --meeting: also ask the model, which costs tokens, and show what it writes"),
+    )
+    .option("--yes", "send the transcript to a model outside this computer when `models chats` is ask")
+    .action(async function (
+      this: Command,
+      ref: string,
+      given: { meeting?: string; since: string; draft?: boolean; yes?: boolean },
+    ) {
+      const env = options.env()
+      refuseAgent(this, env, "tests a recording rule")
+      if (given.draft && given.meeting === undefined)
+        throw new CliError("validation_error", "--draft needs --meeting <id>: it asks the model about one recording", {
+          reason: "recordings.rule-invalid",
+          param: "--draft",
+        })
+      const item = await withStore(
+        env,
+        async (store) => {
+          const deps = depsOf(this, store, given.yes)
+          const rule = ruleOf(store, ref, app)
+          const body = rule.body as RuleBody
+          if (given.meeting === undefined) {
+            const queue = await matching(deps, rule, { since: sinceOf(given.since) as number, again: true })
+            const found = []
+            for (const one of queue) {
+              const subject = await one.subject()
+              if (!subject) continue
+              let tokens = 0
+              for (const step of body.steps)
+                if (step.model !== "agent" && !(step.provider_summary && providerSummaryOf(subject)))
+                  tokens += (await requestOf(store, rule, step, subject, {})).tokens
+              found.push({
+                ref: recordingRef(one.recording),
+                title: one.recording.title,
+                transcript: transcriptOf(subject).text !== "",
+                tokens,
+              })
+            }
+            return {
+              rule: rule.name,
+              recordings: found,
+              tokens: found.reduce((sum, one) => sum + one.tokens, 0),
+              untrusted: ["recordings.title"],
+            }
+          }
+          const { recording, source } = await takenBy(store, rule, given.meeting)
+          const subject = await subjectOf(store, recording, source)
+          const outputs: Record<string, StepOutput> = {}
+          const steps = []
+          for (const step of body.steps) {
+            const request = await requestOf(store, rule, step, subject, outputs)
+            const { setting, refusal } =
+              step.model === "agent" ? { setting: undefined, refusal: undefined } : modelOf(step, deps)
+            let output: StepOutput | { problem: string } | null = null
+            const summary = step.provider_summary ? providerSummaryOf(subject) : undefined
+            if (given.draft && summary) output = { shape: "text", text: summary.overview ?? summary.content ?? "" }
+            else if (given.draft && (step.provider_summary === "only" || !transcriptOf(subject).text))
+              output = {
+                problem: step.provider_summary === "only" ? "there is no summary yet" : "there is no transcript",
+              }
+            else if (given.draft && step.model !== "agent") {
+              if (refusal)
+                throw new CliError("permission_error", `${refusal.message}: ${refusal.why}. Fix: ${refusal.fix}`, {
+                  reason: refusal.reason,
+                })
+              const { tokens_per_run: most } = body.limits
+              if (request.tokens > most)
+                throw new CliError(
+                  "rate_limited",
+                  `step ${step.id} needs about ${request.tokens} tokens, and one run of the rule takes at most ${most}. Fix: ${raiseLimitCommand(app.command, rule.name, "tokens_per_run", request.tokens * 2)}`,
+                  { reason: "recordings.limit-reached", rule: rule.name, step: step.id },
+                )
+              refuseUnderReadOnly(this, "send a transcript to a model")
+              const answer = await askModel(deps, setting as NonNullable<typeof setting>, step, request)
+              output = answer.output
+            }
+            if (output && !("problem" in output)) outputs[step.id] = output
+            steps.push({
+              step: step.id,
+              model: setting ? modelName(setting) : step.model === "agent" ? "agent" : null,
+              tokens: request.tokens,
+              prompt: request.prompt,
+              output,
+              problem: refusal ? `${refusal.message}: ${refusal.why}. Fix: ${refusal.fix}` : null,
+            })
+          }
+          return {
+            rule: rule.name,
+            ref: recordingRef(recording),
+            transcript: transcriptOf(subject).text !== "",
+            steps,
+            untrusted: ["steps.prompt", "steps.output"],
+          }
+        },
+        { readOnly: true },
+      )
+      options.output(itemOf(item), this)
+    })
+
+  grantsAuthority(
+    reachesOtherService(
+      annotate(rules.command("run"), {
+        effects: FETCH,
+        partial: true,
+        examples: [
+          `${app.command} recordings rules run "sales calls"`,
+          `${app.command} recordings rules run "sales calls" --since 30d`,
+          `${app.command} recordings rules run "sales calls" --meeting meeting:1/42 --replace`,
+        ],
+      }),
+    ),
+  )
+    .summary("run your rules now, as the background job does; owner only")
+    .description(
+      "run one rule, or every enabled one, now: transcribe what is missing, call each step's model and keep the results on the recording. A limit, a refusal or a failure says what to do. Owner only",
+    )
+    .argument("[rule]", "the rule's name or id; every enabled rule without it")
+    .option("--meeting <id>", "only this recording, by its ref, even one the rule's filter leaves out")
+    .option("--since <time>", "older recordings too, from this time on: 30d ago, or a date")
+    .option("--replace", "make the outputs again where there are some, after a prompt changed; nothing is posted twice")
+    .option("--yes", "send transcripts to a model outside this computer when `models chats` is ask")
+    .action(async function (
+      this: Command,
+      ref: string | undefined,
+      given: { meeting?: string; since?: string; replace?: boolean; yes?: boolean },
+    ) {
+      const env = options.env()
+      refuseAgent(this, env, "runs recording rules")
+      refuseUnderReadOnly(this, "run recording rules")
+      if (ref === undefined && (given.meeting ?? given.since ?? given.replace) !== undefined)
+        throw new CliError(
+          "validation_error",
+          `--meeting, --since and --replace need the rule's name: ${app.command} recordings rules run <rule> …`,
+          { reason: "recordings.rule-invalid", param: "rule" },
+        )
+      if (given.replace && given.meeting === undefined && given.since === undefined)
+        throw new CliError("validation_error", "--replace needs --meeting <id> or --since <time>", {
+          reason: "recordings.rule-invalid",
+          param: "--replace",
+        })
+      const lock = await acquireLock(`${storePath(env)}.recordings`).catch((error: unknown) => {
+        if ((error as CliError).details?.reason !== "file.locked") throw error
+        throw new CliError(
+          "conflict",
+          "another run is processing recordings now; nothing was started. Run the command again when it ends",
+          { reason: "recordings.busy" },
+        )
+      })
+      try {
+        const runs: RuleRun[] = await withStore(env, async (store) => {
+          const deps = depsOf(this, store, given.yes)
+          const background = (rule: StoredRecordingRule) =>
+            rule.enabled && (rule.body as RuleBody).trigger.on !== "manual"
+          const picked = ref === undefined ? store.recordingRules.list().filter(background) : [ruleOf(store, ref, app)]
+          const since = sinceOf(given.since)
+          const found: RuleRun[] = []
+          for (const rule of picked) {
+            const knownBy = ref === undefined ? lastDue(rule, now()) : undefined
+            found.push(
+              await runRule(deps, rule, {
+                ...(given.meeting === undefined
+                  ? {}
+                  : { meetingId: (await takenBy(store, rule, given.meeting)).recording.meetingId }),
+                ...(since === undefined ? {} : { since }),
+                ...(knownBy === undefined ? {} : { knownBy }),
+                ...(given.replace ? { again: true } : {}),
+              }),
+            )
+          }
+          return found
+        })
+        const problems = [...new Set(runs.flatMap((run) => [...run.failures, ...(run.stopped ? [run.stopped] : [])]))]
+        // Nothing was made: a failed command. A limit in the background is the rule working as the owner set it.
+        const fatal =
+          runs.every((run) => run.done.length === 0) &&
+          problems.findLast((one) => ref !== undefined || one.reason !== "recordings.limit-reached")
+        for (const one of problems) if (one !== fatal) options.diagnostic(failureText(one))
+        if (fatal) throw failureError(fatal)
+        options.output(
+          listOf("recordings rules run", {
+            items: runs,
+            limit: Math.max(1, runs.length),
+            has_more: false,
+            ...(runs.some((run) => run.stopped || run.failures.length > 0) ? { meta: { complete: false } } : {}),
+          }),
+          this,
+        )
+      } finally {
+        await lock.release()
+      }
+    })
+}
+
+/** The last time a rule with a set hour was due; undefined for a rule that runs at any time. */
+const lastDue = (rule: StoredRecordingRule, now: number): number | undefined => {
+  const { on, at = "" } = (rule.body as RuleBody).trigger
+  if (on !== "schedule") return undefined
+  const [hours = 0, minutes = 0] = at.split(":").map(Number)
+  const timeOn = (midnight: number) => midnight + (hours * 60 + minutes) * 60_000
+  const today = timeOn(lastMidnight(now))
+  return today <= now ? today : timeOn(lastMidnight(lastMidnight(now) - 1))
+}

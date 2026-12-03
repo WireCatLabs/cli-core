@@ -128,6 +128,10 @@ export const purgeAccount = (context: StoreContext, accountKey: number): void =>
   orm.run(sql`DELETE FROM meeting_transcripts WHERE meeting_id IN ${meetingsOf}`)
   orm.run(sql`DELETE FROM meeting_chat_messages WHERE meeting_id IN ${meetingsOf}`)
   orm.run(sql`DELETE FROM meeting_summaries WHERE meeting_id IN ${meetingsOf}`)
+  // The rows stay: without them a rule would pay for, and post, the same calls again after the next sync.
+  orm.run(
+    sql`UPDATE recording_outcomes SET output = NULL, error = NULL, meeting_id = NULL WHERE meeting_id IN ${meetingsOf}`,
+  )
   orm.run(sql`DELETE FROM meeting_participants WHERE meeting_id IN ${meetingsOf}`)
   orm.run(sql`DELETE FROM attachments WHERE attachable_type = 'meeting' AND attachable_id IN ${meetingsOf}`)
   orm.run(sql`DELETE FROM taggings WHERE taggable_type = 'meeting' AND taggable_id IN ${meetingsOf}`)

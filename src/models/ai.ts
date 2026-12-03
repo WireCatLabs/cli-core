@@ -244,6 +244,18 @@ export interface AiTextReader {
 export const aiTextReader = (deps: AiCallDeps): AiTextReader | { refused: AiTextRefusal } => {
   const setting = readAiSetting(aiSettingPath(deps.env))
   if (!setting) return { refused: "ai.not-set" }
+  return aiTextReaderFor(setting, deps)
+}
+
+/**
+ * A reader for one given address and model, such as a recording rule's own step model; its key is the one kept for
+ * that address, never the shared model's.
+ * @experimental
+ */
+export const aiTextReaderFor = (
+  setting: AiSetting,
+  deps: AiCallDeps,
+): AiTextReader | { refused: Exclude<AiTextRefusal, "ai.not-set"> } => {
   const key = keyFor(setting, deps)
   if (aiNeedsKey(setting) && !key) return { refused: "ai.key-missing" }
   const gateway = gatewayFor(setting, deps, key)

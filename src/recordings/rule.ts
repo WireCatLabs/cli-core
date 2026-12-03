@@ -1,5 +1,6 @@
 import { isAbsolute } from "node:path"
 import * as v from "valibot"
+import { aiSettingOf } from "../models/ai.js"
 import type { Profiles } from "../search/account-list.js"
 
 /** The tools whose recordings a rule may take: calls (Beeline, Asterisk), meetings (Zoom, Meet) and Telemost by mail. */
@@ -11,6 +12,13 @@ export const LATER_CRMS = ["b24", "amo"] as const
 
 /** @experimental */
 export const DEFAULT_LIMITS = { recordings_per_run: 20, tokens_per_run: 60_000, tokens_per_day: 1_000_000 } as const
+
+/** The highest value each limit takes. */
+export const MOST_LIMITS = {
+  recordings_per_run: 1_000,
+  tokens_per_run: 100_000_000,
+  tokens_per_day: 1_000_000_000,
+} as const
 
 export const OUTPUT_SHAPES = ["text", "note", "tasks"] as const
 
@@ -28,7 +36,10 @@ const safeAddress = (text: string) => {
   return url.protocol === "https:" || (url.protocol === "http:" && LOCAL.has(url.hostname))
 }
 
-const count = (max: number) => v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(max))
+const count = (max: number) => {
+  const range = `is a whole number from 1 to ${max.toLocaleString("en-US")}`
+  return v.pipe(v.number(range), v.integer(range), v.minValue(1, range), v.maxValue(max, range))
+}
 const profile = v.pipe(v.string(), v.regex(PROFILE, "is not a profile name"))
 const stepRef = v.pipe(v.string(), v.regex(ID, "is not a step id"))
 
@@ -39,7 +50,7 @@ const MODEL = v.union([
     base_url: v.optional(
       v.pipe(
         v.string(),
-        v.url(),
+        v.url("is not a web address"),
         v.check(
           safeAddress,
           "is https, or http on this computer only, with no user, password or key in it; the key stays in the keyring",
@@ -123,9 +134,9 @@ export const RULE_BODY = v.strictObject({
   deliver: v.optional(v.array(DESTINATION), [{ to: "wirecat" }]),
   limits: v.optional(
     v.strictObject({
-      recordings_per_run: v.optional(count(1_000), DEFAULT_LIMITS.recordings_per_run),
-      tokens_per_run: v.optional(count(100_000_000), DEFAULT_LIMITS.tokens_per_run),
-      tokens_per_day: v.optional(count(1_000_000_000), DEFAULT_LIMITS.tokens_per_day),
+      recordings_per_run: v.optional(count(MOST_LIMITS.recordings_per_run), DEFAULT_LIMITS.recordings_per_run),
+      tokens_per_run: v.optional(count(MOST_LIMITS.tokens_per_run), DEFAULT_LIMITS.tokens_per_run),
+      tokens_per_day: v.optional(count(MOST_LIMITS.tokens_per_day), DEFAULT_LIMITS.tokens_per_day),
     }),
     { ...DEFAULT_LIMITS },
   ),
@@ -136,6 +147,15 @@ export const RULE_BODY = v.strictObject({
 export type RuleBody = v.InferOutput<typeof RULE_BODY>
 export type RuleStep = RuleBody["steps"][number]
 export type RuleDestination = RuleBody["deliver"][number]
+
+/** What the run log calls a destination; it does not change when the rule's other destinations do. */
+export const destinationName = (destination: RuleDestination): string => {
+  if (destination.to === "wirecat") return "wirecat"
+  if (destination.to === "folder") return `folder:${destination.path}`
+  if (destination.to === "notion")
+    return `notion/${destination.profile}:${destination.parent ?? destination.into ?? ""}`
+  return `${destination.tool}/${destination.profile}`
+}
 
 /** One reason a rule cannot be saved: where in the rule, what is wrong, and what to change. */
 export interface RuleProblem {
@@ -170,10 +190,16 @@ export const parseRuleBody = (input: unknown, command: string): { body: RuleBody
     problems: parsed.issues.map((issue) => {
       const at = v.getDotPath(issue) ?? "(the rule)"
       const unknown = issue.kind === "schema" && issue.type === "strict_object" && issue.expected === "never"
+      // The caller prints `at` before the message, so the message never repeats it.
       return {
         at,
         reason: "recordings.rule-invalid",
-        message: unknown ? `${at} is not a field of a rule` : `${at}: ${issue.message}`,
+        message: unknown
+          ? "is not a field of a rule"
+          : // Text is never repeated: an address may hold a password.
+            typeof issue.input === "number"
+            ? `${issue.message}; got ${issue.input}`
+            : issue.message,
         fix: unknown
           ? `remove it; ${command} recordings rules export <rule> shows a valid rule`
           : "correct the value; the fields are listed in the rule's documentation",
@@ -255,6 +281,17 @@ export const ruleProblems = (body: RuleBody, context: RuleContext): RuleProblem[
         `there is no prompt "${step.prompt}"`,
         `see the prompts with: ${context.command} templates list channel:ai; make one with: ${context.command} templates create prompt/${step.prompt} --file <file>`,
       )
+    if (typeof step.model === "object")
+      try {
+        aiSettingOf({ provider: step.model.provider, model: step.model.model, baseUrl: step.model.base_url })
+      } catch (error) {
+        add(
+          `${at}.model`,
+          "recordings.rule-invalid",
+          (error as Error).message,
+          "correct the step's model, or use the shared one: default",
+        )
+      }
     if (step.provider_summary && step.output === "tasks")
       add(
         `${at}.provider_summary`,

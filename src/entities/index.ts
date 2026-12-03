@@ -143,7 +143,7 @@ import { reaction } from "./reaction.js"
 import { reactionChange } from "./reaction-change.js"
 import { recipient, recipientAdded, recipientChange, recipientOff, recipientRemoved } from "./recipient.js"
 import { recordedRun, runDetails, runHit, runLocation } from "./recorded-run.js"
-import { recordingRule } from "./recording-rule.js"
+import { recordingLog, recordingRule, recordingRuleRun, recordingRun, recordingsStatus } from "./recording-rule.js"
 import { relationship } from "./relationship.js"
 import { responseTimes, waitingChats } from "./reply-stats.js"
 import { retention } from "./retention.js"
@@ -346,7 +346,11 @@ export {
   recipientOff,
   recipientRemoved,
   recordedRun,
+  recordingLog,
   recordingRule,
+  recordingRuleRun,
+  recordingRun,
+  recordingsStatus,
   reference,
   relationship,
   reminder,
@@ -710,6 +714,11 @@ const DECLARED = {
   task_stats: taskStats,
   template,
   recording_rule: recordingRule,
+  recording_run: recordingRun,
+  // Typed loosely, as message_sync is (TS7056).
+  "recording_run.details": recordingLog as v.GenericSchema,
+  recordings_status: recordingsStatus as v.GenericSchema,
+  recording_rule_run: recordingRuleRun as v.GenericSchema,
 } as const
 
 /** Every answer entity, each UTC time with its optional `<key>_local` companion. */

@@ -409,6 +409,16 @@ const scheduleEnvironment = ({ app, env, profile }: ScheduleSite): Record<string
   }
 }
 
+/** A schedule of the CLI's own command, every so many minutes, as `schedule command` makes it. @experimental */
+export const commandSchedule = (site: ScheduleSite, name: string, argv: string[], every: number): Schedule => ({
+  name: scheduleName(name),
+  kind: "command",
+  argv,
+  when: { every },
+  environment: scheduleEnvironment(site),
+  createdAt: new Date().toISOString(),
+})
+
 /** An agent schedule as `schedule agent` makes it; the caller has checked the flags it was given. @experimental */
 export interface AgentScheduleSpec {
   name: string

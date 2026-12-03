@@ -50,6 +50,7 @@ import type { NotesStore } from "./sqlite/notes.js"
 import type { OrdersStore } from "./sqlite/orders.js"
 import type { ProductsStore } from "./sqlite/products.js"
 import type { ProposedActionsStore } from "./sqlite/proposed-actions.js"
+import type { RecordingOutcomesStore } from "./sqlite/recording-outcomes.js"
 import type { RecordingRulesStore } from "./sqlite/recording-rules.js"
 import type { RecordStore } from "./sqlite/records.js"
 import type { RelationsStore } from "./sqlite/reported-relations.js"
@@ -205,6 +206,8 @@ export interface MessageStoreAreas {
   readonly templates: TemplateStore
   /** The owner's recording rules. */
   readonly recordingRules: RecordingRulesStore
+  /** What each recording rule did to each recording: steps, deliveries, their attempts. @experimental */
+  readonly recordingOutcomes: RecordingOutcomesStore
   /** What each import said, by the source's identity; `ingest` (services) is the way in. @experimental */
   readonly records: RecordStore
   /** What agents concluded: summaries, digests, facts, preferences, each with evidence and a scope. @experimental */

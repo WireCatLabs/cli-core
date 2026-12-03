@@ -1,70 +1,28 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import { readFileSync, writeFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { CliError } from "@wirecat/cli-base"
 import { annotate } from "@wirecat/cli-base/commands"
 import { type QueryRegistry, queryFieldsOf } from "@wirecat/cli-base/query"
 import { Command, Option } from "commander"
 import * as v from "valibot"
-import { environmentOf } from "../cli/context.js"
 import { grantsAuthority, LOCAL_READ, LOCAL_WRITE, ownerOnlyOption, writesNewFileOnlyWith } from "../cli/effects.js"
-import { type Body, itemOf, listOf } from "../cli/envelope.js"
+import { itemOf, listOf } from "../cli/envelope.js"
 import { type QueryWords, queryTerms, withQuery } from "../cli/list-query.js"
 import { recordingRule } from "../entities/index.js"
 import type { AppIdentity } from "../ports/app.js"
-import { agentOf } from "../runs/run-context.js"
-import { storePath } from "../store/path.js"
 import type { StoredRecordingRule } from "../store/sqlite/recording-rules.js"
-import { type MessageStore, openStore } from "../store/store.js"
+import type { MessageStore } from "../store/store.js"
+import { type RecordingsOptions, refuseAgent, ruleOf, withStore } from "./command-support.js"
 import { refuseBadPrompt } from "./prompt-templates.js"
 import { builtInPrompt, isPromptName, PROMPT_CHANNEL, promptExists, promptKey } from "./prompts.js"
 import { isRuleName, parseRuleBody, type RuleBody, type RuleProblem, ruleArgument, ruleProblems } from "./rule.js"
+import { addRunCommands } from "./run-commands.js"
 
-/** @experimental */
-export interface RecordingsOptions {
-  env: () => NodeJS.ProcessEnv
-  output: (answer: Body, command: Command) => void
-  diagnostic: (line: string) => void
-}
+export type { RecordingsOptions } from "./command-support.js"
 
 const EXPORT_FORMAT = "wirecat-recording-rule/1"
 
-const withStore = async <T>(
-  env: NodeJS.ProcessEnv,
-  work: (store: MessageStore) => T | Promise<T>,
-  { readOnly = false } = {},
-) => {
-  const store = await openStore({ env, ...(readOnly && existsSync(storePath(env)) ? { readOnly } : {}) })
-  try {
-    return await work(store)
-  } finally {
-    await store.close()
-  }
-}
-
-const refuseAgent = (command: Command, env: NodeJS.ProcessEnv) => {
-  // A rule decides where the owner's calls go and what is spent on them; an agent may read rules, never change them.
-  if (environmentOf(command).agent || agentOf(env))
-    throw new CliError(
-      "permission_error",
-      "only the owner creates, changes, imports or deletes a recording rule, not an agent; ask the owner to run this command in a terminal or in WireCat Desktop",
-      { reason: "recordings.owner-only" },
-    )
-}
-
 const quoted = ruleArgument
-
-const ruleOf = (store: MessageStore, ref: string, app: AppIdentity): StoredRecordingRule => {
-  const rule = store.recordingRules.get(ref) ?? (/^\d+$/.test(ref) ? store.recordingRules.get(Number(ref)) : undefined)
-  if (rule) return rule
-  const names = store.recordingRules.list().map((one) => quoted(one.name))
-  throw new CliError(
-    "not_found",
-    names.length > 0
-      ? `there is no recording rule ${quoted(ref)}; the rules are ${names.join(", ")}`
-      : `there is no recording rule yet; make one with: ${app.command} recordings rules create <name> --file <rule.json>`,
-    { reason: "recordings.rule-not-found" },
-  )
-}
 
 /** A file's text; one that cannot be read is the caller's mistake, named with the file, never a crash. */
 export const readGiven = (file: string, param = "--file"): string => {
@@ -559,5 +517,6 @@ export const recordingsCommand = (app: AppIdentity, options: RecordingsOptions):
       options.output(itemOf({ ...shown(rule), created: true }), this)
     })
 
+  addRunCommands(recordings, rules, app, options)
   return recordings
 }

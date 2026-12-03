@@ -353,10 +353,19 @@ const save = (context: StoreContext, input: MeetingSave): number => {
   if (same && (same.fromFile || input.fromFile)) {
     // A provider record takes over a record made from files; two files of one occurrence share the first one's key.
     if (input.fromFile) meeting.externalId = String(same.externalId)
-    else
+    else {
       database
         .prepare("UPDATE meetings SET external_id = ?, updated_at = ? WHERE id = ?")
         .run(meeting.externalId, now, Number(same.id))
+      // A recording rule's log goes by the provider's id, so it follows; else the rule would take the call again.
+      const old = `/${same.externalId}`
+      database
+        .prepare(
+          `UPDATE recording_outcomes SET recording_key = substr(recording_key, 1, length(recording_key) - length(?)) || ?
+           WHERE meeting_id = ? AND substr(recording_key, -length(?)) = ?`,
+        )
+        .run(old, `/${meeting.externalId}`, Number(same.id), old, old)
+    }
     existing = { id: same.id, meeting_series_id: same.seriesId }
   }
   let seriesId = existing ? int(existing.meeting_series_id) : null

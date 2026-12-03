@@ -4,8 +4,9 @@ A recording rule says what WireCat makes of recorded calls and meetings: which s
 steps that process each one (a prompt, a model, an output shape), where the results go, and how much it may spend.
 Rules and prompts live in the shared store, so every WireCat tool and Desktop see the same ones.
 
-This release saves and checks rules and prompts. Running them, the run log and the destinations come in the next
-releases; until then a saved rule does nothing.
+Processing is off until you run `wcat recordings start`. What a rule makes is kept on the recording in WireCat, where
+search finds it. Sending it to a CRM, Notion or a folder comes in the next release: until then the run log shows such a
+destination as skipped.
 
 ## A rule
 
@@ -60,6 +61,53 @@ wcat recordings rules delete "sales calls"
 may read rules and never change one. An export carries the rule and the text of the owner's own prompts its steps use,
 never a key or a recording, and never replaces a file; an import lands switched off, and refuses a file that carries its
 own text for a built-in prompt.
+
+## Running rules
+
+```sh
+wcat recordings start
+wcat recordings status
+wcat recordings stop
+wcat recordings rules test "sales calls" --since 7d
+wcat recordings rules test "sales calls" --meeting meeting:1/42 --draft
+wcat recordings rules run "sales calls" --since 30d
+wcat recordings rules run "sales calls" --meeting meeting:1/42 --replace
+wcat recordings list status:failed
+wcat recordings show meeting:1/42
+```
+
+`start` puts a job on this computer's timer. Every 15 minutes each enabled rule takes the calls and meetings held since
+the rule was made, and `--since` takes older ones. A rule with `"on": "schedule"` waits for its hour. Each step runs once per recording, so a run that stops halfway goes
+on where it stopped, also after the source was synced again. `--replace` makes the outputs again after a prompt changed.
+
+`test` shows which recordings a rule takes and about how many tokens they need. With `--meeting` it shows the whole
+prompt, and `--draft` also asks the model, which costs tokens the daily limit does not count. It saves nothing.
+
+`list` shows each recording with its rule and one status: `done`, `failed`, `skipped`, `pending` (a step waits for your
+agent) or `waiting` (the next run goes on). `show` is the run log: every step with its output, prompt version, model,
+tokens and cost, and every destination.
+
+A step's model runs under the same two settings as every other model: `models local-only`, and `models chats`. The
+background job cannot ask, so a model outside this computer needs `wcat models chats set allowed`. Run by hand, `--yes`
+answers for that run. Starting, stopping, testing and running rules is the owner's alone.
+
+A missing transcript is made by the source's own CLI (`beeline`, `pbx`), tried once an hour until `wait_hours` is over.
+
+### Limits
+
+A run stops before the step that would go over a limit, and the recordings left wait for the next run. A step's size is
+estimated before it runs, so a long answer can end a little over. Tokens are what the model reports, or an estimate when
+it reports none. The day starts at midnight, this computer's time.
+
+```text
+Rule "sales calls": daily token limit reached (18,000 of 19,000 tokens used today)
+Why: the next step needs about 1,312 tokens, which would go over 19,000
+Fix: wcat recordings rules update "sales calls" --field tokens_per_day=38000
+Next: 1 recording waits and runs after the limit resets at 00:00 (in 3 h 20 min)
+```
+
+Every failure of a run has these four lines, and the same as data in `details`: `rule`, `recording`, `step`, `why`,
+`fix`, `next`, `desktop` and, for a limit, `limit` with `used`, `max` and `resets_at`.
 
 ## Prompts
 

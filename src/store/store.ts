@@ -70,6 +70,7 @@ import { ordersStoreOver } from "./sqlite/orders.js"
 import { productsStoreOver } from "./sqlite/products.js"
 import { projectAnnotationStoreOver } from "./sqlite/project-transfer/store.js"
 import { proposedActionsStoreOver } from "./sqlite/proposed-actions.js"
+import { recordingOutcomesOver } from "./sqlite/recording-outcomes.js"
 import { recordingRulesOver } from "./sqlite/recording-rules.js"
 import { recordStoreOver } from "./sqlite/records.js"
 import { refsStoreOver } from "./sqlite/ref-summaries.js"
@@ -207,6 +208,7 @@ const storeOver = (context: StoreContext): MessageStore => {
   const decisionRequests = once(() => decisionRequestStoreOver(context))
   const templates = once(() => templateStoreOver(context))
   const recordingRules = once(() => recordingRulesOver(context))
+  const recordingOutcomes = once(() => recordingOutcomesOver(context))
   const records = once(() => recordStoreOver(context))
   const memories = once(() => memoriesStoreOver(context, memoryRanker(context)))
   const proposedActions = once(() => proposedActionsStoreOver(context))
@@ -377,6 +379,9 @@ const storeOver = (context: StoreContext): MessageStore => {
     },
     get recordingRules() {
       return recordingRules()
+    },
+    get recordingOutcomes() {
+      return recordingOutcomes()
     },
     get records() {
       return records()

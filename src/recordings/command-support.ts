@@ -1,0 +1,61 @@
+import { existsSync } from "node:fs"
+import { CliError, type KeyringStore } from "@wirecat/cli-base"
+import type { Command } from "commander"
+import { environmentOf } from "../cli/context.js"
+import type { Body } from "../cli/envelope.js"
+import type { AppIdentity } from "../ports/app.js"
+import { agentOf } from "../runs/run-context.js"
+import { storePath } from "../store/path.js"
+import type { StoredRecordingRule } from "../store/sqlite/recording-rules.js"
+import { type MessageStore, openStore } from "../store/store.js"
+import { ruleArgument } from "./rule.js"
+
+/** @experimental */
+export interface RecordingsOptions {
+  env: () => NodeJS.ProcessEnv
+  output: (answer: Body, command: Command) => void
+  diagnostic: (line: string) => void
+  keyring?: KeyringStore
+  /** Every model request; the real one unless a test hands one in. */
+  fetch?: typeof globalThis.fetch
+}
+
+export const withStore = async <T>(
+  env: NodeJS.ProcessEnv,
+  work: (store: MessageStore) => T | Promise<T>,
+  { readOnly = false } = {},
+) => {
+  const store = await openStore({ env, ...(readOnly && existsSync(storePath(env)) ? { readOnly } : {}) })
+  try {
+    return await work(store)
+  } finally {
+    await store.close()
+  }
+}
+
+export const refuseAgent = (
+  command: Command,
+  env: NodeJS.ProcessEnv,
+  what = "creates, changes, imports or deletes a recording rule",
+) => {
+  // A rule decides where the owner's calls go and what is spent on them; an agent may read rules, never change them.
+  if (environmentOf(command).agent || agentOf(env))
+    throw new CliError(
+      "permission_error",
+      `only the owner ${what}, not an agent; ask the owner to run this command in a terminal or in WireCat Desktop`,
+      { reason: "recordings.owner-only" },
+    )
+}
+
+export const ruleOf = (store: MessageStore, ref: string, app: AppIdentity): StoredRecordingRule => {
+  const rule = store.recordingRules.get(ref) ?? (/^\d+$/.test(ref) ? store.recordingRules.get(Number(ref)) : undefined)
+  if (rule) return rule
+  const names = store.recordingRules.list().map((one) => ruleArgument(one.name))
+  throw new CliError(
+    "not_found",
+    names.length > 0
+      ? `there is no recording rule ${ruleArgument(ref)}; the rules are ${names.join(", ")}`
+      : `there is no recording rule yet; make one with: ${app.command} recordings rules create <name> --file <rule.json>`,
+    { reason: "recordings.rule-not-found" },
+  )
+}

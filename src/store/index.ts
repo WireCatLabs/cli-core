@@ -503,6 +503,12 @@ export {
 } from "./sqlite/proposed-actions.js"
 export type { RelationshipCounts } from "./sqlite/record-relationships.js"
 export type {
+  RecordingClient,
+  RecordingOutcome,
+  RecordingOutcomesStore,
+  StoredRecording,
+} from "./sqlite/recording-outcomes.js"
+export type {
   RecordingRuleChange,
   RecordingRulesStore,
   StoredRecordingRule,

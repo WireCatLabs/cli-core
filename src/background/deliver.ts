@@ -93,7 +93,8 @@ export const headOf = (title: string, report: string, limit = CAPTION_CHARS): st
  */
 const REFUSED_CONTENT = "validation_error"
 
-const errorLineOf = (stderr: string): { code: string; message: string } | undefined => {
+/** The error a WireCat CLI wrote to its stderr under `--json`. */
+export const errorLineOf = (stderr: string): { code: string; message: string } | undefined => {
   for (const line of stderr.split("\n").reverse()) {
     try {
       const { code, message } = (JSON.parse(line) as { error?: { code?: unknown; message?: unknown } }).error ?? {}

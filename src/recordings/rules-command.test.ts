@@ -185,7 +185,7 @@ describe("recordings rules", () => {
       "--file",
       file("bad.json", { ...RULE, colour: "red", limits: { tokens_per_day: 0 } }),
     )
-    expect(error.message).toContain("colour is not a field of a rule")
+    expect(error.message).toContain("- colour: is not a field of a rule")
     const keyed = await failure(
       "recordings",
       "rules",
@@ -205,7 +205,8 @@ describe("recordings rules", () => {
       }),
     )
     expect(keyed.message).toContain("no user, password or key in it")
-    expect(error.message).toContain("limits.tokens_per_day:")
+    expect(JSON.stringify([keyed.message, keyed.details])).not.toContain("secret")
+    expect(error.message).toContain("- limits.tokens_per_day: is a whole number from 1 to 1,000,000,000; got 0.")
     const empty = await failure(
       "recordings",
       "rules",
@@ -230,6 +231,11 @@ describe("recordings rules", () => {
     expect(missing.message).toContain("the rules are sales")
     const number = await failure("recordings", "rules", "update", "sales", "--field", "tokens_per_day=lots")
     expect(number.message).toContain("--field tokens_per_day is a whole number above 0")
+    const tooMany = await failure("recordings", "rules", "update", "sales", "--field", "recordings_per_run=5000")
+    expect(tooMany.message).toContain(
+      "- limits.recordings_per_run: is a whole number from 1 to 1,000; got 5000. Fix: correct the value",
+    )
+    expect(tooMany.message).not.toContain("limits.recordings_per_run: limits.recordings_per_run")
     const unknown = await failure("recordings", "rules", "update", "sales", "--field", "colour=red")
     expect(unknown.message).toContain("the fields are tokens_per_day, tokens_per_run, recordings_per_run, ask_first")
   })
