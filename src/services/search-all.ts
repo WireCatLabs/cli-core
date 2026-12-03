@@ -932,7 +932,7 @@ export const searchAll = async (
   const found = new Map(merged.map((item) => [item.ref, item]))
   const top = personHits.map((item) => found.get(item.ref) ?? item)
   const refs = new Set(top.map(({ ref }) => ref))
-  // A named period still leads: the person's hits go first among those outside it.
+  // The person's hits go first; a named period moves a hit past only the one right above it.
   let ordered = insidePeriodFirst([...top, ...merged.filter(({ ref }) => !refs.has(ref))], period)
   let harder: HarderResult | undefined
   if (request.harder) {

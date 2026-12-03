@@ -78,9 +78,9 @@ const ownWords = (execution: QueryExecution, corpus: Corpus) => {
 }
 
 /**
- * A bare word's chat title, sender's name or local date, as a set of item ids (none or one), for an item whose own text holds another
- * word of the query: «реестр выплат авторам» finds «Итоговый реестр уйдёт в банк» in the chat «Выплаты авторам». A
- * mail's subject is its text already.
+ * A bare word's chat title, sender's name (a mail's recipients' too) or local date, as a set of item ids (none or one),
+ * for an item whose own text holds another word of the query: «реестр выплат авторам» finds «Итоговый реестр уйдёт в
+ * банк» in the chat «Выплаты авторам». A mail's subject is its text already.
  */
 export const placesOf = (
   execution: QueryExecution,
@@ -95,6 +95,15 @@ export const placesOf = (
     ...(context.chats.length && !mail ? [bound("r.chat_id IN (SELECT value FROM json_each(?))", context.chats)] : []),
     ...(context.senders.length
       ? [bound("r.sender_identity_id IN (SELECT value FROM json_each(?))", context.senders)]
+      : []),
+    // A mail the owner sent names its person only as a recipient: «бронь корта Арсений» finds the mail to Арсений.
+    ...(context.senders.length && mail
+      ? [
+          bound(
+            "r.id IN (SELECT email_id FROM email_recipients WHERE identity_id IN (SELECT value FROM json_each(?)))",
+            context.senders,
+          ),
+        ]
       : []),
     ...(context.dates.length
       ? [

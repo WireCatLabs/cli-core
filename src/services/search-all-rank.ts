@@ -93,11 +93,14 @@ export const oneList = (lists: SearchAllItem[][], cosines: Map<string, number>):
 }
 
 export const PERIOD_DEPTH = 100
-const PERIOD_BOOST = 0.5
+// A month in a question often says when the thing happens, not when it was written: at 0.5 every hit of that month
+// passed a booking mail written in June (cli-testing performance/search/ranking-faults).
+const PERIOD_BOOST = 0.015
 
 /**
- * A hit dated inside the question's period gains 0.5 over its place, 1 - rank/100: by rank, because only some hits have
- * a cosine to compare. One scale for every page, so paging past the first 100 never reorders what came before.
+ * A hit dated inside the question's period gains 0.015 over its place, 1 - rank/100, so it passes only the hit right
+ * above it: relevance leads, the period breaks near ties. By rank, because only some hits have a cosine to compare.
+ * One scale for every page, so paging past the first 100 never reorders what came before.
  */
 export const insidePeriodFirst = (ordered: SearchAllItem[], period: Period | undefined): SearchAllItem[] => {
   if (!period) return ordered

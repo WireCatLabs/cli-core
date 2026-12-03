@@ -346,10 +346,12 @@ accents), each group in its word order. They are followed by the merged list wit
 
 When the query names a period ("in March", "June 22", "last week", "3 days ago", `2025-02-03`, «в прошлом месяце»),
 `search all` reads each source to 100 hits, merges them as above, then moves the hits dated inside the period up: each
-keeps `1 - rank/100` for its place and gains 0.5 inside the period, and the page is cut after that. A month without a
+keeps `1 - rank/100` for its place and gains 0.015 inside the period, and the page is cut after that. A month without a
 year is its last one up to today. The period is read on the request's `timezone` and clock
-(`questionPeriod` in `src/search/question-period.ts`). Nothing is dropped: a hit inside the period passes the hits up
-to 50 places above it.
+(`questionPeriod` in `src/search/question-period.ts`). Nothing is dropped: a hit inside the period passes only the hit
+right above it. The period is a hint, not a filter: a month in a question often names when the thing happens, not when
+the message about it was written. A gain of 0.5, which let a hit pass up to 50 places, pushed answers written in another
+month off the page on the benchmark's agent queries (cli-testing `performance/search/ranking-faults`).
 
 ### Related to a message
 

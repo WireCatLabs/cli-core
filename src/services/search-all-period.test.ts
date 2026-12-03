@@ -64,11 +64,24 @@ describe("search all, a question that names a period", () => {
     expect(await subjects(store, "what about the deposit in March?")).toEqual([march, best, second])
   })
 
+  it("**keeps a strong hit outside the period above weaker ones inside it**: the period is a hint", async () => {
+    const store = await seeded([
+      { sent: "2026-06-05T09:00:00Z", body: "Court booking confirmed: the court booking at Raketka is yours." },
+      { sent: "2026-06-06T09:00:00Z", body: "Booking a court at Raketka." },
+      { sent: "2026-11-03T09:00:00Z", body: "Raketka has a new court." },
+      { sent: "2026-11-04T09:00:00Z", body: "The court at Raketka is closed." },
+      { sent: "2026-11-05T09:00:00Z", body: "Raketka court news." },
+    ])
+    const [best, second] = await subjects(store, "what about the court booking at Raketka?", 2)
+    expect([best, second].sort()).toEqual(["Update 0", "Update 1"])
+    expect(await subjects(store, "what about the court booking at Raketka last week?", 1)).toEqual([best])
+  })
+
   it("**reads the period on the request's clock**: last week is the week before `now`", async () => {
     const sent = ["2026-10-20T09:00:00Z", "2026-10-21T09:00:00Z", "2026-11-04T09:00:00Z"]
     const store = await seeded(DEPOSITS.map((mail, n) => ({ ...mail, sent: sent[n] ?? mail.sent })))
     const [best, second, third] = await subjects(store, "what about the deposit?")
-    expect(await subjects(store, "what about the deposit last week?")).toEqual([third, best, second])
+    expect(await subjects(store, "what about the deposit last week?")).toEqual([best, third, second])
     const weekLater = { now: NOW + 7 * 86_400_000 }
     expect(await subjects(store, "what about the deposit last week?", 3, weekLater)).toEqual([best, second, third])
   })

@@ -109,7 +109,7 @@ describe("search all's person chat on top", () => {
     expect(found.slice(2).every((ref) => ref.includes("/g1/"))).toBe(true)
   })
 
-  it("keeps a hit inside a named period above the person's chat", async () => {
+  it("keeps the person's chat on top: a hit inside a named period passes only the hit above it", async () => {
     const store = await seeded()
     await store.messages.saveMessages(
       account,
@@ -124,8 +124,11 @@ describe("search all's person chat on top", () => {
     )
     await store.searchIndex.fillSearchIndex({})
     const found = await refs(store, "when is the coffee cupping at Boss Shen's shop in March?")
-    expect(found[0]).toBe("msg:synthetic/500/g1/9")
-    expect(found.slice(1, 3).sort()).toEqual(["msg:synthetic/500/d800/1", "msg:synthetic/500/d800/2"])
+    expect(found.slice(0, 3)).toEqual([
+      "msg:synthetic/500/d800/2",
+      "msg:synthetic/500/g1/9",
+      "msg:synthetic/500/d800/1",
+    ])
   })
 
   it("reads a name part as written in the person's own name, never a relation or a longer name", async () => {
