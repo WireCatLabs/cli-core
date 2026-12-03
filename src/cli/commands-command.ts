@@ -82,10 +82,8 @@ export const commandsCommand = upkeepCommand((app: AppIdentity): Command => {
   command.addCommand(
     annotate(new Command("info"), {
       effects: NO_EFFECTS,
-      examples: [
-        `${app.command} commands info ${app.messenger === false ? "commands" : "messages list"}`,
-        `${app.command} commands info ${app.messenger === false ? "commands" : "messages list"} --brief`,
-      ],
+      // One example: a CLI that wraps this command declares its shape, and a second one breaks each of them.
+      examples: [`${app.command} commands info ${app.messenger === false ? "commands" : "messages list"}`],
     })
       .description(DISCOVERY_DESCRIPTIONS.info)
       .argument("[path...]", "one command path; without one, export schemas, error reasons and explicit overrides")
