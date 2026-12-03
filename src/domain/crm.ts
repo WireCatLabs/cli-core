@@ -119,7 +119,7 @@ export interface CrmPerson {
 
 /**
  * A CRM company: it becomes an organization of its own. Its website and e-mails become the organization's identifiers,
- * so it joins the organization that holds one of them; a name alone never joins it (WC-DATA-6, NEED-2964).
+ * so it joins the organization that holds one of them; a name alone never joins it (WC-DATA-6).
  */
 export interface CrmOrganization {
   externalId: string

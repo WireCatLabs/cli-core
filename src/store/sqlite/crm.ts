@@ -145,7 +145,7 @@ export interface CrmCopies extends CrmReads, CrmActivityWrites {
   saveItems(key: AccountKey, kind: DealKind, items: CrmItem[], options?: { users?: boolean }): Promise<CrmSaved>
   /** Contacts, as identities of the account's provider; a contact joins a person only by its exact email. */
   savePeople(key: AccountKey, people: CrmPerson[]): Promise<CrmSaved>
-  /** Companies, each an organization made on first sight; its website and e-mails are its identifiers (NEED-2964). */
+  /** Companies, each an organization made on first sight; its website and e-mails are its identifiers. */
   saveOrganizations(key: AccountKey, organizations: CrmOrganization[]): Promise<CrmSaved>
   /**
    * The account's whole list of users: identities `<account>/user/<id>`, joined by exact email; each active one

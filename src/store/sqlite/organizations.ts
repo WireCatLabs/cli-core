@@ -118,7 +118,7 @@ export interface OrganizationsStore {
   organizationMerges(organization: string): Promise<OrganizationMerge[]>
   /**
    * Merges organizations that share a strong identifier, or a name plus a shared person or phone; proposes a merge for
-   * a name alone (NEED-2964). CRM sync and imports run it at their end.
+   * a name alone. CRM sync and imports run it at their end.
    */
   matchOrganizations(): Promise<OrganizationMatching>
   /**

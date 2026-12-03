@@ -226,7 +226,7 @@ const MOST_MERGES = 200
 const MOST_SAME_NAME = 10
 
 /**
- * NEED-2964 A, extended (WC-DATA-6: a name alone never merges; a name plus an indirect signal may). Organizations that
+ * WC-DATA-6: a name alone never merges; a name plus an indirect signal may. Organizations that
  * share a strong identifier — a company domain, a company e-mail's domain, a tax id or a registration number — merge.
  * Same folded name merges when they share a person (not the owner, not own staff) or a phone; same name alone is a
  * merge proposal. Never merged by a rule: a pair the owner told apart, and two that each hold a company of one CRM

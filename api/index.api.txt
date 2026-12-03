@@ -823,6 +823,7 @@ CrmOrganization · interface · export interface CrmOrganization {
 CrmOrganization · interface · externalId: string;
 CrmOrganization · interface · name: string;
 CrmOrganization · interface · url?: string | null;
+CrmOrganization · interface · website?: string | null;
 CrmOrganization · interface · own?: boolean;
 CrmOrganization · interface · type?: string | null;
 CrmOrganization · interface · metadata?: Record<string, CrmValue>;

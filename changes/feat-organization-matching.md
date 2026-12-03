@@ -1,6 +1,6 @@
 ### Added
 
-- **One company across CRMs, imports and mail is one organization (NEED-2964).** A CRM company's website domain
+- **One company across CRMs, imports and mail is one organization.** A CRM company's website domain
   (the new `CrmOrganization.website`, never `url`, which is the CRM's own page) and its e-mail addresses and their
   domain become the organization's identifiers. At the end of a CRM sync, `knowledge.matchOrganizations()` merges
   organizations that hold the same website or company e-mail domain, tax id or registration number, and a same-name

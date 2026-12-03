@@ -392,12 +392,16 @@ headings.
 | `order.source-url` | `validation_error` | an order's source URL is not an http or https address |  |
 | `order.status` | `validation_error` | a rejected or deleted order's status does not change |  |
 | `order.total` | `validation_error` | an order with lines names its currency and totals their sum |  |
+| `organization-merge.dedicated-review` | `validation_error` | a proposed merge of organizations is decided through the review |  |
 | `organization.ambiguous` | `validation_error` | more than one organization matches; name the one meant as a reference |  |
 | `organization.domain-free-mail` | `validation_error` | a free mail or sending domain names no company: anyone has an address there |  |
 | `organization.domain-held` | `conflict` | another organization holds the domain; one domain names one company |  |
 | `organization.domain-invalid` | `validation_error` | the value is not an internet domain, such as example.com |  |
 | `organization.erase-blocked` | `validation_error` | an invoice, order, subscription or a row the organization wrote still names it; change those first, nothing was deleted |  |
+| `organization.merge-newer` | `validation_error` | the organization it went into was merged since; undo that newer merge first |  |
+| `organization.merge-same` | `validation_error` | an organization is never merged into itself; name two organizations |  |
 | `organization.not-found` | `not_found` | no stored organization has that id |  |
+| `organization.not-merged` | `not_found` | the organization was not merged into another, so there is nothing to undo |  |
 | `organization.own` | `validation_error` | the organization is one of your own companies and is never deleted |  |
 | `organization.unnamed` | `validation_error` | a free mailbox names no company; name the organization or the company |  |
 | `output.choose-fields` | `validation_error` | at a terminal, --json names the fields it prints |  |
@@ -443,6 +447,7 @@ headings.
 | `proposal.owner-only` | `permission_error` | only the owner decides this proposal |  |
 | `proposal.reason-required` | `validation_error` | an agent deciding for the owner, or proposing a link, gives a reason |  |
 | `proposal.unknown-kind` | `not_found` | no registered proposal kind holds this id |  |
+| `proposal.wrong-kind` | `validation_error` | the proposal is of another kind than the command decides |  |
 | `proposal.wrong-state` | `validation_error` | the proposal is not in a state that allows this |  |
 | `proposals.agent-decisions-off` | `permission_error` | agent decisions are turned off; the owner decides |  |
 | `provider.failed` | `provider_error` | a read from the provider failed |  |
