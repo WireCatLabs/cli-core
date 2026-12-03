@@ -39,6 +39,7 @@ import {
   fillStems,
   involvementStoreOver,
   noteIndexState,
+  noteStoreReplaced,
   openSqlite,
   openStore,
   orphanPointers,
@@ -807,6 +808,7 @@ const restoreFrom = async (command: Command, owner: StoreOwner, backup: string, 
       if (existsSync(`${path}${suffix}`)) renameSync(`${path}${suffix}`, `${kept}${suffix}`)
   }
   renameSync(incoming, path)
+  await noteStoreReplaced(path, { type: "store.restored", tool: owner.app.command, schema: schema.version })
 
   result(command, { path, restoredFrom: given, keptAt: kept, schema: schema.version })
   if (kept) renderer.note(`the store it replaced is kept at ${kept}`)
@@ -990,6 +992,7 @@ const resetCommand = (owner: StoreOwner): Command =>
 
       for (const suffix of STORE_PARTS) rmSync(`${path}${suffix}`, { force: true })
       await (await openStore({ path, command })).close()
+      await noteStoreReplaced(path, { type: "store.reset", tool: command, schema: SPEAKS })
       const schema = await reading(path, (database) => schemaOf(database).version)
 
       result(this, { path, exists: true, reset: true, backup, backedUp, schema })

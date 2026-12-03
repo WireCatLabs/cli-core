@@ -20,12 +20,14 @@ import { servicesFor } from "../../services/index.js"
 import { patiently } from "../../services/patience.js"
 import { applyTaskRulesOnArrival, openRequestTask } from "../../services/task-rules.js"
 import { storePath } from "../../store/path.js"
+import { emitQuietly, failureData, isExpiredSignIn, syncEvents } from "../../system-events/emit.js"
 import { environmentOf } from "../context.js"
 import { REMOTE_WRITE } from "../effects.js"
 import { itemOf, renderAnswer } from "../envelope.js"
 import type { Settings } from "../settings.js"
 import { recalledAccount } from "./accounts.js"
 import { type Messenger, type MessengerContext, messengerContext } from "./context.js"
+import { messengerEventStore } from "./event-store.js"
 import { START_SYNC_PER_CHAT, startSync } from "./serve-catch-up.js"
 import { memberFetches } from "./serve-members.js"
 import { noticeFor, recordDiagnostics, type ServeNotice } from "./serve-notice.js"
@@ -68,6 +70,9 @@ export const serveCommand = (messenger: Messenger): Command => {
         `${messenger.app.command} serve is already running for profile ${context.profile} (PID ${held.pid}, since ${held.startedAt})`,
       )
     }
+    const eventStore = messengerEventStore(this, relay?.messenger ?? messenger, context)
+    const where = { tool: messenger.app.command, profile: context.profile }
+    let announced: Promise<void> | undefined
     let relaying: Promise<void> | undefined
     let current: NodeJS.Timeout | undefined
     // A stamp that cannot be written must not end serve: the store is still kept.
@@ -79,6 +84,7 @@ export const serveCommand = (messenger: Messenger): Command => {
     // `server start` answers on this, not on the lock alone: a lock is written before the connection opens.
     const onReady = () => {
       const listening = { pid: process.pid, startedAt, version, listeningAt: new Date().toISOString() }
+      announced ??= emitQuietly(eventStore, { ...where, type: "server.started", data: { version } })
       holdLock(path, listening)
       stamp()
       current ??= setInterval(stamp, CURRENT_EVERY_MS).unref()
@@ -176,6 +182,7 @@ export const serveCommand = (messenger: Messenger): Command => {
         ),
       note,
       warn,
+      events: syncEvents(eventStore, { ...where, what: "serve-catch-up" }),
       ...(startSyncDelayMs === undefined ? {} : { delayMs: startSyncDelayMs }),
     })
     const stems = stemFills({
@@ -199,6 +206,7 @@ export const serveCommand = (messenger: Messenger): Command => {
       },
       ...(outdatedHook?.everyMs === undefined ? {} : { everyMs: outdatedHook.everyMs }),
     })
+    let stoppedBy: unknown
     try {
       await listenUntilStopped(this, context, relay?.messenger ?? messenger, count, {
         stop: listening,
@@ -212,6 +220,9 @@ export const serveCommand = (messenger: Messenger): Command => {
           if (messenger.history !== "store" && typeof open.chats === "function") catchingUp.start()
         },
       })
+    } catch (error) {
+      stoppedBy = error
+      throw error
     } finally {
       if (current) {
         clearInterval(current)
@@ -226,6 +237,18 @@ export const serveCommand = (messenger: Messenger): Command => {
       await stems.stop()
       await rules.settled()
       await tasks.settled()
+      if (announced) {
+        await announced
+        const code =
+          stoppedBy !== undefined ? failureData(stoppedBy).code : outdated !== undefined ? "serve.outdated" : undefined
+        await emitQuietly(eventStore, {
+          ...where,
+          type: "server.stopped",
+          data: { version, ms: Date.now() - Date.parse(startedAt), ...(code ? { code } : {}) },
+        })
+      }
+      if (isExpiredSignIn(stoppedBy))
+        await emitQuietly(eventStore, { ...where, type: "auth.expired", data: failureData(stoppedBy) })
       releaseLock(path)
     }
     // Not 0: the unit restarts only a serve that failed, and the restart is what loads the installed build.

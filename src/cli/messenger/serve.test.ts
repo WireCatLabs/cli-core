@@ -94,6 +94,20 @@ const call = async (
   return { code, answer, stderr: streams.stderr }
 }
 
+const eventsIn = async (path: string) => {
+  const store = await openStore({ path })
+  try {
+    return (await store.systemEvents.list()).items.map(({ type, tool, profile, data }) => ({
+      type,
+      tool,
+      profile,
+      data,
+    }))
+  } finally {
+    await store.close()
+  }
+}
+
 const lockOf = (root: string) => join(root, "state", "serve", "default.lock")
 const holdLock = (root: string, pid: number) => {
   mkdirSync(join(root, "state", "serve"), { recursive: true })
@@ -103,6 +117,7 @@ const holdLock = (root: string, pid: number) => {
 describe("serve", () => {
   it("**listens with catch-up, keeps what arrives, and leaves no lock behind**", async () => {
     const { root, env } = setup()
+    await (await openStore({ path: env.MESSAGING_STORE })).close()
     const asked: ConnectOptions[] = []
     const stop = new AbortController()
     setTimeout(() => stop.abort(), 20)
@@ -114,6 +129,10 @@ describe("serve", () => {
     expect(answer).toMatchObject({ profile: "default", kept: { message: 1, delete: 1 } })
     expect(seen.lock).toMatchObject({ pid: process.pid, version: "1.0.0", listeningAt: expect.any(String) })
     expect(existsSync(lockOf(root))).toBe(false)
+    expect(await eventsIn(env.MESSAGING_STORE)).toEqual([
+      { type: "server.started", tool: "chat", profile: "default", data: { version: "1.0.0" } },
+      { type: "server.stopped", tool: "chat", profile: "default", data: { version: "1.0.0", ms: expect.any(Number) } },
+    ])
   })
 
   it("**leaves when the store was last current**, for a messenger with no sync to time", async () => {
@@ -387,6 +406,21 @@ describe("serve's catch-up on start", () => {
     expect(asked[0]).toMatchObject({ limit: expect.any(Number) })
     expect(answer.caught_up).toMatchObject({ chats: 1, failed: 0, stopped: false })
     expect(answer.caught_up.fetched).toBeGreaterThanOrEqual(2)
+    expect((await eventsIn(env.MESSAGING_STORE)).filter((event) => event.type.startsWith("sync."))).toEqual([
+      { type: "sync.started", tool: "chat", profile: "default", data: { what: "serve-catch-up" } },
+      {
+        type: "sync.finished",
+        tool: "chat",
+        profile: "default",
+        data: {
+          what: "serve-catch-up",
+          chats: 1,
+          failed: 0,
+          fetched: answer.caught_up.fetched,
+          ms: expect.any(Number),
+        },
+      },
+    ])
   })
 })
 

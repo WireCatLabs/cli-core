@@ -1376,6 +1376,30 @@ exact locator selection before connecting and guards `stats.messages.counters.re
 It closes stalled connections on abort and records partial results without message actions.
 CLI commands and the existing three-tool MCP frontend share this service. See [statistics guide](../rankings.md).
 
+## System events
+
+`system_events` (store version 87) is the store-wide record of what happened in the tools that a person or an agent
+would act on: a sync's start, end and failure, a refused sign-in, a scheduled run, a `serve` coming or going, an
+upgrade, reset or restore of the store. Not the calendar's `events`, not `task_events`, not a run record's trace.
+
+- **The registry is the whole truth.** `src/system-events/types.ts` lists every type with its category, level, the
+  data keys it keeps (codes, counts, durations, names of things the owner named; never text) and its collapse window.
+  `store.systemEvents.emit` refuses any other type and drops other keys. A CLI's own type is added there.
+- **Few rows.** A repeat of a type and subject within its window (from the row's first time) replaces the row under a
+  new seq with `count` + 1, so the newest row is the newest state; a type past 1,000 rows a day writes
+  one `events.flooded` and folds into its last row. Both happen in the write that inserts, so two processes never both
+  add. The daily log pruning (`log-pruning.ts`) drops `info` after 14 days, `notice` and `warning` after 30, `error`
+  after 90, and the oldest `info` first past 50,000 rows; `events_floor` in `store_settings` is the newest seq dropped.
+- **Written by the app, not by triggers**, at the points that know: `syncEvents` around a sync, `serve`, a schedule's
+  end, the migration runner (inside the migration's transaction), `store reset` and `store restore`. `emitQuietly`
+  never fails the command. `emitToFile` writes the row straight into the file, with no migration, fill or pruning, and
+  into no file that does not exist yet, except a sync's, which creates the store it is about to fill anyway.
+- **Read by seq.** The id is `AUTOINCREMENT`, so a cursor never names another event. `events_store_id` in
+  `store_settings` is set on the first writable open and renewed by `store restore`, so a reader knows a replaced file.
+  `system-events watch` polls `PRAGMA data_version` and reads only when another connection committed.
+- The design and the slices still to come (notifications, inbound webhooks) are in
+  [the plan](plans/2026-12-01-events-notifications-webhooks.md).
+
 ## Meeting integration capabilities
 
 The meetings module (`src/meetings/`, once `@wirecat/cli-meetings` 0.4.0) supplies optional ports

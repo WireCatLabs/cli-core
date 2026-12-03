@@ -179,9 +179,12 @@ export const upgradeCommand = sharedCommand(upgradeCommandDefinition)
 
 import { domainListsCommand as domainListsDefinition } from "./domain-lists-command.js"
 import { modelCatalogueCommand as modelCatalogueDefinition } from "./model-catalogue-command.js"
+import { systemEventsCommand as systemEventsDefinition } from "./system-events-command.js"
 import { templatesCommand as templatesDefinition } from "./templates-command.js"
 export const modelCatalogueCommand = sharedCommand(modelCatalogueDefinition)
 /** @experimental */
 export const domainListsCommand = sharedCommand(domainListsDefinition)
 /** @experimental */
 export const templatesCommand = sharedCommand(templatesDefinition)
+/** @experimental */
+export const systemEventsCommand = sharedCommand(systemEventsDefinition)

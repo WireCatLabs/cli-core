@@ -3,6 +3,11 @@ import { type Entry, validation } from "./sftp-reasons.js"
 /** The store file: opening, writing and recovering it. */
 export const STORE: Entry[] = [
   validation("store.refused", "the local store refused the document text"),
+  validation("system-events.unknown-type", "the event type is not in the registry; system-events types lists them"),
+  validation(
+    "system-events.truncated",
+    "events after the reader's seq were pruned; details.head is where to start again, details.floor what is kept",
+  ),
   ["store.not-writable", "permission_error", "the message store cannot be written from this process"],
   [
     "store.damaged",

@@ -19,6 +19,7 @@ import { recordLogFor } from "../runs/record-log.js"
 import { childTrace } from "../runs/scope.js"
 import { storePath } from "../store/path.js"
 import { readSharedSection, sharedConfigPath } from "../store/shared-config.js"
+import { emitQuietly, storeIfHeld } from "../system-events/emit.js"
 import { type Delivery, deliver, type Parcel } from "./deliver.js"
 import { causeOf, gapsView, noticeView, weeklyGapsOf } from "./report/messages.js"
 import {
@@ -509,6 +510,23 @@ const pause = (ms: number, signal?: AbortSignal) =>
     signal?.addEventListener("abort", done, { once: true })
   })
 
+const scheduleEvent = async (
+  app: AppIdentity,
+  env: NodeJS.ProcessEnv,
+  schedule: Schedule,
+  last: LastRun,
+  ms: number,
+) => {
+  const profile = schedule.environment?.[envName(app, "PROFILE")]
+  await emitQuietly(storeIfHeld({ ...env, ...schedule.environment }), {
+    type: last.exitCode === 0 ? "schedule.finished" : "schedule.failed",
+    tool: app.command,
+    ...(profile ? { profile } : {}),
+    subject: `schedule:${schedule.name}`,
+    data: { schedule: schedule.name, exit: last.exitCode, ms, ...(last.errorCode ? { code: last.errorCode } : {}) },
+  })
+}
+
 /**
  * One run: the command or the agent with the schedule's variables, its output kept beside the schedule,
  * the last result in `last.json`. An agent runs under `<PREFIX>_READ_ONLY`, so nothing it is talked
@@ -619,6 +637,7 @@ export const runSchedule = async (
     }
   }
   const { exitCode, output } = last
+  await scheduleEvent(app, env, schedule, last, now().getTime() - firstAt)
   // An agent's answer, or a command's that printed a report: either is rendered and delivered as a report.
   const answered = output.endsWith(".md")
   const errors = answered ? output.replace(/\.md$/, ".log") : output

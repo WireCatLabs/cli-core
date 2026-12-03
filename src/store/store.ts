@@ -75,6 +75,7 @@ import { refsStoreOver } from "./sqlite/ref-summaries.js"
 import { relationsStoreOver } from "./sqlite/reported-relations.js"
 import * as stems from "./sqlite/stems.js"
 import { subscriptionsStoreOver } from "./sqlite/subscriptions.js"
+import { systemEventsStoreOver } from "./sqlite/system-events.js"
 import { taskStoreOver } from "./sqlite/tasks.js"
 import { templateStoreOver } from "./sqlite/templates.js"
 import { titleTrigramsOver } from "./sqlite/title-trigrams.js"
@@ -90,6 +91,14 @@ export { BACKFILL_ON_OPEN, type StoreOptions } from "./sqlite/open-store.js"
 export type { ChatScope, NewestMessage, ReplyDelay, WaitingChat } from "./sqlite/reply-times.js"
 export { rollBack } from "./sqlite/rollback-copy.js"
 export { fileFacts, readStoreTables, type TableKind } from "./sqlite/store-tables.js"
+export type {
+  SystemEvent,
+  SystemEventFilter,
+  SystemEventInput,
+  SystemEventsPosition,
+  SystemEventsStore,
+} from "./sqlite/system-events.js"
+export { emitToFile, noteStoreReplaced } from "./sqlite/system-events.js"
 
 export const openStore = async (options: StoreOptions = {}): Promise<MessageStore> => {
   const context = await openStoreContext(options)
@@ -200,6 +209,7 @@ const storeOver = (context: StoreContext): MessageStore => {
   const memories = once(() => memoriesStoreOver(context, memoryRanker(context)))
   const proposedActions = once(() => proposedActionsStoreOver(context))
   const agentActions = once(() => agentActionsStoreOver(context, pruneLogsWhenDue))
+  const systemEvents = once(() => systemEventsStoreOver(context, pruneLogsWhenDue))
   const meetings = once(() => meetingStoreOver(context))
   const enrichment = once(() => enrichmentsOver(context))
 
@@ -375,6 +385,9 @@ const storeOver = (context: StoreContext): MessageStore => {
     },
     get agentActions() {
       return agentActions()
+    },
+    get systemEvents() {
+      return systemEvents()
     },
     get meetings() {
       return meetings()

@@ -14,6 +14,7 @@ import { mailSortingTables } from "./mail-sorting.mjs"
 import { recordTables } from "./records.mjs"
 import { linkRevisionsTable, RELATIONSHIP_KEY, relationshipColumns } from "./relationships.mjs"
 import { senderBotTables } from "./sender-bots.mjs"
+import { systemEventsTables } from "./system-events.mjs"
 import { tagConsolidationTables, taggingTable } from "./tag-consolidations.mjs"
 import { templateSection } from "./templates.mjs"
 import { trackerTables } from "./tracker.mjs"
@@ -983,6 +984,7 @@ const NEW = {
       ],
       keys: ["INDEX (status, created_at)"],
     },
+    ...systemEventsTables,
     {
       name: "agent_actions",
       doc: "Every tool an agent called through the CLIs or MCP: who, which tool, at what access tier, on what. The audit trail of what agents did.",

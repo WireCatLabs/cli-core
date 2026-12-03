@@ -23,6 +23,7 @@ import { pruneRollbackCopies } from "./rollback-copy.js"
 import { stemsState } from "./stems.js"
 import { fillStems, followDefaultStemmers } from "./stems-fill.js"
 import { moveSuggestedLinks } from "./suggested-links.js"
+import { ensureStoreId } from "./system-events.js"
 import { fillFoundTaskTitles } from "./task-titles.js"
 import { purgeTestAccounts } from "./test-accounts.js"
 import { fillVectorIndexes } from "./vector-index.js"
@@ -168,6 +169,7 @@ export const openStoreContext = async (
       )
         fillStems(database, { now })
       logPruner(database, now)()
+      ensureStoreId(database, now())
       fillVectorIndexes(database, {
         notice: (model) =>
           warn(`indexing the stored vectors of ${model} for search by meaning — once; a large archive takes minutes`),

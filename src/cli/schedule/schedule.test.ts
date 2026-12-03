@@ -31,6 +31,7 @@ import { withLocalTimes } from "../../entities/local-times.js"
 import type { MailWaiting } from "../../mail/marks.js"
 import type { MessengerAdapter } from "../../ports/messenger.js"
 import { pickChat } from "../../resolve.js"
+import { openStore } from "../../store/store.js"
 import { type BaseEnvironment, baseContext, provide } from "../context.js"
 import type { Messenger } from "../messenger/context.js"
 import { scheduleCommand } from "../messenger/schedule-command.js"
@@ -210,6 +211,55 @@ describe.runIf(process.platform !== "win32")("an agent that may run another CLI"
     const last = await runSchedule(app, system, env, file, { agentRuns: [mail] })
     expect(last.exitCode).toBe(0)
     expect(readFileSync(join(file, "..", "latest.md"), "utf8")).toBe("1 1 triage\n")
+  })
+
+  it("**records each run as schedule.finished or schedule.failed**, only in a store that exists", async () => {
+    const { env } = setup()
+    const { system } = machine("linux", [process.execPath])
+    const file = scheduleFile(env.CHAT_STATE_DIR, "triage")
+    mkdirSync(join(file, ".."), { recursive: true })
+    const write = (code: number) =>
+      writeFileSync(
+        file,
+        JSON.stringify({
+          name: "triage",
+          kind: "agent",
+          argv: [process.execPath, "-e", `console.log("done"); process.exit(${code})`],
+          when: { daily: "08:30" },
+          environment: { CHAT_PROFILE: "work" },
+          createdAt: "",
+        }),
+      )
+    write(0)
+    await runSchedule(app, system, env, file)
+    expect(existsSync(env.MESSAGING_STORE)).toBe(false)
+
+    await (await openStore({ path: env.MESSAGING_STORE })).close()
+    await runSchedule(app, system, env, file)
+    write(3)
+    await runSchedule(app, system, env, file)
+    const store = await openStore({ path: env.MESSAGING_STORE })
+    try {
+      const { items: events } = await store.systemEvents.list()
+      expect(events.map(({ type, tool, profile, subject, data }) => ({ type, tool, profile, subject, data }))).toEqual([
+        {
+          type: "schedule.finished",
+          tool: "chat",
+          profile: "work",
+          subject: "schedule:triage",
+          data: { schedule: "triage", exit: 0, ms: expect.any(Number) },
+        },
+        {
+          type: "schedule.failed",
+          tool: "chat",
+          profile: "work",
+          subject: "schedule:triage",
+          data: { schedule: "triage", exit: 3, ms: expect.any(Number) },
+        },
+      ])
+    } finally {
+      await store.close()
+    }
   })
 
   describe("agent input", () => {

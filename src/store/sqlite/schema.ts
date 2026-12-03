@@ -2767,6 +2767,7 @@ export const proposedActions = sqliteTable(
   ],
 )
 
+export { systemEvents } from "./schema/system-events.js"
 /** An audit trail that is itself readable by agents, so it names the target and never stores the arguments' text. */
 export const agentActions = sqliteTable(
   "agent_actions",

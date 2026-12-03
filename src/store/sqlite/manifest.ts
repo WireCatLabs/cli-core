@@ -343,6 +343,7 @@ export const MANIFEST: ManifestEntry[] = [
   { name: "20261201035008_version-84-tracker-key-folded", version: 84, minCompatible: 79 },
   { name: "20261201063600_version-85-tracker-out-of-scope", version: 85, minCompatible: 79 },
   { name: "20261202234127_version-86-organization-merges", version: 86, minCompatible: 79 },
+  { name: "20261203004853_version-87-system-events", version: 87, minCompatible: 79 },
 ]
 
 export const generatedMigrations = (

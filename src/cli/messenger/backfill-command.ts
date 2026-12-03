@@ -15,6 +15,7 @@ import { dateWindow } from "../../services/moment.js"
 import { validateCatchUpBounds } from "../../services/search-catchup.js"
 import { applyTaskRulesSinceLastPass, type RuleResult } from "../../services/task-rules.js"
 import { indexAfterSync } from "../../store/search-index.js"
+import { syncEvents } from "../../system-events/emit.js"
 import { stepLines } from "../../terminal/step-lines.js"
 import { type BaseEnvironment, environmentOf } from "../context.js"
 import { destroysNothing, FETCH, LOCAL_READ, LOCAL_WRITE } from "../effects.js"
@@ -40,6 +41,7 @@ import {
   updateJob,
 } from "./backfill-jobs.js"
 import { type Messenger, type MessengerContext, messengerContext, refuseLocalWrite } from "./context.js"
+import { messengerEventStore } from "./event-store.js"
 import { reviewPoint } from "./mention-points.js"
 import { stopOnSignal } from "./patience.js"
 
@@ -291,7 +293,13 @@ export const syncCommand = (messenger: Messenger): Command => {
       const progress = syncProgress(stepLines(context.streams.diagnostic, !jobId && context.format !== "pretty"))
       // One chat of --all can take minutes of paced pages: its pages move the count, not only its end.
       let walked = { chats: 0, done: 0, fetched: 0 }
+      const events = syncEvents(messengerEventStore(this, messenger, context, { create: true }), {
+        tool: messenger.app.command,
+        profile: context.profile,
+        what: "messages",
+      })
       try {
+        await events.started()
         const options = {
           limit,
           pageSize,
@@ -320,6 +328,10 @@ export const syncCommand = (messenger: Messenger): Command => {
           (services): Promise<Fetched | FetchedAll> =>
             chat === undefined ? services.archive.fetchAll(options) : services.archive.fetch(chat, options),
         )
+        await events.finished({
+          fetched: result.fetched,
+          ...("chats" in result ? { chats: result.chats } : {}),
+        })
         if (jobId) finishJob(messenger.app, jobs, jobId, { finishedAt: new Date().toISOString(), result })
         const synced = "chat" in result ? result.chat : null
         const included =
@@ -377,6 +389,7 @@ export const syncCommand = (messenger: Messenger): Command => {
               `\`${lineOf(this, "mentions list --new")}\``,
           )
       } catch (error) {
+        await events.failed(error)
         if (jobId) {
           const code = isCliFailure(error) ? error.code : "generic_failure"
           // The job file outlives the run; the message can name a chat, so only the job's log keeps it.

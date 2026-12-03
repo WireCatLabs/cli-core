@@ -5,7 +5,7 @@ Every table of the shared store (tg, max, memo, zm) as its migrations create it.
 `drizzle/` must agree with it. `pnpm schema:check` fails when they do not, and `src/store/sqlite/schema.test.ts`
 checks every table and column of a new store against this page.
 
-167 tables, 46 full-text indexes.
+168 tables, 46 full-text indexes.
 
 ## Conventions
 
@@ -2886,6 +2886,30 @@ Something an agent wants done outside the store — reply, send, delete, ban, mu
 *Keys and indexes:* `INDEX (status, created_at)`, `INDEX (account_id)`, `INDEX (target_type, target_id)`, `INDEX (proposed_by_type, proposed_by_id)`, `INDEX (decided_by_type, decided_by_id)`
 
 *Checks:* `CHECK ("payload" IS NULL OR json_valid("payload"))`, `CHECK ("result" IS NULL OR json_valid("result"))`, `CHECK (("target_type" IS NULL) = ("target_id" IS NULL))`, `CHECK (("decided_by_type" IS NULL) = ("decided_by_id" IS NULL))`
+
+### `system_events`
+
+What happened in the tools that a person or an agent would act on: a sync started, finished or failed, a sign-in expired, a schedule ran, a serve came or went, the store migrated, was reset or restored. Typed by the registry in `src/system-events/types.ts`, with no content: codes, counts, durations and refs only. A repeat of the same type and subject within the type's collapse window adds to `count` on the last row. Not `events` (the calendar), `chat_events`, `task_events` or a run record's trace.
+
+| Column | Type | Constraints | References | Meaning |
+|---|---|---|---|---|
+| `id` | integer | PK |  | the event's `seq`: never handed out twice, so a reader's cursor never points at another event |
+| `type` | text | not null |  | `<area>.<what>`, such as `sync.failed`; one of the registry's |
+| `category` | text | not null |  | `sync`, `schedule`, `auth`, `server`, `store`, `webhook`, `notification` or `audit` |
+| `level` | text | not null |  | `info`, `notice`, `warning` or `error` |
+| `tool` | text | not null |  | the CLI that wrote it: `tg`, `mail`, `wcat` |
+| `profile` | text |  |  | the profile name; null for a store-wide event |
+| `account_id` | integer |  |  | the account it is about; no foreign key, as the bot tables: an older build purging an account does not know this table |
+| `subject` | text |  |  | a ref: `account:3`, `schedule:morning` |
+| `run` | text |  |  | the run record's id, when one exists |
+| `data` | text |  |  | JSON: only the keys the registry allows for the type |
+| `count` | integer | not null |  | how many times it happened within the collapse window |
+| `at` | integer | not null |  | the first occurrence, epoch milliseconds |
+| `last_at` | integer | not null |  | the last collapsed occurrence, epoch milliseconds |
+
+*Keys and indexes:* `INDEX (type, at)`, `INDEX (level, at)`
+
+*Checks:* `CHECK ("data" IS NULL OR json_valid("data"))`
 
 ### `agent_actions`
 

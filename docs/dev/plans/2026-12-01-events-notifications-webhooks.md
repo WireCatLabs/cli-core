@@ -3,7 +3,8 @@
 <!-- cspell:words dont HMAC rowid -->
 
 Status: design, rewritten after the owner's direction of 2026-12-01. Decided by the owner on 2026-12-03: NEED-9 A,
-NEED-10 A, NEED-11 A, NEED-12 B, NEED-13 A, NEED-14 A, NEED-15 A, each as this plan picked. Nothing here is built. It replaces the
+NEED-10 A, NEED-11 A, NEED-12 B, NEED-13 A, NEED-14 A, NEED-15 A, each as this plan picked. Slice 1 (events) is
+built, with the differences listed under [Built in slice 1](#built-in-slice-1); slices 2–5 are not. It replaces the
 2026-11-01 "events and push" design of this PR; what carried over and what was dropped is under
 [What changed from the first design](#what-changed-from-the-first-design).
 
@@ -98,7 +99,7 @@ stays the whole truth. Each entry:
 | `notifiable` | whether a rule may turn it into a notification; it then has a template `event/<type>` |
 
 A CLI adds its own types to the same registry through cli-core (`tg.session.revoked`), never at run time.
-`<tool> events types --json` prints the registry, so agents and Desktop learn the types without reading code.
+`<tool> system-events types --json` prints the registry, so agents and Desktop learn the types without reading code.
 
 ### Which events v1 emits, and why
 
@@ -139,8 +140,8 @@ and each CLI bumps cli-core within a release.
 ### Where it is stored
 
 `wirecat.db`, the one store every tool shares: Desktop and agents read one place, backups carry it, and `store reset`
-starts it again. The migration takes the next free version, reserved in its own PR first (`docs/dev/COORDINATION.md:7`
-says 86 today); it is additive and keeps `minCompatible`.
+starts it again. The migration is version 87 (86 went to organization merges), taken by the slice 1 PR itself as
+COORDINATION.md's rule of 2026-12-01 says (no reservation PR); it is additive and keeps `minCompatible`.
 
 ```sql
 CREATE TABLE system_events (
@@ -177,11 +178,11 @@ reach the store only through these interfaces.
 
 | Command | What it does |
 |---|---|
-| `<tool> events list [--since <seq>] [--type sync.*] [--category auth] [--level warning] [--tool tg] [--profile work] [--limit 100] --json` | One page: `{ store, head, floor, profiles: "all", events: [...] }`. With no `--profile` it reads every profile and says so; it never picks one |
-| `<tool> events watch --since <seq\|now> [filters] --json` | NDJSON until stopped. Polls `PRAGMA data_version` every 250 ms (1.3 µs a check, no commit missed: [cli-testing#281](https://github.com/WireCatLabs/cli-testing/pull/281)) and reads new rows by `seq`. `{"kind":"reset"}` when the file was replaced |
-| `<tool> events types --json` | The registry |
+| `<tool> system-events list [--since <seq>] [--type sync.*] [--category auth] [--level warning] [--tool tg] [--profile work] [--limit 100] --json` | One page: `{ store, head, floor, profiles: "all", events: [...] }`. With no `--profile` it reads every profile and says so; it never picks one |
+| `<tool> system-events watch --since <seq\|now> [filters] --json` | NDJSON until stopped. Polls `PRAGMA data_version` every 250 ms (1.3 µs a check, no commit missed: [cli-testing#281](https://github.com/WireCatLabs/cli-testing/pull/281)) and reads new rows by `seq`. `{"kind":"reset"}` when the file was replaced |
+| `<tool> system-events types --json` | The registry |
 
-- `--since` below `floor` fails with `events_truncated` and `{ since, floor, head }`; the reader starts again from
+- `--since` below `floor` fails with `system-events.truncated` and `{ since, floor, head }`; the reader starts again from
   `head`.
 - MCP: a read-only `events_list` tool with the same filters (slice 5). Agents that can run a command use the CLI.
 - Desktop: an **Activity** view (filters by category and level) and the Tools page's per-tool "last sync" and "needs
@@ -375,6 +376,25 @@ Each slice ships on its own and is useful alone.
 | 5. Reading more | Desktop Activity view; MCP `events_list`; `events list --category audit` over `agent_actions`; `store watch` for live pages (NEED-10) | 2–3 days |
 | 6. The background server | The first design's server (one per user, started by commands, never stops on its own, Start at login): it sends notifications, hosts the webhook listener and renews Gmail and Drive watches | 4–5 days, desktop 1 day |
 | 7. Later | `webhook-out` channel (signed, Standard Webhooks); `bot_updates` folded into `inbound_webhooks`; events for memory, task and message changes, each with its own budget; notifications that ask for a decision, on the `decision_requests` pattern | — |
+
+## Built in slice 1
+
+- **The command is `system-events`, not `events`.** `events` is already the calendar command in wcat, gcal and the
+  meeting CLIs, so `<tool> events list` would collide. Every `events list|watch|types` in this plan means
+  `system-events`.
+- **`--profile` is not a flag of its own.** The profile typed as the first word (`tg work system-events list`) narrows
+  the list, as in every other command; without one every profile is read and the answer says `profiles: "all"`.
+- **`watch` streams with `--jsonl`** (`{"type":"item"}` and `{"type":"reset"}` records), as other persistent commands
+  do; `--json` is refused.
+- **`events_store_id` is set when a store is first opened for writing**, not by the migration: the test harness copies
+  one migrated store, and a value written in a migration would then be the same in every copy. `store restore` renews
+  it.
+- **`account_id` has no foreign key**, so an older build that purges an account, and does not know this table, is not
+  refused.
+- **Written events:** `sync.started|finished|failed` (`messages sync`, a serve's catch-up, a documents CLI's `sync`),
+  `auth.expired` (only when a held sign-in is refused), `schedule.finished|failed`, `server.started|stopped`,
+  `store.migrated|reset|restored`, and `events.flooded`. `permission.changed`, `webhook.failed` and
+  `notification.failed` join the registry with the slice that writes them.
 
 ## What changed from the first design
 

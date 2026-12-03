@@ -18,6 +18,7 @@ import {
   recordRollbackCopy,
   takeRollbackCopy,
 } from "./sqlite/rollback-copy.js"
+import { insertSystemEvent } from "./sqlite/system-events.js"
 import { beginImmediate, rollBack } from "./sqlite/transaction.js"
 import { seedSequences } from "./sqlite/version-73.js"
 
@@ -160,6 +161,22 @@ const copyBeforeBreaking = (
   )
 }
 
+/** In the migration's own transaction, so a reader sees the new tables and the event together. */
+const recordMigrated = (
+  database: CacheDatabase,
+  { from, to, tool, at }: { from: number; to: number; tool: string | undefined; at: number },
+) => {
+  if (!database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'system_events'").get()) return
+  // A savepoint, so a failed event write undoes only itself and the migration still commits.
+  database.exec("SAVEPOINT store_migrated")
+  try {
+    insertSystemEvent(database, { type: "store.migrated", tool: tool ?? "unknown", data: { from, to } }, at)
+    database.exec("RELEASE store_migrated")
+  } catch {
+    rollBack(database, "ROLLBACK TO store_migrated; RELEASE store_migrated")
+  }
+}
+
 /**
  * Brings the file up to this version, or opens a newer one it can still write to, or refuses.
  * A file that needs work is migrated inside `BEGIN IMMEDIATE`, so two processes opening an old file at once migrate it once. A migration
@@ -275,6 +292,8 @@ const migrateLocked = (
         : undefined
     if (command && version) recordClient(database, { command, version, speaks: ours }, now())
     if (copy) recordRollbackCopy(database, copy, now())
+    if (file.version > 0 && file.version < ours)
+      recordMigrated(database, { from: file.version, to: ours, tool: command, at: now() })
     database.exec("COMMIT")
     const said = [...(notice ? [notice] : []), ...notes]
     return said.length > 0 ? said.join("\n") : undefined

@@ -562,11 +562,18 @@ describe("store restore", () => {
     database.exec("DELETE FROM messages WHERE id = 1")
     database.close()
 
+    const before = await positionOf(String(env.MESSAGING_STORE))
     const { answer } = await call(["store", "restore", file, "--json"], env)
     expect(answer).toMatchObject({ path: env.MESSAGING_STORE, restored_from: file, schema: latest })
     expect(await messagesIn(String(env.MESSAGING_STORE))).toBe(2)
     expect(await messagesIn(answer.kept_at)).toBe(1)
     expect(existsSync(file)).toBe(true)
+    const after = await positionOf(String(env.MESSAGING_STORE))
+    expect(after.store).not.toBe(before.store)
+    expect(after.items.map(({ type, data }) => ({ type, data }))).toContainEqual({
+      type: "store.restored",
+      data: { schema: latest },
+    })
   })
 
   it("**refuses while another connection is writing**, and leaves the store where it was", async () => {
@@ -637,6 +644,15 @@ describe("store restore", () => {
   })
 })
 
+const positionOf = async (path: string) => {
+  const store = await openStore({ path })
+  try {
+    return await store.systemEvents.list()
+  } finally {
+    await store.close()
+  }
+}
+
 describe("store reset", () => {
   it("**backs the store up beside it, then starts an empty one** — never unasked, never under a writer", async () => {
     const env = envFor()
@@ -668,6 +684,9 @@ describe("store reset", () => {
     expect(await messagesIn(answer.backup)).toBe(2)
     expect(statSync(answer.backup).mode & 0o777).toBe(0o600)
     expect(await messagesIn(path)).toBe(0)
+    expect((await positionOf(path)).items.map(({ type, tool, data }) => ({ type, tool, data }))).toEqual([
+      { type: "store.reset", tool: "chat", data: { schema: latest } },
+    ])
   })
 
   it("**--no-backup** resets without a copy beside the store", async () => {

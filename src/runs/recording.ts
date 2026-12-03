@@ -137,7 +137,8 @@ export const startRecording = (options: RecordingOptions): Recording => {
   const events: EventSink = (event) => {
     if (event.event === "request") counted[event.level === "wire" ? "wire" : "operation"] += 1
     if (event.event === "response" && event.outcome === "error") refused = event
-    if (event.event === "store") wroteStore = true
+    // An event about the run says what happened; it is not the run's own work, so it alone keeps no record.
+    if (event.event === "store" && event.table !== "system_events") wroteStore = true
     if (options.trace)
       streams.diagnostic(options.format === "pretty" ? renderEvent(event) : JSON.stringify(logAttributes(event)))
     if (run) cap.log(run, event)

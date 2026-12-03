@@ -22,6 +22,9 @@ const CHECKS = {
   bot_updates: {
     json: ["payload"],
   },
+  system_events: {
+    json: ["data"],
+  },
   syncs: {
     json: ["counts"],
   },

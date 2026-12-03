@@ -2501,5 +2501,13 @@ export const GENERATED: { name: string; statements: string[] }[] = [
       "CREATE INDEX `organization_merges_by_organization_id` ON `organization_merges` (`organization_id`);",
       "CREATE INDEX `organization_merges_by_merged_id` ON `organization_merges` (`merged_id`);"
     ]
+  },
+  {
+    "name": "20261203004853_version-87-system-events",
+    "statements": [
+      "CREATE TABLE `system_events` (\n\t`id` integer PRIMARY KEY AUTOINCREMENT,\n\t`type` text NOT NULL,\n\t`category` text NOT NULL,\n\t`level` text NOT NULL,\n\t`tool` text NOT NULL,\n\t`profile` text,\n\t`account_id` integer,\n\t`subject` text,\n\t`run` text,\n\t`data` text,\n\t`count` integer DEFAULT 1 NOT NULL,\n\t`at` integer NOT NULL,\n\t`last_at` integer NOT NULL,\n\tCONSTRAINT \"system_events_data_json\" CHECK(\"data\" IS NULL OR json_valid(\"data\"))\n);",
+      "CREATE INDEX `system_events_by_type_at` ON `system_events` (`type`,`at`);",
+      "CREATE INDEX `system_events_by_level_at` ON `system_events` (`level`,`at`);"
+    ]
   }
 ]

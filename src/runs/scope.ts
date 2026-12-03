@@ -23,6 +23,12 @@ let processScope: RunScope | undefined
 // A command server's request is a process of its own, and several run at once.
 const ownProcesses = new AsyncLocalStorage<{ scope?: RunScope }>()
 
+/** The id of the recorded run around this call; `undefined` outside one, never a made-up process id. */
+export const enclosingRunId = (): string | undefined => scopes.getStore()?.runId
+
+/** Runs `body` outside the recorded run around it: what it writes is not the run's work and keeps no record. */
+export const outsideRun = <T>(body: () => T): T => scopes.exit(body)
+
 /** Runs `body` as if in a fresh process: the process's run starts unset, apart from the one around it. */
 export const asOwnProcess = <T>(body: () => T): T => ownProcesses.run({}, body)
 

@@ -338,6 +338,53 @@ describe("messages sync", () => {
     expect(both.code).toBe(2)
   })
 
+  it("**records the sync as system events**: its start and end, and a refused sign-in as sync.failed and auth.expired", async () => {
+    const env = setup()
+    const state = { newest: 30, asked: [] as (string | undefined)[] }
+    expect((await call(["messages", "sync", "7", "--pause", "1ms"], chatOf(state), env)).code).toBe(0)
+    const refused = {
+      ...chatOf(state),
+      history: async () => {
+        throw new CliError("authentication_error", "the session was revoked", { reason: "session.revoked" })
+      },
+    } as unknown as MessengerAdapter
+    expect((await call(["messages", "sync", "7", "--pause", "1ms"], refused, env)).code).not.toBe(0)
+
+    const store = await openStore({ path: env.MESSAGING_STORE })
+    try {
+      const { items: events } = await store.systemEvents.list()
+      expect(events.map(({ type, tool, profile, data }) => ({ type, tool, profile, data }))).toEqual([
+        { type: "sync.started", tool: "chat", profile: "default", data: { what: "messages" } },
+        {
+          type: "sync.finished",
+          tool: "chat",
+          profile: "default",
+          data: { what: "messages", fetched: 30, ms: expect.any(Number) },
+        },
+        { type: "sync.started", tool: "chat", profile: "default", data: { what: "messages" } },
+        {
+          type: "sync.failed",
+          tool: "chat",
+          profile: "default",
+          data: { what: "messages", code: "authentication_error", reason: "session.revoked", ms: expect.any(Number) },
+        },
+        {
+          type: "auth.expired",
+          tool: "chat",
+          profile: "default",
+          data: { code: "authentication_error", reason: "session.revoked" },
+        },
+      ])
+      expect(events.map((event) => event.subject)).toEqual([
+        null,
+        ...Array(4).fill(expect.stringMatching(/^account:\d+$/)),
+      ])
+      expect(events.every((event) => event.run !== null)).toBe(true)
+    } finally {
+      await store.close()
+    }
+  })
+
   it("sits out a short wait the provider asks for", async () => {
     const state = { newest: 30, asked: [] as (string | undefined)[], wait: 5 }
     const { code, answer } = await call(["messages", "sync", "7", "--pause", "1ms", "--json"], chatOf(state), setup())

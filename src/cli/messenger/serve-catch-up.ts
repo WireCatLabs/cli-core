@@ -1,6 +1,8 @@
+import { CliError } from "@wirecat/cli-base"
 import type { Chat } from "../../domain/models.js"
 import { failureKey } from "../../errors/failures.js"
 import { withTimeLimit } from "../../http/time-limit.js"
+import type { SyncEvents } from "../../system-events/emit.js"
 import type { ServeNotice } from "./serve-notice.js"
 
 /** The provider's own catch-up lands first; this pass then finds most chats already current. */
@@ -39,6 +41,7 @@ export const startSync = ({
   fetch,
   note,
   warn,
+  events,
   delayMs = START_SYNC_DELAY_MS,
   budgetMs = START_SYNC_BUDGET_MS,
   windowMs = START_SYNC_WINDOW_MS,
@@ -50,6 +53,8 @@ export const startSync = ({
   fetch: (chatId: string, sinceMs: number, stop: AbortSignal) => Promise<{ fetched: number }>
   note: (notice: ServeNotice) => void
   warn: (notice: ServeNotice) => void
+  /** A pass that found chats behind writes `sync.started` and its end; one with nothing to fetch writes none. */
+  events?: SyncEvents
   delayMs?: number
   budgetMs?: number
   windowMs?: number
@@ -79,6 +84,7 @@ export const startSync = ({
     if (behind.length === 0) return
     const summary: StartSyncSummary = { chats: 0, fetched: 0, failed: 0, stopped: false }
     done = summary
+    await events?.started()
     for (const { chat, held } of behind) {
       if (stop.aborted) break
       try {
@@ -97,6 +103,7 @@ export const startSync = ({
       }
     }
     summary.stopped = stop.aborted && summary.chats + summary.failed < behind.length
+    await events?.finished({ chats: summary.chats, fetched: summary.fetched, failed: summary.failed })
     note({
       code: "start_sync",
       text:
@@ -110,7 +117,8 @@ export const startSync = ({
       if (started || controller.signal.aborted) return
       started = true
       timer = setTimeout(() => {
-        pass = run().catch((error) => {
+        pass = run().catch(async (error) => {
+          await events?.failed(controller.signal.aborted ? new CliError("cancelled", "serve stopped") : error)
           if (controller.signal.aborted) return
           const errorCode = failureKey(error)
           warn({ code: "start_sync_failed", errorCode, text: `the catch-up on start failed: ${errorCode}` })

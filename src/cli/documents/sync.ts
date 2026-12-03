@@ -3,6 +3,7 @@ import { annotate, sharedCommand } from "@wirecat/cli-base/commands"
 import type { NextStep } from "@wirecat/cli-base/standards"
 import type { Command } from "commander"
 import type { Deadline, RunBudget } from "../../background/budget.js"
+import { storeIfHeld, syncEvents } from "../../system-events/emit.js"
 import { environmentOf, runBudgetOf } from "../context.js"
 import { honoursDryRun } from "../dry-run-guard.js"
 import { FETCH, LOCAL_READ } from "../effects.js"
@@ -153,8 +154,21 @@ const addDocumentSyncCommandsDefinition = (program: Command, helpers: DocumentSy
     )
     .option("--embed", "also index pending text for meaning search, with a model already downloaded")
     .action(async (args: DocumentSyncArgs, command: Command) => {
-      const deadline = environmentOf(command).deadline?.()
-      const result = await helpers.sync({ ...args, budget: runBudgetOf(command), ...(deadline ? { deadline } : {}) })
+      const environment = environmentOf(command)
+      const deadline = environment.deadline?.()
+      const events = syncEvents(storeIfHeld(environment.env ?? process.env), {
+        tool: wording.app,
+        profile: helpers.profile(),
+        what: "documents",
+      })
+      await events.started()
+      const result = await helpers
+        .sync({ ...args, budget: runBudgetOf(command), ...(deadline ? { deadline } : {}) })
+        .catch(async (error: unknown) => {
+          await events.failed(error)
+          throw error
+        })
+      await events.finished({ fetched: result.saved ?? 0, failed: result.errors.length })
       const timeout = command.optsWithGlobals<{ timeout?: string }>().timeout
       const part = documentSyncPart(result, {
         again: `${wording.app} ${helpers.profile()} sync`,

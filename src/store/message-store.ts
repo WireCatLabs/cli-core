@@ -53,6 +53,7 @@ import type { ProposedActionsStore } from "./sqlite/proposed-actions.js"
 import type { RecordStore } from "./sqlite/records.js"
 import type { RelationsStore } from "./sqlite/reported-relations.js"
 import type { SubscriptionsStore } from "./sqlite/subscriptions.js"
+import type { SystemEventsStore } from "./sqlite/system-events.js"
 import type { StoreTaskStore } from "./sqlite/tasks.js"
 import type { TemplateStore } from "./sqlite/templates.js"
 import type { TitleTrigrams } from "./sqlite/title-trigrams.js"
@@ -213,6 +214,8 @@ export interface MessageStoreAreas {
   readonly decisionPolicy: DecisionPolicy
   /** One row per tool an agent called, never its arguments. @experimental */
   readonly agentActions: AgentActionsStore
+  /** What happened in the tools, typed and few: syncs, sign-ins, schedules, serves, the store. @experimental */
+  readonly systemEvents: SystemEventsStore
   /** Meetings and calendar events: the port `src/meetings/` defines. @experimental */
   readonly meetingVectors: MeetingVectors
   /** @experimental */

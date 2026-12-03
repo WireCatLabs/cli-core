@@ -74,7 +74,8 @@ const baseRows = (database: CacheDatabase) =>
       )
       .all()
       .map((row) => ({ name: String(row.name), rowid: Number(row.wr) === 0 }))
-      .filter(({ name }) => !isDerivedTable(name) && name !== "schema_migrations")
+      // system_events is history: the upgrade a rollback undoes still happened, so its store.migrated stays.
+      .filter(({ name }) => !isDerivedTable(name) && name !== "schema_migrations" && name !== "system_events")
       .map(({ name, rowid }) => [
         name,
         database.prepare(`SELECT ${rowid ? "rowid AS r, " : ""}* FROM "${name}" ORDER BY 1`).all(),

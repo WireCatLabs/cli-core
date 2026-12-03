@@ -817,6 +817,7 @@ export {
   statsCommand,
   stickersCommand,
   storeCommand,
+  systemEventsCommand,
   tagsCommand,
   tasksCommand,
   tasksStatsCommand,
