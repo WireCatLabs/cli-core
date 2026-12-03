@@ -39,6 +39,8 @@ export interface DealLine {
   title: string
   summary: string
   stage: string
+  /** The owner's base stage the CRM stage maps to, once he confirmed it; the board's column. */
+  baseStage: Deal["baseStage"]
   status: Deal["status"]
   currency: string | null
   amount: string | null
@@ -105,6 +107,7 @@ export const dealLine = (deal: Deal): DealLine => ({
   title: deal.title,
   summary: deal.summary,
   stage: deal.stage,
+  baseStage: deal.baseStage,
   status: deal.status,
   currency: deal.currency,
   amount: deal.amount,

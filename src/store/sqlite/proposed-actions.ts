@@ -12,6 +12,7 @@ import { type Actor, type ProposedByFilter, proposedBySql } from "./actors.js"
 import { type Author, authorActor } from "./memories.js"
 import { requiredThing } from "./notes.js"
 import type { StoreContext } from "./open.js"
+import { ORGANIZATION_MERGE_KIND } from "./organization-merges.js"
 import { pageOfRows } from "./rows-page.js"
 import { referenceOfThing, storedThing } from "./things.js"
 import { write } from "./transaction.js"
@@ -333,6 +334,11 @@ const DEDICATED_REVIEW: Record<string, { what: string; reason: string; through: 
     what: "a proposed identity link",
     reason: "identity-link.dedicated-review",
     through: "the people review, which checks that neither person changed",
+  },
+  [ORGANIZATION_MERGE_KIND]: {
+    what: "a proposed merge of organizations",
+    reason: "organization-merge.dedicated-review",
+    through: "the review, which checks that neither organization is gone",
   },
   [IDENTITY_SPLIT_KIND]: {
     what: "a proposed split of a person",

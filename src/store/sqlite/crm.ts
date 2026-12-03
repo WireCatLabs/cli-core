@@ -53,6 +53,8 @@ import {
 } from "./crm-settings.js"
 import { crmStageEntriesOver } from "./crm-stage-entries.js"
 import type { StoreContext } from "./open.js"
+import { companyFields, holdCompanyIdentifiers } from "./organization-domains.js"
+import { markOwnByCrm } from "./organizations.js"
 import { type ReportedRelation, type ReportedScope, syncReportedIn } from "./reported-relations.js"
 import { clearState, syncStateOf, writeState } from "./sync.js"
 import { write } from "./transaction.js"
@@ -132,9 +134,8 @@ const PENDING_DAYS = 30
 const PENDING_MOST = 5000
 
 /**
- * A CRM account's copies in the store, written as the CRM has them: nothing waits for review, and
- * nothing is ever matched by name (WC-DATA-6). Rows the CRM no longer has are marked deleted, never removed
- * (WC-DATA-7). Every write is one transaction per call.
+ * A CRM account's copies in the store, written as the CRM has them: nothing waits for review (WC-DATA-6). Rows
+ * the CRM no longer has are marked deleted, never removed (WC-DATA-7). Every write is one transaction per call.
  */
 export interface CrmCopies extends CrmReads, CrmActivityWrites {
   /** One kind's pipelines and their stages, by the CRM's ids. A stage the CRM dropped stays: deals may stand in it. */
@@ -144,7 +145,7 @@ export interface CrmCopies extends CrmReads, CrmActivityWrites {
   saveItems(key: AccountKey, kind: DealKind, items: CrmItem[], options?: { users?: boolean }): Promise<CrmSaved>
   /** Contacts, as identities of the account's provider; a contact joins a person only by its exact email. */
   savePeople(key: AccountKey, people: CrmPerson[]): Promise<CrmSaved>
-  /** Companies, each an organization of its own made on first sight, kept apart from any of the same name. */
+  /** Companies, each an organization made on first sight; its website and e-mails are its identifiers (NEED-2964). */
   saveOrganizations(key: AccountKey, organizations: CrmOrganization[]): Promise<CrmSaved>
   /**
    * The account's whole list of users: identities `<account>/user/<id>`, joined by exact email; each active one
@@ -695,6 +696,7 @@ export const crmCopiesOver = (context: StoreContext, people: AccountPeople): Crm
         const fields = {
           name,
           ...(organization.url ? { url: organization.url } : {}),
+          ...companyFields(organization),
           ...(organization.own ? { own: true } : {}),
           ...(organization.type === undefined ? {} : { type: organization.type }),
           ...ownerAndTimes(key, previous, organization),
@@ -717,23 +719,8 @@ export const crmCopiesOver = (context: StoreContext, people: AccountPeople): Crm
           database
             .prepare("UPDATE organizations SET name = ?, updated_at = ? WHERE id = ? AND name = ?")
             .run(name, at, entity, typeof before === "string" ? before : name)
-        // The owner's mark (`own_by: "owner"`) is his: the CRM sets and clears only its own.
-        if (organization.own)
-          database
-            .prepare(
-              "UPDATE organizations SET metadata = json_set(coalesce(metadata, '{}'), '$.own', json('true'), " +
-                "'$.own_by', 'crm'), updated_at = ? WHERE id = ? " +
-                "AND json_extract(coalesce(metadata, '{}'), '$.own_by') IS NOT 'owner' " +
-                "AND json_extract(coalesce(metadata, '{}'), '$.own') IS NOT 1",
-            )
-            .run(at, entity)
-        else if (previous.own === true)
-          database
-            .prepare(
-              "UPDATE organizations SET metadata = json_remove(metadata, '$.own', '$.own_by'), updated_at = ? " +
-                "WHERE id = ? AND json_extract(metadata, '$.own_by') IS 'crm'",
-            )
-            .run(at, entity)
+        markOwnByCrm(database, entity, organization.own === true, previous.own === true, at)
+        holdCompanyIdentifiers(context, entity, organization, key.provider)
         if (held)
           database
             .prepare(

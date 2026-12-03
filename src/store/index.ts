@@ -444,6 +444,16 @@ export type {
 export type { Order, OrderDetail, OrderFilter, OrderInput, OrdersStore } from "./sqlite/orders.js"
 export type { OrganizationFilter } from "./sqlite/organization-categories.js"
 export type { OrganizationErasure } from "./sqlite/organization-erase.js"
+export {
+  foldedOrganizationName,
+  type OrganizationMatching,
+  type OrganizationMergePayload,
+} from "./sqlite/organization-matcher.js"
+export {
+  ORGANIZATION_MERGE_KIND,
+  type OrganizationMerge,
+  type OrganizationMergeMethod,
+} from "./sqlite/organization-merges.js"
 export { DEFAULT_OWNER_LANGUAGES, ownerLanguages } from "./sqlite/owner-languages.js"
 export {
   type OwnerProfile,

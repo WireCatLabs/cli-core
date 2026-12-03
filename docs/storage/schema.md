@@ -5,7 +5,7 @@ Every table of the shared store (tg, max, memo, zm) as its migrations create it.
 `drizzle/` must agree with it. `pnpm schema:check` fails when they do not, and `src/store/sqlite/schema.test.ts`
 checks every table and column of a new store against this page.
 
-166 tables, 46 full-text indexes.
+167 tables, 46 full-text indexes.
 
 ## Conventions
 
@@ -318,6 +318,29 @@ A phone, an address or an account an organization owns: a shop's number, `info@`
 | `updated_at` | integer | not null |  | when this row last changed here |
 
 *Keys and indexes:* `UNIQUE (identity_id, organization_id)`, `INDEX (organization_id)`
+
+### `organization_merges`
+
+One organization merged into another, by a rule or the owner, kept so it can be undone: the rows it moved, why, and who did it. An undone merge marks the pair apart, so no rule merges it again.
+
+| Column | Type | Constraints | References | Meaning |
+|---|---|---|---|---|
+| `id` | integer | PK |  |  |
+| `organization_id` | integer | not null | → `organizations.id` | the organization that stayed |
+| `merged_id` | integer | not null | → `organizations.id` | the organization merged into it, kept deleted |
+| `method` | text | not null |  | `domain`, `org-email`, `tax-id`, `registration`, `name+person`, `name+phone`, `owner` |
+| `reason` | text | not null |  | why, in words: `both hold acme.example` |
+| `evidence` | text |  |  | JSON: what the rule found, such as the shared identifier, person or phone |
+| `moved` | text | not null |  | JSON: the rows it moved, `{"<table>.<column>": [rowid, …]}`, and `own` when it made the kept one own |
+| `author` | text | not null |  | `owner`, `rules` or an agent by name |
+| `undone_at` | integer |  |  | when it was undone; the pair is apart from then on |
+| `undone_by` | text |  |  |  |
+| `created_at` | integer | not null |  | when this row was saved here |
+| `updated_at` | integer | not null |  | when this row last changed here |
+
+*Keys and indexes:* `INDEX (organization_id)`, `INDEX (merged_id)`
+
+*Checks:* `CHECK ("evidence" IS NULL OR json_valid("evidence"))`, `CHECK ("moved" IS NULL OR json_valid("moved"))`
 
 ### `bots`
 

@@ -756,6 +756,12 @@ const OTHERS: Entry[] = [
     "a free mail or sending domain names no company: anyone has an address there",
   ),
   ["organization.domain-held", "conflict", "another organization holds the domain; one domain names one company"],
+  validation("organization.merge-same", "an organization is never merged into itself; name two organizations"),
+  ["organization.not-merged", "not_found", "the organization was not merged into another, so there is nothing to undo"],
+  validation(
+    "organization.merge-newer",
+    "the organization it was merged into was merged again since; undo that newer merge first",
+  ),
   validation("identity.shared-phone", "more than six people share the phone number, so it proposes no one"),
   validation("identity.common-name", "more than six people have the name, so it proposes no one"),
   validation("identity.not-a-person", "a bot, a program or an organization is never proposed as a person by name"),
@@ -794,6 +800,10 @@ const OTHERS: Entry[] = [
   validation("identity.shared-email", "more than six people share the address, so it proposes no one"),
   validation("identity-link.dedicated-review", "an identity link is staged and decided through the people review"),
   validation("identity-split.dedicated-review", "a split of a person is staged and decided through the people review"),
+  validation(
+    "organization-merge.dedicated-review",
+    "a proposed merge of organizations is decided through the review, which checks that neither is gone",
+  ),
   ["transcription.no-key", "authentication_error", "no OpenAI key is set for transcription"],
   validation("transcription.too-large", "the audio is over the transcription provider's size limit"),
   [
@@ -810,6 +820,7 @@ const OTHERS: Entry[] = [
   validation("period.ambiguous", "the period can be read more than one way"),
   ["press.owner-hand-only", "permission_error", "this button decides something for the owner; only a hand presses it"],
   validation("proposal.wrong-state", "the proposal is not in a state that allows this"),
+  validation("proposal.wrong-kind", "the proposal is of another kind than the command decides"),
   validation("proposal.reason-required", "an agent deciding for the owner, or proposing a link, gives a reason"),
   validation(
     "decision.request-invalid",

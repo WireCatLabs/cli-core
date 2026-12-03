@@ -127,3 +127,32 @@ and the store's own calls: Northstar Consulting (own, the CRM portal), Acme Ltd 
 (Acme's CRM contacts), Emma (a portal user, Northstar's sales owner and the deal's), the deal "Acme renewal" with
 project Atlas set by the owner on the CRM copy, a Telegram dialog with Alice, a mail from Bob, a Zoom call with the
 three, an unpaid invoice and an open task. `crm.put` and `sync()` change it as the CRM would.
+
+## One company across sources
+
+NEED-2964 A, extended (2026-12-03), and WC-DATA-6 as the owner changed it: **a name alone never merges; a name plus an
+indirect signal may.** `matchOrganizations` (`src/store/sqlite/organization-matcher.ts`) runs at the end of every CRM
+sync (`syncCrm`) and of `wcat records import`.
+
+- **Strong identifiers merge.** Live organizations that hold the same company domain (a `domain` identity, or the
+  domain of an `email`/`org-email` identity), tax id or registration number become one. `companyDomainOf` refuses free
+  mail, throwaway mail and sending platforms, so they never count. CRM sync writes a company's `website` and `emails`
+  as such identities (`holdCompanyIdentifiers`); `url` is the CRM's own page (Bitrix24's is
+  `…/crm/company/details/<id>/`) and is never read as a website.
+- **A name plus a signal merges.** Same name means equal after `foldedOrganizationName`: case, accents, punctuation
+  and a legal form at either end (Ltd, LLC, GmbH, ООО, …) fold away. Signals: a person tied to both (`member-of`, or a
+  contact of a deal or lead of each) who is not the owner, not a deal's `owner` and not staff of an own company; or
+  one E.164 phone on a source record of each.
+- **Everything else is a proposal** (`organization_merge`, owner-only, in the review): a name alone, and any pair
+  that two companies of one CRM account hold, which the CRM keeps apart on purpose. A same-name group of more than ten
+  is a generic name and gets no proposals.
+- **Never again:** a pair whose merge the owner undid or whose proposal he rejected (`apartPairs`).
+- **Which stays:** an own company (the owner's mark before a CRM's), then the oldest.
+- **The record** (`organization_merges`): method (`domain`, `tax-id`, `registration`, `name+person`, `name+phone`,
+  `owner`), reason, evidence, author and the rows moved, found from the store's own foreign keys and
+  `<pointer>_type = 'organization'` pairs. A row the kept organization already has (a person `member-of` both, an
+  identity both hold) stays on the merged one. `records.entity_id` moves too, so the next sync keeps the merge.
+  Erasing an organization deletes its merge records.
+- **Undo** (`unmergeOrganization`) moves back the recorded rows still on the kept organization, brings the merged one
+  back and takes back an own mark the merge brought. Rows written to the kept organization after the merge stay; a
+  CRM sync moves its own links back on its next diff.

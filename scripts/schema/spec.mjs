@@ -606,6 +606,30 @@ const NEW = {
       keys: ["UNIQUE (identity_id, organization_id)"],
     },
     {
+      name: "organization_merges",
+      doc: "One organization merged into another, by a rule or the owner, kept so it can be undone: the rows it moved, why, and who did it. An undone merge marks the pair apart, so no rule merges it again.",
+      cols: [
+        id(),
+        fk("organization_id", "organizations", { notnull: true, note: "the organization that stayed" }),
+        fk("merged_id", "organizations", { notnull: true, note: "the organization merged into it, kept deleted" }),
+        c("method", "text", {
+          notnull: true,
+          note: "`domain`, `org-email`, `tax-id`, `registration`, `name+person`, `name+phone`, `owner`",
+        }),
+        c("reason", "text", { notnull: true, note: "why, in words: `both hold acme.example`" }),
+        c("evidence", "text", { note: "JSON: what the rule found, such as the shared identifier, person or phone" }),
+        c("moved", "text", {
+          notnull: true,
+          note: 'JSON: the rows it moved, `{"<table>.<column>": [rowid, …]}`, and `own` when it made the kept one own',
+        }),
+        c("author", "text", { notnull: true, note: "`owner`, `rules` or an agent by name" }),
+        c("undone_at", "integer", { note: "when it was undone; the pair is apart from then on" }),
+        c("undone_by", "text"),
+        ...ts(),
+      ],
+      keys: ["INDEX (organization_id)", "INDEX (merged_id)"],
+    },
+    {
       name: "bots",
       doc: "An AI agent or a script that works here (`agent:<id>`, pointer type `agent`; `bot` before store version 78): it registers itself, owns projects and tasks, is assigned work, writes notes. A bot of a messenger (a Telegram bot) is an identity, and a program that writes to the owner is a sender bot (`bot:<id>`), not this.",
       cols: [

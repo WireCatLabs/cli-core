@@ -140,17 +140,45 @@ export const searchRecordLane = async (
       limit: window,
       timeLimitMs: QUERY_LIMITS.milliseconds,
     })
+    const members = await store.knowledge.organizationMembers()
+    const workOf = (person: string) =>
+      members
+        .filter((one) => one.person === person)
+        .map(({ organizationName, position }) => (position ? `${position}, ${organizationName}` : organizationName))
+    const byName = new Set(found.items.map(({ person }) => person))
+    const atCompany = ranked(
+      members.filter(({ person }) => !byName.has(person)),
+      ({ organizationName, position }) => nameTier([organizationName, position], words),
+      window,
+    )
+    const extra = [...new Map(atCompany.rows.map((one) => [one.person, one])).values()].slice(
+      0,
+      Math.max(0, window - found.items.length),
+    )
     return {
-      items: found.items.map((person) => ({
-        kind: "person",
-        ref: person.person,
-        ...OWN,
-        title: person.displayName,
-        timestamp: person.lastContact,
-        text: person.contact ?? person.username ?? person.displayName ?? "",
-        foundBy: ["title"],
-      })),
-      hasMore: found.hasMore,
+      items: [
+        ...found.items.map((person) => ({
+          kind: "person" as const,
+          ref: person.person,
+          ...OWN,
+          title: person.displayName,
+          timestamp: person.lastContact,
+          text: [person.contact ?? person.username ?? person.displayName ?? "", ...workOf(person.person)]
+            .filter(Boolean)
+            .join(" · "),
+          foundBy: ["title" as const],
+        })),
+        ...extra.map((member) => ({
+          kind: "person" as const,
+          ref: member.person,
+          ...OWN,
+          title: member.personName,
+          timestamp: null,
+          text: workOf(member.person).join(" · "),
+          foundBy: ["words" as const],
+        })),
+      ],
+      hasMore: found.hasMore || atCompany.hasMore,
       read: [OWN],
     }
   }
@@ -177,16 +205,25 @@ export const searchRecordLane = async (
     }
   }
   if (lane === "organizations") {
-    const found = ranked(await store.knowledge.organizations(), ({ name }) => nameTier([name], words), window)
+    const found = ranked(
+      await store.knowledge.organizationIndex(),
+      ({ name, identifiers }) =>
+        identifiers.includes(text.trim().toLowerCase()) ? 0 : nameTier([name, ...identifiers], words),
+      window,
+    )
     return {
       items: found.rows.map((organization) => ({
         kind: "organization",
         ref: organization.ref,
         ...OWN,
         title: organization.name,
-        timestamp: organization.createdAt,
-        text: organization.name,
-        foundBy: ["title"],
+        timestamp: null,
+        text: [
+          ...organization.identifiers,
+          `${organization.people} people`,
+          `${organization.openDeals} open deals`,
+        ].join(" · "),
+        foundBy: nameTier([organization.name], words) === undefined ? ["words" as const] : ["title" as const],
       })),
       hasMore: found.hasMore,
       read: [OWN],

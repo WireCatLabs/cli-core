@@ -528,7 +528,8 @@ CREATE INDEX code_relations_unresolved ON code_relations (account_id, to_type, t
   or a tracker item fills `to_id` on the unresolved relations that name it (`code_relations_unresolved`), as
   `record_relations` does for records ([schema.md](../storage/schema.md#record_relations)).
 - **WC-DATA-6.** Every relation says how it was made (`method`, `confidence`, `author`). A rule never replaces a
-  hand-made relation, and a rule that finds two candidates makes none.
+  hand-made relation, and a rule that finds two candidates makes none. For organizations, a name alone never merges; a name plus an indirect
+  signal may (NEED-2964, [business contexts](BUSINESS-CONTEXT.md#one-company-across-sources)).
 - **Why not `links` or `record_relations`.** `links` is the owner's graph: `confirmed`, owner-wins rules, and ends that
   are entities (persons, tasks, projects). Code relations are a source's own facts, rewritten by every sync, removed
   by its deletion pass per account and repository, and numerous. `record_relations` points only at `records`.

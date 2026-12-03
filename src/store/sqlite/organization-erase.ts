@@ -19,7 +19,7 @@ export interface OrganizationErasure {
   detached: Record<string, number>
 }
 
-const OWN_ROWS = new Set(["organization_identities"])
+const OWN_ROWS = new Set(["organization_identities", "organization_merges"])
 
 const organizationOf = (database: CacheDatabase, ref: string) => {
   const asked = /^(?:organization:)?([1-9]\d*)$/u.exec(ref.trim())?.[1]
@@ -84,6 +84,10 @@ export const eraseOrganization = (
   if (!apply) return answer(false)
   plan.run()
   database.prepare("DELETE FROM organization_identities WHERE organization_id = ?").run(organization.id)
+  // Its merges go with it: an organization merged into it stays merged, since nothing is left to undo it into.
+  database
+    .prepare("DELETE FROM organization_merges WHERE organization_id = ? OR merged_id = ?")
+    .run(organization.id, organization.id)
   database.prepare("DELETE FROM organizations WHERE id = ?").run(organization.id)
   forgetDanglingEvidence(database, context.now())
   return answer(true)

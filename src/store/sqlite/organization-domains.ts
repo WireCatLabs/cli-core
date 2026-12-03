@@ -3,6 +3,7 @@ import { getDomain } from "../../bundled/tldts.js"
 import type { CacheDatabase } from "../driver.js"
 import { companyDomainOf } from "./domain-organizations.js"
 import type { StoreContext } from "./open.js"
+import { e164Of } from "./person-matcher.js"
 
 /** How the owner's own word on a domain is marked in `organization_identities.method`. */
 const BY_OWNER = "owner"
@@ -102,3 +103,58 @@ const domainsOf = (database: CacheDatabase, organization: number): string[] =>
     )
     .all(organization)
     .map((row) => String(row.external_id))
+
+const heldIdentity = ({ database, now }: Pick<StoreContext, "database" | "now">, provider: string, value: string) => {
+  const at = now()
+  database
+    .prepare(
+      "INSERT INTO identities (provider, external_id, created_at, updated_at) VALUES (?, ?, ?, ?) " +
+        "ON CONFLICT (provider, external_id) DO NOTHING",
+    )
+    .run(provider, value, at, at)
+  return Number(
+    database.prepare("SELECT id FROM identities WHERE provider = ? AND external_id = ?").get(provider, value)?.id,
+  )
+}
+
+/**
+ * A CRM company's website domain and e-mails become its organization's identifiers (`domain`, `org-email`, and each
+ * e-mail's domain), as an import's do; free mail and sending platforms give none. Kept when the CRM drops them.
+ */
+export const holdCompanyIdentifiers = (
+  context: Pick<StoreContext, "database" | "now">,
+  organization: number,
+  company: { website?: string | null; emails?: readonly string[] | undefined },
+  provider: string,
+): void => {
+  const wanted: [string, string][] = []
+  if (company.website) {
+    const host = hostOf(company.website)
+    const domain = host === undefined ? undefined : companyDomainOf(`x@${host}`)
+    if (domain !== undefined) wanted.push(["domain", domain])
+  }
+  for (const email of company.emails ?? []) {
+    const address = email.trim().toLowerCase()
+    const domain = companyDomainOf(address)
+    if (domain === undefined) continue
+    wanted.push(["org-email", address], ["domain", domain])
+  }
+  const at = context.now()
+  const hold = context.database.prepare(
+    "INSERT OR IGNORE INTO organization_identities (identity_id, organization_id, method, author, created_at, " +
+      "updated_at) VALUES (?, ?, 'crm', ?, ?, ?)",
+  )
+  for (const [kind, value] of wanted) hold.run(heldIdentity(context, kind, value), organization, provider, at, at)
+}
+
+/**
+ * What a CRM company's record keeps for matching: its website, and its phones in E.164 for the same-name rule (one
+ * without a country code is dropped).
+ */
+export const companyFields = (company: {
+  website?: string | null
+  phones?: readonly string[] | undefined
+}): { website?: string; phones?: string[] } => {
+  const phones = [...new Set((company.phones ?? []).flatMap((phone) => e164Of(phone, undefined) ?? []))]
+  return { ...(company.website ? { website: company.website } : {}), ...(phones.length ? { phones } : {}) }
+}

@@ -151,3 +151,33 @@ describe("search all's lanes of the owner's own records", () => {
     expect(words.skipped.map(({ resource }) => resource)).toEqual(["people"])
   })
 })
+
+describe("search by company (slice 7)", () => {
+  const CRM = { provider: "example-crm", account: "portal-a" }
+
+  it("finds people by their company and position, and a company by its domain, with its counts", async () => {
+    const store = await openStore({ path: join(mkdtempSync(join(tmpdir(), "search-company-")), "store.db") })
+    opened.push(store)
+    await store.crm.saveOrganizations(CRM, [{ externalId: "1", name: "Acme Test", website: "https://acme-test.org" }])
+    await store.crm.savePeople(CRM, [
+      {
+        externalId: "5",
+        name: "Alice Procurement",
+        position: "Head of procurement",
+        organizations: [{ externalId: "1" }],
+      },
+      { externalId: "6", name: "Bob Chief", position: "CEO", organizations: [{ externalId: "1" }] },
+    ])
+    const people = await searchAll(store, ME, { text: "acme", limit: 10, only: ["people"] })
+    expect(people.items.map(({ title, text }) => [title, text])).toEqual([
+      ["Alice Procurement", "Head of procurement, Acme Test"],
+      ["Bob Chief", "CEO, Acme Test"],
+    ])
+    const ceo = await searchAll(store, ME, { text: "ceo", limit: 10, only: ["people"] })
+    expect(kindsOf(ceo)).toEqual(["person:Bob Chief"])
+    const byDomain = await searchAll(store, ME, { text: "acme-test.org", limit: 10, only: ["organizations"] })
+    expect(byDomain.items.map(({ title, text }) => [title, text])).toEqual([
+      ["Acme Test", "acme-test.org · 2 people · 0 open deals"],
+    ])
+  })
+})

@@ -21,7 +21,7 @@
       "./testing"
     ],
     "store": {
-      "speaks": 85,
+      "speaks": 86,
       "minCompatible": 79
     }
   },

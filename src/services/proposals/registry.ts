@@ -14,6 +14,7 @@ import { meetingFindingsKind } from "./kinds/meeting-findings.js"
 import { memoryKind } from "./kinds/memory.js"
 import { orderKind } from "./kinds/orders.js"
 import { organizationKind } from "./kinds/organization.js"
+import { organizationMergeKind } from "./kinds/organization-merge.js"
 import { relationshipKind } from "./kinds/relationship.js"
 import { relationshipUpdateKind } from "./kinds/relationship-update.js"
 import { sourceReviewKind } from "./kinds/source-review.js"
@@ -160,6 +161,7 @@ export const proposalRegistry = (store: MessageStore): ProposalRegistry => {
     subscriptionPriceKind(store),
     transactionKind(store),
     organizationKind(store),
+    organizationMergeKind(store),
     memoryKind(store),
     findingsKind(store),
     mailFindingsKind(store),

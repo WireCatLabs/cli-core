@@ -207,6 +207,9 @@ const CHECKS = {
   link_reviews: {
     json: ["candidates"],
   },
+  organization_merges: {
+    json: ["evidence", "moved"],
+  },
   tracker_items: {
     json: ["data"],
   },

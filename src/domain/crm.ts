@@ -117,11 +117,17 @@ export interface CrmPerson {
   contactTypes?: Record<string, string>
 }
 
-/** A CRM company: it becomes an organization of its own, never one matched by name. */
+/**
+ * A CRM company: it becomes an organization of its own. Its website and e-mails become the organization's identifiers,
+ * so it joins the organization that holds one of them; a name alone never joins it (WC-DATA-6, NEED-2964).
+ */
 export interface CrmOrganization {
   externalId: string
   name: string
+  /** The CRM's own page for it, as on a deal; never read as the company's website. */
   url?: string | null
+  /** The company's own website, http or https; its domain becomes the organization's `domain` identity. */
+  website?: string | null
   /** One of the account's own companies, the owner's side of every deal, not a client. */
   own?: boolean
   /** The CRM's company type code; `crm.<provider>:<account>.company-types` says what one means, nothing by default. */

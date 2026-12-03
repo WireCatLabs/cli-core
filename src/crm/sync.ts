@@ -176,6 +176,8 @@ export interface CrmSyncReport {
   skippedOwnerRejected: number
   /** After a complete run that narrowed the copy or listed it again under `mine`: the contacts outside it, removed. */
   contactsRemoved?: CrmContactsRemoved
+  /** Organizations merged with another source's by an identifier or a name plus a signal, and merges proposed. */
+  organizations?: { merged: number; proposed: number }
   synced: CrmSyncResult[]
   issues: CrmSyncIssue[]
   /** Every kind finished its round and none failed. */
@@ -893,6 +895,11 @@ export const syncCrm = async (
       reason: "crm.pending-dropped",
       message: `${run.droppedPending} relationship(s) waited too long for a contact, user or company that never came and were dropped`,
     })
+  if (kinds.includes("organization") || kinds.includes("person")) {
+    const matched = await store.knowledge.matchOrganizations()
+    if (matched.merged.length || matched.proposed.length)
+      report.organizations = { merged: matched.merged.length, proposed: matched.proposed.length }
+  }
   await store.sync.setSyncState(account, GAPS, JSON.stringify(run.gaps))
   report.progress = {
     requests: budget.used,

@@ -2493,5 +2493,13 @@ export const GENERATED: { name: string; statements: string[] }[] = [
       "ALTER TABLE `tracker_items` ADD `out_of_scope_at` integer;",
       "CREATE INDEX `tracker_items_out_of_scope` ON `tracker_items` (`account_id`) WHERE out_of_scope_at IS NOT NULL;"
     ]
+  },
+  {
+    "name": "20261202234127_version-86-organization-merges",
+    "statements": [
+      "CREATE TABLE `organization_merges` (\n\t`id` integer PRIMARY KEY AUTOINCREMENT,\n\t`organization_id` integer NOT NULL,\n\t`merged_id` integer NOT NULL,\n\t`method` text NOT NULL,\n\t`reason` text NOT NULL,\n\t`evidence` text,\n\t`moved` text NOT NULL,\n\t`author` text NOT NULL,\n\t`undone_at` integer,\n\t`undone_by` text,\n\t`created_at` integer NOT NULL,\n\t`updated_at` integer NOT NULL,\n\tCONSTRAINT `fk_organization_merges_organization_id_organizations_id_fk` FOREIGN KEY (`organization_id`) REFERENCES `organizations`(`id`),\n\tCONSTRAINT `fk_organization_merges_merged_id_organizations_id_fk` FOREIGN KEY (`merged_id`) REFERENCES `organizations`(`id`),\n\tCONSTRAINT \"organization_merges_evidence_json\" CHECK(\"evidence\" IS NULL OR json_valid(\"evidence\")),\n\tCONSTRAINT \"organization_merges_moved_json\" CHECK(\"moved\" IS NULL OR json_valid(\"moved\"))\n);",
+      "CREATE INDEX `organization_merges_by_organization_id` ON `organization_merges` (`organization_id`);",
+      "CREATE INDEX `organization_merges_by_merged_id` ON `organization_merges` (`merged_id`);"
+    ]
   }
 ]

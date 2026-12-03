@@ -166,6 +166,7 @@ export const organizationContext: v.GenericSchema = v.strictObject({
       title: text,
       summary: text,
       stage: text,
+      base_stage: deal.entries.base_stage,
       status: v.picklist(DEAL_STATUSES),
       currency: nullableText,
       amount: nullableText,

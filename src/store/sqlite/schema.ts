@@ -340,6 +340,34 @@ export const organizationIdentities = sqliteTable(
   ],
 )
 
+export const organizationMerges = sqliteTable(
+  "organization_merges",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    organizationId: integer("organization_id")
+      .notNull()
+      .references(() => organizations.id),
+    mergedId: integer("merged_id")
+      .notNull()
+      .references(() => organizations.id),
+    method: text("method").notNull(),
+    reason: text("reason").notNull(),
+    evidence: text("evidence"),
+    moved: text("moved").notNull(),
+    author: text("author").notNull(),
+    undoneAt: integer("undone_at"),
+    undoneBy: text("undone_by"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [
+    index("organization_merges_by_organization_id").on(table.organizationId),
+    index("organization_merges_by_merged_id").on(table.mergedId),
+    check("organization_merges_evidence_json", sql`"evidence" IS NULL OR json_valid("evidence")`),
+    check("organization_merges_moved_json", sql`"moved" IS NULL OR json_valid("moved")`),
+  ],
+)
+
 export const bots = sqliteTable(
   "bots",
   {
