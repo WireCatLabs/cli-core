@@ -47,6 +47,12 @@ export const densestPlace = (text: string, query: string, span: number): number 
 }
 
 /**
+ * Runs of white space, but not U+FEFF: JavaScript counts that zero-width no-break space as white space, and an agent
+ * must still see it marked where someone else wrote it.
+ */
+const SPACES = /[^\S\uFEFF]+/g
+
+/**
  * About `size` characters of `text` on one line, around the place that holds the most words of `query`, or its start
  * when it holds none: enough to tell a hit apart, a fraction of a whole email.
  */
@@ -56,7 +62,7 @@ export const excerpt = (
   size = 240,
   options: { literal?: boolean; whole?: number } = {},
 ): string => {
-  const flat = text.replace(/\s+/g, " ").trim()
+  const flat = text.replace(SPACES, " ").trim()
   if (flat.length <= Math.max(size, options.whole ?? 0)) return flat
   const lower = flat.toLowerCase()
   const literalWords = new Set((query.match(/[\p{L}\p{N}]+/gu) ?? []).map(fold))
@@ -103,7 +109,7 @@ export const noteExcerpt = (text: string, query: string): string => {
   const body = bodyLines(all)
   const lines = body.length ? body : all
   // Its first line too: that line often says what it is and with whom.
-  const flat = lines.join(" ").replace(/\s+/g, " ").trim()
+  const flat = lines.join(" ").replace(SPACES, " ").trim()
   if (flat.length <= WHOLE_HIT_CHARS) return flat
   // The line holding the most of the words, in any form; else the first that holds one as typed.
   const counts = lines.map(wordsIn)

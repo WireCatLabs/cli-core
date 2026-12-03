@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { excerpt } from "./excerpt.js"
+import { excerpt, noteExcerpt } from "./excerpt.js"
 
 describe("excerpt", () => {
   it("**centres on the place holding the most query words**, in any form, not on the first word found", () => {
@@ -13,5 +13,10 @@ describe("excerpt", () => {
 
   it("keeps a short text whole", () => {
     expect(excerpt("Итоговый реестр уйдёт в банк в 9:40", "реестр")).toBe("Итоговый реестр уйдёт в банк в 9:40")
+  })
+
+  it("keeps a zero-width no-break space someone wrote, which JavaScript counts as white space", () => {
+    expect(excerpt("the rules\u200b\ufeff now", "rules")).toBe("the rules\u200b\ufeff now")
+    expect(noteExcerpt("the rules\u200b\ufeff\nnow", "rules")).toBe("the rules\u200b\ufeff now")
   })
 })
