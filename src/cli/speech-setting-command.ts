@@ -1,9 +1,9 @@
+import { isCliError } from "@wirecat/cli-base"
 import { annotate } from "@wirecat/cli-base/commands"
 import { Command } from "commander"
-import { OPENAI_URL } from "../embeddings/remote.js"
 import { aiKeys, aiOrigin, aiSettingPath } from "../models/ai.js"
 import { onThisComputer } from "../models/endpoint.js"
-import { localOnly, localOnlyRefusal } from "../models/local-only.js"
+import { refuseOffComputer } from "../models/local-only.js"
 import type { AppIdentity } from "../ports/app.js"
 import { OPENAI_TRANSCRIBE_MODEL } from "../speech/models.js"
 import {
@@ -24,20 +24,28 @@ const GROUP = "models speech"
 const previous = (env: NodeJS.ProcessEnv): SharedSpeechSetting | undefined => {
   try {
     return readSharedSpeech(env)
-  } catch {
-    return undefined
+  } catch (error) {
+    if (isCliError(error) && error.details.reason === "ai.setting-invalid") return undefined
+    throw error
   }
 }
 
-const fallbackAddress = (env: NodeJS.ProcessEnv): string => {
+// Whether a key is stored is a hint: a computer whose keyring does not answer still shows and saves the setting.
+const storedKey = (app: AppIdentity, options: AiModelCommandOptions, origin: string) => {
   try {
-    return fallbackSpeechAddressOf(env)
-  } catch {
-    return OPENAI_URL
+    const key = aiKeys(app, options.env(), options.keyring).read(origin)
+    return { stored: key !== undefined, source: key?.source ?? null }
+  } catch (error) {
+    if (!isCliError(error) || error.details.reason !== "keyring.unreachable") throw error
+    options.diagnostic(`the keyring did not answer, so whether a key is stored for ${origin} is not known`)
+    return { stored: null, source: null }
   }
 }
 
-/** What every tool does with a profile that sets none of its own transcription settings. */
+/**
+ * What every tool does with a profile that sets none of its own transcription settings. The address comes from the
+ * same reading a run makes, so a broken AI model section fails here as it would there.
+ */
 const view = (app: AppIdentity, options: AiModelCommandOptions, setting: SharedSpeechSetting | undefined) => {
   const env = options.env()
   if (setting?.engine !== "openai")
@@ -51,10 +59,10 @@ const view = (app: AppIdentity, options: AiModelCommandOptions, setting: SharedS
       leaves_computer: false,
       key: { stored: false, source: null },
     }
-  const baseUrl = setting.base_url ?? fallbackAddress(env)
+  const baseUrl = setting.base_url ?? fallbackSpeechAddressOf(env)
   const origin = aiOrigin({ provider: "openai", base_url: baseUrl })
   const leaves = !onThisComputer(baseUrl)
-  const key = leaves ? aiKeys(app, env, options.keyring).read(origin) : undefined
+  const key = leaves ? storedKey(app, options, origin) : { stored: false, source: null }
   return {
     engine: "openai",
     chosen: true,
@@ -63,7 +71,7 @@ const view = (app: AppIdentity, options: AiModelCommandOptions, setting: SharedS
     address_from: setting.base_url ? "speech" : origin === "https://api.openai.com" ? "openai" : "ai-model",
     origin,
     leaves_computer: leaves,
-    key: { stored: key !== undefined, source: key?.source ?? null },
+    key,
   }
 }
 
@@ -80,6 +88,7 @@ export const speechSettingCommand = (app: AppIdentity, options: AiModelCommandOp
     output: { entity: "speech_setting" },
     examples: [`${app.command} ${GROUP} show`],
   })
+    .summary("show how every tool transcribes recordings")
     .description("the shared transcription engine, its model and address, and whether a key is stored for it")
     .action(function (this: Command) {
       options.output(itemOf(view(app, options, readSharedSpeech(options.env()))), this)
@@ -97,7 +106,7 @@ export const speechSettingCommand = (app: AppIdentity, options: AiModelCommandOp
       ],
     }),
   )
-    .summary("transcribe every tool's recordings on this computer, or by an OpenAI-compatible service")
+    .summary("transcribe recordings on this computer, or by an OpenAI-compatible service")
     .description(
       "choose how every WireCat tool transcribes recordings: local keeps the audio on this computer; openai sends it " +
         "to OpenAI or a service that works like it. A profile's own transcribe_* settings still win. The key is " +
@@ -116,17 +125,16 @@ export const speechSettingCommand = (app: AppIdentity, options: AiModelCommandOp
       ownerOnly(this, env, "set", GROUP)
       const setting = sharedSpeechOf({ engine, ...given })
       const shown = view(app, options, setting)
-      if (shown.leaves_computer && localOnly(env))
-        throw localOnlyRefusal("the recordings", new URL(shown.base_url as string).host)
+      if (shown.base_url) refuseOffComputer(env, shown.base_url, "the recordings")
       const before = previous(env)
       writeSharedSpeech(env, setting)
-      if (shown.leaves_computer) {
+      if (shown.leaves_computer && shown.base_url) {
         options.diagnostic(
           `recordings of every profile that does not set its own transcription now leave this computer for ${
-            new URL(shown.base_url as string).host
+            new URL(shown.base_url).host
           }`,
         )
-        if (!shown.key.stored)
+        if (shown.key.stored === false)
           options.diagnostic(
             `no key is stored for ${shown.origin}: \`${app.command} models ai keys set ${shown.origin}\``,
           )
@@ -141,6 +149,7 @@ export const speechSettingCommand = (app: AppIdentity, options: AiModelCommandOp
       examples: [`${app.command} ${GROUP} unset`],
     }),
   )
+    .summary("go back to transcribing on this computer")
     .description("go back to transcribing on this computer; a stored key stays until models ai keys remove")
     .option("--from-app", "you did this in WireCat Desktop")
     .action(function (this: Command) {

@@ -264,7 +264,7 @@ export const transcriptionEngine = (deps: TranscriptionEngineDeps): Transcriptio
   }
   const model = pick(own.transcribe_model, shared?.model)
   const address = pick(own.transcribe_url, shared?.base_url)
-  const fromShared = engine.level === "shared" || address.level === "shared"
+  const fromShared = [engine, model, address].some(({ level }) => level === "shared")
   const sharedNote = `, as the shared speech setting chose (\`${SPEECH_COMMAND} show\`)`
   let cloud: CloudSpeech | null
   try {
@@ -282,14 +282,18 @@ export const transcriptionEngine = (deps: TranscriptionEngineDeps): Transcriptio
       ...(deps.cutter ? { cutter: deps.cutter } : {}),
     })
   } catch (error) {
-    // A refusal before any audio (no key, local only, read-only) must still say the shared setting chose the service.
-    if (engine.level !== "shared" || !isCliError(error)) throw error
-    throw new CliError(
-      error.code,
-      `${error.message}; the shared speech setting chose this service, and \`${toLocal}\` keeps recordings on this ` +
-        "computer",
-      error.details,
-    )
+    // A refusal before any audio (no key, local only, read-only) must still say the shared setting chose the service
+    // or its address; a refused profile address is the profile's, whatever chose the engine.
+    if (!isCliError(error)) throw error
+    if (error.details.reason === "model.address-refused" && address.level === "profile") throw error
+    const note =
+      engine.level === "shared"
+        ? `the shared speech setting chose this service, and \`${toLocal}\` keeps recordings on this computer`
+        : address.level === "shared"
+          ? `the shared speech setting chose this address (\`${SPEECH_COMMAND} show\`)`
+          : undefined
+    if (!note) throw error
+    throw new CliError(error.code, `${error.message}; ${note}`, error.details)
   }
   if (!cloud) throw new CliError("configuration_error", "transcribe_engine openai did not choose a service")
   const host = new URL(cloud.baseUrl).host

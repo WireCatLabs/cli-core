@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
-import { memoryKeyring } from "@wirecat/cli-base"
+import { brokenKeyring, type KeyringStore, memoryKeyring } from "@wirecat/cli-base"
 import { Command } from "commander"
 import { describe, expect, it } from "vitest"
 import { aiKeys, aiSettingPath } from "../models/ai.js"
@@ -12,7 +12,7 @@ import { speechSettingCommand } from "./speech-setting-command.js"
 const app = { command: "wcat", appName: "wcat", envPrefix: "WCAT", description: "synthetic", version: "1.0.0" }
 const KEY = "synthetic-speech-key"
 
-const fixture = (extra: NodeJS.ProcessEnv = {}) => {
+const fixture = (extra: NodeJS.ProcessEnv = {}, keyring: KeyringStore = memoryKeyring()) => {
   const root = mkdtempSync(join(tmpdir(), "speech-setting-"))
   const env: NodeJS.ProcessEnv = {
     WIRECAT_STATE_DIR: root,
@@ -22,7 +22,6 @@ const fixture = (extra: NodeJS.ProcessEnv = {}) => {
   }
   const answers: Body[] = []
   const lines: string[] = []
-  const keyring = memoryKeyring()
   const run = (...words: string[]) => {
     const speech = speechSettingCommand(app, {
       env: () => env,
@@ -102,6 +101,27 @@ describe("models speech", () => {
       await expect(run(...words)).rejects.toMatchObject({ details: { reason: "ai.owner-only" } })
     await run("set", "openai", "--from-app")
     expect(last()).toMatchObject({ engine: "openai", address_from: "openai" })
+  })
+
+  it("follows the AI model's address, and says when nothing changed", async () => {
+    const { run, last, env } = fixture()
+    mkdirSync(dirname(aiSettingPath(env)), { recursive: true })
+    writeFileSync(
+      aiSettingPath(env),
+      JSON.stringify({ ai: { provider: "openai", model: "gpt-5-mini", base_url: "https://gateway.example.test/v1" } }),
+    )
+    await run("set", "openai")
+    expect(last()).toMatchObject({ address_from: "ai-model", origin: "https://gateway.example.test", changed: true })
+    await run("set", "openai")
+    expect(last()).toMatchObject({ changed: false })
+  })
+
+  it("still answers when the keyring does not, with whether a key is stored left unknown", async () => {
+    const { run, last, lines } = fixture({}, brokenKeyring())
+    await run("set", "openai", "--base-url", "https://speech.example.test/v1")
+    expect(last()).toMatchObject({ engine: "openai", key: { stored: null, source: null } })
+    expect(lines.join("\n")).toContain("the keyring did not answer")
+    expect(lines.join("\n")).not.toContain("models ai keys set")
   })
 
   it("clears a broken section, and keeps the stored key", async () => {

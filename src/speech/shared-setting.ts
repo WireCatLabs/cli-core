@@ -11,11 +11,15 @@ const SECTION = "speech"
 /** `models speech` lives in wcat alone, so every tool's errors name wcat's. */
 export const SPEECH_COMMAND = "wcat models speech"
 
-const shape = v.strictObject({
-  engine: v.picklist(TRANSCRIBE_ENGINES),
-  model: v.optional(v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(200))),
-  base_url: v.optional(v.pipe(v.string(), v.check(modelAddressAllowed))),
-})
+// A model or address beside `local` would wait unseen and send a profile's openai audio there.
+const shape = v.pipe(
+  v.strictObject({
+    engine: v.picklist(TRANSCRIBE_ENGINES),
+    model: v.optional(v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(200))),
+    base_url: v.optional(v.pipe(v.string(), v.check(modelAddressAllowed))),
+  }),
+  v.check((setting) => setting.engine === "openai" || (setting.model === undefined && setting.base_url === undefined)),
+)
 
 /**
  * The owner's transcription choice for every WireCat tool: the engine, and for `openai` the model and the service's
@@ -30,9 +34,12 @@ export const readSharedSpeech = (env: NodeJS.ProcessEnv): SharedSpeechSetting | 
   if (section === undefined || section === null) return undefined
   const checked = v.safeParse(shape, section)
   if (checked.success) return checked.output
+  // The check across fields has no path: what is wrong is the model or address kept beside local.
+  const beside = ["model", "base_url"].find((field) => (section as Record<string, unknown>)[field] !== undefined)
+  const field = v.getDotPath(checked.issues[0]) ?? beside ?? "engine"
   throw new CliError(
     "configuration_error",
-    `the shared speech setting in ${path} is invalid (speech.${v.getDotPath(checked.issues[0]) ?? "engine"}); ` +
+    `the shared speech setting in ${path} is invalid (speech.${field}); ` +
       `choose it again, or clear it: \`${SPEECH_COMMAND} unset\``,
     { reason: "ai.setting-invalid" },
   )
@@ -52,7 +59,7 @@ export const sharedSpeechOf = (given: { engine: string; model?: string; baseUrl?
     throw new CliError(
       "validation_error",
       `--model and --base-url are for an openai engine; local uses the speech model each tool downloads: ` +
-        `\`${SPEECH_COMMAND} set local\``,
+        `\`${SPEECH_COMMAND} set local\`, or \`${SPEECH_COMMAND} set openai --base-url <address>\` for a service`,
       { reason: "transcription.engine" },
     )
   const model = given.model?.trim()
@@ -67,9 +74,10 @@ export const sharedSpeechOf = (given: { engine: string; model?: string; baseUrl?
   throw new CliError(
     "validation_error",
     field === "base_url"
-      ? "this address is not allowed: use https, or http only on this computer, without a user name, key or query in it"
-      : "name the model, 1 to 200 characters",
-    { reason: field === "base_url" ? "model.address-refused" : "transcription.engine" },
+      ? "this address is not allowed: use https, or http only on this computer, without a user name, key or query in " +
+          `it, such as \`${SPEECH_COMMAND} set openai --base-url https://speech.example.com/v1\``
+      : `name the model, 1 to 200 characters, such as \`${SPEECH_COMMAND} set openai --model whisper-1\``,
+    { reason: field === "base_url" ? "model.address-refused" : "ai.setting-invalid" },
   )
 }
 

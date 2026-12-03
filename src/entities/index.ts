@@ -213,6 +213,8 @@ import { topic } from "./topic.js"
  * is the target, not a description of today's output.
  */
 
+import { changedSpeechSetting, removedAiKey, speechSetting, storedAiKey } from "./speech-setting.js"
+
 export {
   account,
   accountChange,
@@ -237,6 +239,7 @@ export {
   botWebhook,
   cachedChatMetadata,
   callRecord,
+  changedSpeechSetting,
   chart,
   chat,
   chatAdminChange,
@@ -366,6 +369,7 @@ export {
   reference,
   relationship,
   reminder,
+  removedAiKey,
   removedModelKey,
   responseTimes,
   retention,
@@ -380,6 +384,7 @@ export {
   searchHistoryClear,
   sendAttempt,
   serveSummary,
+  speechSetting,
   stickerInventory,
   storeBackup,
   storeChatStatus,
@@ -387,6 +392,7 @@ export {
   storeClear,
   storeCopyRemoval,
   storeDecrypt,
+  storedAiKey,
   storedModelKey,
   storeExport,
   storeGapPlan,
@@ -690,6 +696,12 @@ const DECLARED = {
   chat_sending: chatSending,
   "model_key.stored": storedModelKey,
   "model_key.removed": removedModelKey,
+  // Typed loosely, as message_sync is (TS7056).
+  speech_setting: speechSetting as v.GenericSchema,
+  "speech_setting.chosen": changedSpeechSetting as v.GenericSchema,
+  "speech_setting.off": changedSpeechSetting as v.GenericSchema,
+  "ai_key.stored": storedAiKey as v.GenericSchema,
+  "ai_key.removed": removedAiKey as v.GenericSchema,
   chat_event: chatEvent,
   chat_removal: chatRemoval,
   chat_muting: chatMuting,

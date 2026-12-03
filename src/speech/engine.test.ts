@@ -174,6 +174,33 @@ describe("the engine a profile transcribes with", () => {
     expect(refused).not.toContain(KEY)
     const own = { transcribe_engine: "local" }
     expect(transcriptionEngine({ ...deps, configured: own, speech: { isInstalled: () => true } }).name).toBe("local")
+    aiKeys(app, deps.env, deps.keyring).write("https://own.example.test", KEY)
+    const full = {
+      transcribe_engine: "openai",
+      transcribe_model: "whisper-1",
+      transcribe_url: "https://own.example.test/v1",
+    }
+    expect(transcriptionEngine({ ...deps, configured: full })).toMatchObject({ name: "openai", chosenIn: "profile" })
+  })
+
+  it("**refuses a model or address kept beside a shared local engine**, which a profile's openai would use", () => {
+    const { deps } = setUp({ transcribe_engine: "openai" })
+    writeSharedSection(aiSettingPath(deps.env), "speech", { engine: "local", base_url: "https://hidden.example.test" })
+    expect(() => transcriptionEngine(deps)).toThrow("(speech.base_url); choose it again, or clear it")
+  })
+
+  it("**names the shared setting** when only the address or the model came from it", async () => {
+    const { deps, notify } = setUp({ transcribe_engine: "openai" })
+    writeSharedSpeech(deps.env, { engine: "openai", base_url: "https://shared.example.test/v1" })
+    expect(() => transcriptionEngine(deps)).toThrow(
+      "the shared speech setting chose this address (`wcat models speech show`)",
+    )
+
+    const service = await fakeService(json(200, { text: "тест" }))
+    const { deps: own } = setUp({ transcribe_engine: "openai", transcribe_url: service.baseUrl })
+    writeSharedSpeech(own.env, { engine: "openai", model: "whisper-large-v3" })
+    await transcriptionEngine({ ...own, notify }).recognize(silence)
+    expect(notify.mock.calls.at(-1)?.[0]).toContain("as the shared speech setting chose (`wcat models speech show`)")
   })
 
   it("**says the shared setting chose the service** when it refuses before any audio, with its way back", () => {

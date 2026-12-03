@@ -205,7 +205,8 @@ const providerOf = (given: string): string => {
 /** The enrichment provider's key in the tool's keyring entry `embeddings:<provider>`; never printed, never an argument. */
 const providerKeysCommand = (app: AppIdentity, options: ModelCatalogueOptions): Command => {
   const keys = new Command("keys").description(
-    "the API key write-time enrichment and search all --harder send with each request",
+    "the API key write-time enrichment and search all --harder send with each request; the shared AI model and " +
+      "transcription read theirs from models ai keys",
   )
   const store = () => embeddingKeys(app, options.env(), options.keyring)
   grantsAuthority(

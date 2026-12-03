@@ -66,9 +66,12 @@ const view = (app: AppIdentity, options: AiModelCommandOptions, setting: AiSetti
 // --from-app is Desktop saying the owner clicked; like the other owner-only guards, it stops mistakes, not attacks.
 export const ownerOnly = (command: Command, env: NodeJS.ProcessEnv, what: string, group = "models ai") => {
   if ((environmentOf(command).agent || agentOf(env)) && !command.opts<{ fromApp?: boolean }>().fromApp)
-    throw new CliError("permission_error", `only the owner runs ${group} ${what}, not an agent`, {
-      reason: "ai.owner-only",
-    })
+    throw new CliError(
+      "permission_error",
+      `only the owner runs ${group} ${what}, not an agent; nothing was changed. Ask the owner to run it in a terminal ` +
+        "or choose it in WireCat Desktop",
+      { reason: "ai.owner-only" },
+    )
 }
 
 // A broken or newer section must not stop the owner from replacing or clearing it.
@@ -116,13 +119,14 @@ const removeKey = (app: AppIdentity, options: AiModelCommandOptions, origin: str
  */
 const aiKeysCommand = (app: AppIdentity, options: AiModelCommandOptions): Command => {
   const keys = annotate(new Command("keys"), { effects: NO_EFFECTS }).description(
-    "keys stored for an address, shared by every WireCat tool; the chosen AI model stays as it is",
+    "keys stored for an address, shared by every WireCat tool and read by the AI model and transcription; " +
+      "enrichment reads its own from models keys",
   )
   grantsAuthority(
     annotate(keys.command("set"), {
       effects: LOCAL_WRITE,
       mcp: false,
-      output: { entity: "ai_model", view: "key-stored" },
+      output: { entity: "ai_key", view: "stored" },
       examples: [`${app.command} models ai keys set https://api.openai.com`],
     }),
   )
@@ -152,7 +156,7 @@ const aiKeysCommand = (app: AppIdentity, options: AiModelCommandOptions): Comman
     annotate(keys.command("remove"), {
       effects: LOCAL_WRITE,
       mcp: false,
-      output: { entity: "ai_model", view: "key-removed" },
+      output: { entity: "ai_key", view: "removed" },
       examples: [`${app.command} models ai keys remove https://api.openai.com`],
     }),
   )
@@ -260,7 +264,7 @@ export const aiModelCommand = (app: AppIdentity, options: AiModelCommandOptions)
     annotate(ai.command("remove"), {
       effects: LOCAL_WRITE,
       mcp: false,
-      output: { entity: "ai_model", view: "key-removed" },
+      output: { entity: "ai_key", view: "removed" },
       examples: [`${app.command} models ai remove https://api.anthropic.com`],
     }),
   )
