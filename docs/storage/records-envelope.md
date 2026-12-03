@@ -186,6 +186,21 @@ from any account, and those resolved to a record mapped to it. Relations a recor
 is `record.stale-revision`. The same fields and relations in any order give the same fingerprint, and a relation
 without `ref`, `as` or `amount` keeps the fingerprint v1 stored, so an old file re-imports as `unchanged`.
 
+### A complete import
+
+A caller whose envelope is everything the source holds for the account, as a full snapshot is, passes
+`{ complete: true }` to `ingest` (or `ingestLines`, `ingestLinkedin` and the other converters). After the last chunk,
+each live record of the account (`provider` and `account`, every type) that the envelope did not list is deleted as a
+sent `delete` is, its key in the receipt `unlisted:<type>:<external_id>`. The receipt's `unlisted` counts them, and
+they are in `deleted` too. A record listed again later is live again. The sync guard holds the whole sweep, deleting
+nothing and saying why in `held`:
+
+- when a record of the envelope was refused, whatever the count: what the store could not take is not gone;
+- when the envelope listed no record, or the sweep would delete more than half of ten or more stored ones, unless
+  `allowDeletions` (the caller's `sync --allow-deletions <count>`) covers the count.
+
+A dry run reports the sweep and writes nothing. A caller that read nothing at all does not call `ingest`.
+
 ## Streaming
 
 ```ts

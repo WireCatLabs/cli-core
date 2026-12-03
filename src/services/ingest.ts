@@ -29,6 +29,13 @@ export interface IngestOptions {
   chunk?: number
   /** Every refusal as it happens, also the ones past the receipt's 1000. It must not use the store (see `RunOptions`). */
   onIssue?: (issue: IngestError) => void
+  /**
+   * The envelope is everything the source holds for this account, as a full snapshot is: each live record of the
+   * account it does not list is deleted as a sent `delete` is, behind the mass-deletion guard (`RunOptions.complete`).
+   */
+  complete?: boolean
+  /** How many unlisted records a held complete import may still delete: `sync --allow-deletions <count>`. */
+  allowDeletions?: number
 }
 
 export type IngestLinesOptions = IngestOptions
@@ -74,6 +81,10 @@ export interface IngestReceipt {
   errors: IngestError[]
   /** A list stopped at 1000 entries; the counts are exact. */
   truncated: boolean
+  /** A complete import only: how many of `deleted` it deleted because the envelope did not list them. */
+  unlisted?: number
+  /** A complete import only: why it deleted none of the records it did not list, and what lets them through. */
+  held?: string
 }
 
 const emptyReceipt = (dryRun: boolean, errors: IngestError[]): IngestReceipt => ({
@@ -121,6 +132,8 @@ const receiptOf = (dryRun: boolean, source: EnvelopeSource, run: RecordsRun): In
   notices: run.notices,
   errors: run.errors,
   truncated: run.truncated,
+  ...(run.unlisted === undefined ? {} : { unlisted: run.unlisted }),
+  ...(run.held === undefined ? {} : { held: run.held }),
 })
 
 const itemOf = (record: unknown, index: number): RunItem => {
@@ -143,13 +156,17 @@ const refusedAll = (dryRun: boolean, errors: IngestError[], onIssue?: (issue: In
 export const ingest = async (
   store: Pick<MessageStore, "records">,
   envelope: unknown,
-  { account, dryRun = false, chunk = 1000, onIssue }: IngestOptions,
+  { account, dryRun = false, chunk = 1000, onIssue, complete, allowDeletions }: IngestOptions,
 ): Promise<IngestReceipt> => {
   const broken = envelopeErrors(envelope, account)
   if (broken.length > 0) return refusedAll(dryRun, broken, onIssue)
   const { source, records, options } = envelope as RecordsEnvelope
   const items = (records as unknown[]).map(itemOf)
-  return receiptOf(dryRun, source, await store.records.run(source, items, { dryRun, chunk, options, onIssue }))
+  return receiptOf(
+    dryRun,
+    source,
+    await store.records.run(source, items, { dryRun, chunk, options, onIssue, complete, allowDeletions }),
+  )
 }
 
 /** The lines of a file or of stdin, one at a time, never the whole text. */
@@ -164,7 +181,7 @@ export const jsonlLines = (stream: NodeJS.ReadableStream): AsyncIterable<string>
 export const ingestLines = async (
   store: Pick<MessageStore, "records">,
   lines: AsyncIterable<string>,
-  { account, dryRun = false, chunk = 1000, onIssue }: IngestOptions,
+  { account, dryRun = false, chunk = 1000, onIssue, complete, allowDeletions }: IngestOptions,
 ): Promise<IngestReceipt> => {
   const iterator = lines[Symbol.asyncIterator]()
   let header: unknown = {}
@@ -187,7 +204,11 @@ export const ingestLines = async (
       index += 1
     }
   }
-  return receiptOf(dryRun, source, await store.records.run(source, items(), { dryRun, chunk, options, onIssue }))
+  return receiptOf(
+    dryRun,
+    source,
+    await store.records.run(source, items(), { dryRun, chunk, options, onIssue, complete, allowDeletions }),
+  )
 }
 
 export interface IngestVcardOptions extends IngestOptions, Omit<VcardOptions, "account"> {}
