@@ -214,7 +214,7 @@ export type {
 } from "./attachments.js"
 export { attachmentsService } from "./attachments.js"
 export type { Category, Coverage, Related, RelationRole, Section } from "./business-context.js"
-export { CATEGORIES, organizationCategories, SECTION_LIMIT } from "./business-context.js"
+export { CATEGORIES, organizationCategories, SECTION_LIMIT, scopeOf } from "./business-context.js"
 export { type CallStatsAnswer, type CallStatsRequest, readCallStats } from "./call-stats.js"
 export type { ChatsService, MarkedRead, PageWindow } from "./chats.js"
 export { chatsService, EVENTS_DAYS } from "./chats.js"
