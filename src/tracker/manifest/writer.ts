@@ -91,6 +91,7 @@ export const trackerWriterFromManifest = (input: unknown, options: TrackerManife
     ...(writes.issue?.create ? (["create"] as const) : []),
     ...(writes.issue?.update ? (["update"] as const) : []),
     ...(writes.comment?.create ? (["comment"] as const) : []),
+    ...(writes.milestone?.create ? (["milestone"] as const) : []),
   ]
   return {
     provider: manifest.provider,
@@ -101,5 +102,7 @@ export const trackerWriterFromManifest = (input: unknown, options: TrackerManife
       send("issue", "update", { id: externalId, values: valuesOf("issue", patch) }, confirmed),
     comment: async (issue, body, { confirmed }) =>
       send("comment", "create", { values: valuesOf("comment", { issue, body }) }, confirmed),
+    createMilestone: async (draft, { confirmed }) =>
+      send("milestone", "create", { values: valuesOf("milestone", draft) }, confirmed),
   }
 }

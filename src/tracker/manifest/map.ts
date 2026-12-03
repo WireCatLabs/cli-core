@@ -17,7 +17,7 @@ const KEY: Conversion = "text"
 /** Each of our fields and how a value the tracker sent becomes it. */
 export const TRACKER_FIELDS: { readonly [K in TrackerKind]: Readonly<Record<string, Conversion>> } = {
   team: { ...TIMES, name: "text", key: KEY },
-  user: { ...TIMES, name: "text", email: "text", active: "bool" },
+  user: { ...TIMES, name: "text", handle: "text", email: "text", active: "bool" },
   state: { ...TIMES, name: "text", type: "text", team: "id", position: "number" },
   label: { ...TIMES, name: "text", team: "id" },
   project: {
@@ -29,7 +29,9 @@ export const TRACKER_FIELDS: { readonly [K in TrackerKind]: Readonly<Record<stri
     teams: "ids",
     targetDate: "day",
     url: "text",
+    slug: "text",
   },
+  milestone: { ...TIMES, name: "text", description: "text", project: "id", targetDate: "day" },
   sprint: {
     ...TIMES,
     name: "text",
@@ -48,6 +50,7 @@ export const TRACKER_FIELDS: { readonly [K in TrackerKind]: Readonly<Record<stri
     state: "id",
     team: "id",
     project: "id",
+    milestone: "id",
     sprint: "id",
     assignee: "id",
     creator: "id",
@@ -69,6 +72,7 @@ const REQUIRED: { readonly [K in TrackerKind]: Readonly<Record<string, unknown>>
   state: { name: "" },
   label: { name: "" },
   project: { name: "" },
+  milestone: { name: "" },
   sprint: { name: "" },
   issue: { title: "" },
   comment: { body: "" },

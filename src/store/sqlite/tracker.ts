@@ -62,11 +62,16 @@ export interface TrackerItem<K extends TrackerKind = TrackerKind> {
 
 /** What `list` narrows to; an issue filter names the tracker's ids, as the records hold them. */
 export interface TrackerFilter {
-  /** A comment's issue, an issue's, a state's or a label's team. */
+  /** A comment's issue, a milestone's project, an issue's, a state's or a label's team. */
   parent?: string
   /** Issues only; several ids match any of them, as a name every team's state has. */
   assignee?: string | readonly string[] | null
   project?: string | readonly string[]
+  milestone?: string | readonly string[] | null
+  /** Issues due on these days, both ends included (`YYYY-MM-DD`); `null`, the issues with no due date. */
+  due?: { from?: string; to?: string } | null
+  /** Rows whose name holds each of these, in any letter case. */
+  named?: readonly string[]
   state?: string | readonly string[]
   /** Issues whose state is of one of these types. */
   stateTypes?: readonly StateType[]
@@ -268,7 +273,13 @@ export const ISSUES_BY_URL =
   "WHERE mn.kind = 'url' AND mn.value = ? AND mn.source_type = 'tracker_item' AND t.kind = 'issue' " +
   "AND t.deleted_at IS NULL AND t.out_of_scope_at IS NULL ORDER BY t.id"
 
-const ISSUE_FIELDS = { assignee: "assignee", project: "project", state: "state", sprint: "sprint" } as const
+const ISSUE_FIELDS = {
+  assignee: "assignee",
+  project: "project",
+  milestone: "milestone",
+  state: "state",
+  sprint: "sprint",
+} as const
 
 /**
  * Marks the live comments of these issues deleted with them; a comment of a trashed issue is only archived in Linear,
@@ -609,6 +620,23 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
         sql += ids.length ? ` AND json_extract(t.data, '$.${field}') IN (${ids.map(() => "?").join(", ")})` : " AND 0"
         for (const id of ids) params.push(id)
       }
+    }
+    if (filter.due === null) sql += " AND json_extract(t.data, '$.dueDate') IS NULL"
+    else if (filter.due) {
+      const { from, to } = filter.due
+      sql += " AND json_extract(t.data, '$.dueDate') IS NOT NULL"
+      if (from !== undefined) {
+        sql += " AND json_extract(t.data, '$.dueDate') >= ?"
+        params.push(from)
+      }
+      if (to !== undefined) {
+        sql += " AND json_extract(t.data, '$.dueDate') <= ?"
+        params.push(to)
+      }
+    }
+    for (const part of filter.named ?? []) {
+      sql += " AND instr(t.title_folded, ?) > 0"
+      params.push(fold(part.trim()))
     }
     if (filter.label !== undefined) {
       const ids = typeof filter.label === "string" ? [filter.label] : filter.label

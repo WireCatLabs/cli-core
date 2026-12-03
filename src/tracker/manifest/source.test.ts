@@ -56,6 +56,14 @@ const seed = (): Record<TrackerKind, Row[]> => {
       url: `https://tracker.example/p${n}`,
       ...times(n),
     })),
+    milestone: [1, 2, 3].map((n) => ({
+      id: `m${n}`,
+      name: `Milestone ${n}`,
+      description: null,
+      project: ref1("p1"),
+      targetDate: "2026-12-10",
+      ...times(n),
+    })),
     sprint: [1, 2, 3].map((n) => ({
       id: `y${n}`,
       name: null,

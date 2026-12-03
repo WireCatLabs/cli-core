@@ -19,6 +19,7 @@ import {
   TRACKER_WRITE_DEFAULTS,
   TRACKER_WRITE_KEYS,
   type TrackerIssueFields,
+  type TrackerMilestoneDraft,
   type TrackerWrite,
   type TrackerWriteOptions,
   type TrackerWriter,
@@ -37,12 +38,15 @@ export interface TrackerWriteContext {
   ask: Asker
   /** Names the sign-in's own user when no sync has kept it yet; left out, every assignee is somebody else. */
   source?: () => TrackerSource
+  /** A `--dry-run`: what the tracker answers while references are resolved is not stored. */
+  preview?: boolean
   now?: () => number
 }
 
 /**
  * An issue's fields as typed: a team by its id, key or name, a state, label or project by its id or name, a user by
- * its id, name or e-mail, a parent by its key or id. An empty value clears a field; one empty `labels` clears the list.
+ * its id, name, handle or e-mail, a parent by its key or id. An empty value clears a field; one empty `labels` clears
+ * the list.
  */
 export interface TrackerIssueInput {
   title?: string
@@ -53,7 +57,13 @@ export interface TrackerIssueInput {
   /** The family's priority: a label, none, a 0.0–1.0 score or the old 0–4; urgent is critical. */
   priority?: string
   labels?: readonly string[]
+  addLabels?: readonly string[]
+  removeLabels?: readonly string[]
   project?: string
+  /** A milestone of the issue's project by its id or name; with no project, the milestone's becomes the issue's. */
+  milestone?: string
+  /** A day, `YYYY-MM-DD`. */
+  dueDate?: string
   parent?: string
 }
 
@@ -74,6 +84,7 @@ const PLURALS = {
   state: "states",
   label: "labels",
   project: "projects",
+  milestone: "milestones",
   sprint: "sprints",
 } as const
 /** The kinds a command names by their id or name: an issue's fields and the `issues list` filters. */
@@ -94,7 +105,11 @@ const supported = (writer: TrackerWriter, write: TrackerWrite) => {
 const namesOf = (kind: Named, record: TrackerRecords[Named]): string[] => {
   const { name } = record as { name: string }
   if (kind === "team") return [name, (record as TrackerRecords["team"]).key ?? ""]
-  if (kind === "user") return [name, (record as TrackerRecords["user"]).email ?? ""]
+  if (kind === "user") {
+    const { email, handle } = record as TrackerRecords["user"]
+    return [name, email ?? "", handle ?? ""]
+  }
+  if (kind === "project") return [name, (record as TrackerRecords["project"]).slug ?? ""]
   if (kind === "sprint") {
     // Linear leaves most cycles unnamed, so people name them by number.
     const { number } = record as TrackerRecords["sprint"]
@@ -104,6 +119,9 @@ const namesOf = (kind: Named, record: TrackerRecords[Named]): string[] => {
 }
 
 type Copy = Pick<TrackerWriteContext, "store" | "account">
+
+/** What finding a reference needs: no writer, and nobody to ask. */
+export type TrackerLookup = Omit<TrackerWriteContext, "writes" | "ask">
 
 /** Every live row of the kind, page by page: a uniqueness check over a capped page could miss the second match. */
 const allOf = async <K extends Named>(context: Copy, kind: K, parent?: string) => {
@@ -119,8 +137,12 @@ const allOf = async <K extends Named>(context: Copy, kind: K, parent?: string) =
   }
 }
 
-/** A team's states and sprints are its own; its labels are its own and the workspace's, which belong to no team. */
+/**
+ * A team's states and sprints are its own; its labels are its own and the workspace's, which belong to no team. A
+ * milestone's container is its project.
+ */
 const withinTeam = (kind: Named, record: TrackerRecords[Named], team: string | undefined) => {
+  if (kind === "milestone") return team === undefined || (record as TrackerRecords["milestone"]).project === team
   if (team === undefined || (kind !== "state" && kind !== "label" && kind !== "sprint")) return true
   const owner = (record as TrackerRecords["state" | "label" | "sprint"]).team ?? null
   return owner === team || (kind === "label" && owner === null)
@@ -128,6 +150,17 @@ const withinTeam = (kind: Named, record: TrackerRecords[Named], team: string | u
 
 const named = (kind: Named, record: TrackerRecords[Named], want: string) =>
   namesOf(kind, record).some((name) => name && foldName(name) === want)
+
+/** Kinds whose names are long enough that people type a part of one. */
+const BY_PART = new Set<Named>(["project", "milestone", "user"])
+const SHORTEST_PART = 3
+
+/** The one row whose name holds the text; several or none is no match, and the error then names them. */
+const onlyByPart = (kind: Named, rows: readonly TrackerItem[], want: string): TrackerItem[] => {
+  if (!BY_PART.has(kind) || want.length < SHORTEST_PART) return []
+  const found = rows.filter((one) => foldName((one.record as { name: string }).name).includes(want))
+  return found.length === 1 ? found : []
+}
 
 /** How an error names a row: by its title, and its team, since every team may have a "Done" or a cycle 12. */
 const candidateOf = (kind: Named, record: TrackerRecords[Named]) => {
@@ -161,20 +194,24 @@ const closeRows = (kind: Named, all: readonly TrackerItem[], given: string) => {
 
 /**
  * The live rows of this account's copy a reference names: the one with that id, else every one with that name in any
- * letter case. A state, a label or a sprint is looked for among `team`'s.
+ * letter case. A state, a label or a sprint is looked for among `team`'s, a milestone among its project's. With
+ * `part`, a name no row has in full may be a part of the only one that holds it.
  */
 export const trackerMatches = async (
   context: Copy,
   kind: Named,
   given: string,
   team?: string,
+  { part = false }: { part?: boolean } = {},
 ): Promise<TrackerItem[]> => {
   const byId = await context.store.tracker.get(context.account, kind, given)
   if (byId && byId.deletedAt === null && withinTeam(kind, byId.record as TrackerRecords[Named], team)) return [byId]
   const want = foldName(given.trim())
-  return (await allOf(context, kind, kind === "state" ? team : undefined)).filter(
-    (one) => withinTeam(kind, one.record, team) && named(kind, one.record, want),
+  const rows = (await allOf(context, kind, kind === "state" ? team : undefined)).filter((one) =>
+    withinTeam(kind, one.record, team),
   )
+  const exact = rows.filter((one) => named(kind, one.record, want))
+  return exact.length || !part ? exact : onlyByPart(kind, rows, want)
 }
 
 /** A reference the copy holds none of: refused with the names nearest to it, never answered as an empty list. */
@@ -214,9 +251,9 @@ export const ambiguousTrackerReference = (
 
 type ChangedPage = { items: TrackerRecords[Named][]; complete: boolean } | undefined
 // One command resolving several new labels asks the tracker once for the kind.
-const changedPages = new WeakMap<TrackerWriteContext, Map<Named, Promise<ChangedPage>>>()
+const changedPages = new WeakMap<TrackerLookup, Map<Named, Promise<ChangedPage>>>()
 
-const changedPage = async (context: TrackerWriteContext, kind: Named): Promise<ChangedPage> => {
+const changedPage = async (context: TrackerLookup, kind: Named): Promise<ChangedPage> => {
   if (!context.source) return undefined
   const source = context.source()
   // A scoped kind's cursor is one per container, and a call of it without one reads nothing.
@@ -248,7 +285,7 @@ const changedPage = async (context: TrackerWriteContext, kind: Named): Promise<C
  * row found there is stored as a sync stores it; with no cursor, a dead one, or a failed call, the copy's answer stands.
  */
 const changedSinceSync = async (
-  context: TrackerWriteContext,
+  context: TrackerLookup,
   kind: Named,
   given: string,
   team: string | undefined,
@@ -260,7 +297,8 @@ const changedSinceSync = async (
   if (!page) return undefined
   const want = foldName(given.trim())
   const found = page.items.filter((one) => withinTeam(kind, one, team) && named(kind, one, want))
-  if (found.length === 1) await context.store.tracker.save(context.account, kind, found, context.now?.() ?? Date.now())
+  if (found.length === 1 && !context.preview)
+    await context.store.tracker.save(context.account, kind, found, context.now?.() ?? Date.now())
   return { found, complete: page.complete }
 }
 
@@ -270,14 +308,20 @@ const changedSinceSync = async (
  * since the last sync. Anything else is refused before a write is sent: a reference the copy does not hold would reach
  * the tracker as typed.
  */
-const referenceOf = async (
-  context: TrackerWriteContext,
+export const referenceOf = async (
+  context: TrackerLookup,
   kind: Named,
   given: string,
   param: string,
   team?: string,
 ): Promise<string> => {
-  const scoped = (kind === "state" || kind === "label" || kind === "sprint") && team ? " for the issue's team" : ""
+  const scoped = !team
+    ? ""
+    : kind === "milestone"
+      ? " for the issue's project"
+      : kind === "state" || kind === "label" || kind === "sprint"
+        ? " for the issue's team"
+        : ""
   const found = await trackerMatches(context, kind, given, team)
   if (found.length === 1) return (found[0] as TrackerItem).record.externalId
   if (found.length > 1)
@@ -291,6 +335,11 @@ const referenceOf = async (
   const fresh = await changedSinceSync(context, kind, given, team)
   if (fresh?.found.length === 1) return (fresh.found[0] as TrackerRecords[Named]).externalId
   if (fresh && fresh.found.length > 1) throw ambiguousTrackerReference(kind, given, fresh.found, param, scoped)
+  // Only after the tracker was asked: a project made since the sync may have the whole name.
+  const [part] = await trackerMatches(context, kind, given, team, { part: true })
+  if (part) return part.record.externalId
+  const identified = await context.source?.().identified?.(kind, given.trim())
+  if (identified) return identified
   throw await unknownTrackerReference(context, kind, given, param, {
     ...(team === undefined ? {} : { team }),
     scoped,
@@ -346,7 +395,7 @@ const fieldsOf = async (
   context: TrackerWriteContext,
   input: TrackerIssueInput,
   team: string | undefined,
-  self?: string,
+  { self, project }: { self?: string; project?: string | null } = {},
 ): Promise<TrackerIssueFields> => {
   const fields: TrackerIssueFields = {}
   const cleared = (value: string) => value.trim() === ""
@@ -368,8 +417,28 @@ const fieldsOf = async (
       input.labels.length === 1 && cleared(input.labels[0] as string)
         ? []
         : await Promise.all(input.labels.map((one) => referenceOf(context, "label", one, "--label", team)))
+  for (const [field, param] of [
+    ["addLabels", "--add-label"],
+    ["removeLabels", "--remove-label"],
+  ] as const) {
+    const given = input[field]
+    if (!given?.length) continue
+    if (fields.labels) throw invalid(`--label replaces the whole list; leave it out with ${param}`, param)
+    fields[field] = await Promise.all(given.map((one) => referenceOf(context, "label", one, param, team)))
+  }
+  if (input.dueDate !== undefined) fields.dueDate = cleared(input.dueDate) ? null : input.dueDate
   if (input.project !== undefined)
     fields.project = cleared(input.project) ? null : await referenceOf(context, "project", input.project, "--project")
+  if (input.milestone !== undefined) {
+    const within = fields.project === undefined ? project : fields.project
+    fields.milestone = cleared(input.milestone)
+      ? null
+      : await referenceOf(context, "milestone", input.milestone, "--milestone", within ?? undefined)
+    if (fields.milestone !== null && !within) {
+      const found = await context.store.tracker.get(context.account, "milestone", fields.milestone)
+      if (found?.record.project) fields.project = found.record.project
+    }
+  }
   if (input.parent !== undefined) {
     fields.parent = cleared(input.parent)
       ? null
@@ -422,7 +491,7 @@ const written = async <T>(
 }
 
 /** The tracker's answer into the copy, as a sync saves it; a failure names the record, which the tracker has written. */
-const kept = async <K extends "issue" | "comment">(
+const kept = async <K extends "issue" | "comment" | "milestone">(
   context: TrackerWriteContext,
   kind: K,
   record: TrackerRecords[K],
@@ -444,10 +513,44 @@ const kept = async <K extends "issue" | "comment">(
 }
 
 /** An assignee other than the sign-in's own user checks `issues.assign-others` too (WC-PERM-22). */
-const assignKeys = async (context: TrackerWriteContext, fields: TrackerIssueFields): Promise<PermissionKey[]> => {
+export const assignKeys = async (
+  context: TrackerLookup,
+  fields: Pick<TrackerIssueFields, "assignee">,
+): Promise<PermissionKey[]> => {
   if (fields.assignee == null) return []
   const self = await trackerSelfOf(context.store, context.account, context.source?.())
   return fields.assignee === self ? [] : [TRACKER_ASSIGN_OTHERS_KEY]
+}
+
+export interface TrackerIssueDrafted {
+  fields: TrackerIssueFields
+  /** Keys this write checks beyond its command's own. */
+  keys: PermissionKey[]
+  /** The issue as the copy holds it; none for a new one. */
+  issue?: TrackerItem<"issue">
+}
+
+/** What `createTrackerIssue` (no `reference`) or `updateTrackerIssue` would send, every reference resolved; sends nothing. */
+export const draftTrackerIssue = async (
+  context: TrackerWriteContext,
+  reference: string | undefined,
+  input: TrackerIssueInput,
+): Promise<TrackerIssueDrafted> => {
+  supported(context.writes.writer, reference === undefined ? "create" : "update")
+  if (reference === undefined) {
+    if (input.title === undefined) throw invalid("a new issue needs --title", "--title")
+    const team = await teamOf(context, input.team)
+    const fields = await fieldsOf(context, { ...input, team }, team)
+    return { fields, keys: await assignKeys(context, fields) }
+  }
+  const issue = await trackerIssueOf(context, reference)
+  const team = input.team === undefined ? (issue.record.team ?? undefined) : await teamOf(context, input.team)
+  const fields = await fieldsOf(context, input, team, {
+    self: issue.record.externalId,
+    ...(issue.record.project === undefined ? {} : { project: issue.record.project }),
+  })
+  if (Object.keys(fields).length === 0) throw invalid("nothing to change: name a field")
+  return { fields, keys: await assignKeys(context, fields), issue }
 }
 
 /** A new issue in the tracker, through the guarded path; the tracker's answer is stored as a sync stores it. */
@@ -455,18 +558,14 @@ export const createTrackerIssue = async (
   context: TrackerWriteContext,
   input: TrackerIssueInput,
 ): Promise<TrackerIssueWritten> => {
-  const { writer } = context.writes
-  supported(writer, "create")
-  if (input.title === undefined) throw invalid("a new issue needs --title", "--title")
-  const team = await teamOf(context, input.team)
-  const fields = await fieldsOf(context, { ...input, team }, team)
+  const { fields, keys } = await draftTrackerIssue(context, undefined, input)
   const operationId = newOperationId()
   const issue = await written(
     context,
     "create",
     operationId,
-    (options) => writer.createIssue({ ...fields, title: fields.title as string }, options),
-    await assignKeys(context, fields),
+    (options) => context.writes.writer.createIssue({ ...fields, title: fields.title as string }, options),
+    keys,
   )
   return { operationId, issue: await kept(context, "issue", issue, operationId) }
 }
@@ -477,21 +576,54 @@ export const updateTrackerIssue = async (
   reference: string,
   input: TrackerIssueInput,
 ): Promise<TrackerIssueWritten> => {
-  const { writer } = context.writes
-  supported(writer, "update")
-  const copy = await trackerIssueOf(context, reference)
-  const team = input.team === undefined ? (copy.record.team ?? undefined) : await teamOf(context, input.team)
-  const fields = await fieldsOf(context, input, team, copy.record.externalId)
-  if (Object.keys(fields).length === 0) throw invalid("nothing to change: name a field")
+  const { fields, keys, issue: copy } = await draftTrackerIssue(context, reference, input)
+  const { externalId } = (copy as TrackerItem<"issue">).record
   const operationId = newOperationId()
   const issue = await written(
     context,
     "update",
     operationId,
-    (options) => writer.updateIssue(copy.record.externalId, fields, options),
-    await assignKeys(context, fields),
+    (options) => context.writes.writer.updateIssue(externalId, fields, options),
+    keys,
   )
   return { operationId, issue: await kept(context, "issue", issue, operationId) }
+}
+
+export interface TrackerMilestoneInput {
+  title: string
+  project: string
+  description?: string
+  targetDate?: string
+}
+
+/** What `createTrackerMilestone` would send; sends nothing. */
+export const draftTrackerMilestone = async (
+  context: TrackerWriteContext,
+  { title, project, description, targetDate }: TrackerMilestoneInput,
+): Promise<TrackerMilestoneDraft> => {
+  supported(context.writes.writer, "milestone")
+  if (title.trim() === "") throw invalid("a title is never empty", "--title")
+  return {
+    name: title.trim(),
+    project: await referenceOf(context, "project", project, "--project"),
+    ...(description ? { description } : {}),
+    ...(targetDate ? { targetDate } : {}),
+  }
+}
+
+/** A new milestone in a project. */
+export const createTrackerMilestone = async (
+  context: TrackerWriteContext,
+  input: TrackerMilestoneInput,
+): Promise<{ operationId: string; milestone: TrackerItem<"milestone"> }> => {
+  const draft = await draftTrackerMilestone(context, input)
+  const { writer } = context.writes
+  const operationId = newOperationId()
+  const milestone = await written(context, "milestone", operationId, async (options) => {
+    if (!writer.createMilestone) throw new CliError("configuration_error", "this tracker's writer makes no milestones")
+    return writer.createMilestone(draft, options)
+  })
+  return { operationId, milestone: await kept(context, "milestone", milestone, operationId) }
 }
 
 /** A comment on an issue by its key or id, in the owner's words. */

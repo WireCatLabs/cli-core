@@ -227,6 +227,22 @@ export const trackerSourceFromManifest = (input: unknown, options: TrackerManife
           },
         }
       : {}),
+    ...(manifest.identified
+      ? {
+          async identified(kind: TrackerKind, reference: string) {
+            const one = manifest.identified?.[kind]
+            if (!one || !new RegExp(one.pattern, "i").test(reference)) return undefined
+            try {
+              return crmValues.id(
+                at(await options.call(one.call.operation, trackerInputOf(one.call, { id: reference })), one.path),
+              )
+            } catch (error) {
+              if (isCliError(error) && error.code === "not_found") return null
+              throw error
+            }
+          },
+        }
+      : {}),
   }
   return { ...base, ...hooks.extend?.(base) }
 }

@@ -56,6 +56,7 @@ export const definitions: Record<string, SchemaNode> = {
     targetDate: text,
     url: text,
   }),
+  ProjectMilestone: node({ name: text, description: text, project: ref("Project"), targetDate: text }),
   Cycle: node({
     name: text,
     number: { type: "number", nullable: true },
@@ -86,7 +87,17 @@ export const definitions: Record<string, SchemaNode> = {
   }),
   Comment: node({ body: text, issue: ref("Issue"), user: ref("User"), url: text }),
 }
-for (const name of ["Team", "User", "WorkflowState", "IssueLabel", "Project", "Cycle", "Issue", "Comment"])
+for (const name of [
+  "Team",
+  "User",
+  "WorkflowState",
+  "IssueLabel",
+  "Project",
+  "ProjectMilestone",
+  "Cycle",
+  "Issue",
+  "Comment",
+])
   definitions[`${name}Connection`] = connection(name)
 
 const ids: SchemaNode = { type: "array", items: { type: "string" }, nullable: true }
@@ -98,7 +109,11 @@ const issueInput = {
   assigneeId: text,
   priority: { type: "integer", nullable: true },
   labelIds: ids,
+  addedLabelIds: ids,
+  removedLabelIds: ids,
   projectId: text,
+  projectMilestoneId: text,
+  dueDate: text,
   parentId: text,
 } satisfies Record<string, SchemaNode>
 Object.assign(definitions, {
@@ -134,6 +149,7 @@ export const FIELDS: Record<TrackerKind, [field: string, type: string]> = {
   state: ["workflowStates", "WorkflowState"],
   label: ["issueLabels", "IssueLabel"],
   project: ["projects", "Project"],
+  milestone: ["projectMilestones", "ProjectMilestone"],
   sprint: ["cycles", "Cycle"],
   issue: ["issues", "Issue"],
   comment: ["comments", "Comment"],
@@ -209,6 +225,7 @@ const SELECTIONS: Record<TrackerKind, string> = {
   state: `nodes { ${TIMES} name type position team { id } } ${PAGE_INFO}`,
   label: `nodes { ${TIMES} name team { id } } ${PAGE_INFO}`,
   project: `nodes { ${TIMES} name description state lead { id } teams { nodes { id } } targetDate url } ${PAGE_INFO}`,
+  milestone: `nodes { ${TIMES} name description project { id } targetDate } ${PAGE_INFO}`,
   sprint: `nodes { ${TIMES} name number description team { id } startsAt endsAt completedAt } ${PAGE_INFO}`,
   issue: `nodes { ${ISSUE_ROW} } ${PAGE_INFO}`,
   comment: `nodes { ${COMMENT_ROW} } ${PAGE_INFO}`,
@@ -231,6 +248,13 @@ const MAPS: { [K in TrackerKind]: Record<string, unknown> } = {
     teams: { each: "teams.nodes", value: "id" },
     targetDate: "targetDate",
     url: "url",
+  },
+  milestone: {
+    ...TIME_MAP,
+    name: "name",
+    description: "description",
+    project: "project.id",
+    targetDate: "targetDate",
   },
   sprint: {
     ...TIME_MAP,
@@ -268,7 +292,7 @@ const MAPS: { [K in TrackerKind]: Record<string, unknown> } = {
 export const ALL = { first: 50, includeArchived: true }
 export const MANIFEST = {
   provider: "example-tracker",
-  kinds: ["team", "user", "state", "label", "project", "sprint", "issue", "comment"],
+  kinds: ["team", "user", "state", "label", "project", "milestone", "sprint", "issue", "comment"],
   entities: Object.fromEntries(
     (Object.keys(FIELDS) as TrackerKind[]).map((kind) => {
       const [operation] = FIELDS[kind]
@@ -315,7 +339,11 @@ export const MANIFEST = {
         assignee: { to: "assigneeId" },
         priority: { to: "priority" },
         labels: { to: "labelIds" },
+        addLabels: { to: "addedLabelIds" },
+        removeLabels: { to: "removedLabelIds" },
         project: { to: "projectId" },
+        milestone: { to: "projectMilestoneId" },
+        dueDate: { to: "dueDate" },
         parent: { to: "parentId" },
       },
     },

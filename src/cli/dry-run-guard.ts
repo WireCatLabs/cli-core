@@ -6,6 +6,7 @@ import { outputFor } from "./context.js"
 import { changesAuthority } from "./effects.js"
 import { itemOf, renderAnswer, snakeKeys } from "./envelope.js"
 import { previewBody } from "./preview.js"
+import { withPlan } from "./preview-plan.js"
 import { shareShadowedOptions } from "./shadowed-options.js"
 
 /**
@@ -22,8 +23,9 @@ const previewWrites = (messenger: boolean) => (hooked: Command, action: Command)
   if (action.options.some((option) => option.long === "--dry-run")) return
   if (!writes(metaOf(action).effects) && !changesAuthority(action)) return
   // Commander reads the handler after the hooks, so swapping it here stops the write; each run builds its program anew.
-  action.action(function (this: Command) {
-    renderAnswer(this, outputFor(this), itemOf(snakeKeys(previewBody(this, undefined, messenger))))
+  action.action(async function (this: Command) {
+    const preview = await withPlan(this, previewBody(this, undefined, messenger))
+    renderAnswer(this, outputFor(this), itemOf(snakeKeys(preview)))
   })
 }
 

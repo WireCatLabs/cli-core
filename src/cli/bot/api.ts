@@ -4,6 +4,7 @@ import { annotate } from "@wirecat/cli-base/commands"
 import { Command, Option } from "commander"
 import { secretInput } from "../../runs/run-context.js"
 import { NO_EFFECTS, REMOTE_READ, REMOTE_WRITE } from "../effects.js"
+import { type PreviewPlan, plansPreview } from "../preview-plan.js"
 import { API_UNTRUSTED, marksUntrusted } from "../untrusted-marks.js"
 import {
   apiFlagOf,
@@ -40,6 +41,12 @@ export interface ApiCommands {
   /** An upload's file, `-` for stdin. */
   readBytes?: (command: Command, path: string) => Uint8Array<ArrayBuffer>
   execute: (command: Command, operation: ManifestOperation, input: ApiCommandInput) => Promise<void>
+  /** A write's `--dry-run`; `gather` reads and checks the input as the write would. */
+  plan?: (
+    command: Command,
+    operation: ManifestOperation,
+    gather: () => ApiCommandInput,
+  ) => Promise<PreviewPlan | undefined>
   /** Called with each operation's command once it is built, before it is mounted. */
   configure?: (command: Command, operation: ManifestOperation) => void
 }
@@ -107,10 +114,8 @@ export const generatedApiCommand = (api: ApiCommands): Command => {
       api_operation: operation.id,
       effects: { remote: operation.effect === "read" ? "read" : "write", local: "none" },
     })
-    command.action(async function (this: Command) {
-      // First: a refusal by the profile holds whatever the flags and the body say.
-      await api.before?.(this, operation)
-      const options = this.opts<Record<string, string | undefined>>()
+    const gather = (self: Command): ApiCommandInput => {
+      const options = self.opts<Record<string, string | undefined>>()
       const input: ApiCommandInput = { path: {}, query: {}, headers: {}, fields: {} }
       const tokenProfile = group.opts<{ storeToken?: string }>().storeToken
       if (operation.response?.sensitive) {
@@ -153,13 +158,12 @@ export const generatedApiCommand = (api: ApiCommands): Command => {
             `${operation.command} uploads a file: give --body-file <path>, or - for stdin`,
           )
         if (path !== undefined) {
-          input.bytes = (api.readBytes ?? ((_command, from) => readApiBytes(from)))(this, path)
+          input.bytes = (api.readBytes ?? ((_command, from) => readApiBytes(from)))(self, path)
           input.bodySource = path === "-" ? "stdin" : "file"
         }
-        await api.execute(this, operation, input)
-        return
+        return input
       }
-      const text = (api.readBody ?? ((_command, body) => readApiBody(body)))(this, options)
+      const text = (api.readBody ?? ((_command, body) => readApiBody(body)))(self, options)
       if (options.body !== undefined) input.bodySource = options.body === "-" ? "stdin" : "argument"
       else if (options.bodyFile !== undefined) input.bodySource = options.bodyFile === "-" ? "stdin" : "file"
       // A GraphQL body is all the variables: the flags join it here, so the schema check sees what is sent.
@@ -168,8 +172,15 @@ export const generatedApiCommand = (api: ApiCommands): Command => {
       if (operation.binding.kind === "graphql") input.fields = {}
       const body = operation.binding.kind === "rpc" ? text : api.checkBody ? api.checkBody(operation, given) : given
       if (body !== undefined) input.body = body
-      await api.execute(this, operation, input)
+      return input
+    }
+    command.action(async function (this: Command) {
+      // First: a refusal by the profile holds whatever the flags and the body say.
+      await api.before?.(this, operation)
+      await api.execute(this, operation, gather(this))
     })
+    const { plan } = api
+    if (plan && operation.effect !== "read") plansPreview(command, (self) => plan(self, operation, () => gather(self)))
     api.configure?.(command, operation)
     const [first] = path
     const taken = group.commands.find((one) => one.name() === first)

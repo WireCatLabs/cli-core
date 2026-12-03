@@ -68,6 +68,7 @@ import { tooLargeSteps } from "./output-budget.js"
 import { refuseAgentPaths } from "./path-options.js"
 import type { CommandPermissions } from "./permission-keys.js"
 import { PreviewComplete, preview } from "./preview.js"
+import { withPlan } from "./preview-plan.js"
 import { commandWords, isProfileName, liftProfile, sampleCommand, takesProfile, valuedOptions } from "./profile.js"
 import { absolutePaths, relayTarget } from "./relay-route.js"
 import {
@@ -645,7 +646,7 @@ const runOnce = async (typed: string[], definition: ProgramDefinition, options: 
         definition.configuration?.permissionKey ?? definition.configuration?.permissions,
         definition.app.messenger !== false,
       )
-      renderAnswer(action, outputFor(action), itemOf(snakeKeys(previewed)))
+      renderAnswer(action, outputFor(action), itemOf(snakeKeys(await withPlan(action, previewed))))
       throw new PreviewComplete()
     }
     // Not inside the scheduled run itself: its own failure is already on its way to last.json.

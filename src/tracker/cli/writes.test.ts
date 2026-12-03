@@ -53,6 +53,7 @@ const setup = async (permissions: Record<string, Level> = {}, rows = exampleTrac
     addTrackerCommands(root, {
       app: APP,
       open: async () => ({ account: ACCOUNT, store, source: () => source, writes }),
+      milestones: true,
       ...(mounted ? { writes: TRACKER_WRITES } : {}),
     })
     return root
@@ -74,7 +75,7 @@ describe("tracker write commands", () => {
     const { program } = await setup()
     const names = (root: Command) =>
       root.commands.find((one) => one.name() === "issues")?.commands.map((one) => one.name())
-    expect(names(program(false))).toEqual(["list", "show", "search", "assign"])
+    expect(names(program(false))).toEqual(["list", "show", "search", "assign", "comments"])
     const tools = toolsFromCommands(describeProgram(program()))
     const create = tools.find(({ command }) => command === "issues create")
     expect(create?.writes).toBe(true)

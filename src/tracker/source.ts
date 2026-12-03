@@ -74,6 +74,11 @@ export interface TrackerSource {
     page?: string,
     context?: TrackerCallContext,
   ): Promise<TrackerChanges<TrackerRecords[K]>>
+  /**
+   * The id of a row named by an identifier the tracker resolves but never lists, such as Linear's `P-ENG-124` for a
+   * project; `undefined` when the text is not such an identifier, `null` when the tracker has none by it.
+   */
+  identified?(kind: TrackerKind, reference: string): Promise<string | null | undefined>
   /** Every id the tracker holds of the kind, archived ones too, a page at a time: how deletions are found. */
   ids(kind: TrackerKind, page?: string, context?: TrackerCallContext): Promise<TrackerIdPage>
 }

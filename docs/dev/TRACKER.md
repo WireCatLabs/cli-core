@@ -327,6 +327,15 @@ return [...library.commands, ...holder.commands]
   it, never write it again. The answer is the issue or comment as the read commands show it, its fields from the
   tracker named in `untrusted` (`issue.title`, `comment.body`). The owner's tasks follow the change at the next sync.
 
+- **Due day, milestone and labels.** `--due` takes a day as the family reads one; empty clears it. `--milestone`, for a
+  CLI that passes `milestones: true`, is looked for in the issue's project and gives an issue without one that project.
+  `--add-label` and `--remove-label` (update only) keep the other labels and do not go with `--label`.
+- **`--dry-run` resolves.** `plansPreview(command, planner)` (`src/cli/preview-plan.ts`) adds `plan` to a preview: the
+  target, `changes` and `refused_by`. References are found as the write finds them, so a wrong one fails there too.
+- **Raw `api` writes.** A CLI passes `references: trackerApiReferences(SOURCE, { api, open })` to `serviceApiCommand`:
+  the ids in a raw write's body take names, an assignee checks `issues.assign-others` (WC-PERM-22), and an answer that
+  selects the row's fields is saved to the copy. An answer of only the id is not: it would empty the row.
+
 ## `search all`
 
 The `tracker` lane of `search all` (`RESOURCES_SEARCHED`) reads the copies of every account of a provider the registry
@@ -370,7 +379,9 @@ issues map `deleted: "trashed"` and read their ids with `nodes { id trashed }`. 
 from `cycles` with `number name description startsAt endsAt completedAt team { id }`, and an issue's `sprint` is
 `cycle.id`.
 
-`self: { call, path }` names the signed-in user. `hooks.after` corrects a record; `hooks.extend` adds methods.
+`self: { call, path }` names the signed-in user. `identified.<kind>: { pattern, call, path }` finds a row by an
+identifier it does not carry (Linear's `P-ENG-12`), for a CLI that passes `identifiers: true`; `issues list` then may
+ask the tracker. `hooks.after` corrects a record; `hooks.extend` adds methods.
 
 `writes` maps each write to a mutation, in the shape the CRM manifest's writes use: `writes.issue.create` and
 `.update`, `writes.comment.create`, each a call whose `variables` hold `"{values}"` (and an update's `"{id}"`), and

@@ -1,9 +1,19 @@
 /**
  * What an issue tracker holds that the store copies (Linear, and any tracker after it): its teams, users, workflow
- * states, labels, projects, sprints, issues and the comments on them. Teams, users, states and labels come before the
- * projects, sprints and issues that name them.
+ * states, labels, projects, their milestones, sprints, issues and the comments on them. Teams, users, states and labels
+ * come before the projects, sprints and issues that name them.
  */
-export const TRACKER_KINDS = ["team", "user", "state", "label", "project", "sprint", "issue", "comment"] as const
+export const TRACKER_KINDS = [
+  "team",
+  "user",
+  "state",
+  "label",
+  "project",
+  "milestone",
+  "sprint",
+  "issue",
+  "comment",
+] as const
 export type TrackerKind = (typeof TRACKER_KINDS)[number]
 
 /**
@@ -41,6 +51,8 @@ export interface TrackerTeam extends TrackerRecord {
 
 export interface TrackerUser extends TrackerRecord {
   name: string
+  /** The short name people write after an @: `ada`. */
+  handle?: string | null
   /** How the store joins the user to a person it already knows: by this exact address. */
   email?: string | null
   active?: boolean | null
@@ -70,6 +82,18 @@ export interface TrackerProject extends TrackerRecord {
   /** `YYYY-MM-DD`. */
   targetDate?: string | null
   url?: string | null
+  /** The tracker's short id in the project's URL. */
+  slug?: string | null
+}
+
+/** A step inside one project, as Linear's project milestones. GitHub's milestones are sprints. */
+export interface TrackerMilestone extends TrackerRecord {
+  name: string
+  description?: string | null
+  /** The project's id. */
+  project?: string | null
+  /** `YYYY-MM-DD`. */
+  targetDate?: string | null
 }
 
 /** A time-boxed run of a team's work: a Linear cycle, a Jira sprint. */
@@ -106,6 +130,7 @@ export interface TrackerIssue extends TrackerRecord {
   state?: string | null
   team?: string | null
   project?: string | null
+  milestone?: string | null
   sprint?: string | null
   /** Users' ids. */
   assignee?: string | null
@@ -138,6 +163,7 @@ export interface TrackerRecords {
   state: TrackerState
   label: TrackerLabel
   project: TrackerProject
+  milestone: TrackerMilestone
   sprint: TrackerSprint
   issue: TrackerIssue
   comment: TrackerComment
@@ -161,7 +187,7 @@ export const trackerBodyOf = <K extends TrackerKind>(kind: K, record: TrackerRec
       ? (record as TrackerIssue | TrackerProject).description
       : null
 
-/** The record its row hangs under: a comment's issue, a state's, a label's or a sprint's team. */
+/** The record its row hangs under: a comment's issue, a milestone's project, a state's, a label's or a sprint's team. */
 export const trackerParentOf = <K extends TrackerKind>(
   kind: K,
   record: TrackerRecords[K],
@@ -172,4 +198,6 @@ export const trackerParentOf = <K extends TrackerKind>(
       ? (record as TrackerState).team
       : kind === "issue"
         ? (record as TrackerIssue).team
-        : null
+        : kind === "milestone"
+          ? (record as TrackerMilestone).project
+          : null

@@ -66,7 +66,7 @@ describe("syncTracker", () => {
     const first = await syncTracker(source, store, account, { now })
     expect(first.state).toBe("complete")
     expect(first.synced.map((one) => [one.kind, one.round, one.pass])).toEqual(
-      ["team", "user", "state", "label", "project", "sprint", "issue", "comment"].map((kind) => [
+      ["team", "user", "state", "label", "project", "milestone", "sprint", "issue", "comment"].map((kind) => [
         kind,
         "full",
         "complete",

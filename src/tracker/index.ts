@@ -7,12 +7,14 @@ export {
   type TrackerKind,
   type TrackerLabel,
   type TrackerLink,
+  type TrackerMilestone,
   type TrackerProject,
   type TrackerRecords,
   type TrackerState,
   type TrackerTeam,
   type TrackerUser,
 } from "../domain/tracker.js"
+export { trackerApiReferences } from "./cli/api-references.js"
 export { addTrackerCommands, type TrackerCommandOptions, type TrackerRun, type TrackerWords } from "./cli/index.js"
 export {
   parseTrackerManifest,
@@ -70,6 +72,7 @@ export {
   TRACKER_WRITES,
   type TrackerIssueDraft,
   type TrackerIssueFields,
+  type TrackerMilestoneDraft,
   type TrackerWrite,
   type TrackerWriteOptions,
   type TrackerWriter,
@@ -78,6 +81,7 @@ export {
 export {
   commentTrackerIssue,
   createTrackerIssue,
+  createTrackerMilestone,
   type TrackerCommentWritten,
   type TrackerIssueInput,
   type TrackerIssueWritten,

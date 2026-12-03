@@ -1,6 +1,5 @@
 import { CliError, type ErrorCode, isCliError } from "@wirecat/cli-base"
 import { annotate, sharedCommand } from "@wirecat/cli-base/commands"
-import type { QueryRegistry } from "@wirecat/cli-base/query"
 import type { NextStep } from "@wirecat/cli-base/standards"
 import { type Command, InvalidArgumentError, Option } from "commander"
 import * as v from "valibot"
@@ -8,13 +7,12 @@ import { answerEntity } from "../../cli/answer-entity.js"
 import { environmentOf, inCommandRun, outputFor, runBudgetOf } from "../../cli/context.js"
 import type { DocumentSyncStep } from "../../cli/documents/library.js"
 import { honoursDryRun } from "../../cli/dry-run-guard.js"
-import { allowDeletionsOption, FETCH, LOCAL_READ, LOCAL_WRITE, NO_EFFECTS } from "../../cli/effects.js"
+import { allowDeletionsOption, FETCH, LOCAL_READ, LOCAL_WRITE, NO_EFFECTS, REMOTE_READ } from "../../cli/effects.js"
 import { type Body, itemOf, listOf, renderAnswer } from "../../cli/envelope.js"
-import { listQuery, nativeTermLists, queryTerms, termField, typedQuery, withQuery } from "../../cli/list-query.js"
+import { listQuery, nativeTermLists, searchText, typedQuery, withQuery } from "../../cli/list-query.js"
 import { commandAt, lineOf, nextStep, rootOf } from "../../cli/steps.js"
 import { aheadOf } from "../../domain/moment.js"
 import {
-  STATE_TYPES,
   type StateType,
   TRACKER_KINDS,
   TRACKER_PRIORITY_LABELS,
@@ -30,7 +28,7 @@ import type { TrackerFilter, TrackerItem } from "../../store/sqlite/tracker.js"
 import type { MessageStore } from "../../store/store.js"
 import type { AccountKey } from "../../store/types.js"
 import type { TrackerSource } from "../source.js"
-import { syncTracker } from "../sync.js"
+import { syncTracker, trackerCursorName } from "../sync.js"
 import { trackerIssueNamed, trackerIssueTask } from "../tasks.js"
 import type { TrackerWrite } from "../writer.js"
 import {
@@ -40,7 +38,10 @@ import {
   trackerMatches,
   unknownTrackerReference,
 } from "../writes.js"
+import { dueOf, issuesQuery, listQueryOf, type TrackerWords } from "./queries.js"
 import { addTrackerWriteCommands } from "./writes.js"
+
+export type { TrackerWords }
 
 /** The selected profile's tracker account, opened for one command and closed before its answer is printed. */
 export interface TrackerRun {
@@ -68,6 +69,10 @@ export interface TrackerCommandOptions {
    * one `sync` then brings both and answers the documents under `documents`.
    */
   documents?: DocumentSyncStep
+  /** The tracker keeps milestones inside projects (Linear's): `milestones list`, `milestone:` and `--milestone`. */
+  milestones?: boolean
+  /** The source finds rows by identifiers it never lists (`TrackerSource.identified`): `issues list` may then ask it. */
+  identifiers?: boolean
   /**
    * The tracker's own words for its teams and sprints, as GitHub calls them repositories and milestones: the lists
    * mount as `repos list` and `milestones list` and the help names them so. The store's kinds and the `team:` and
@@ -75,14 +80,6 @@ export interface TrackerCommandOptions {
    */
   words?: Partial<Record<"team" | "sprint", TrackerWords>>
   now?: () => number
-}
-
-/** How a tracker names one kind: `{ one: "repository", many: "repos" }`; `many` is the command word. */
-export interface TrackerWords {
-  one: string
-  many: string
-  /** `false`: the CLI lists these itself under `many`, as gthb's own `repos list` lists the chosen repositories. */
-  list?: false
 }
 
 const WORDS: Record<"team" | "sprint", TrackerWords> = {
@@ -102,43 +99,11 @@ const integer = (most: number) => (value: string) => {
   return number
 }
 
-const ARCHIVED = termField("archived", "enum", "archived:include", {
-  values: ["include"],
-  relation: "archived ones too; left out, only those not archived",
-})
+/** Kinds a workspace has few of, read whole: a page that hides a user reads as "no such user". */
+const WHOLE = new Set<TrackerKind>(["team", "user", "state", "label"])
 
-const listQueryOf = (kind: TrackerKind): QueryRegistry => ({
-  entity: `tracker_${kind}`,
-  backend: "native",
-  fields: [ARCHIVED],
-})
-
-/** What `issues list` narrows by: each by its name or the tracker's id, as `issues show` and the lists name them. */
-const issuesQuery = (words: Record<"team" | "sprint", TrackerWords>) =>
-  ({
-    entity: "tracker_issue",
-    backend: "native",
-    fields: [
-      termField("team", "kw", "team:ENG", {
-        relation: `the ${words.team.one}'s name, key or id, as ${words.team.many} list shows it`,
-      }),
-      termField("project", "kw", 'project:"Billing revamp"', {
-        relation: "the project's name or id, as projects list shows it",
-      }),
-      termField("assignee", "kw", "assignee:none", {
-        relation: "the user's name, e-mail or id, as users list shows it, or none",
-      }),
-      termField("state", "kw", 'state:"In Progress"', {
-        relation: "the state's name or id, as states list shows it; with team:, that team's",
-      }),
-      termField("type", "enum", "type:started", { values: [...STATE_TYPES], relation: "repeat for any of several" }),
-      termField("label", "kw", "label:Bug", { relation: "the label's name or id, as labels list shows it" }),
-      termField("sprint", "kw", "sprint:12", {
-        relation: `the ${words.sprint.one}'s name, number or id, as ${words.sprint.many} list shows it, or none`,
-      }),
-      ARCHIVED,
-    ],
-  }) as const satisfies QueryRegistry
+/** A read from an older copy says so: its answer may have changed in the tracker since. */
+const STALE_MS = 15 * 60_000
 
 const TIMES = new Set(["createdAt", "updatedAt", "archivedAt", "completedAt", "canceledAt", "startsAt", "endsAt"])
 
@@ -151,8 +116,9 @@ const UNTRUSTED: Record<TrackerKind, string[]> = {
   state: ["name"],
   label: ["name"],
   project: ["name", "description", "status"],
+  milestone: ["name", "description"],
   sprint: ["name", "description"],
-  issue: ["title", "description", "state_name", "labels_names", "links.*"],
+  issue: ["title", "description", "state_name", "labels_names", "project_name", "milestone_name", "links.*"],
   comment: ["body"],
 }
 
@@ -375,6 +341,7 @@ const trackerWrite = v.strictObject({
   operation_id: text,
   issue: v.optional(trackerView),
   comment: v.optional(trackerView),
+  milestone: v.optional(trackerView),
   untrusted: v.array(text),
 })
 
@@ -382,31 +349,54 @@ const trackerTask = v.strictObject({ task_id: text, key: v.optional(text), issue
 
 /** Each issue with its state's name and type, and its assignee's name and person, read from the same copy. */
 const withNames = async (run: TrackerRun, items: TrackerItem<"issue">[]) => {
-  const ids = (kind: "state" | "user", pick: (issue: TrackerRecords["issue"]) => string | null | undefined) =>
+  const ids = (
+    kind: "state" | "user" | "project" | "milestone" | "team",
+    pick: (issue: TrackerRecords["issue"]) => string | null | undefined,
+  ) =>
     [...new Set(items.map((one) => pick(one.record)).filter((one): one is string => typeof one === "string"))].map(
       async (id) => [id, (await run.store.tracker.get(run.account, kind, id))?.record] as const,
     )
   const states = new Map(await Promise.all(ids("state", (issue) => issue.state)))
   const users = new Map(await Promise.all(ids("user", (issue) => issue.assignee)))
+  const projects = new Map(await Promise.all(ids("project", (issue) => issue.project)))
+  const milestones = new Map(await Promise.all(ids("milestone", (issue) => issue.milestone)))
+  const teams = new Map(await Promise.all(ids("team", (issue) => issue.team)))
+  const nameIn = (rows: ReadonlyMap<string, unknown>, id: string | null | undefined) =>
+    id ? ((rows.get(id) as { name?: string } | undefined)?.name ?? null) : null
   const people = new Map(
     (await run.store.tracker.people(run.account, [...users.keys()])).map((one) => [one.user, one.person]),
   )
   return items.map((item) => {
     const state = item.record.state ? (states.get(item.record.state) as TrackerRecords["state"] | undefined) : undefined
-    const assignee = item.record.assignee
-      ? (users.get(item.record.assignee) as TrackerRecords["user"] | undefined)
-      : undefined
     const { priority } = item.record
     return viewOf(item, {
       ...(state ? { state_name: state.name, state_type: state.type } : {}),
       // Beside the tracker's number, the family's word, which --priority takes back.
       ...(typeof priority === "number" ? { priority_label: TRACKER_PRIORITY_LABELS[priority] ?? null } : {}),
-      ...(assignee ? { assignee_name: assignee.name } : {}),
+      // Agents look for Linear's word; `key` is the same value in every tracker.
+      identifier: item.record.key ?? null,
+      team_key: item.record.team
+        ? ((teams.get(item.record.team) as TrackerRecords["team"] | undefined)?.key ?? null)
+        : null,
+      project_name: nameIn(projects, item.record.project),
+      ...(item.record.milestone === undefined ? {} : { milestone_name: nameIn(milestones, item.record.milestone) }),
+      assignee_name: nameIn(users, item.record.assignee),
       ...(item.record.assignee && people.has(item.record.assignee)
         ? { assignee_person: people.get(item.record.assignee) }
         : {}),
     })
   })
+}
+
+/** When the kind's last sync was saved: the oldest of its containers', for a tracker read one container at a time. */
+const syncedAt = async (run: TrackerRun, kind: TrackerKind): Promise<number | undefined> => {
+  const scopes = JSON.parse((await run.store.sync.syncState(run.account, "tracker:scopes"))?.value ?? "null") as {
+    read?: string[]
+  } | null
+  const names = [trackerCursorName(kind), ...(scopes?.read ?? []).map((scope) => trackerCursorName(kind, scope))]
+  const saved = await Promise.all(names.map((name) => run.store.sync.syncState(run.account, name)))
+  const times = saved.flatMap((one) => (one?.at ? [Number(new Date(one.at))] : []))
+  return times.sort((a, b) => a - b)[0]
 }
 
 const issueOf = async (run: TrackerRun, reference: string) => {
@@ -418,7 +408,23 @@ const issueOf = async (run: TrackerRun, reference: string) => {
 const addTrackerCommandsDefinition = (program: Command, options: TrackerCommandOptions): void => {
   const now = () => options.now?.() ?? Date.now()
   const named = { ...WORDS, ...options.words }
-  const ISSUES_QUERY = issuesQuery(named)
+  const ISSUES_QUERY = issuesQuery(named, options.milestones === true)
+  /** `meta` of a read: when its kind was last synced, with a line on stderr once that is long ago. */
+  const freshness = async (command: Command, run: TrackerRun, kind: TrackerKind) => {
+    const at = await syncedAt(run, kind)
+    if (at === undefined) return {}
+    const stale = now() - at > STALE_MS
+    if (stale)
+      outputFor(command).renderer.note(
+        `read from a copy synced ${Math.round((now() - at) / 60_000)} minutes ago; ` +
+          `\`${lineOf(command, "sync")}\` brings it up to date`,
+      )
+    return { as_of: new Date(at).toISOString(), stale }
+  }
+  const more = (command: Command, hasMore: boolean, limit: number) => {
+    if (hasMore)
+      outputFor(command).renderer.note(`more rows than the ${limit} shown: narrow the query, or read on with --page`)
+  }
   const within = (command: Command, readOnly: boolean, work: (run: TrackerRun) => Promise<Body>) =>
     inCommandRun(command, async () => {
       const run = await options.open(command, { readOnly })
@@ -430,11 +436,20 @@ const addTrackerCommandsDefinition = (program: Command, options: TrackerCommandO
       }
       renderAnswer(command, outputFor(command), body)
     })
+  /** For a `--dry-run`: the profile open to read, and nothing printed. */
+  const planned = async <T>(command: Command, work: (run: TrackerRun) => Promise<T>) => {
+    const run = await options.open(command, { readOnly: true })
+    try {
+      return await work(run)
+    } finally {
+      await run.close?.()
+    }
+  }
   const example = (command: Command, ...lines: string[]) =>
     annotate(command, { examples: lines.map((line) => `${options.app.command} work ${line}`) })
-  const paging = (command: Command) =>
+  const paging = (command: Command, limit = 50) =>
     command
-      .option("--limit <n>", `rows per page, 1–${MOST}`, integer(MOST), 50)
+      .option("--limit <n>", `rows per page, 1–${MOST}`, integer(MOST), limit)
       .option("--page <n>", "which page, starting at 1", integer(1_000_000), 1)
 
   const syncOf = (command: Command, opts: SyncOptions) => (run: TrackerRun) => {
@@ -606,7 +621,14 @@ const addTrackerCommandsDefinition = (program: Command, options: TrackerCommandO
   example(
     paging(
       withQuery(
-        answerEntity(annotate(issues.command("list"), { effects: LOCAL_READ }), "tracker_issue", trackerView),
+        answerEntity(
+          annotate(
+            issues.command("list"),
+            options.identifiers ? { effects: REMOTE_READ, offline: true } : { effects: LOCAL_READ },
+          ),
+          "tracker_issue",
+          trackerView,
+        ),
         ISSUES_QUERY,
       ).description("issues copied from the tracker, newest change first; run sync to bring them up to date"),
     ),
@@ -614,6 +636,8 @@ const addTrackerCommandsDefinition = (program: Command, options: TrackerCommandO
     "issues list label:Bug assignee:none --json",
   ).action(async (words: string[], opts: { limit: number; page: number }, command: Command) => {
     const lists = nativeTermLists(listQuery(typedQuery(words), ISSUES_QUERY, "issues list"), "issues list", ["type"])
+    const due = dueOf(lists.get("due")?.[0])
+    lists.delete("due")
     if ([...lists.values()].flat().some((one) => one.operator !== "term" && one.operator !== "phrase"))
       throw new InvalidArgumentError("issues list takes field:value terms, each one whole value")
     const types = (lists.get("type") ?? []).map((one) => one.value.toLowerCase() as StateType)
@@ -627,8 +651,11 @@ const addTrackerCommandsDefinition = (program: Command, options: TrackerCommandO
         const given = terms.get(field)
         if (given === undefined) return undefined
         const scoped = team !== undefined && TEAMED.has(kind) ? " for that team" : ""
-        const found = await trackerMatches(run, kind, given, team)
+        const found = await trackerMatches(run, kind, given, team, { part: true })
         if (found.length) return found
+        const id = options.identifiers ? await run.source().identified?.(kind, given) : undefined
+        const identified = id ? await run.store.tracker.get(run.account, kind, id) : undefined
+        if (identified) return [identified]
         throw await unknownTrackerReference(run, kind, given, `${field}:`, {
           ...(team === undefined ? {} : { team }),
           scoped,
@@ -651,6 +678,7 @@ const addTrackerCommandsDefinition = (program: Command, options: TrackerCommandO
       const noneOr = async (field: string, kind: TrackerNamed) =>
         terms.get(field)?.toLowerCase() === "none" ? null : await idsOf(field, kind, team)
       const project = await idsOf("project", "project")
+      const milestone = await noneOr("milestone", "milestone")
       const assignee = await noneOr("assignee", "user")
       const state = await idsOf("state", "state", team)
       const label = await idsOf("label", "label", team)
@@ -658,6 +686,8 @@ const addTrackerCommandsDefinition = (program: Command, options: TrackerCommandO
       const filter: TrackerFilter = {
         ...(team !== undefined ? { parent: team } : {}),
         ...(project ? { project } : {}),
+        ...(milestone !== undefined ? { milestone } : {}),
+        ...(due !== undefined ? { due } : {}),
         ...(assignee !== undefined ? { assignee } : {}),
         ...(state ? { state } : {}),
         ...(types.length ? { stateTypes: types } : {}),
@@ -668,11 +698,13 @@ const addTrackerCommandsDefinition = (program: Command, options: TrackerCommandO
         offset: (opts.page - 1) * opts.limit,
       }
       const found = await run.store.tracker.list(run.account, "issue", filter)
+      more(command, found.hasMore, opts.limit)
       return listOf("issues list", {
         items: await withNames(run, found.items),
         limit: opts.limit,
         page: opts.page,
         has_more: found.hasMore,
+        meta: await freshness(command, run, "issue"),
         ...(words.length ? { args: { query: words } } : {}),
       })
     })
@@ -692,7 +724,7 @@ const addTrackerCommandsDefinition = (program: Command, options: TrackerCommandO
       })
       return itemOf(
         { ...issue, comments: comments.items.map((one) => viewOf(one)) },
-        comments.hasMore ? { meta: { complete: false } } : {},
+        { meta: { ...(await freshness(command, run, "issue")), ...(comments.hasMore ? { complete: false } : {}) } },
       )
     })
   })
@@ -769,10 +801,47 @@ const addTrackerCommandsDefinition = (program: Command, options: TrackerCommandO
     })
   })
 
+  const comments = annotate(issues.command("comments"), { effects: NO_EFFECTS }).description(
+    "comments on the tracker's issues",
+  )
+  example(
+    paging(
+      answerEntity(annotate(comments.command("list"), { effects: LOCAL_READ }), "tracker_comment", trackerView)
+        .description("an issue's comments, newest change first; an empty list means it has none in the copy")
+        .argument("<issue>", "the issue's key (ENG-12), id or tracker: ref"),
+    ),
+    "issues comments list ENG-12",
+  ).action(async (reference: string, opts: { limit: number; page: number }, command: Command) => {
+    await within(command, true, async (run) => {
+      const found = await run.store.tracker.list(run.account, "comment", {
+        parent: (await issueOf(run, reference)).record.externalId,
+        limit: opts.limit,
+        offset: (opts.page - 1) * opts.limit,
+      })
+      more(command, found.hasMore, opts.limit)
+      return listOf("issues comments list", {
+        items: found.items.map((one) => viewOf(one)),
+        limit: opts.limit,
+        page: opts.page,
+        has_more: found.hasMore,
+        args: { issue: reference },
+        meta: await freshness(command, run, "comment"),
+      })
+    })
+  })
+
+  const milestones = options.milestones
+    ? annotate(program.command("milestones"), { effects: NO_EFFECTS }).description(
+        "the milestones of the tracker's projects: name, project and target date",
+      )
+    : undefined
   if (options.writes?.length)
     addTrackerWriteCommands(issues, {
+      comments,
+      ...(milestones ? { milestones } : {}),
       writes: options.writes,
       within,
+      planned,
       example,
       view: async (run, item) =>
         item.kind === "issue" ? ((await withNames(run, [item as TrackerItem<"issue">]))[0] as never) : viewOf(item),
@@ -782,6 +851,7 @@ const addTrackerCommandsDefinition = (program: Command, options: TrackerCommandO
 
   for (const [kind, plural, what] of [
     ["project", "projects", "the tracker's projects: status, lead, teams and target date"],
+    ["milestone", "milestones", ""],
     [
       "sprint",
       named.sprint.many,
@@ -795,7 +865,11 @@ const addTrackerCommandsDefinition = (program: Command, options: TrackerCommandO
     ["label", "labels", "the tracker's labels"],
   ] as const) {
     if ((kind === "team" || kind === "sprint") && named[kind].list === false) continue
-    const group = annotate(program.command(plural), { effects: NO_EFFECTS }).description(what)
+    if (kind === "milestone" && !milestones) continue
+    const group =
+      kind === "milestone" && milestones
+        ? milestones
+        : annotate(program.command(plural), { effects: NO_EFFECTS }).description(what)
     const query = listQueryOf(kind)
     example(
       paging(
@@ -803,13 +877,32 @@ const addTrackerCommandsDefinition = (program: Command, options: TrackerCommandO
           answerEntity(annotate(group.command("list"), { effects: LOCAL_READ }), `tracker_${kind}`, trackerView),
           query,
         ).description(`${plural} copied from the tracker, newest change first`),
+        WHOLE.has(kind) ? MOST : 50,
       ),
       `${plural} list`,
-      `${plural} list archived:include`,
+      `${plural} list ${kind === "milestone" ? 'project:"Billing revamp"' : "archived:include"}`,
     ).action(async (words: string[], opts: { limit: number; page: number }, command: Command) => {
-      const terms = queryTerms(words, query, `${plural} list`)
+      const terms = nativeTermLists(
+        listQuery(typedQuery(words), query, `${plural} list`, { defaultField: "name" }),
+        `${plural} list`,
+        ["name"],
+      )
+      const parts = (terms.get("name") ?? []).flatMap((one) => searchText(one) ?? [])
       await within(command, true, async (run) => {
+        const within = terms.get("project")?.[0]?.value
+        const [project, other] =
+          within === undefined ? [] : await trackerMatches(run, "project", within, undefined, { part: true })
+        if (within !== undefined && !project) throw await unknownTrackerReference(run, "project", within, "project:")
+        if (other)
+          throw ambiguousTrackerReference(
+            "project",
+            within as string,
+            [project, other].map((one) => (one as TrackerItem<"project">).record),
+            "project:",
+          )
         const found = await run.store.tracker.list(run.account, kind, {
+          ...(project ? { parent: project.record.externalId } : {}),
+          ...(parts.length ? { named: parts } : {}),
           limit: opts.limit,
           offset: (opts.page - 1) * opts.limit,
           ...(terms.has("archived") ? { archived: true } : {}),
@@ -825,6 +918,7 @@ const addTrackerCommandsDefinition = (program: Command, options: TrackerCommandO
                 ).map((one) => [one.user, one.person]),
               )
             : new Map<string, string>()
+        more(command, found.hasMore, opts.limit)
         return listOf(`${plural} list`, {
           items: found.items.map((one) =>
             viewOf(one, people.has(one.record.externalId) ? { person: people.get(one.record.externalId) } : {}),
@@ -832,6 +926,7 @@ const addTrackerCommandsDefinition = (program: Command, options: TrackerCommandO
           limit: opts.limit,
           page: opts.page,
           has_more: found.hasMore,
+          meta: await freshness(command, run, kind),
           ...(words.length ? { args: { query: words } } : {}),
         })
       })

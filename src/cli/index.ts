@@ -646,6 +646,7 @@ export {
   unknownPermissionIssues,
   unknownPermissionKeys,
 } from "./permission-keys.js"
+export { type PreviewPlan, plansPreview } from "./preview-plan.js"
 export {
   asFirstWord,
   commandWords,
@@ -709,6 +710,7 @@ export {
   type ServiceApiLimits,
   type ServiceApiOptions,
   type ServiceApiPermissionsInput,
+  type ServiceApiReferences,
   type ServiceApiWrite,
   serviceApiKeys,
   serviceApiOperations,

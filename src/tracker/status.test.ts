@@ -20,7 +20,7 @@ it("gives each round, one per container for a scoped kind, partial while it stop
   stores.push(store)
   expect(await trackerStatus(store, account, { profile: "work", now: T })).toEqual([])
   const source = fakeTrackerSource({ rows: exampleTrackerRows(), scoped: ["issue"], pageSize: 1 })
-  await syncTracker(source, store, account, { now: T, budget: runBudget({ requests: 13 }) })
+  await syncTracker(source, store, account, { now: T, budget: runBudget({ requests: 14 }) })
   const stopped = await trackerStatus(store, account, { profile: "work", now: T })
   const issue = stopped.find((one) => one.kind === "issue")
   expect(issue).toMatchObject({ scope: "team-1", job: "tracker issue team-1", profile: "work", total: null })

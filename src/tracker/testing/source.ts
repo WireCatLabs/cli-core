@@ -94,7 +94,12 @@ export const fakeTrackerSource = (options: FakeTrackerSourceOptions): FakeTracke
     lose = false
     throw new CliError("outcome_unknown", "the connection dropped after the tracker got the write")
   }
-  const apply = (issue: TrackerRecords["issue"], fields: TrackerIssueFields) => {
+  const apply = (
+    issue: TrackerRecords["issue"],
+    { addLabels = [], removeLabels = [], ...fields }: TrackerIssueFields,
+  ) => {
+    if (addLabels.length || removeLabels.length)
+      issue.labels = [...new Set([...(issue.labels ?? []), ...addLabels])].filter((one) => !removeLabels.includes(one))
     for (const [field, value] of Object.entries(fields))
       if (value !== undefined) Object.assign(issue, { [field]: value })
     issue.updatedAt = clock()
@@ -211,6 +216,13 @@ export const fakeTrackerSource = (options: FakeTrackerSourceOptions): FakeTracke
       made("comment", comment.externalId)
       return { ...comment }
     },
+    async createMilestone(draft) {
+      rows.milestone ??= []
+      const milestone = { externalId: `milestone-${rows.milestone.length + 1}`, ...draft, updatedAt: clock() }
+      rows.milestone.push(milestone)
+      made("milestone", milestone.externalId)
+      return { ...milestone }
+    },
   })
   return make(options.skew ?? 0)
 }
@@ -247,6 +259,9 @@ export const exampleTrackerRows = (): Required<FakeTrackerRows> => ({
       teams: ["team-1"],
       updatedAt: T0,
     },
+  ],
+  milestone: [
+    { externalId: "milestone-1", name: "Beta", project: "project-1", targetDate: "2026-12-10", updatedAt: T0 },
   ],
   sprint: [
     {

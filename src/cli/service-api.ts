@@ -32,6 +32,7 @@ import { itemOf, listOf, renderAnswer } from "./envelope.js"
 import { queryTerms, termField, withQuery } from "./list-query.js"
 import { terminalAsker } from "./messenger/ask.js"
 import { type ConditionalKey, markRenamedPermissionKeys } from "./permission-keys.js"
+import type { PreviewPlan } from "./preview-plan.js"
 import {
   manifestBaseUrl,
   nextPage,
@@ -78,6 +79,22 @@ export interface ServiceApiPermissionsInput {
   limits?: ServiceApiLimits
 }
 
+/**
+ * What a CLI that keeps a copy of its service knows about a raw write: the ids behind the names in its body, the keys
+ * the CLI's own command for the same change checks (WC-PERM-22), and where the answer is kept.
+ */
+export interface ServiceApiReferences {
+  /** `preview`: for a `--dry-run`, where an id the copy does not hold is refused and nothing is stored. */
+  resolve(
+    command: Command,
+    operation: ManifestOperation,
+    body: Readonly<Record<string, unknown>>,
+    options: { preview: boolean },
+  ): Promise<{ body: Record<string, unknown>; keys: readonly PermissionKey[]; plan?: PreviewPlan | undefined }>
+  /** Into the copy, so the next read shows the write. The write was made: a failure here is a warning. */
+  written(command: Command, operation: ManifestOperation, answer: unknown): Promise<void>
+}
+
 export interface ServiceApiOptions extends ServiceApiPermissionsInput {
   app: AppIdentity
   configuration: Configuration
@@ -113,6 +130,8 @@ export interface ServiceApiOptions extends ServiceApiPermissionsInput {
   /** Fields `api show` adds to every answer, such as the API version the commands send. */
   shown?: Readonly<Record<string, unknown>>
   failure?: (status: number, answer: unknown, operation: ManifestOperation) => CliError | undefined
+  /** Left out, a raw write goes out as typed and its `--dry-run` checks the arguments and permissions alone. */
+  references?: ServiceApiReferences
   /** The service's refusal inside a 2xx answer, such as Slack's `{"ok": false}`: see `HttpApiExecutorOptions`. */
   failedAnswer?: (answer: unknown, operation: ManifestOperation) => CliError | undefined
 }
@@ -613,8 +632,30 @@ export const serviceApiCommand = (options: ServiceApiOptions): Command => {
       throw new CliError("validation_error", `--body-file may not read ${path}: it holds sign-ins or state`)
   }
 
+  const { references } = options
+  const bodyOf = (input: ApiCommandInput): Record<string, unknown> => {
+    const body = input.body?.trim() ? parseApiJson(input.body) : {}
+    return isObject(body) ? body : {}
+  }
   const generated = generatedApiCommand({
     operations,
+    ...(references
+      ? {
+          plan: async (command: Command, operation: ManifestOperation, gather: () => ApiCommandInput) => {
+            await load()
+            // No plan: nothing on this computer to check the ids against.
+            const { plan, keys } = await references.resolve(command, operation, bodyOf(gather()), { preview: true })
+            if (!plan) return undefined
+            const { settings } = baseContext(command, configuration.resolveSettings)
+            const refusedBy = keys.filter((key) =>
+              ["deny", "readonly"].includes(
+                levelFor(settings.permissions, key, configuration.permissions?.defaults).level,
+              ),
+            )
+            return { ...plan, ...(refusedBy.length ? { refusedBy } : {}) }
+          },
+        }
+      : {}),
     checkParameter: (name, schema, raw) => checkApiParameter(name, schema, raw, loaded()),
     before: refuseBeforeBody,
     checkBody: (operation, text) => checkApiBody(operation, text, loaded()),
@@ -631,8 +672,13 @@ export const serviceApiCommand = (options: ServiceApiOptions): Command => {
         command.option("--all", "read every page, as the API pages it")
       command.hook("preAction", load)
     },
-    execute: async (command, operation, input) => {
-      const extra = serviceApiKeys(options, operation, input)
+    execute: async (command, operation, given) => {
+      const resolved =
+        references && operation.effect !== "read" && given.body !== undefined
+          ? await references.resolve(command, operation, bodyOf(given), { preview: false })
+          : undefined
+      const input = resolved ? { ...given, body: apiJson(resolved.body) } : given
+      const extra = [...new Set([...serviceApiKeys(options, operation, input), ...(resolved?.keys ?? [])])]
       const read = readsFreely(command, operation, extra)
       if (operation.pagination && command.opts<{ all?: unknown }>().all === true) {
         if (!read)
@@ -646,6 +692,14 @@ export const serviceApiCommand = (options: ServiceApiOptions): Command => {
       const answer = read
         ? await baseContext(command, configuration.resolveSettings).run(() => send(command, operation, request))
         : await write(command, operation, extra, request)
+      if (resolved && references)
+        try {
+          await references.written(command, operation, (answer as { result: unknown }).result)
+        } catch (error) {
+          outputFor(command).renderer.warn(
+            `${options.service} has the change, but the local copy does not yet (${error instanceof Error ? error.message : String(error)}); run sync`,
+          )
+        }
       const { value, missing } = printable(answer)
       renderAnswer(command, outputFor(command), itemOf(value, { missing }))
     },
@@ -715,6 +769,8 @@ export type ServiceApiWrite = (
   options?: {
     /** Keys the caller already asked about in this run: not asked again, but a `deny` or `readonly` still stops them. */
     confirmed?: readonly PermissionKey[]
+    /** The calling command's own keys, checked with the operation's. */
+    keys?: readonly PermissionKey[]
   },
 ) => Promise<{ operation_id: string; result: unknown }>
 
@@ -742,7 +798,7 @@ const writerBody = (
  */
 export const serviceApiWriter = (options: ServiceApiOptions): ServiceApiWrite => {
   const { baseUrlOf, operationOf, printable, signed, write } = serviceApiCore(options)
-  return async (command, name, input, { confirmed } = {}) => {
+  return async (command, name, input, { confirmed, keys = [] } = {}) => {
     const operation = operationOf(name)
     // The api group offers only declared parameters; code must not reach further, as WordPress's `_method` turns a
     // write into a delete that no delete key guards.
@@ -761,7 +817,7 @@ export const serviceApiWriter = (options: ServiceApiOptions): ServiceApiWrite =>
         `${operation.command} does not take ${[...undeclared, ...overriding].join(", ")}`,
         { sent: false },
       )
-    const extra = serviceApiKeys(options, operation, input)
+    const extra = [...new Set([...serviceApiKeys(options, operation, input), ...keys])]
     if (operation.effect === "read" && extra.length === 0)
       throw new CliError("configuration_error", `${operation.command} is a read; send it with serviceApiCall`)
     // The checks the command runs on what a person typed, so code sends nothing a person could not.

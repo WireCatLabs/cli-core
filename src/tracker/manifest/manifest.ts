@@ -64,8 +64,23 @@ export interface TrackerManifestWrite {
 
 /** The fields a write of each kind may name. */
 export const TRACKER_WRITE_FIELDS = {
-  issue: ["title", "description", "team", "state", "assignee", "priority", "labels", "project", "parent"],
+  issue: [
+    "title",
+    "description",
+    "team",
+    "state",
+    "assignee",
+    "priority",
+    "labels",
+    "addLabels",
+    "removeLabels",
+    "project",
+    "milestone",
+    "dueDate",
+    "parent",
+  ],
   comment: ["issue", "body"],
+  milestone: ["name", "project", "description", "targetDate"],
 } as const
 
 export type TrackerWriteKind = keyof typeof TRACKER_WRITE_FIELDS
@@ -81,6 +96,11 @@ export interface TrackerManifest {
   entities: { readonly [K in TrackerKind]?: TrackerManifestEntity<K> }
   /** The sign-in's own user id: `viewer { id }`. */
   self?: { call: TrackerOperationCall; path: string }
+  /**
+   * A kind the tracker also finds by an identifier its rows do not carry: text matching `pattern` (any letter case) is
+   * sent as the call's `"{id}"`, and the row's id is at `path`.
+   */
+  identified?: { readonly [K in TrackerKind]?: { pattern: string; call: TrackerOperationCall; path: string } }
   writes?: { readonly [K in TrackerWriteKind]?: TrackerManifestWrite }
 }
 
@@ -134,7 +154,10 @@ const schema = v.strictObject({
     ),
   ),
   self: v.optional(v.strictObject({ call, path })),
-  writes: v.optional(v.strictObject({ issue: v.optional(write), comment: v.optional(write) })),
+  identified: v.optional(v.record(kind, v.optional(v.strictObject({ pattern: v.string(), call, path })))),
+  writes: v.optional(
+    v.strictObject({ issue: v.optional(write), comment: v.optional(write), milestone: v.optional(write) }),
+  ),
 })
 
 const invalid = (where: string, message: string) =>
@@ -259,6 +282,11 @@ export const parseTrackerManifest = (input: unknown, api: ServiceApiManifest): T
     if (one && !manifest.kinds.includes(kind as TrackerKind))
       throw invalid(`entities.${kind}`, `${kind} has an entity but is not in kinds`)
   if (manifest.self) checkCall("self.call", manifest.self.call, { self: manifest.self.path })
+  for (const [kind, one] of Object.entries(manifest.identified ?? {}))
+    if (one) {
+      checkCall(`identified.${kind}.call`, one.call, { id: one.path })
+      if (!holds(one.call.variables, "{id}")) throw invalid(`identified.${kind}.call`, 'no "{id}" in its variables')
+    }
   for (const [kind, one] of Object.entries(manifest.writes ?? {}) as [TrackerWriteKind, TrackerManifestWrite][])
     if (one) checkWrite(kind, one, manifest, checkCall)
   return manifest
@@ -279,7 +307,7 @@ const checkWrite = (
   const entity = manifest.entities[kind]
   if (!entity) throw invalid(where, `${kind} is not in kinds, so its written row has no map`)
   if (!one.create && !one.update) throw invalid(where, "names no create or update")
-  if (kind === "comment" && one.update) throw invalid(`${where}.update`, "a comment is only added")
+  if (kind !== "issue" && one.update) throw invalid(`${where}.update`, `a ${kind} is only added`)
   const fields: readonly string[] = TRACKER_WRITE_FIELDS[kind]
   for (const field of Object.keys(one.fields))
     if (!fields.includes(field)) {
@@ -289,7 +317,7 @@ const checkWrite = (
         `a ${kind} writes no such field${near ? `; did you mean ${near}?` : ""}`,
       )
     }
-  const needed = kind === "comment" ? ["issue", "body"] : ["title"]
+  const needed = { issue: ["title"], comment: ["issue", "body"], milestone: ["name", "project"] }[kind]
   const missing = one.create ? needed.find((field) => one.fields[field] === undefined) : undefined
   if (missing) throw invalid(`${where}.fields.${missing}`, `a new ${kind} needs its ${missing}`)
   for (const verb of ["create", "update"] as const) {

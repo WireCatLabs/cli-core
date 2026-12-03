@@ -71,6 +71,7 @@ const TARGETS: Readonly<Record<string, TrackerKind>> = {
   label: "label",
   labels: "label",
   project: "project",
+  milestone: "milestone",
   sprint: "sprint",
   lead: "user",
   assignee: "user",
