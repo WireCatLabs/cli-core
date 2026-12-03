@@ -1,5 +1,6 @@
 import { CliError } from "@wirecat/cli-base"
 import type { BudgetStop, RunBudget } from "../background/budget.js"
+import { syncSaved } from "../runs/sync-progress.js"
 import type { MessageStore } from "../store/store.js"
 import type { AccountKey } from "../store/types.js"
 import type { TrackerChanges, TrackerIdPage } from "../tracker/source.js"
@@ -172,6 +173,7 @@ export const syncRound = async <T>(
       const changed = await save(page.items, state)
       result.saved += changed
       run.progress.saved += changed
+      syncSaved(changed)
     } else if (state) await store.sync.setSyncState(account, name, state[name] as string)
     run.progress.steps += 1
     if (broken) throw new CliError("invalid_response", broken)

@@ -13,6 +13,7 @@ import {
 } from "../runs/run.js"
 import { keepsSuccess, type RecordInput, runContextOf } from "../runs/run-context.js"
 import { currentAttempt, runEvent } from "../runs/scope.js"
+import { logSyncProgress } from "../runs/sync-progress.js"
 import { environmentOf } from "./context.js"
 import { rootOf } from "./profile.js"
 
@@ -159,6 +160,7 @@ const tracker = (options: CommandRunOptions, typed?: readonly string[]): Tracker
         caller,
       }),
     })
+    logSyncProgress(recording.events)
   }
 
   const finish = () => {

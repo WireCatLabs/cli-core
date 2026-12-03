@@ -23,6 +23,7 @@ import { type AppIdentity, envName, readOnlyLockOf, readOnlyRefusal } from "../p
 import { recorded, wasSettled } from "../runs/recording.js"
 import { runContextOf } from "../runs/run-context.js"
 import { processRun, useAsProcessRun } from "../runs/scope.js"
+import { withSyncProgress } from "../runs/sync-progress.js"
 import { AUTHORITY_KEY, BOT_API_KEY, isBotApi, keyForCommand } from "../sends/permissions.js"
 import { refuseLockedOutput } from "../sends/upload.js"
 import type { AppUpdate, UpdateEnvironment } from "../update/index.js"
@@ -714,7 +715,12 @@ const runOnce = async (typed: string[], definition: ProgramDefinition, options: 
   }
 
   try {
-    await control.race(() => program.parseAsync(rest, { from: "user" }))
+    await control.race(() =>
+      // An agent's answer carries what its call prints: the counts of a bar it never draws are noise there.
+      withSyncProgress(lifted, options.agent ? () => {} : control.streams.diagnostic, () =>
+        program.parseAsync(rest, { from: "user" }),
+      ),
+    )
     const code = exit.code ?? exitCodeSet() ?? 0
     const refreshed = code === 0 ? refreshFor(definition, program, rest, options) : undefined
     if (refreshed && !rest.includes("--quiet")) streams.diagnostic(refreshed)

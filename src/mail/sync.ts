@@ -1,6 +1,7 @@
 import { setTimeout } from "node:timers/promises"
 import { CliError } from "@wirecat/cli-base"
 import { importEngine } from "../attachments/extract.js"
+import { syncExpects, syncSaved } from "../runs/sync-progress.js"
 import type { EmailLocationInput, FolderEmail, MessageStore, ThreadSave } from "../store/index.js"
 import { isBusy } from "../store/sqlite/transaction.js"
 import { mailAccountKey } from "./account-key.js"
@@ -34,7 +35,6 @@ import { retryUnread } from "./retry.js"
 import { ruleTagger, settleRuleTags } from "./rule-tags.js"
 import { decide, ENVELOPE, envelopeBox, envelopeBoxOf, type MailRule, tagsOf } from "./rules.js"
 import { type Listed, type MailSource, type Searched, searchRefused } from "./source.js"
-
 import type { MailSyncOptions, MailSyncResult } from "./sync-types.js"
 
 export type { MailAccount, MailIndexed, MailSyncOptions, MailSyncResult } from "./sync-types.js"
@@ -50,9 +50,6 @@ const SLICE_SIZE = 50
 const SLICE_PAUSE_MS = 100
 /** About a minute of listing; the 30-day window of the timer stays below it. */
 const RESUME_FROM = 5_000
-
-export { MAX_ATTACHMENT_CHARS } from "./attachments.js"
-export { RETRYABLE_ATTACHMENTS } from "./retry.js"
 
 /** What a budgeted run carries from one round to the next. */
 interface Plan extends QuickPlan {
@@ -75,6 +72,7 @@ export const syncMail = async (
   store: MessageStore,
   options: MailSyncOptions,
 ): Promise<MailSyncResult> => {
+  syncSaved(0)
   const result = await syncAndComplete(source, store, options)
   // What an upgrade or a cleared type left waiting is done here, in the background, not by the first search.
   await store.mail.catchUp(() => options.signal?.aborted === true)
@@ -778,6 +776,7 @@ const syncRound = async (
       throw error
     }
     for (const { done } of batch) await done()
+    syncSaved(batch.length)
     if (pause) await setTimeout(SLICE_PAUSE_MS)
   }
   const enqueue = async (input: ThreadSave, done: () => Promise<void>) => {
@@ -797,6 +796,7 @@ const syncRound = async (
   }
   await saveNow(true)
 
+  syncExpects(capped || full ? null : toRecord.length + pending.length)
   // An envelope costs nothing more from the source: its fields were read with the listing.
   for (const { item, rule } of toRecord) {
     await stopIfAborted()

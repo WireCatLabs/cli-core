@@ -1,0 +1,113 @@
+import { AsyncLocalStorage } from "node:async_hooks"
+import { stepLines } from "../terminal/step-lines.js"
+import type { EventSink } from "./events.js"
+import { runEvent } from "./scope.js"
+
+/** At most this often a progress line, so a run of fast pages or of chats already current does not flood the window. */
+const PROGRESS_EVERY_MS = 500
+
+export interface SyncCounts {
+  chats: number | null
+  chats_done: number | null
+  fetched: number
+  /** How many items the run expects to save; left out or null when the source does not say. */
+  total?: number | null
+}
+
+/**
+ * A sync's progress for a window to draw a bar by: counts only, because the lines reach a desktop app and its logs —
+ * never a chat's id or title. `always` keeps the first and the last line through the throttle. The run's log gets the
+ * same counts as `sync.progress`, whatever the output format.
+ */
+export const syncProgress = (emit: ReturnType<typeof stepLines>, log: () => EventSink = () => runEvent) => {
+  let last = Number.NEGATIVE_INFINITY
+  /** False when the throttle kept the line back. */
+  return (counts: SyncCounts, always = false): boolean => {
+    const now = Date.now()
+    if (!always && now - last < PROGRESS_EVERY_MS) return false
+    last = now
+    emit({ event: "progress", step: "sync", ...counts })
+    log()({
+      event: "progress",
+      operation: "sync.progress",
+      kind: "progress",
+      counts: Object.fromEntries(
+        Object.entries(counts).filter((entry): entry is [string, number] => typeof entry[1] === "number"),
+      ),
+    })
+    return true
+  }
+}
+
+interface Tally {
+  fetched: number
+  total: number | null
+  /** Set once a source could not say how much it has: a later count alone would not be the whole. */
+  unknown: boolean
+  /** Counted since the last call of `line`, which may have dropped it. */
+  unsaid: boolean
+  log?: EventSink
+  line: ReturnType<typeof syncProgress>
+}
+
+const tallies = new AsyncLocalStorage<Tally>()
+
+const asksJson = (words: readonly string[]): boolean =>
+  words.some((word) => word === "--json" || word.startsWith("--json=") || word === "--jsonl")
+
+const report = (tally: Tally, always = false) =>
+  tally.line(
+    { chats: null, chats_done: null, fetched: tally.fetched, total: tally.unknown ? null : tally.total },
+    always,
+  )
+
+/**
+ * Runs a command with somewhere for its sync engines to report to. Only a `sync` prints: `mail send` and a reminder
+ * sync on the way to their own answer.
+ */
+export const withSyncProgress = async <T>(
+  argv: readonly string[],
+  diagnostic: (line: string) => void,
+  body: () => Promise<T>,
+): Promise<T> => {
+  const end = argv.indexOf("--")
+  const words = argv.slice(0, end < 0 ? undefined : end)
+  if (!words.includes("sync")) return tallies.exit(body)
+  const tally: Tally = {
+    fetched: 0,
+    total: null,
+    unknown: false,
+    unsaid: false,
+    line: syncProgress(stepLines(diagnostic, asksJson(words)), () => tally.log ?? runEvent),
+  }
+  const result = await tallies.run(tally, body)
+  // A program that printed its own failure returns its exit code, and the failure stays the last line.
+  if (tally.unsaid && (typeof result !== "number" || result === 0)) report(tally, true)
+  return result
+}
+
+/** A command whose run is kept from hooks, not around its action, names the log its progress goes to. */
+export const logSyncProgress = (log: EventSink): void => {
+  const tally = tallies.getStore()
+  if (tally) tally.log = log
+}
+
+const counted = (change: (tally: Tally) => void) => {
+  const tally = tallies.getStore()
+  if (!tally) return
+  change(tally)
+  tally.unsaid = !report(tally)
+}
+
+/** Items a sync engine saved just now. */
+export const syncSaved = (count: number): void =>
+  counted((tally) => {
+    tally.fetched += count
+  })
+
+/** Items a sync engine is about to save; null when its source does not say. */
+export const syncExpects = (count: number | null): void =>
+  counted((tally) => {
+    if (count === null) tally.unknown = true
+    else tally.total = (tally.total ?? 0) + count
+  })

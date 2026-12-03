@@ -1,6 +1,7 @@
 import { CliError } from "@wirecat/cli-base"
 import { type BudgetStop, type RunBudget, runBudget } from "../background/budget.js"
 import { TRACKER_KINDS, type TrackerKind } from "../domain/tracker.js"
+import { syncSaved } from "../runs/sync-progress.js"
 import type { MessageStore } from "../store/store.js"
 import type { AccountKey } from "../store/types.js"
 import {
@@ -141,6 +142,7 @@ export const syncTracker = async (
   account: AccountKey,
   options: TrackerSyncOptions = {},
 ): Promise<TrackerSyncReport> => {
+  syncSaved(0)
   const now = options.now ?? Date.now()
   const budget = options.budget ?? runBudget()
   const passEvery = options.passEvery ?? DAY

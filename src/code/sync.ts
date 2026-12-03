@@ -2,6 +2,7 @@ import { CliError, isCliError } from "@wirecat/cli-base"
 import { type BudgetStop, type RunBudget, runBudget } from "../background/budget.js"
 import { type Progress, progressOf } from "../background/checkpoints.js"
 import type { CodeComment, CodeStream } from "../domain/code.js"
+import { syncSaved } from "../runs/sync-progress.js"
 import type { CodeQueued, CodeTask } from "../store/sqlite/code.js"
 import type { MessageStore } from "../store/store.js"
 import type { AccountKey } from "../store/types.js"
@@ -148,6 +149,7 @@ export const syncCode = async (
   account: AccountKey,
   options: CodeSyncOptions = {},
 ): Promise<CodeSyncReport> => {
+  syncSaved(0)
   const now = options.now ?? Date.now()
   const budget = options.budget ?? runBudget()
   const passEvery = { ...PASS_EVERY, ...options.passEvery }
@@ -429,6 +431,7 @@ export const syncCode = async (
     }
     report.tasks.read += 1
     report.progress.saved += saved
+    syncSaved(saved)
   }
 
   /**

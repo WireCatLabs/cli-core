@@ -1,6 +1,11 @@
 export { mailOwnText } from "../conversations/mail-text.js"
 export { mailAccountKey } from "./account-key.js"
-export { DEFAULT_ATTACHMENT_POLICY, type MailAttachmentPolicy, POLICY_SKIPS } from "./attachments.js"
+export {
+  DEFAULT_ATTACHMENT_POLICY,
+  MAX_ATTACHMENT_CHARS,
+  type MailAttachmentPolicy,
+  POLICY_SKIPS,
+} from "./attachments.js"
 export { BULK, bulkBox } from "./bulk.js"
 export { factsOf, type WrittenTo } from "./facts.js"
 export {
@@ -105,6 +110,7 @@ export {
   rulesKey,
   within,
 } from "./resume.js"
+export { RETRYABLE_ATTACHMENTS } from "./retry.js"
 export { isBulk, type MailReview, type MailReviewOptions, OWED_DAYS, REVIEW_THREADS, reviewMail } from "./review.js"
 export { ruleInput, STORE_ACTION } from "./rule-input.js"
 export { type MailRuleSet, storedMailRule, storedMailRuleSet, storedMailRules } from "./rule-stored.js"
@@ -164,12 +170,10 @@ export {
 } from "./stats.js"
 export { listedOf, type StoredMail } from "./stored.js"
 export {
-  MAX_ATTACHMENT_CHARS,
   type MailAccount,
   type MailIndexed,
   type MailSyncOptions,
   type MailSyncResult,
-  RETRYABLE_ATTACHMENTS,
   syncMail,
 } from "./sync.js"
 export { readEmailWhole, type WholeAttachment } from "./whole.js"

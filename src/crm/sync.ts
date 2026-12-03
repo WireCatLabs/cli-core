@@ -13,6 +13,7 @@ import {
 } from "../domain/crm.js"
 import { DEAL_KINDS, type DealKind } from "../domain/deals.js"
 import { isCliFailure } from "../errors/failures.js"
+import { syncSaved } from "../runs/sync-progress.js"
 import type { CrmContactsRemoved, CrmRelationIssue, CrmSaved, CrmSkipped } from "../store/sqlite/crm.js"
 import { crmSettingKey } from "../store/sqlite/crm-settings.js"
 import type { MessageStore } from "../store/store.js"
@@ -393,6 +394,7 @@ const readActivities = async (run: Run, options: CrmSyncOptions): Promise<Budget
     }
     const done = await store.crm.saveActivities(account, page.items)
     read.saved += done.saved
+    syncSaved(done.saved)
     read.outOfScope += done.outOfScope
     if (page.removed?.length) read.removed += await store.crm.removeActivities(account, page.removed)
     for (const one of page.items) seen?.add(one.externalId)
@@ -610,6 +612,7 @@ const syncKind = async (run: Run, kind: CrmKind, options: CrmSyncOptions, result
     const kept = isItemKind(kind) ? (items as CrmItem[]).filter((item) => inScope(ids, item)) : items
     const { saved, stop } = await savePage(run, kind, { ...page, items: kept })
     result.saved += saved
+    syncSaved(saved)
     if (page.removed?.length) result.removed += await store.crm.remove(account, kind, page.removed)
     if (kept.length < items.length && !held) {
       const left = (items as CrmItem[]).filter((item) => !inScope(ids, item)).map(({ externalId }) => externalId)
@@ -702,6 +705,7 @@ export const syncCrm = async (
   account: AccountKey,
   options: CrmSyncOptions = {},
 ): Promise<CrmSyncReport> => {
+  syncSaved(0)
   const now = options.now ?? Date.now()
   const budget = options.budget ?? runBudget()
   const setting = await store.crm.scope(account)

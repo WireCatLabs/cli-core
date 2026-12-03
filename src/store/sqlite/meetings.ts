@@ -38,6 +38,7 @@ import {
   type MeetingCallDirection,
   MeetingError,
 } from "../../meetings/index.js"
+import { syncExpects, syncSaved } from "../../runs/sync-progress.js"
 import type { CacheDatabase, SqlValue } from "../driver.js"
 import { normalize } from "../normalize.js"
 import * as eventQueries from "./events.js"
@@ -872,6 +873,10 @@ export const meetingStoreOver = (context: StoreContext): StoredMeetings => {
     ...meetingContextLinksOver(context),
     ...meetingLanguagesOver(context),
     ...meetingTranscriptDocumentsOver(context),
+    countSync({ expected, saved }) {
+      if (expected !== undefined) syncExpects(expected)
+      if (saved !== undefined) syncSaved(saved)
+    },
     async linkCallers(provider, externalIds) {
       const marks = externalIds.map(() => "?").join(", ")
       const ids = database

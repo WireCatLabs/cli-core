@@ -224,6 +224,7 @@ export const indexSaved = async (store: MeetingStore, accountIds: Iterable<numbe
 }
 
 export const pull = async (source: MeetingSource, store: MeetingStore, options: PullOptions): Promise<RunReport> => {
+  store.countSync?.({ saved: 0 })
   const now = options.now ?? Date.now()
   for (const [name, ms] of [
     ["lookbackMs", options.lookbackMs ?? 0],
@@ -256,6 +257,7 @@ export const pull = async (source: MeetingSource, store: MeetingStore, options: 
   const meetings = (await source.meetings(lookbackMs === 0 ? since : new Date(from).toISOString())).toSorted(
     (a, b) => startOf(a) - startOf(b),
   )
+  store.countSync?.({ expected: meetings.length })
   for (const [index, m] of meetings.entries()) {
     const stop = options.budget?.take() ?? null
     if (stop) {
@@ -309,6 +311,7 @@ export const pull = async (source: MeetingSource, store: MeetingStore, options: 
       )
       for (const p of participants) if (p.identity.phone) callers.add(p.identity.externalId)
       report.meetings++
+      store.countSync?.({ saved: 1 })
       report.participants += participants.length
       report.transcriptRows += lines?.length ?? 0
       report.summaries += summary ? 1 : 0

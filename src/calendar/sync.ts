@@ -3,6 +3,7 @@ import { type BudgetStop, type RunBudget, runBudget } from "../background/budget
 import { progressLine, progressOf } from "../background/checkpoints.js"
 import { isCliFailure } from "../errors/failures.js"
 import type { EntryInput, EventStore, SeriesSlots, StoredCalendar } from "../meetings/index.js"
+import { syncSaved } from "../runs/sync-progress.js"
 import type { CalendarExpander, CalendarSource, SyncWindow } from "./source.js"
 
 const DAY = 86_400_000
@@ -369,6 +370,7 @@ const syncOne = async (
     if (page.items.length) {
       await store.saveEntries(calendar.id, page.items, now)
       result.saved += page.items.length
+      syncSaved(page.items.length)
       cursor = { ...cursor, done: cursor.done + page.items.length }
       for (const entry of listed) {
         if (source.traits.expands === "local")
@@ -463,6 +465,7 @@ export const syncCalendars = async (
   store: EventStore,
   options: CalendarSyncOptions,
 ): Promise<CalendarSyncReport> => {
+  syncSaved(0)
   const now = options.now ?? Date.now()
   const window = options.window ?? calendarSyncWindow(now)
   const budget = options.budget ?? runBudget()

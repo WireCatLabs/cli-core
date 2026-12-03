@@ -5,6 +5,7 @@ import { CliError, isCliError } from "@wirecat/cli-base"
 import { describe, expect, it } from "vitest"
 import { runBudget } from "../../background/budget.js"
 import type { DocumentSource, SourceChange, SourceFile, SourceState, SourceWalk } from "../../documents/model.js"
+import { withSyncProgress } from "../../runs/sync-progress.js"
 import { openStore } from "../../store/index.js"
 import { searchNotesQuery } from "../notes-search.js"
 import { documentIngestion } from "./ingestion.js"
@@ -207,6 +208,18 @@ const untilComplete = async (sync: () => Promise<SyncResult>, most = 100) => {
 }
 
 describe("a sync of a tree larger than one call's bound", () => {
+  it("says how many of the files it planned are stored", async () => {
+    const tree = treeSync(pageTree(2, 2, 1))
+    const lines: string[] = []
+    const result = await withSyncProgress(
+      ["sync", "--json"],
+      (line) => lines.push(line),
+      () => syncDocuments({ ...tree.options, maxEntries: 2_000, max: 5_000 }),
+    )
+    expect(result.saved).toBeGreaterThan(1)
+    expect(JSON.parse(lines.at(-1) ?? "")).toMatchObject({ fetched: result.saved, total: result.saved })
+  })
+
   it("walks 25 000 pages over several calls with no total ceiling, listing each page once", async () => {
     const nodes = pageTree(50, 10, 49)
     const tree = treeSync(nodes)

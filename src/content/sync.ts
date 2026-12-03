@@ -1,6 +1,7 @@
 import { CliError, isCliError } from "@wirecat/cli-base"
 import { type BudgetStop, type RunBudget, runBudget } from "../background/budget.js"
 import { CONTENT_KINDS, type ContentChannel, type ContentKind } from "../domain/content.js"
+import { syncSaved } from "../runs/sync-progress.js"
 import type { MessageStore } from "../store/store.js"
 import type { AccountKey } from "../store/types.js"
 import { type ContentCallContext, type ContentGap, type ContentSource, GET_UNSUPPORTED } from "./source.js"
@@ -171,6 +172,7 @@ const syncChanges = async (run: Run, kind: ContentKind, result: ContentSyncResul
     if (page.items.length) {
       result.saved += await store.content.save(account, kind, page.items, run.now)
       run.report.progress.saved += page.items.length
+      syncSaved(page.items.length)
     }
     run.report.progress.steps += 1
     if (!page.hasMore) {
@@ -388,6 +390,7 @@ export const syncContent = async (
   account: AccountKey,
   options: ContentSyncOptions = {},
 ): Promise<ContentSyncReport> => {
+  syncSaved(0)
   const now = options.now ?? Date.now()
   const budget = options.budget ?? runBudget()
   const passEvery = options.passEvery ?? DAY

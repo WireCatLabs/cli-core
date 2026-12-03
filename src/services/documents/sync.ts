@@ -11,6 +11,7 @@ import {
   type SourceSkip,
 } from "../../documents/model.js"
 import { inScope } from "../../documents/scope.js"
+import { syncExpects, syncSaved } from "../../runs/sync-progress.js"
 import { changedSince, planDocuments, scopeHash, type WalkStop } from "./plan.js"
 import type { SyncOptions } from "./ports.js"
 import { isPicture as readsAsPicture } from "./scans.js"
@@ -77,6 +78,7 @@ export const syncDocuments = async <M extends SourceFile>(options: SyncOptions<M
   const now = options.now ?? Date.now
   const lock = { assertHeld }
   if (signal?.aborted) throw new CliError("cancelled", "sync was cancelled")
+  syncSaved(0)
   const result: SyncResult = {
     saved: 0,
     names_only: 0,
@@ -228,10 +230,12 @@ export const syncDocuments = async <M extends SourceFile>(options: SyncOptions<M
       unsaved = 0
       savedAt = now()
     }
-    const progress = () => {
+    const progress = (job: (typeof pending.jobs)[number]) => {
+      if (job.kind === "save") syncSaved(1)
       if (++unsaved >= SAVE_EVERY_ITEMS || now() - savedAt >= SAVE_EVERY_MS) flush?.()
     }
     const jobs = [...pending.jobs].slice(0, max)
+    syncExpects(jobs.filter(({ kind }) => kind === "save").length)
     for (const job of jobs) {
       if (signal?.aborted) throw new CliError("cancelled", "sync was cancelled; pending operations are retained")
       lock.assertHeld()
@@ -318,7 +322,7 @@ export const syncDocuments = async <M extends SourceFile>(options: SyncOptions<M
           }
         }
         pending.jobs = pending.jobs.filter((item) => item !== job)
-        progress()
+        progress(job)
       } catch (error) {
         const safe = errorOf(error)
         if (safe.code === "cancelled") throw safe
@@ -331,7 +335,7 @@ export const syncDocuments = async <M extends SourceFile>(options: SyncOptions<M
           // The new reading was tried: trying it on every sync would spend the page limit on a file it cannot read.
           if (scans?.extractor && safe.details.reason !== "document.scan-later") kept.ocr = scans.extractor
           pending.jobs = pending.jobs.filter((item) => item !== job)
-          progress()
+          progress(job)
           continue
         }
         if (
@@ -364,7 +368,7 @@ export const syncDocuments = async <M extends SourceFile>(options: SyncOptions<M
             break
           }
           pending.jobs = pending.jobs.filter((item) => item !== job)
-          progress()
+          progress(job)
           continue
         }
         result.errors.push({ id: job.id, code: safe.code, message: safe.message })

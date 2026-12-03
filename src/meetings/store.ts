@@ -207,6 +207,8 @@ export interface MeetingStore {
   setCursor(accountId: number, value: string, now: number): Promise<void>
   /** Links the callers a sync saved, by `provider` and identity external id, to the people with their number. */
   linkCallers?(provider: string, externalIds: readonly string[]): Promise<void>
+  /** How far a sync is, for whoever shows its progress. */
+  countSync?(counts: { expected?: number; saved?: number }): void
   /** Brings the account's search index up to what is saved; a sync and an import run it so search finds their text. */
   indexSearch?: MeetingSearchIndexStore["indexSearch"]
   /** Detects the language of the account's transcripts that have none; stores it only with `apply`. */

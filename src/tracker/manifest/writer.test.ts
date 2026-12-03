@@ -180,7 +180,7 @@ const cliOver = async (permissions: Record<string, string>) => {
       { streams, env, tty: false },
     )
     const out = streams.stdout.join("")
-    const err = streams.stderr.join("")
+    const err = streams.stderr.join("\n")
     return {
       code,
       json: out.startsWith("{") ? (JSON.parse(out) as { item: Row }) : undefined,

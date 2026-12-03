@@ -146,7 +146,13 @@ export const startCli = async (entry: CliEntry): Promise<void> => {
     io.signals.on("SIGINT", sigint).on("SIGTERM", sigterm)
     io.stdout.on("error", outputFailed)
     io.stderr.on("error", outputFailed)
-    const returned = await entry.run(context)
+    const diagnostic = (line: string) => {
+      if (!closed) io.stderr.write(`${line}\n`)
+    }
+    // Loaded for a sync only: every other command would pay for it at its start.
+    const returned = args.includes("sync")
+      ? await (await import("../runs/sync-progress.js")).withSyncProgress(args, diagnostic, () => entry.run(context))
+      : await entry.run(context)
     if (typeof returned === "number") code = returned
   } catch (error) {
     code = commanderExit(error) ?? entry.fail(error, context)
