@@ -4,7 +4,7 @@ import { hitFile } from "./attachment.js"
 import { about, count, reference, text, time, untrusted } from "./fields.js"
 
 /**
- * One result of `search all`: a message, a mail, a note, a calendar event, a meeting passage, a deal, a lead, the text
+ * One result of `search all`: a message, a mail, a note, a calendar event, a phone call, a meeting passage, a deal, a lead, the text
  * of a downloaded CRM file, a tracker's issue, project or issue comment, or an invoice, payment, order, contract,
  * subscription, product or wallet; a person, a tag, a topic, one of wcat's own projects, an organization, a memory or a
  * content post.
@@ -16,6 +16,7 @@ export const hit = v.strictObject({
     "note",
     "document",
     "event",
+    "call",
     "meeting",
     "deal",
     "lead",
@@ -46,9 +47,13 @@ export const hit = v.strictObject({
   ),
   timestamp: about(v.nullable(time), "Null for a meeting whose start is unknown."),
   excerpt: text,
-  sender_name: v.optional(v.nullable(text)),
-  sender_is_me: about(v.optional(v.boolean()), "A message's or a mail's: whether the owner wrote it."),
-  sender_ref: about(v.optional(v.nullable(reference)), "The writer's `person:` reference, where the store has one."),
+  sender_name: about(
+    v.optional(v.nullable(text)),
+    "Who it is from: a message's or mail's writer, a call's other side, an event's organizer, an issue's assignee " +
+      "or creator, a comment's author.",
+  ),
+  sender_is_me: about(v.optional(v.boolean()), "A message's, mail's, call's or event's: whether that is the owner."),
+  sender_ref: about(v.optional(v.nullable(reference)), "That person's `person:` reference, where the store has one."),
   found_by: v.optional(v.array(v.picklist(["title", "words", "meaning"]))),
   found_in: about(
     v.optional(v.picklist(["archive", "server", "both"])),

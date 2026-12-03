@@ -372,7 +372,9 @@ const ALL_HIT_UNTRUSTED: Record<HitItem["kind"], string[] | undefined> = {
   mail: ["title", "excerpt", "sender_name", "attachments.name"],
   document: DOCUMENT_HIT_UNTRUSTED,
   note: undefined,
-  event: ["title", "excerpt"],
+  // The organizer's name comes from the invitation; a call's other side from the phone's contacts.
+  event: ["title", "excerpt", "sender_name"],
+  call: ["title", "excerpt", "sender_name"],
   meeting: ["title", "excerpt", "sender_name"],
   // A CRM's copy is typed by the CRM's users; the owner's own deal is his, but one rule keeps a hit's marking simple.
   deal: ["title", "excerpt"],
@@ -380,9 +382,9 @@ const ALL_HIT_UNTRUSTED: Record<HitItem["kind"], string[] | undefined> = {
   // A client's file: its name and every word of it are someone else's.
   crm_file: ["title", "excerpt"],
   // Written by the tracker's users, the owner's colleagues or anyone a public issue lets in.
-  issue: ["title", "excerpt"],
+  issue: ["title", "excerpt", "sender_name"],
   project: ["title", "excerpt"],
-  issue_comment: ["title", "excerpt"],
+  issue_comment: ["title", "excerpt", "sender_name"],
   ...BUSINESS_UNTRUSTED,
   // A person's name and contact come from their own messages and address books.
   person: ["title", "excerpt"],

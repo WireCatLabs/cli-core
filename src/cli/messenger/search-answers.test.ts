@@ -287,7 +287,7 @@ describe("untrusted text in search answers", () => {
       message: ["title", "excerpt", "sender_name", "attachments.name"],
       mail: ["title", "excerpt", "sender_name", "attachments.name"],
       document: ["title", "excerpt"],
-      event: ["title", "excerpt"],
+      event: ["title", "excerpt", "sender_name"],
       meeting: ["title", "excerpt", "sender_name"],
       note: undefined,
     })

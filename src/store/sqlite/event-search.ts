@@ -2,6 +2,7 @@ import type { Event } from "../../meetings/index.js"
 import { QUERY_LIMITS } from "../../search/lucene/types.js"
 import type { SqlValue } from "../driver.js"
 import { eventOf } from "./events.js"
+import { COUNTERPART_ROLE, linkKind } from "./link-kinds.js"
 import {
   CORPORA,
   corpusIndexState,
@@ -86,7 +87,16 @@ export interface NearestEvent extends Omit<EventHit, "relevance" | "exact"> {
   score: number
 }
 
+/** What an event is and who it is from, as a message has a sender. */
+export interface EventSide {
+  call: boolean
+  /** A call's other side, else the organizer; `null` when the store names no one. */
+  from: { name: string | null; ref: string | null; me: boolean } | null
+}
+
 export interface EventSearch {
+  /** By event id: whether it is a phone call, and its other side or organizer. */
+  sides(eventIds: readonly number[]): Promise<Map<number, EventSide>>
   /** Indexes what was written since, then searches: the occurrences of one series are one hit. */
   search(query: EventQuery): Promise<{
     items: EventHit[]
@@ -180,6 +190,42 @@ export const eventSearchOver = (context: StoreContext): EventSearch => {
   }
 
   return {
+    sides: async (eventIds) => {
+      const list = JSON.stringify(eventIds)
+      const sides = new Map<number, EventSide>()
+      const calls = database.prepare(
+        `SELECT event_id AS id, max(event_type = 'call') AS call FROM calendar_entries
+          WHERE event_id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL GROUP BY event_id`,
+      )
+      for (const row of calls.all(list)) sides.set(Number(row.id), { call: Number(row.call) === 1, from: null })
+      // A call's other side first, then the organizer the calendar names, then one a records import linked.
+      const people = database.prepare(
+        `SELECT ce.event_id AS id, 1 AS rank, coalesce(pn.name, p.name, p.email) AS name, pn.id AS person,
+           p.self = 1 OR coalesce(pn.owner, 0) = 1 AS me
+           FROM calendar_entries ce JOIN calendar_entry_participants p ON p.entry_id = ce.id
+           LEFT JOIN identity_links l ON l.identity_id = p.identity_id LEFT JOIN persons pn ON pn.id = l.person_id
+          WHERE ce.event_id IN (SELECT value FROM json_each(?)) AND ce.deleted_at IS NULL
+            AND p.organizer = 1 AND p.resource = 0
+         UNION ALL
+         SELECT cl.from_id, CASE cl.role WHEN '${COUNTERPART_ROLE}' THEN 0 ELSE 2 END, pe.name, pe.id,
+           coalesce(pe.owner, 0) = 1
+           FROM links cl JOIN persons pe ON pe.id = cl.to_id
+          WHERE cl.from_type = 'event' AND cl.from_id IN (SELECT value FROM json_each(?)) AND cl.to_type = 'person'
+            AND cl.kind = ${linkKind("related-to")} AND cl.role IN ('${COUNTERPART_ROLE}', 'organizer')
+         ORDER BY rank`,
+      )
+      for (const row of people.all(list, list)) {
+        const side = sides.get(Number(row.id)) ?? { call: false, from: null }
+        if (side.from !== null) continue
+        side.from = {
+          name: row.name == null ? null : String(row.name),
+          ref: row.person == null ? null : `person:${row.person}`,
+          me: Number(row.me) === 1,
+        }
+        sides.set(Number(row.id), side)
+      }
+      return sides
+    },
     search: async (query) => {
       const offset = query.offset ?? 0
       const candidates = query.candidates ?? QUERY_LIMITS.candidates

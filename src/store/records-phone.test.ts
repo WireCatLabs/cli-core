@@ -425,7 +425,7 @@ it("keeps records, SMS and calls in the one account, which a group naming it onc
     "messages phone:pixel",
     "events phone:pixel",
   ])
-  expect(found.items.map(({ kind }) => kind).sort()).toEqual(["event", "message"])
+  expect(found.items.map(({ kind }) => kind).sort()).toEqual(["call", "message"])
   expect(found.skipped).toEqual([])
 })
 
@@ -585,5 +585,5 @@ it("brings an SMS and a call back when their deleted records are sent again", as
     only: ["messages", "events"],
     exact: true,
   })
-  expect(found.items.map(({ kind }) => kind).sort()).toEqual(["event", "message"])
+  expect(found.items.map(({ kind }) => kind).sort()).toEqual(["call", "message"])
 })
