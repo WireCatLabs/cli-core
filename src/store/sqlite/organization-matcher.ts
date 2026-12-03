@@ -1,8 +1,10 @@
 import type { CacheDatabase } from "../driver.js"
 import { companyDomainOf } from "./domain-organizations.js"
 import type { StoreContext } from "./open.js"
+import { ownsDomain } from "./organization-domains.js"
 import {
   apartPairs,
+  columnsNaming,
   mergeOrganizationInto,
   ORGANIZATION_MERGE_KIND,
   type OrganizationMerge,
@@ -117,18 +119,20 @@ const strongKeys = (
     .prepare(
       "SELECT oi.organization_id AS id, i.provider, i.external_id AS value FROM organization_identities oi " +
         "JOIN identities i ON i.id = oi.identity_id JOIN organizations o ON o.id = oi.organization_id " +
-        "WHERE o.deleted_at IS NULL AND (i.provider IN ('domain', 'email', 'org-email') OR i.provider LIKE 'tax-id:%' " +
-        "OR i.provider LIKE 'registration:%')",
+        "WHERE o.deleted_at IS NULL AND (i.provider IN ('domain', 'org-email') OR i.provider LIKE 'tax-id:%' " +
+        // A plain e-mail an organization holds may be anyone's address a name match attached; only the domain
+        // rule's shared mailboxes and the owner's own word count.
+        "OR i.provider LIKE 'registration:%' OR (i.provider = 'email' AND oi.method IN ('domain', 'owner')))",
     )
     .all()) {
     const id = Number(row.id)
     const provider = String(row.provider)
     const value = String(row.value).trim().toLowerCase()
     if (provider === "domain") {
-      if (companyDomainOf(`x@${value}`) === value) add("domain", value, id)
+      if (ownsDomain(value)) add("domain", value, id)
     } else if (provider === "org-email" || provider === "email") {
       const domain = companyDomainOf(value)
-      if (domain !== undefined) add("domain", domain, id)
+      if (domain !== undefined && ownsDomain(domain)) add("domain", domain, id)
     } else add(provider.startsWith("tax-id:") ? "tax-id" : "registration", `${provider}:${value}`, id)
   }
   return keys
@@ -215,6 +219,9 @@ const phonesOf = (database: CacheDatabase, ids: number[]): Map<number, Set<strin
 const shared = <T>(a: Set<T> | undefined, b: Set<T> | undefined): T | undefined =>
   a && b ? [...a].find((one) => b.has(one)) : undefined
 
+/** Merges one run makes at most, so a first run on a large store holds the write lock briefly; the rest wait a sync. */
+const MOST_MERGES = 200
+
 /** A same-name group larger than this is a generic name (`Test`, `Clinic`), not one company: no proposals for it. */
 const MOST_SAME_NAME = 10
 
@@ -242,10 +249,19 @@ export const matchOrganizations = (context: StoreContext): OrganizationMatching 
   )
   const result: OrganizationMatching = { merged: [], proposed: [] }
   const gone = new Set<number>()
+  const columns = columnsNaming(database)
+  const absorbed = new Map<number, number[]>()
+  for (const row of database
+    .prepare("SELECT organization_id AS keep, merged_id AS other FROM organization_merges WHERE undone_at IS NULL")
+    .all())
+    absorbed.set(Number(row.keep), [...(absorbed.get(Number(row.keep)) ?? []), Number(row.other)])
+  const lineage = (id: number): number[] => [id, ...(absorbed.get(id) ?? []).flatMap(lineage)]
+  // An organization carries what was merged into it: a pair the owner told apart stays apart through any later merge.
+  const isApart = (a: number, b: number) => lineage(a).some((x) => lineage(b).some((y) => apart.has(pairKey(x, y))))
   const sameCrmAccount = (a: number, b: number) => shared(accounts.get(a), accounts.get(b)) !== undefined
   const propose = (keep: Live, other: Live, reason: string) => {
     const key = pairKey(keep.id, other.id)
-    if (asked.has(key) || apart.has(key)) return
+    if (asked.has(key)) return
     asked.add(key)
     const payload: OrganizationMergePayload = { organizations: [keep.id, other.id], name: keep.name, reason }
     proposals.propose({
@@ -257,13 +273,17 @@ export const matchOrganizations = (context: StoreContext): OrganizationMatching 
     })
     result.proposed.push({ organizations: [`organization:${keep.id}`, `organization:${other.id}`], reason })
   }
+  const carried: Map<number, Set<unknown>>[] = []
   const merge = (keep: Live, other: Live, method: OrganizationMergeMethod, reason: string, evidence: unknown) => {
-    result.merged.push(mergeOrganizationInto(context, keep.id, other.id, { method, reason, evidence, author: "rules" }))
+    result.merged.push(
+      mergeOrganizationInto(context, keep.id, other.id, { method, reason, evidence, author: "rules" }, columns),
+    )
     gone.add(other.id)
-    for (const [account] of accounts.get(other.id)?.entries() ?? []) {
-      const into = accounts.get(keep.id) ?? new Set<number>()
-      into.add(account)
-      accounts.set(keep.id, into)
+    absorbed.set(keep.id, [...(absorbed.get(keep.id) ?? []), other.id])
+    for (const map of [accounts as Map<number, Set<unknown>>, ...carried]) {
+      const into = map.get(keep.id) ?? new Set<unknown>()
+      for (const one of map.get(other.id) ?? []) into.add(one)
+      map.set(keep.id, into)
     }
   }
   const groupMerge = (
@@ -274,18 +294,23 @@ export const matchOrganizations = (context: StoreContext): OrganizationMatching 
     ) => { method: OrganizationMergeMethod; reason: string; evidence: unknown } | string | null,
   ) => {
     const sorted = members.filter((one) => !gone.has(one.id)).sort(keeperFirst)
-    const keep = sorted[0]
-    if (keep === undefined) return
-    for (const other of sorted.slice(1)) {
-      if (apart.has(pairKey(keep.id, other.id))) continue
-      const outcome = decide(keep, other)
-      if (outcome === null) continue
-      if (typeof outcome === "string") propose(keep, other, outcome)
-      else if (sameCrmAccount(keep.id, other.id))
-        propose(keep, other, `${outcome.reason}, but one CRM account holds both as two companies`)
-      else merge(keep, other, outcome.method, outcome.reason, outcome.evidence)
-    }
+    const names: [Live, Live, string][] = []
+    for (const [at, keep] of sorted.entries())
+      for (const other of sorted.slice(at + 1)) {
+        if (gone.has(keep.id) || gone.has(other.id) || isApart(keep.id, other.id)) continue
+        const outcome = decide(keep, other)
+        if (outcome === null) continue
+        if (typeof outcome === "string") names.push([keep, other, outcome])
+        else if (sameCrmAccount(keep.id, other.id))
+          propose(keep, other, `${outcome.reason}, but one CRM account holds both as two companies`)
+        else if (result.merged.length < MOST_MERGES)
+          merge(keep, other, outcome.method, outcome.reason, outcome.evidence)
+      }
+    // A name alone is asked about only after the signals merged what they could, and only against the first left.
+    const first = sorted.find((one) => !gone.has(one.id))
+    for (const [keep, other, reason] of names) if (keep === first && !gone.has(other.id)) propose(keep, other, reason)
   }
+
   for (const { method, value, ids } of strongKeys(database).values()) {
     const members = [...ids].flatMap((id) => organizations.get(id) ?? [])
     if (members.length < 2) continue
@@ -304,6 +329,7 @@ export const matchOrganizations = (context: StoreContext): OrganizationMatching 
   if (ids.length === 0) return result
   const people = tiedPeople(database, ids)
   const phones = phonesOf(database, ids)
+  carried.push(people as Map<number, Set<unknown>>, phones as Map<number, Set<unknown>>)
   for (const [folded, members] of groups) {
     const generic = members.length > MOST_SAME_NAME
     groupMerge(members, (keep, other) => {

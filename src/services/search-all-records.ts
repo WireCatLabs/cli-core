@@ -141,10 +141,10 @@ export const searchRecordLane = async (
       timeLimitMs: QUERY_LIMITS.milliseconds,
     })
     const members = await store.knowledge.organizationMembers()
-    const workOf = (person: string) =>
-      members
-        .filter((one) => one.person === person)
-        .map(({ organizationName, position }) => (position ? `${position}, ${organizationName}` : organizationName))
+    const work = new Map<string, string[]>()
+    for (const { person, organizationName, position } of members)
+      work.set(person, [...(work.get(person) ?? []), position ? `${position}, ${organizationName}` : organizationName])
+    const workOf = (person: string) => work.get(person) ?? []
     const byName = new Set(found.items.map(({ person }) => person))
     const atCompany = ranked(
       members.filter(({ person }) => !byName.has(person)),
@@ -217,7 +217,7 @@ export const searchRecordLane = async (
         ref: organization.ref,
         ...OWN,
         title: organization.name,
-        timestamp: null,
+        timestamp: organization.createdAt,
         text: [
           ...organization.identifiers,
           `${organization.people} people`,

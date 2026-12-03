@@ -719,7 +719,13 @@ export const crmCopiesOver = (context: StoreContext, people: AccountPeople): Crm
           database
             .prepare("UPDATE organizations SET name = ?, updated_at = ? WHERE id = ? AND name = ?")
             .run(name, at, entity, typeof before === "string" ? before : name)
-        markOwnByCrm(database, entity, organization.own === true, previous.own === true, at)
+        markOwnByCrm(
+          database,
+          entity,
+          organization.own === true,
+          { own: previous.own === true, record: held ? Number(held.id) : null },
+          at,
+        )
         holdCompanyIdentifiers(context, entity, organization, key.provider)
         if (held)
           database

@@ -104,6 +104,52 @@ const domainsOf = (database: CacheDatabase, organization: number): string[] =>
     .all(organization)
     .map((row) => String(row.external_id))
 
+/**
+ * Sites where anyone has a page: a CRM's website field often holds a company's page there, which names the site, not
+ * the company, so its domain never identifies a company.
+ */
+const HOSTED_SITES = new Set([
+  "facebook.com",
+  "fb.com",
+  "instagram.com",
+  "linkedin.com",
+  "twitter.com",
+  "x.com",
+  "youtube.com",
+  "tiktok.com",
+  "t.me",
+  "telegram.me",
+  "vk.com",
+  "ok.ru",
+  "wa.me",
+  "whatsapp.com",
+  "google.com",
+  "goo.gl",
+  "business.site",
+  "blogspot.com",
+  "wordpress.com",
+  "wixsite.com",
+  "wix.com",
+  "tilda.ws",
+  "notion.site",
+  "github.io",
+  "github.com",
+  "linktr.ee",
+  "taplink.cc",
+  "avito.ru",
+  "2gis.ru",
+  "yandex.ru",
+  "hh.ru",
+  "etsy.com",
+  "amazon.com",
+  "medium.com",
+  "substack.com",
+])
+
+/** Whether a domain is a company's own: not free mail or a sending platform, and not a site of everyone's pages. */
+export const ownsDomain = (domain: string): boolean =>
+  !HOSTED_SITES.has(domain) && companyDomainOf(`x@${domain}`) === domain
+
 const heldIdentity = ({ database, now }: Pick<StoreContext, "database" | "now">, provider: string, value: string) => {
   const at = now()
   database
@@ -131,12 +177,12 @@ export const holdCompanyIdentifiers = (
   if (company.website) {
     const host = hostOf(company.website)
     const domain = host === undefined ? undefined : companyDomainOf(`x@${host}`)
-    if (domain !== undefined) wanted.push(["domain", domain])
+    if (domain !== undefined && ownsDomain(domain)) wanted.push(["domain", domain])
   }
   for (const email of company.emails ?? []) {
     const address = email.trim().toLowerCase()
     const domain = companyDomainOf(address)
-    if (domain === undefined) continue
+    if (domain === undefined || !ownsDomain(domain)) continue
     wanted.push(["org-email", address], ["domain", domain])
   }
   const at = context.now()

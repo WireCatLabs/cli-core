@@ -59,6 +59,7 @@ export const organizationOf = (row: Row): Organization => {
 export interface OrganizationIndexRow {
   ref: string
   name: string
+  createdAt: string
   /** Its website and company e-mail domains, tax ids and registration numbers, as held. */
   identifiers: string[]
   /** People `member-of` it now. */
@@ -217,7 +218,7 @@ export const markOwnByCrm = (
   database: StoreContext["database"],
   id: number,
   own: boolean,
-  was: boolean,
+  was: { own: boolean; record: number | null },
   at: number,
 ) => {
   if (own)
@@ -229,13 +230,16 @@ export const markOwnByCrm = (
           "AND json_extract(coalesce(metadata, '{}'), '$.own') IS NOT 1",
       )
       .run(at, id)
-  else if (was)
+  else if (was.own)
+    // A merged organization may hold another CRM's company that still says own: that CRM's word stands.
     database
       .prepare(
         "UPDATE organizations SET metadata = json_remove(metadata, '$.own', '$.own_by'), updated_at = ? " +
-          "WHERE id = ? AND json_extract(metadata, '$.own_by') IS 'crm'",
+          "WHERE id = ? AND json_extract(metadata, '$.own_by') IS 'crm' AND NOT EXISTS (SELECT 1 FROM records r " +
+          "WHERE r.type = 'organization' AND r.entity_type = 'organization' AND r.entity_id = ? " +
+          "AND r.deleted_at IS NULL AND r.id IS NOT ? AND json_extract(r.fields, '$.own') = 1)",
       )
-      .run(at, id)
+      .run(at, id, id, was.record)
 }
 
 const liveOrganization = (database: StoreContext["database"], organization: string): number => {
@@ -259,7 +263,7 @@ const organizationsReadsOver = ({ database, now }: StoreContext): Omit<Organizat
   organizationIndex: async () =>
     database
       .prepare(
-        `SELECT o.id, o.name,
+        `SELECT o.id, o.name, o.created_at,
           (SELECT json_group_array(DISTINCT CASE WHEN i.provider IN ('email', 'org-email')
               THEN substr(i.external_id, instr(i.external_id, '@') + 1) ELSE i.external_id END)
             FROM organization_identities oi JOIN identities i ON i.id = oi.identity_id
@@ -277,6 +281,7 @@ const organizationsReadsOver = ({ database, now }: StoreContext): Omit<Organizat
       .map((row) => ({
         ref: `organization:${row.id}`,
         name: String(row.name),
+        createdAt: new Date(Number(row.created_at)).toISOString(),
         identifiers: (JSON.parse(String(row.identifiers ?? "[]")) as string[]).filter(Boolean),
         people: Number(row.people),
         openDeals: Number(row.open_deals),

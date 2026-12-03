@@ -328,7 +328,7 @@ One organization merged into another, by a rule or the owner, kept so it can be 
 | `id` | integer | PK |  |  |
 | `organization_id` | integer | not null | → `organizations.id` | the organization that stayed |
 | `merged_id` | integer | not null | → `organizations.id` | the organization merged into it, kept deleted |
-| `method` | text | not null |  | `domain`, `org-email`, `tax-id`, `registration`, `name+person`, `name+phone`, `owner` |
+| `method` | text | not null |  | `domain`, `tax-id`, `registration`, `name+person`, `name+phone`, `owner` |
 | `reason` | text | not null |  | why, in words: `both hold acme.example` |
 | `evidence` | text |  |  | JSON: what the rule found, such as the shared identifier, person or phone |
 | `moved` | text | not null |  | JSON: the rows it moved, `{"<table>.<column>": [rowid, …]}`, and `own` when it made the kept one own |

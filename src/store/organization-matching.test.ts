@@ -214,4 +214,60 @@ describe("organizations across sources (NEED-2964)", () => {
     await store.knowledge.unmergeOrganization(String(a?.ref), "owner")
     expect((await store.knowledge.organizations()).map(({ name }) => name)).toEqual(["Alpha", "Beta", "Gamma"])
   })
+
+  it("never takes a social page or a hosted site for a company's website", async () => {
+    const { store } = await setup()
+    await store.crm.saveOrganizations(B24, [
+      { externalId: "1", name: "Acme", website: "https://www.facebook.com/acme" },
+    ])
+    await store.crm.saveOrganizations(HUB, [
+      { externalId: "9", name: "Globex", website: "https://facebook.com/globex" },
+      { externalId: "8", name: "Initech", emails: ["hello@linkedin.com"] },
+    ])
+    expect(await store.knowledge.matchOrganizations()).toEqual({ merged: [], proposed: [] })
+  })
+
+  it("keeps a pair the owner told apart apart, even after one of them is merged into a third", async () => {
+    const { store, live } = await setup()
+    const zeta = await store.knowledge.addOrganization({ name: "Zeta", kind: "company" })
+    await store.knowledge.addOrganizationDomains(zeta.ref, ["zeta-test.org"])
+    await store.crm.saveOrganizations(B24, [{ externalId: "1", name: "Acme", website: "acme-test.org" }])
+    await store.crm.saveOrganizations(HUB, [{ externalId: "9", name: "Acme Holding", website: "acme-test.org" }])
+    const [merge] = (await store.knowledge.matchOrganizations()).merged
+    await store.knowledge.unmergeOrganization(String(merge?.merged), "owner")
+    await store.crm.saveOrganizations(B24, [
+      { externalId: "1", name: "Acme", website: "acme-test.org", emails: ["sales@zeta-test.org"] },
+    ])
+    expect((await store.knowledge.matchOrganizations()).merged.map(({ organization }) => organization)).toEqual([
+      zeta.ref,
+    ])
+    await store.knowledge.matchOrganizations()
+    expect(await live()).toEqual(["Zeta", "Acme Holding"])
+  })
+
+  it("merges two same-name copies that share a contact even when an older one of that name shares nothing", async () => {
+    const { store, live } = await setup()
+    await store.knowledge.addOrganization({ name: "Acme", kind: "company" })
+    await store.crm.saveOrganizations(B24, [{ externalId: "1", name: "Acme" }])
+    await store.crm.saveOrganizations(HUB, [{ externalId: "9", name: "ACME" }])
+    await store.crm.savePeople(B24, [
+      { externalId: "5", name: "Alice Example", email: "alice@acme-mail.test", organizations: [{ externalId: "1" }] },
+    ])
+    await store.crm.savePeople(HUB, [
+      { externalId: "7", name: "Alice Example", email: "alice@acme-mail.test", organizations: [{ externalId: "9" }] },
+    ])
+    const matched = await store.knowledge.matchOrganizations()
+    expect(matched.merged.map(({ method }) => method)).toEqual(["name+person"])
+    expect(matched.proposed).toHaveLength(1)
+    expect(await live()).toEqual(["Acme", "Acme"])
+  })
+
+  it("keeps a merged company own while another CRM still flags it, when one CRM drops its flag", async () => {
+    const { store } = await setup()
+    await store.crm.saveOrganizations(B24, [{ externalId: "1", name: "Northwind", own: true, website: "nw-test.org" }])
+    await store.crm.saveOrganizations(HUB, [{ externalId: "9", name: "Northwind", own: true, website: "nw-test.org" }])
+    await store.knowledge.matchOrganizations()
+    await store.crm.saveOrganizations(B24, [{ externalId: "1", name: "Northwind", own: false, website: "nw-test.org" }])
+    expect((await store.knowledge.ownOrganizations()).map(({ name }) => name)).toEqual(["Northwind"])
+  })
 })

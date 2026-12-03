@@ -614,7 +614,7 @@ const NEW = {
         fk("merged_id", "organizations", { notnull: true, note: "the organization merged into it, kept deleted" }),
         c("method", "text", {
           notnull: true,
-          note: "`domain`, `org-email`, `tax-id`, `registration`, `name+person`, `name+phone`, `owner`",
+          note: "`domain`, `tax-id`, `registration`, `name+person`, `name+phone`, `owner`",
         }),
         c("reason", "text", { notnull: true, note: "why, in words: `both hold acme.example`" }),
         c("evidence", "text", { note: "JSON: what the rule found, such as the shared identifier, person or phone" }),

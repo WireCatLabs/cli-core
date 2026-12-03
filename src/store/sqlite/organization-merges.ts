@@ -52,7 +52,9 @@ const withoutRowid = (database: CacheDatabase): Set<string> =>
   )
 
 /** Every column that names an organization: foreign keys and `<pointer>_type = 'organization'` pairs. */
-const columnsNaming = (database: CacheDatabase): { key: string; table: string; column: string; when: string }[] => {
+export const columnsNaming = (
+  database: CacheDatabase,
+): { key: string; table: string; column: string; when: string }[] => {
   const skip = withoutRowid(database)
   skip.add(MERGES)
   const keys = database
@@ -76,9 +78,17 @@ const columnsNaming = (database: CacheDatabase): { key: string; table: string; c
  * Moves every row naming `from` to `to`, row by row as `UPDATE OR IGNORE`: a row the other side already has (a person
  * `member-of` both, an identity both hold) stays where it is, with the organization that is then deleted.
  */
-const move = (database: CacheDatabase, from: number, to: number, only?: Record<string, number[]>) => {
+type Columns = ReturnType<typeof columnsNaming>
+
+const move = (
+  database: CacheDatabase,
+  from: number,
+  to: number,
+  only?: Record<string, number[]>,
+  columns: Columns = columnsNaming(database),
+) => {
   const moved: Record<string, number[]> = {}
-  for (const { key, table, column, when } of columnsNaming(database)) {
+  for (const { key, table, column, when } of columns) {
     const wanted = only?.[key]
     if (only !== undefined && !wanted?.length) continue
     const among = wanted === undefined ? "" : " AND rowid IN (SELECT value FROM json_each(?))"
@@ -113,6 +123,7 @@ export const mergeOrganizationInto = (
   keep: number,
   other: number,
   how: { method: OrganizationMergeMethod; reason: string; evidence?: unknown; author: string },
+  columns?: Columns,
 ): OrganizationMerge => {
   if (keep === other)
     throw new CliError("validation_error", `organization:${keep} cannot be merged into itself`, {
@@ -125,7 +136,7 @@ export const mergeOrganizationInto = (
   const theirs = metadataOf(database, other)
   const takesOwn =
     theirs.own === true && (before.own !== true || (theirs.own_by === "owner" && before.own_by !== "owner"))
-  const moved: Moved = { rows: move(database, other, keep) }
+  const moved: Moved = { rows: move(database, other, keep, undefined, columns) }
   if (takesOwn) {
     moved.own = { own: before.own ?? null, own_by: before.own_by ?? null }
     database
