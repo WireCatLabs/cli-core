@@ -386,7 +386,8 @@ Each slice ships on its own and is useful alone.
   the list, as in every other command; without one every profile is read and the answer says `profiles: "all"`.
 - **Filters are query fields, and the reader's place is `--cursor`** (the release after 3.10.5), as WC-CMD-12 and the
   vocabulary's paging flag ask: `system-events list "level:(warning OR error)" type:sync.* tool:tg --cursor 812`.
-  `level:warning` is that level only. `list` answers `next_cursor`; `watch` without `--cursor` starts from now.
+  `level:warning` is that level only. `list` answers the shared list envelope (`page.next_cursor`); a cursor past
+  the head is `system-events.ahead`, so a replaced store is told. `watch` without `--cursor` starts from now.
   `--since`, `--type`, `--category`, `--level` and `--tool` in the tables above read as these fields.
 - **`watch` streams with `--jsonl`** (`{"type":"item"}` and `{"type":"reset"}` records), as other persistent commands
   do; `--json` is refused.

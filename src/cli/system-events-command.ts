@@ -13,7 +13,7 @@ import { LOCAL_READ } from "./effects.js"
 import { itemOf, listOf, renderAnswer, snakeKeys } from "./envelope.js"
 import { type QueryWords, typedQuery, withQuery } from "./list-query.js"
 import { positiveCount } from "./paging.js"
-import { lineOf } from "./steps.js"
+import { lineOf, rootOf } from "./steps.js"
 import { SYSTEM_EVENTS_QUERY, systemEventMatch } from "./system-events-query.js"
 import { upkeepCommand } from "./upkeep.js"
 
@@ -24,7 +24,7 @@ const cursorOf = (command: Command) => (value: string) => {
     throw new CliError(
       "validation_error",
       `--cursor takes a page's next_cursor or an event's seq, a whole number, not "${value}"; ` +
-        `\`${lineOf(command, "system-events list")}\` prints next_cursor`,
+        `\`${lineOf(command, "system-events list --cursor 0")}\` lists from the oldest kept event`,
       { param: "cursor" },
     )
   return Number(value)
@@ -33,30 +33,45 @@ const cursorOf = (command: Command) => (value: string) => {
 /** The profile typed as the first word narrows the list; without one, every profile is read and the answer says so. */
 const filterOf = (command: Command, words: QueryWords, path: string): SystemEventFilter => {
   const profile = command.optsWithGlobals<{ profile?: string }>().profile
-  return { ...systemEventMatch(typedQuery(words), path), ...(profile ? { profile } : {}) }
+  return { ...systemEventMatch(typedQuery(words), path, rootOf(command).name()), ...(profile ? { profile } : {}) }
+}
+
+/** The command line again, with the query as typed, so a fix keeps the reader's filter. */
+const again = (command: Command, words: QueryWords, path: string, flags: string): string => {
+  const query = typedQuery(words).trim()
+  const quoted = query === "" ? "" : /[\s()"]/.test(query) ? ` '${query.replaceAll("'", "'\\''")}'` : ` ${query}`
+  return lineOf(command, `${path}${quoted}${flags}`)
 }
 
 /** The store's own words name no command; the reader is told the one that goes on. */
-const truncatedAt = (command: Command, error: unknown): never => {
-  if (isCliError(error) && error.details.reason === "system-events.truncated") {
+const placeLost = (command: Command, words: QueryWords, error: unknown): never => {
+  const reason = isCliError(error) ? error.details.reason : undefined
+  if (isCliError(error) && (reason === "system-events.truncated" || reason === "system-events.ahead")) {
     const { since, floor, head } = error.details as { since: number; floor: number; head: number }
+    const from = (cursor: number) => `\`${again(command, words, "system-events list", ` --cursor ${cursor}`)}\``
     throw new CliError(
       "validation_error",
-      `events after seq ${since} were pruned up to seq ${floor} before this reader got them, so some are lost; go ` +
-        `on from the oldest kept with \`${lineOf(command, `system-events list --cursor ${floor}`)}\`, or from now ` +
-        `with \`${lineOf(command, `system-events list --cursor ${head}`)}\``,
+      reason === "system-events.truncated"
+        ? `events after seq ${since} were pruned up to seq ${floor} before this reader got them, so some are lost; ` +
+            `go on from the oldest kept with ${from(floor)}, or from now with ${from(head)}`
+        : `seq ${since} is past the newest event, ${head}: the store was reset or restored since this reader's ` +
+            `last page, so its events are new; start again with ${from(floor)}`,
       error.details,
     )
   }
   throw error
 }
 
-const reading = async <T>(command: Command, work: (store: MessageStore) => Promise<T>): Promise<T | undefined> => {
+const reading = async <T>(
+  command: Command,
+  words: QueryWords,
+  work: (store: MessageStore) => Promise<T>,
+): Promise<T | undefined> => {
   const env = environmentOf(command).env ?? process.env
   if (!existsSync(storePath(env))) return undefined
   const store = await openStore({ env, readOnly: true })
   try {
-    return await work(store).catch((error: unknown) => truncatedAt(command, error))
+    return await work(store).catch((error: unknown) => placeLost(command, words, error))
   } finally {
     await store.close()
   }
@@ -81,34 +96,36 @@ export const systemEventsCommand = upkeepCommand((app: AppIdentity): Command => 
     SYSTEM_EVENTS_QUERY,
   )
     .description(
-      "events of every tool and profile, oldest first; --cursor goes on after a page's next_cursor, so a reader " +
-        "keeps its place; a profile typed first reads only that profile's",
+      "events of every tool and profile, oldest first; without --cursor the newest, with it those after it, so a " +
+        "reader keeps its place; a profile typed first reads only that profile's",
     )
-    .option("--cursor <cursor>", "go on after this point: a page's next_cursor, or an event's seq")
+    .option(
+      "--cursor <cursor>",
+      "go on after this point: page.next_cursor, or on the last page the last event's seq; 0 for the oldest kept",
+    )
     .option("--limit <n>", "events at most, 1–1000; 100 if not given", positiveCount("--limit"))
     .action(async function (this: Command, words: QueryWords) {
       const flags = this.opts<{ cursor?: string; limit?: number }>()
       const cursor = flags.cursor === undefined ? undefined : cursorOf(this)(flags.cursor)
       const limit = Math.min(flags.limit ?? 100, 1000)
       const filter = filterOf(this, words, "system-events list")
-      const page = await reading(this, (store) =>
+      const page = await reading(this, words, (store) =>
         store.systemEvents.list({ ...filter, ...(cursor === undefined ? {} : { since: cursor }), limit }),
       )
-      const head = page?.head ?? 0
-      // Rows the filter skipped are behind the reader too, so a finished page goes on from the head.
-      const next = page?.hasMore ? (page.items.at(-1)?.seq ?? head) : Math.max(head, cursor ?? 0)
-      // One answer with the reader's place in it (`next_cursor`, `head`, `floor`, the file's `store` id).
+      const items = page?.items ?? []
+      // Without a cursor the page is the newest events: nothing comes after it yet.
+      const more = cursor !== undefined && (page?.hasMore ?? false)
+      const last = items.at(-1)?.seq
       renderAnswer(
         this,
         outputFor(this),
-        itemOf({
-          store: page?.store ?? null,
-          head,
-          floor: page?.floor ?? 0,
-          next_cursor: String(next),
-          profiles: filter.profile ?? "all",
-          has_more: page?.hasMore ?? false,
-          events: (page?.items ?? []).map(shown),
+        listOf("system-events list", {
+          items: items.map(shown),
+          limit,
+          has_more: more,
+          paging: "cursor",
+          ...(more && last !== undefined ? { cursor: String(last) } : {}),
+          args: typedQuery(words) ? { query: typedQuery(words) } : {},
         }),
       )
     })
@@ -150,7 +167,8 @@ export const systemEventsCommand = upkeepCommand((app: AppIdentity): Command => 
       if (output.format === "json")
         throw new CliError(
           "validation_error",
-          `system-events watch is a stream and has no single JSON answer; run \`${lineOf(this, "system-events watch --jsonl")}\` for one event per line`,
+          `system-events watch is a stream and has no single JSON answer; run ` +
+            `\`${again(this, words, "system-events watch", " --jsonl")}\` for one event per line`,
         )
       const since = flags.cursor === undefined ? undefined : cursorOf(this)(flags.cursor)
       const filter = filterOf(this, words, "system-events watch")

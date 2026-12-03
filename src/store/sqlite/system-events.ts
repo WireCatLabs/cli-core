@@ -272,6 +272,13 @@ const listIn = (database: CacheDatabase, filter: SystemEventFilter): SystemEvent
       `events after ${filter.since} were pruned up to ${position.floor}; start again from the head, ${position.head}`,
       { reason: "system-events.truncated", since: filter.since, floor: position.floor, head: position.head },
     )
+  // A seq is never handed out twice, so one past the head is another file's: a reset or a restore replaced this one.
+  if (filter.since !== undefined && filter.since > position.head && !filter.allowTruncated)
+    throw new CliError(
+      "validation_error",
+      `seq ${filter.since} is past the newest event, ${position.head}; the store was replaced since`,
+      { reason: "system-events.ahead", since: filter.since, floor: position.floor, head: position.head },
+    )
   const where: string[] = []
   const values: SqlValue[] = []
   if (filter.since !== undefined) {

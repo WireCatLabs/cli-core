@@ -670,6 +670,7 @@ headings.
 | `subscription.ref` | `validation_error` | the reference names no subscription, product or contract for it |  |
 | `sync.failed` | `provider_error` | the sync failed; the answer comes from what the store already holds |  |
 | `sync.partial` | `provider_error` | some sources did not sync; the next sync retries them |  |
+| `system-events.ahead` | `validation_error` | the reader's seq is past the newest event: the store was reset or restored; start again from details.floor |  |
 | `system-events.truncated` | `validation_error` | events after the reader's seq were pruned; details.head is where to start again, details.floor what is kept |  |
 | `system-events.unknown-type` | `validation_error` | the event type is not in the registry; system-events types lists them |  |
 | `tag-review.over-budget` | `validation_error` | the tag review is over its budget |  |

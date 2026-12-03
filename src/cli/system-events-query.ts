@@ -1,6 +1,7 @@
 import { type Predicate, type QueryNode, type QueryRegistry, queryError, queryFieldsOf } from "@wirecat/cli-base/query"
 import { systemEvent } from "../entities/system-event.js"
 import type { SystemEventFilter } from "../store/store.js"
+import { SYSTEM_EVENT_TYPES } from "../system-events/types.js"
 import { LIST_QUERY_GUIDE, listQuery } from "./list-query.js"
 
 const FIELDS = ["type", "category", "level", "tool"] as const
@@ -37,20 +38,26 @@ const SHAPE = "field:value terms joined by AND, and field:(a OR b) for several v
  * The typed query as one set of allowed values per field: AND across fields, OR within one, which is what a reader
  * of events asks (`level:(warning OR error) tool:tg`). Anything else is refused rather than read another way.
  */
-export const systemEventMatch = (text: string, command: string): SystemEventMatch => {
+export const systemEventMatch = (text: string, command: string, tool: string): SystemEventMatch => {
   const context = { command, guide: LIST_QUERY_GUIDE }
   const ast = listQuery(text, SYSTEM_EVENTS_QUERY, command)
   const values = new Map<Field, string[]>()
   const wanted = (node: Predicate): string => {
     if (node.field === "type") {
-      if (node.operator === "wildcard" && !/^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)*\.\*$/.test(node.value))
+      const value = node.value.toLowerCase()
+      const known =
+        node.operator === "wildcard"
+          ? value.endsWith(".*") && SYSTEM_EVENT_TYPES.some(({ type }) => type.startsWith(value.slice(0, -1)))
+          : SYSTEM_EVENT_TYPES.some(({ type }) => type === value)
+      // A type that is not in the registry matches nothing, ever, so it is a typo rather than an empty answer.
+      if (!known)
         queryError(
           "query.unsupported-placement",
           node.span,
-          "type takes a whole type, or an area and .*: sync.*",
+          `type takes a type or an area and .*, such as sync.*; \`${tool} system-events types\` lists them`,
           context,
         )
-      return node.value
+      return value
     }
     if (node.operator !== "term")
       queryError("query.unsupported-placement", node.span, `${node.field} takes one whole value here`, context)

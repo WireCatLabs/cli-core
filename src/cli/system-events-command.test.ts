@@ -36,26 +36,68 @@ describe("system-events", () => {
     const { env } = await setUp()
     const all = await json(["system-events", "list", "level:(notice OR error)"], env)
     expect(all.code).toBe(0)
-    expect(all.body.item).toMatchObject({ head: 3, floor: 0, next_cursor: "3", profiles: "all", has_more: false })
-    expect(all.body.item.store).toMatch(/^[0-9a-f]{32}$/)
-    expect(all.body.item.events.map((event: { type: string }) => event.type)).toEqual([
-      "auth.expired",
-      "server.started",
-    ])
+    expect(all.body.page).toMatchObject({ mode: "cursor", has_more: false })
+    expect(all.body.items.map((event: { type: string }) => event.type)).toEqual(["auth.expired", "server.started"])
 
     const home = await json(["home", "system-events", "list", "--cursor", "1"], env)
-    expect(home.body.item.profiles).toBe("home")
-    expect(home.body.item.events.map((event: { seq: number }) => event.seq)).toEqual([2, 3])
+    expect(home.body.items.map((event: { seq: number; profile: string }) => [event.seq, event.profile])).toEqual([
+      [2, "home"],
+      [3, "home"],
+    ])
   })
 
-  it("narrows by type pattern and tool, and gives the cursor a page stopped at", async () => {
+  it("narrows by type pattern, tool, category and level, and pages from a cursor", async () => {
     const { env } = await setUp()
     const page = await json(["system-events", "list", "type:sync.*", "tool:(tg OR mail)", "--cursor", "0"], env)
-    expect(page.body.item.events.map((event: { type: string }) => event.type)).toEqual(["sync.started"])
-    expect(page.body.item.next_cursor).toBe("3")
+    expect(page.body.items.map((event: { type: string }) => event.type)).toEqual(["sync.started"])
+
+    const auth = await json(["system-events", "list", "category:auth", "level:ERROR"], env)
+    expect(auth.body.items.map((event: { type: string }) => event.type)).toEqual(["auth.expired"])
 
     const first = await json(["system-events", "list", "--cursor", "0", "--limit", "2"], env)
-    expect(first.body.item).toMatchObject({ has_more: true, next_cursor: "2" })
+    expect(first.body.page).toMatchObject({ has_more: true, next_cursor: "2" })
+    const rest = await json(["system-events", "list", "--cursor", first.body.page.next_cursor], env)
+    expect(rest.body.items.map((event: { seq: number }) => event.seq)).toEqual([3])
+    expect(rest.body.page.has_more).toBe(false)
+  })
+
+  it("narrows --json to the event's own fields", async () => {
+    const { env } = await setUp()
+    const streams = captureStreams()
+    await run(
+      ["system-events", "list", "--json=type,level"],
+      { app, commands: () => [systemEventsCommand(app)] },
+      { streams, env },
+    )
+    expect(JSON.parse(streams.stdout.join("\n")).items[0]).toEqual({ type: "sync.started", level: "info" })
+  })
+
+  it("refuses a type the registry does not have, and names the command that lists them", async () => {
+    const { env } = await setUp()
+    for (const typo of ["type:sync.strted", "type:sync", "type:nothing.*"]) {
+      const answer = await json(["system-events", "list", typo], env)
+      expect(answer.code).not.toBe(0)
+      expect(answer.stderr).toContain("`tg system-events types` lists them")
+    }
+  })
+
+  it("says the store was replaced when a cursor is past the newest event", async () => {
+    const { env } = await setUp()
+    const ahead = await json(["system-events", "list", "level:error", "--cursor", "812"], env)
+    expect(ahead.code).not.toBe(0)
+    expect(ahead.stderr).toContain("system-events.ahead")
+    expect(ahead.stderr).toContain("`tg system-events list level:error --cursor 0`")
+  })
+
+  it("watch is a stream: --json is refused with the --jsonl line, and a missing store names doctor", async () => {
+    const { env } = await setUp()
+    const refused = await json(["system-events", "watch", "level:(warning OR error)"], env)
+    expect(refused.stderr).toContain("`tg system-events watch 'level:(warning OR error)' --jsonl`")
+
+    const empty = mkdtempSync(join(tmpdir(), "system-events-none-"))
+    const none = await json(["system-events", "watch", "--jsonl"], { ...env, MESSAGING_STORE: join(empty, "x.db") })
+    expect(none.code).not.toBe(0)
+    expect(none.stderr).toContain("`tg doctor` says what to set up first")
   })
 
   it("refuses a query it would read another way, and names the shape it takes", async () => {
@@ -68,7 +110,7 @@ describe("system-events", () => {
     expect(twice.stderr).toMatch(/level only once here/)
 
     const pattern = await json(["system-events", "list", "type:*sync*"], env)
-    expect(pattern.stderr).toMatch(/type takes a whole type, or an area and \.\*/)
+    expect(pattern.stderr).toMatch(/type takes a type or an area and \.\*/)
   })
 
   it("says which command goes on when the events after a cursor were pruned", async () => {
@@ -83,7 +125,7 @@ describe("system-events", () => {
     expect(late.stderr).toContain("`tg work system-events list --cursor 3`")
 
     const bad = await json(["system-events", "list", "--cursor", "next"], env)
-    expect(bad.stderr).toMatch(/not \\?"next\\?"; `tg system-events list` prints next_cursor/)
+    expect(bad.stderr).toMatch(/not \\?"next\\?"; `tg system-events list --cursor 0` lists from the oldest kept/)
   })
 
   it("prints the registry", async () => {

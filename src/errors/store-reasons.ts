@@ -8,6 +8,10 @@ export const STORE: Entry[] = [
     "system-events.truncated",
     "events after the reader's seq were pruned; details.head is where to start again, details.floor what is kept",
   ),
+  validation(
+    "system-events.ahead",
+    "the reader's seq is past the newest event: the store was reset or restored; start again from details.floor",
+  ),
   ["store.not-writable", "permission_error", "the message store cannot be written from this process"],
   [
     "store.damaged",
