@@ -426,7 +426,9 @@ It refuses before any audio is read: a local model not downloaded, the voice det
 speech model), a read-only process, local only on, no key for an address off this computer (`transcription.no-key`,
 naming wcat's command that stores it). `notify` gets one line before the first request, naming the host the audio
 goes to. Each stretch of speech the voice detector finds is one request of at most ten minutes, under the provider's
-25 MB per file; `recognize(pcm, { bundle: true })` sends fewer, longer pieces when the turns do not matter.
+25 MB per file; `recognize(pcm, { bundle: true })` sends fewer, longer pieces when the turns do not matter. A host
+that cuts the audio itself into pieces of at most ten minutes (Zoom's 30-second windows) passes `bundle: true` to
+`transcriptionEngine`: each piece is one request, and no voice detector is needed.
 
 `engine.failure(error, rerun)` is what the host lists for a recording that failed: the reason, a fixed message that
 names the engine, the cause and the command that fixes it (`fix`), never the provider's own text, and `stopsRun` when

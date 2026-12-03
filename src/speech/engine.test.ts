@@ -213,4 +213,20 @@ describe("the engine a profile transcribes with", () => {
     const { cutter: _, ...real } = deps
     expect(() => transcriptionEngine(real)).toThrow("`beeline models download gigaam-v3`")
   })
+
+  it("**in bundle mode needs no voice detector and sends each piece the host gives as one request**", async () => {
+    const service = await fakeService(json(200, { text: "встреча началась" }))
+    const { deps } = setUp({ transcribe_engine: "openai" }, { baseUrl: service.baseUrl })
+    const { cutter: _, model: __, ...real } = deps
+    const engine = transcriptionEngine({ ...real, bundle: true })
+
+    expect(await engine.recognize(silence)).toEqual([{ start: 0, end: 5, text: "встреча началась" }])
+    expect(service.seen).toHaveLength(1)
+  })
+
+  it("**asks for a local model by name** when the profile transcribes locally and none is given", () => {
+    const { deps } = setUp({ transcribe_engine: "local" })
+    const { model: _, ...unnamed } = deps
+    expect(() => transcriptionEngine(unnamed)).toThrow("name the local speech model with --model")
+  })
 })

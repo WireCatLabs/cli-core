@@ -6,7 +6,7 @@ import { type CloudSpeech, type CloudSpeechDeps, cloudSpeech } from "./cloud.js"
 import type { Pcm } from "./decode.js"
 import { isInstalled, modelsDirectory, vadPath } from "./install.js"
 import { localSpeechRecognitionModel, recognizeLocalPieces } from "./local.js"
-import { findModel } from "./models.js"
+import { DEFAULT_ORDER, findModel } from "./models.js"
 import type { TimedText } from "./recognize.js"
 
 /** `local` keeps the audio on this computer; `openai` sends it to OpenAI or the compatible address of the AI model. */
@@ -33,8 +33,13 @@ export interface TranscriptionEngineDeps {
    * profile at a time.
    */
   configured: { transcribe_engine?: unknown; transcribe_model?: unknown }
-  /** The local speech model, when the engine is local. */
-  model: string
+  /** The local speech model; needed when the engine is local. */
+  model?: string | undefined
+  /**
+   * The host sends pieces of at most ten minutes itself, each one request, and keeps no turns inside a piece: no
+   * voice detector is needed, so none is asked for.
+   */
+  bundle?: boolean
   /** Called once, before the first audio leaves the computer. */
   notify: (line: string) => void
   signal?: AbortSignal | undefined
@@ -174,28 +179,34 @@ export const transcriptionEngine = (deps: TranscriptionEngineDeps): Transcriptio
   const toLocal = command("config set transcribe_engine local")
   const name = nameOf(deps.configured.transcribe_engine, toLocal)
   const directory = speech.modelsDirectory(deps.env)
-  const download = (model: string) => typedCommand(deps.app.command, `models download ${model}`, "")
+  const download = (model = DEFAULT_ORDER[0]) => typedCommand(deps.app.command, `models download ${model}`, "")
   if (name === "local") {
-    const chosen = speech.findModel(deps.model)
+    if (!deps.model)
+      throw new CliError(
+        "validation_error",
+        `name the local speech model with --model; see \`${typedCommand(deps.app.command, "models list", "")}\``,
+      )
+    const model = deps.model
+    const chosen = speech.findModel(model)
     if (!chosen)
       throw new CliError(
         "validation_error",
-        `no speech model ${deps.model}; see \`${typedCommand(deps.app.command, "models list", "")}\``,
+        `no speech model ${model}; see \`${typedCommand(deps.app.command, "models list", "")}\``,
       )
     if (!speech.isInstalled(chosen, directory))
       throw new CliError(
         "not_found",
-        `the speech model ${deps.model} is not on this computer; download it once: \`${download(deps.model)}\``,
+        `the speech model ${model} is not on this computer; download it once: \`${download(model)}\``,
         { reason: "model.not-downloaded" },
       )
-    const local = speech.localSpeechRecognitionModel(deps.model)
-    const label = `the local model ${deps.model}`
+    const local = speech.localSpeechRecognitionModel(model)
+    const label = `the local model ${model}`
     return {
       name,
       label,
       recognition: { engine: local.engine, model: local.model, version: local.version },
       recognize: (audio) =>
-        speech.recognizeLocalPieces(deps.model, audio, {
+        speech.recognizeLocalPieces(model, audio, {
           env: deps.env,
           ...(deps.signal ? { signal: deps.signal } : {}),
         }),
@@ -205,7 +216,7 @@ export const transcriptionEngine = (deps: TranscriptionEngineDeps): Transcriptio
           return fixed(
             reason,
             `${label} is missing or broken on this computer; download it again`,
-            download(deps.model),
+            download(model),
             true,
           )
         return audioFailure(reason, command(rerun))
@@ -230,7 +241,7 @@ export const transcriptionEngine = (deps: TranscriptionEngineDeps): Transcriptio
   if (!cloud) throw new CliError("configuration_error", "transcribe_engine openai did not choose a service")
   const host = new URL(cloud.baseUrl).host
   const label = `${host} (${cloud.recognition.model})`
-  if (!deps.cutter && !existsSync(speech.vadPath(directory)))
+  if (!deps.bundle && !deps.cutter && !existsSync(speech.vadPath(directory)))
     throw new CliError(
       "not_found",
       `the voice detector that finds the speech before it goes to ${host} is not on this computer; it comes with ` +
@@ -241,7 +252,7 @@ export const transcriptionEngine = (deps: TranscriptionEngineDeps): Transcriptio
     name,
     label,
     recognition: cloud.recognition,
-    recognize: (audio, options) => cloud.recognize(audio, options),
+    recognize: (audio, options) => cloud.recognize(audio, deps.bundle ? { bundle: true } : options),
     failure: (error, rerun) => {
       const reason = isCliError(error) && typeof error.details.reason === "string" ? error.details.reason : ""
       const commands = {
