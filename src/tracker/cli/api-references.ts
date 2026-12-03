@@ -91,7 +91,11 @@ export const trackerApiReferences = (
         run = await options.open(command, { readOnly: preview })
       } catch (error) {
         // A token from the environment has no copy: ids go out as typed, and whose the assignee is stays unknown.
-        if (!isCliError(error) || error.code !== "authentication_error") throw error
+        if (
+          !isCliError(error) ||
+          (error.code !== "authentication_error" && error.details?.reason !== "profile.unknown")
+        )
+          throw error
         const assigned = assigneeField !== undefined && bags.some((bag) => bag[assigneeField] != null)
         return { body: copy, keys: assigned ? [TRACKER_ASSIGN_OTHERS_KEY] : [], plan: undefined }
       }

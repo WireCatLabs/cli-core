@@ -491,8 +491,16 @@ const addTrackerCommandsDefinition = (program: Command, options: TrackerCommandO
       renderAnswer(command, outputFor(command), body)
     })
   /** For a `--dry-run`: the profile open to read, and nothing printed. */
-  const planned = async <T>(command: Command, work: (run: TrackerRun) => Promise<T>) => {
-    const run = await options.open(command, { readOnly: true })
+  const planned = async <T>(command: Command, work: (run: TrackerRun) => Promise<T>): Promise<T | undefined> => {
+    let run: TrackerRun
+    try {
+      run = await options.open(command, { readOnly: true })
+    } catch (error) {
+      // No profile or sign-in: no copy to check against, and the write itself is refused for it.
+      if (isCliError(error) && (error.code === "authentication_error" || error.details?.reason === "profile.unknown"))
+        return undefined
+      throw error
+    }
     try {
       return await work(run)
     } finally {

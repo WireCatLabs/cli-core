@@ -643,8 +643,16 @@ export const serviceApiCommand = (options: ServiceApiOptions): Command => {
       ? {
           plan: async (command: Command, operation: ManifestOperation, gather: () => ApiCommandInput) => {
             await load()
+            let given: ApiCommandInput
+            try {
+              given = gather()
+            } catch (error) {
+              // A preview asked only for the keys (no body yet) still answers them; the write itself refuses the body.
+              if (isCliError(error) && error.code === "validation_error") return undefined
+              throw error
+            }
             // No plan: nothing on this computer to check the ids against.
-            const { plan, keys } = await references.resolve(command, operation, bodyOf(gather()), { preview: true })
+            const { plan, keys } = await references.resolve(command, operation, bodyOf(given), { preview: true })
             if (!plan) return undefined
             const { settings } = baseContext(command, configuration.resolveSettings)
             const refusedBy = keys.filter((key) =>

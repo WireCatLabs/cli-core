@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { captureStreams } from "@wirecat/cli-base"
+import { CliError, captureStreams } from "@wirecat/cli-base"
 import {
   adaptGraphql,
   definitionsGenerator,
@@ -16,11 +16,11 @@ import { integer } from "@wirecat/cli-base/codegen/runtime"
 import { hostFetch } from "@wirecat/cli-base/http"
 import { memoryKeyring } from "@wirecat/cli-base/testing"
 import * as v from "valibot"
-import { afterEach, expect, it } from "vitest"
+import { afterEach, describe, expect, it } from "vitest"
 import { trackerIntrospection } from "../../test/fixtures/graphql-tracker.js"
 import { commandPermissions } from "./permission-keys.js"
 import { run } from "./program.js"
-import { serviceApiPermissions } from "./service-api.js"
+import { type ServiceApiReferences, serviceApiPermissions } from "./service-api.js"
 import { serviceApiCall } from "./service-api-call.js"
 import type { ServiceApiManifest } from "./service-api-manifest.js"
 import { settingsFor } from "./settings.js"
@@ -80,7 +80,7 @@ const SCHEMAS: Record<string, v.GenericSchema> = {
   }),
 }
 
-const setup = (answers: Answers = {}) => {
+const setup = (answers: Answers = {}, references?: ServiceApiReferences) => {
   const root = mkdtempSync(join(tmpdir(), "graphql-api-"))
   roots.push(root)
   const env = { HOME: root, TRACK_STATE_DIR: join(root, "state"), TRACK_CONFIG_DIR: join(root, "config") }
@@ -100,7 +100,11 @@ const setup = (answers: Answers = {}) => {
     definitions: async () => definitions,
   }
   const configuration = settingsFor(app, { permissions: commandPermissions(serviceApiPermissions(api)) })
-  const definition = { app, configuration, commands: () => [serviceApiCommand({ ...api, configuration })] }
+  const definition = {
+    app,
+    configuration,
+    commands: () => [serviceApiCommand({ ...api, configuration, ...(references ? { references } : {}) })],
+  }
   const cli = async (argv: string[]) => {
     const streams = captureStreams()
     const code = await run(argv, definition, { streams, env, keyring: memoryKeyring(), tty: false })
@@ -277,4 +281,28 @@ it("the request schema sees the flags: a number flag passes, a missing required 
   expect(missing.error.code).toBe("validation_error")
   expect(missing.error.message).toContain("id")
   expect(fake.calls).toHaveLength(1)
+})
+
+describe("a raw write's --dry-run with references", () => {
+  const references: ServiceApiReferences = {
+    resolve: async (_command, _operation, body) => {
+      if (JSON.stringify(body).includes("nobody")) throw new CliError("validation_error", "no user nobody in the copy")
+      return { body: { ...body }, keys: [], plan: { changes: [{ field: "teamId", to: "t1" }] } }
+    },
+    written: async () => undefined,
+  }
+
+  it("**names its keys without a body, plans one, and fails on a name the copy lacks**", async () => {
+    const { cli, fake } = setup({}, references)
+    const bare = await cli(["work", "api", "issue-create", "--dry-run", "--json"])
+    expect(bare.code, JSON.stringify(bare.error)).toBe(0)
+    expect(bare.json.item.permission.key).toBe("api.issue-create")
+    expect(bare.json.item.plan).toBeUndefined()
+    const input = (teamId: string) => JSON.stringify({ title: "x", teamId })
+    const planned = await cli(["work", "api", "issue-create", "--input", input("ENG"), "--dry-run", "--json"])
+    expect(planned.json.item.plan).toEqual({ changes: [{ field: "teamId", to: "t1" }] })
+    const wrong = await cli(["work", "api", "issue-create", "--input", input("nobody"), "--dry-run", "--json"])
+    expect(wrong.code).not.toBe(0)
+    expect(fake.calls).toEqual([])
+  })
 })

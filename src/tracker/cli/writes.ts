@@ -41,7 +41,7 @@ export interface TrackerWriteCommandOptions<R extends WriteRun> {
   comments: Command
   milestones?: Command
   within: (command: Command, readOnly: boolean, work: (run: R) => Promise<Body>) => Promise<void>
-  planned: <T>(command: Command, work: (run: R) => Promise<T>) => Promise<T>
+  planned: <T>(command: Command, work: (run: R) => Promise<T>) => Promise<T | undefined>
   example: (command: Command, ...lines: string[]) => Command
   /** An issue or comment as the read commands show it, with its `untrusted` fields. */
   view: (run: R, item: TrackerItem) => Promise<Record<string, unknown> & { untrusted: string[] }>
@@ -126,7 +126,7 @@ export const addTrackerWriteCommands = <R extends WriteRun>(
     milestone: "milestone",
   } as const
   const LISTS = ["labels", "addLabels", "removeLabels"]
-  const planIssue = (command: Command, reference: string | undefined, typed: Typed): Promise<PreviewPlan> =>
+  const planIssue = (command: Command, reference: string | undefined, typed: Typed): Promise<PreviewPlan | undefined> =>
     options.planned(command, async (run) => {
       const { seen, context } = previewOf(run, command)
       const { fields, keys, issue } = await draftTrackerIssue(context, reference, inputOf(typed))

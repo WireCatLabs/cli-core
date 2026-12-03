@@ -1,6 +1,7 @@
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { CliError } from "@wirecat/cli-base"
 import { Command } from "commander"
 import { afterEach, describe, expect, it } from "vitest"
 import { provide } from "../../cli/context.js"
@@ -53,6 +54,7 @@ const setup = async (permissions: Record<string, Level> = {}) => {
     writes: () => ({ writer: fake, app: APP, env, settings }),
   }
   let clock = Date.now()
+  const signedIn = { yes: true }
   const cli = async (...args: string[]): Promise<Answer> => {
     let data = ""
     const root = new Command("tracker")
@@ -63,7 +65,11 @@ const setup = async (permissions: Record<string, Level> = {}) => {
       .option("--dry-run")
     addTrackerCommands(root, {
       app: APP,
-      open: async () => run,
+      open: async () => {
+        if (!signedIn.yes)
+          throw new CliError("not_found", "no profile named work", { reason: "profile.unknown", profiles: [] })
+        return run
+      },
       writes: TRACKER_WRITES,
       milestones: true,
       identifiers: true,
@@ -74,7 +80,7 @@ const setup = async (permissions: Record<string, Level> = {}) => {
     return JSON.parse(data) as Answer
   }
   await cli("sync")
-  return { cli, run, fake, later: (ms: number) => (clock += ms) }
+  return { cli, run, fake, signedIn, later: (ms: number) => (clock += ms) }
 }
 
 const keys = (answer: Answer) => answer.items.map((one) => one.key).sort()
@@ -182,6 +188,17 @@ describe("what an agent asks a tracker", () => {
       ["comments", "create", "ENG-404", "--text", "X"],
     ])
       await expect(cli("issues", ...args, "--dry-run")).rejects.toThrow()
+    expect(fake.sent).toEqual([])
+  })
+})
+
+describe("a --dry-run with no profile on this computer", () => {
+  it("still previews, with nothing to find the references in", async () => {
+    const { cli, signedIn, fake } = await setup()
+    signedIn.yes = false
+    const preview = (await cli("issues", "comments", "create", "ENG-404", "--text", "x", "--dry-run")).item
+    expect(preview).toMatchObject({ preview: true, path: ["issues", "comments", "create"] })
+    expect(preview.plan).toBeUndefined()
     expect(fake.sent).toEqual([])
   })
 })
