@@ -1,0 +1,93 @@
+# Recording rules
+
+A recording rule says what WireCat makes of recorded calls and meetings: which sources and recordings it takes, the
+steps that process each one (a prompt, a model, an output shape), where the results go, and how much it may spend.
+Rules and prompts live in the shared store, so every WireCat tool and Desktop see the same ones.
+
+This release saves and checks rules and prompts. Running them, the run log and the destinations come in the next
+releases; until then a saved rule does nothing.
+
+## A rule
+
+```json
+{
+  "sources": [{ "tool": "beeline", "profile": "work" }],
+  "match": { "kind": "call", "direction": "any", "min_seconds": 60 },
+  "trigger": { "on": "new" },
+  "transcribe": { "when_missing": true, "wait_hours": 24 },
+  "steps": [
+    { "id": "summary", "prompt": "call-summary", "model": "default", "output": "note" },
+    { "id": "todo", "prompt": "action-items", "output": "tasks" }
+  ],
+  "deliver": [
+    { "to": "wirecat" },
+    { "to": "crm", "tool": "hubspot", "profile": "sales", "on": "contact+deal", "comment": "summary", "tasks": "todo" },
+    { "to": "folder", "path": "/home/me/Notes/Calls", "format": "obsidian", "steps": ["summary", "todo"] }
+  ],
+  "limits": { "recordings_per_run": 20, "tokens_per_run": 60000, "tokens_per_day": 1000000 },
+  "ask_first": false
+}
+```
+
+| Field | What it holds |
+|---|---|
+| `sources` | tools and profiles, each named: `beeline`, `pbx` (Asterisk), `zm` (Zoom), `gcal` (Meet), `mail` (Telemost). No profile is picked for you |
+| `match` | `kind` (call, meeting, any), `direction` (in, out, any), `min_seconds`, `outcome` (Asterisk only), `client` (`has_phone`, `tags`, `deal_stage`), `participants`, `title_contains`; all must match |
+| `trigger` | `on`: `new` (default), `schedule` with `at` (HH:MM), or `manual` |
+| `transcribe` | `when_missing` (default true) and `wait_hours` (default 24) for a provider's transcript |
+| `steps` | `id`, `prompt` (a prompt's name), `model` (`default`, `agent`, or `{provider, base_url, model}`; the key stays in the keyring), `output` (`text`, `note`, `tasks`), `provider_summary` (`use` or `only`), `max_chars` |
+| `deliver` | `wirecat` (default); `crm` (HubSpot, Attio) with `comment` and `tasks` steps; `notion` with `parent` or `into`; `folder` with a full path and `format` (`markdown`, `obsidian`) |
+| `limits` | per run: `recordings_per_run` (20), `tokens_per_run` (60,000); per day: `tokens_per_day` (1,000,000) |
+| `ask_first` | false by default; true makes every delivery but WireCat wait for the owner |
+
+Bitrix24 and amoCRM cannot take comments from WireCat yet, so a rule that sends to them is refused.
+
+## Commands
+
+```sh
+wcat recordings rules create "sales calls" --file sales-calls.json
+wcat recordings rules list
+wcat recordings rules show "sales calls"
+wcat recordings rules update "sales calls" --field tokens_per_day=2000000
+wcat recordings rules update "sales calls" --status disabled
+wcat recordings rules export "sales calls" --file sales-calls.wirecat.json
+wcat recordings rules import sales-calls.wirecat.json --name "sales calls 2"
+wcat recordings rules delete "sales calls"
+```
+
+`create`, `update`, `import` and `delete` are the owner's alone: an agent may read rules and never change one, and MCP
+does not offer them unless the profile allows `mcp.authority`. An export carries the rule and the text of the owner's
+own prompts it uses, never a key or a recording; an import lands switched off.
+
+## Prompts
+
+Prompts are templates on channel `ai`, under `prompt/<name>`, and use the `templates` commands. Five are built in, in
+English and Russian: `call-summary`, `next-steps`, `crm-note`, `meeting-minutes` and `action-items`.
+
+```sh
+wcat templates list channel:ai
+wcat templates show prompt/call-summary --locale en
+wcat templates create prompt/call-review --file call-review.liquid
+wcat templates edit prompt/call-summary --locale en --file mine.liquid
+wcat templates preview prompt/call-review
+wcat templates reset prompt/call-summary --locale en
+wcat templates delete prompt/call-review
+```
+
+A prompt is Liquid with the variables `transcript`, `recording`, `participants`, `client`, `deal`, `previous` and
+`steps`. It is checked before it is saved: it must render on a synthetic call with a client and a deal, and on one
+with neither. `delete` removes the owner's own prompt and is refused while a rule uses it; a built-in one is put back
+with `reset`. Every replaced text stays in the history, and `edit --undo` brings it back.
+
+## Errors
+
+A rule that fails its check saves nothing, and the error lists every problem at once: where it is in the rule, what is
+wrong, the fix, and the command to run once it is fixed. `details.problems` holds the same as data, each with its
+`reason`. The reasons are `recordings.*` and `template.*` in [reasons.md](reasons.md).
+
+```text
+rule "sales calls" was not saved: 2 problems
+- sources.0: beeline has no profile "home"; its profiles are work. Fix: name one of them, or sign it in first: beeline home session start
+- steps.0.prompt: there is no prompt "my-review". Fix: see the prompts with: wcat templates list channel:ai; make one with: wcat templates create prompt/my-review --file <file>
+Nothing changed. Once fixed, run: wcat recordings rules create "sales calls" --file sales-calls.json
+```

@@ -3,7 +3,7 @@ import { QUERY_REASONS } from "@wirecat/cli-base/query"
 import type { ErrorReason } from "@wirecat/cli-base/standards"
 import { defineReasons } from "@wirecat/cli-base/standards"
 import { CHAT_SENDING_ASK_DETAILS } from "../models/chat-sending.js"
-
+import { RECORDINGS, RECORDINGS_DETAILS } from "./recordings-reasons.js"
 import { type Entry, SFTP, validation } from "./sftp-reasons.js"
 import { STORE, STORE_MIGRATION } from "./store-reasons.js"
 
@@ -146,6 +146,7 @@ const OFFICE: Entry[] = [
 ].map(([reason, message]) => validation(reason as string, message as string))
 
 const OTHERS: Entry[] = [
+  ...RECORDINGS,
   ["office.file-exists", "conflict", "a file is there already; create never replaces one, update changes it"],
   validation("doctor.report-exists", "the report's file exists; a problem report never overwrites a file"),
   validation("usage.unknown-command", "no command by this name; the CLI's help lists them"),
@@ -872,7 +873,7 @@ const OTHERS: Entry[] = [
   validation("template.check-failed", "the template failed its check and was not saved; the message says why"),
   validation("template.no-history", "the template has no earlier body to put back"),
   validation("template.no-editor", "no editor is set: set VISUAL or EDITOR, or pass the template with --file"),
-  ["template.owner-only", "permission_error", "only the owner changes a message template, not an agent"],
+  ["template.owner-only", "permission_error", "only the owner changes a template or a prompt, not an agent"],
   ["reactions.list-hidden", "permission_error", "the chat does not let its members see who reacted"],
   ["reactions.broadcast", "permission_error", "a channel does not show who reacted to its posts"],
   validation("task.external-id", "an external id is <service>:<id>, such as avito:4512345678"),
@@ -925,6 +926,7 @@ const DETAILED: Record<string, readonly string[]> = {
   "vocabulary.consolidation-over-budget": ["table"],
   "chat-sending.ask": CHAT_SENDING_ASK_DETAILS,
   "engine.missing": ["engine", "version", "retry"],
+  ...RECORDINGS_DETAILS,
 }
 
 /** Every reason this package raises; cli-base's own are known to the handler already. */

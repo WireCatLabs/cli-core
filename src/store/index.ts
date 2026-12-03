@@ -502,6 +502,11 @@ export {
   proposerOfAction,
 } from "./sqlite/proposed-actions.js"
 export type { RelationshipCounts } from "./sqlite/record-relationships.js"
+export type {
+  RecordingRuleChange,
+  RecordingRulesStore,
+  StoredRecordingRule,
+} from "./sqlite/recording-rules.js"
 export {
   type FlaggedRecord,
   type IncomingRelation,

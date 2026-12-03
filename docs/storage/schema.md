@@ -5,7 +5,7 @@ Every table of the shared store (tg, max, memo, zm) as its migrations create it.
 `drizzle/` must agree with it. `pnpm schema:check` fails when they do not, and `src/store/sqlite/schema.test.ts`
 checks every table and column of a new store against this page.
 
-168 tables, 46 full-text indexes.
+170 tables, 46 full-text indexes.
 
 ## Conventions
 
@@ -1817,6 +1817,50 @@ A summary of a meeting, from the provider's AI, a bot, the owner or an LLM run h
 *Keys and indexes:* `UNIQUE (meeting_id, source)`
 
 *Checks:* `CHECK ("sections" IS NULL OR json_valid("sections"))`, `CHECK ("next_steps" IS NULL OR json_valid("next_steps"))`, `CHECK ("metadata" IS NULL OR json_valid("metadata"))`
+
+### `recording_rules`
+
+A rule of the owner that turns recorded calls and meetings into notes, tasks and posts: which sources and recordings, the steps with their prompts and models, where the results go, and the limits.
+
+| Column | Type | Constraints | References | Meaning |
+|---|---|---|---|---|
+| `id` | integer | PK |  |  |
+| `name` | text | not null, unique |  | the owner's name for it |
+| `body` | text | not null |  | JSON: `sources`, `match`, `trigger`, `transcribe`, `steps`, `deliver`, `limits`, `ask_first` |
+| `enabled` | integer | not null |  | 0: kept, not run |
+| `created_at` | integer | not null |  | when this row was saved here |
+| `updated_at` | integer | not null |  | when this row last changed here |
+| `updated_by` | text | not null |  | the program that saved it last |
+
+*Checks:* `CHECK ("body" IS NULL OR json_valid("body"))`
+
+### `recording_outcomes`
+
+One step or delivery of a recording rule on one recording, per attempt: the ledger that makes each happen once, and the run log.
+
+| Column | Type | Constraints | References | Meaning |
+|---|---|---|---|---|
+| `id` | integer | PK |  |  |
+| `rule_id` | integer | not null | → `recording_rules.id` | the `recording_rule` it belongs to |
+| `recording_key` | text | not null |  | `<provider>:<account>/<provider id>`; stays when the store's meeting id changes |
+| `meeting_id` | integer |  |  | the meeting it was, for display; not kept in step with the meeting |
+| `kind` | text | not null |  | `step` or `delivery` |
+| `what` | text | not null |  | the step id, or the destination such as `crm:b24/work` |
+| `attempt` | integer | not null |  | 1, then one more per retry |
+| `status` | text | not null |  | `pending`, `done`, `proposed`, `rejected`, `skipped`, `failed`, `outcome_unknown` |
+| `ref` | text |  |  | what it made: a CRM activity id, a page, a file path |
+| `error` | text |  |  | JSON: `code`, `message`, `hint` and the details, when it failed or was skipped |
+| `output` | text |  |  | JSON: a proposal's text, or a pending step's prepared input |
+| `prompt_version` | text |  |  | a short hash of the prompt body, or `shipped` |
+| `model` | text |  |  |  |
+| `tokens` | integer |  |  | as the model reported them |
+| `cost` | real |  |  | USD, from the model's prices when known |
+| `created_at` | integer | not null |  | when this row was saved here |
+| `updated_at` | integer | not null |  | when this row last changed here |
+
+*Keys and indexes:* `UNIQUE (rule_id, recording_key, kind, what, attempt)`, `INDEX (status)`, `INDEX (meeting_id)`
+
+*Checks:* `CHECK ("error" IS NULL OR json_valid("error"))`, `CHECK ("output" IS NULL OR json_valid("output"))`
 
 ### `meeting_words`
 

@@ -50,6 +50,7 @@ import type { NotesStore } from "./sqlite/notes.js"
 import type { OrdersStore } from "./sqlite/orders.js"
 import type { ProductsStore } from "./sqlite/products.js"
 import type { ProposedActionsStore } from "./sqlite/proposed-actions.js"
+import type { RecordingRulesStore } from "./sqlite/recording-rules.js"
 import type { RecordStore } from "./sqlite/records.js"
 import type { RelationsStore } from "./sqlite/reported-relations.js"
 import type { SubscriptionsStore } from "./sqlite/subscriptions.js"
@@ -202,6 +203,8 @@ export interface MessageStoreAreas {
   readonly decisionRequests: DecisionRequestStore
   /** The message templates the owner saved over the shipped ones, with every body a change replaced. @experimental */
   readonly templates: TemplateStore
+  /** The owner's recording rules; the pipeline's ledger is read through them. */
+  readonly recordingRules: RecordingRulesStore
   /** What each import said, by the source's identity; `ingest` (services) is the way in. @experimental */
   readonly records: RecordStore
   /** What agents concluded: summaries, digests, facts, preferences, each with evidence and a scope. @experimental */

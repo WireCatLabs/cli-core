@@ -2509,5 +2509,14 @@ export const GENERATED: { name: string; statements: string[] }[] = [
       "CREATE INDEX `system_events_by_type_at` ON `system_events` (`type`,`at`);",
       "CREATE INDEX `system_events_by_level_at` ON `system_events` (`level`,`at`);"
     ]
+  },
+  {
+    "name": "20261203020821_version-88-recording-rules",
+    "statements": [
+      "CREATE TABLE `recording_outcomes` (\n\t`id` integer PRIMARY KEY AUTOINCREMENT,\n\t`rule_id` integer NOT NULL,\n\t`recording_key` text NOT NULL,\n\t`meeting_id` integer,\n\t`kind` text NOT NULL,\n\t`what` text NOT NULL,\n\t`attempt` integer NOT NULL,\n\t`status` text NOT NULL,\n\t`ref` text,\n\t`error` text,\n\t`output` text,\n\t`prompt_version` text,\n\t`model` text,\n\t`tokens` integer,\n\t`cost` real,\n\t`created_at` integer NOT NULL,\n\t`updated_at` integer NOT NULL,\n\tCONSTRAINT `fk_recording_outcomes_rule_id_recording_rules_id_fk` FOREIGN KEY (`rule_id`) REFERENCES `recording_rules`(`id`),\n\tCONSTRAINT `recording_outcomes_rule_id_recording_key_kind_what_attempt_unique` UNIQUE(`rule_id`,`recording_key`,`kind`,`what`,`attempt`),\n\tCONSTRAINT \"recording_outcomes_error_json\" CHECK(\"error\" IS NULL OR json_valid(\"error\")),\n\tCONSTRAINT \"recording_outcomes_output_json\" CHECK(\"output\" IS NULL OR json_valid(\"output\"))\n);",
+      "CREATE TABLE `recording_rules` (\n\t`id` integer PRIMARY KEY AUTOINCREMENT,\n\t`name` text NOT NULL UNIQUE,\n\t`body` text NOT NULL,\n\t`enabled` integer NOT NULL,\n\t`created_at` integer NOT NULL,\n\t`updated_at` integer NOT NULL,\n\t`updated_by` text NOT NULL,\n\tCONSTRAINT \"recording_rules_body_json\" CHECK(\"body\" IS NULL OR json_valid(\"body\"))\n);",
+      "CREATE INDEX `recording_outcomes_by_status` ON `recording_outcomes` (`status`);",
+      "CREATE INDEX `recording_outcomes_by_meeting_id` ON `recording_outcomes` (`meeting_id`);"
+    ]
   }
 ]

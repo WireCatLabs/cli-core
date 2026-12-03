@@ -213,6 +213,12 @@ const CHECKS = {
   organization_merges: {
     json: ["evidence", "moved"],
   },
+  recording_rules: {
+    json: ["body"],
+  },
+  recording_outcomes: {
+    json: ["error", "output"],
+  },
   tracker_items: {
     json: ["data"],
   },

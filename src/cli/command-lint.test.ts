@@ -7,6 +7,7 @@ import { annotate, metaOf } from "@wirecat/cli-base/commands"
 import { Command } from "commander"
 import { expect, it } from "vitest"
 import { ENTITIES } from "../entities/index.js"
+import { recordingsCommand } from "../recordings/rules-command.js"
 import { sharedProgram } from "../testing/shared-program.js"
 import { addTrackerCommands } from "../tracker/cli/index.js"
 import { TRACKER_WRITES } from "../tracker/writer.js"
@@ -22,6 +23,7 @@ import { addMeetingCombinedSearchCommand, addMeetingEmbeddingCommand } from "./m
 import { addMeetingTagsCommand } from "./meeting-tags-command.js"
 import { createProgram, type ProgramDefinition, run } from "./program.js"
 import { runsCommand } from "./runs/command.js"
+import { templatesCommand } from "./templates-command.js"
 
 /** `cli-dev lint` over a program's `commands --json`, with no overrides unless given. */
 const lintOf = async (definition: ProgramDefinition, more: string[] = [], overrides: object[] = []) => {
@@ -243,6 +245,22 @@ it("a documents host's history and change log pass the command lint with no over
         })
         return [...holder.commands, runsCommand(app)]
       },
+    },
+    ["--allow-stale"],
+  )
+
+  expect(`${lint.stdout}${lint.stderr}`).toMatch(/lint: ok/)
+  expect(lint.status).toBe(0)
+})
+
+// wcat mounts these; the shared program above is a messenger's and never does.
+it("a store host's recordings rules and templates pass the command lint with no overrides", async () => {
+  const app = { command: "wcat", appName: "wcat", envPrefix: "WCAT", description: "synthetic", version: "1.0.0" }
+  const io = { env: () => ({}), output: () => undefined, diagnostic: () => undefined }
+  const lint = await lintOf(
+    {
+      app,
+      commands: () => [commandsCommand(app), recordingsCommand(app, io), templatesCommand(app, io), runsCommand(app)],
     },
     ["--allow-stale"],
   )

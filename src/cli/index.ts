@@ -135,6 +135,8 @@ export type {
   Transcript,
 } from "../ports/messenger.js"
 export type { Fetching, MediaOption, MessengerTraits } from "../ports/traits.js"
+export { DEFAULT_LIMITS as RECORDING_RULE_LIMITS, raiseLimitCommand } from "../recordings/rule.js"
+export type { RecordingsOptions } from "../recordings/rules-command.js"
 export { senderFacts } from "../replies/dry-run.js"
 export { type ReplyRender, replyRenderer } from "../replies/rendering.js"
 export { repliesPathFor } from "../replies/rules.js"
@@ -799,6 +801,7 @@ export {
   projectsCommand,
   reactionsCommand,
   recipientsCommand,
+  recordingsCommand,
   repliesCommand,
   reviewCommand,
   runsCommand,

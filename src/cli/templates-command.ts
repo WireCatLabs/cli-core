@@ -26,6 +26,17 @@ import {
 import { listSchedules } from "../background/schedules.js"
 import { template } from "../entities/index.js"
 import type { AppIdentity } from "../ports/app.js"
+import {
+  checkPromptKey,
+  previewPrompt,
+  promptLanguage,
+  promptOf,
+  promptRows,
+  refuseBadPrompt,
+  refusePromptChannel,
+  rulesUsing,
+} from "../recordings/prompt-templates.js"
+import { builtInPrompt, isPromptKey, PROMPT_CHANNEL } from "../recordings/prompts.js"
 import { agentOf } from "../runs/run-context.js"
 import { storePath } from "../store/path.js"
 import { type MessageStore, openStore, type TemplateAddress } from "../store/store.js"
@@ -70,9 +81,21 @@ const systemEditor = (path: string, env: NodeJS.ProcessEnv) => {
 }
 
 const channelOption = () =>
-  new Option("--channel <channel>", "telegram (Bot API HTML), email (HTML with inline styles) or text")
-    .choices(REPORT_CHANNELS)
-    .makeOptionMandatory()
+  new Option(
+    "--channel <channel>",
+    "telegram (Bot API HTML), email (HTML with inline styles) or text; prompts (prompt/…) need none",
+  ).choices([...REPORT_CHANNELS, PROMPT_CHANNEL])
+
+/** A message template's channel: required, and never `ai`, which only prompts use. */
+const reportChannelOf = (key: string, channel: string | undefined): ReportChannel => {
+  if (channel === undefined || channel === PROMPT_CHANNEL)
+    throw new CliError(
+      "validation_error",
+      `${key} needs --channel ${REPORT_CHANNELS.join(", ")}; channel ai is for prompts (prompt/…)`,
+      { reason: "template.unknown-key", param: "--channel" },
+    )
+  return channel as ReportChannel
+}
 
 const localeOption = () =>
   new Option("--locale <code>", "the template's language, ISO 639-1; the owner's first language if not given")
@@ -96,7 +119,7 @@ const matching = <T extends Record<string, unknown>>(rows: T[], terms: Map<strin
 /** The key, its message kind and the language, refused when cli-core ships no template in that language. */
 const addressOf = async (
   key: string,
-  given: { channel: ReportChannel; locale?: string },
+  given: { channel?: string; locale?: string },
   env: NodeJS.ProcessEnv,
   state: string,
 ): Promise<{ address: TemplateAddress; kind: MessageKind; channel: ReportChannel; schedule?: string }> => {
@@ -112,11 +135,12 @@ const addressOf = async (
   if (!known)
     throw new CliError(
       "validation_error",
-      `no template ${key}; the keys are ${TEMPLATE_KEYS.map((one) => one.key).join(", ")}, or report/<schedule> for an agent schedule's digest`,
+      `no template ${key}; the keys are ${TEMPLATE_KEYS.map((one) => one.key).join(", ")}, report/<schedule> for an agent schedule's digest, or prompt/<name> for a recordings prompt`,
       {
         reason: "template.unknown-key",
       },
     )
+  const channel = reportChannelOf(key, given.channel)
   const language = (given.locale ?? (await ownerLanguageOf(env))).trim().toLowerCase()
   const languages = shippedLanguages(known.kind)
   if (!languages.includes(language))
@@ -126,9 +150,9 @@ const addressOf = async (
       { reason: "template.unknown-language" },
     )
   return {
-    address: { key, channel: given.channel, language },
+    address: { key, channel, language },
     kind: known.kind,
-    channel: given.channel,
+    channel,
     ...(known.schedule ? { schedule: known.schedule } : {}),
   }
 }
@@ -140,9 +164,10 @@ const appliedBody = (store: MessageStore, address: TemplateAddress, kind: Messag
     .find((body) => body !== undefined)
 
 const refuseAgent = (command: Command, env: NodeJS.ProcessEnv) => {
-  // A template decides what every later digest says to the owner; an agent could make it hide or invent things.
+  // A template decides what every later digest says to the owner, and a prompt what every later call note says; an
+  // agent could make either hide or invent things.
   if (environmentOf(command).agent || agentOf(env))
-    throw new CliError("permission_error", "only the owner changes a message template, not an agent", {
+    throw new CliError("permission_error", "only the owner changes a template or a prompt, not an agent", {
       reason: "template.owner-only",
     })
 }
@@ -165,6 +190,56 @@ const historyOf = (store: MessageStore, address: TemplateAddress) =>
  */
 export const templatesCommand = (app: AppIdentity, options: TemplatesOptions): Command => {
   const editor = options.editor ?? systemEditor
+
+  const editPrompt = async (
+    command: Command,
+    key: string,
+    given: { channel?: string; locale?: string; file?: string; undo?: boolean },
+    env: NodeJS.ProcessEnv,
+  ) => {
+    refusePromptChannel(key, given.channel)
+    const language = promptLanguage(given.locale, await ownerLanguageOf(env))
+    const address = { key, channel: PROMPT_CHANNEL, language }
+    const { current, previous } = await withStore(env, (store) => ({
+      current: promptOf(store, key, language).body,
+      previous: store.templates.history(address, 1)[0]?.body,
+    }))
+    let draft: string | undefined
+    let body: string
+    if (given.undo) {
+      if (previous === undefined)
+        throw new CliError("validation_error", `${key} ${language} has no earlier text to put back`, {
+          reason: "template.no-history",
+        })
+      body = previous
+    } else if (given.file !== undefined) {
+      body = readFileSync(given.file === "-" ? 0 : given.file, "utf8")
+    } else {
+      draft = join(mkdtempSync(join(tmpdir(), "wirecat-template-")), `${key.replace("/", "-")}.${language}.liquid`)
+      writeFileSync(draft, current, { mode: 0o600 })
+      editor(draft, env)
+      body = readFileSync(draft, "utf8")
+    }
+    if (body === current) {
+      if (draft) rmSync(join(draft, ".."), { recursive: true, force: true })
+      options.diagnostic(`${key} ${language} is unchanged; nothing saved`)
+      options.output(itemOf({ ...address, changed: false }), command)
+      return
+    }
+    await refuseBadPrompt(key, body, draft ?? given.file)
+    const saved = await withStore(env, (store) => store.templates.save(address, body, app.command))
+    if (draft) rmSync(join(draft, ".."), { recursive: true, force: true })
+    options.diagnostic(`saved ${key} ${language}; it renders on a call with and without a known client`)
+    options.output(
+      itemOf({
+        ...address,
+        changed: true,
+        updated_at: new Date(saved.updatedAt).toISOString(),
+        updated_by: saved.updatedBy,
+      }),
+      command,
+    )
+  }
   const templates = annotate(new Command("templates"), { effects: LOCAL_READ })
     .summary("the templates of the messages sent to you; edit, preview, reset")
     .description(
@@ -183,7 +258,11 @@ export const templatesCommand = (app: AppIdentity, options: TemplatesOptions): C
     .action(async function (this: Command, words: QueryWords) {
       const terms = queryTerms(words, TEMPLATES_QUERY, "templates list")
       const env = options.env()
-      const stored = await withStore(env, (store) => store.templates.list(), { readOnly: true })
+      const { stored, prompts } = await withStore(
+        env,
+        (store) => ({ stored: store.templates.list(), prompts: promptRows(store) }),
+        { readOnly: true },
+      )
       const own = [...new Set(stored.map((one) => one.key))].flatMap((key) => {
         const known = reportKeyOf(key, [key.slice("report/".length)])
         return known?.schedule ? [known] : []
@@ -209,7 +288,7 @@ export const templatesCommand = (app: AppIdentity, options: TemplatesOptions): C
           }),
         ),
       )
-      const found = matching(items, terms)
+      const found = matching([...items, ...prompts], terms)
       options.output(listOf("templates list", { items: found, limit: found.length, has_more: false }), this)
     })
 
@@ -222,8 +301,31 @@ export const templatesCommand = (app: AppIdentity, options: TemplatesOptions): C
     .argument("<key>", "the template, such as report/morning-digest")
     .addOption(channelOption())
     .addOption(localeOption())
-    .action(async function (this: Command, key: string, given: { channel: ReportChannel; locale?: string }) {
+    .action(async function (this: Command, key: string, given: { channel?: string; locale?: string }) {
       const env = options.env()
+      if (isPromptKey(key)) {
+        refusePromptChannel(key, given.channel)
+        const language = promptLanguage(given.locale, await ownerLanguageOf(env))
+        const address = { key, channel: PROMPT_CHANNEL, language }
+        const item = await withStore(
+          env,
+          (store) => {
+            const prompt = promptOf(store, key, language)
+            return {
+              ...address,
+              source: prompt.source,
+              body: prompt.body,
+              output: prompt.shipped?.output ?? null,
+              updated_at: prompt.row ? new Date(prompt.row.updatedAt).toISOString() : null,
+              updated_by: prompt.row?.updatedBy ?? null,
+              history: historyOf(store, address),
+            }
+          },
+          { readOnly: true },
+        )
+        options.output(itemOf(item), this)
+        return
+      }
       const { address, kind, channel, schedule } = await addressOf(key, given, env, stateOf(app, env))
       const item = await withStore(
         env,
@@ -270,10 +372,14 @@ export const templatesCommand = (app: AppIdentity, options: TemplatesOptions): C
     .action(async function (
       this: Command,
       key: string,
-      given: { channel: ReportChannel; locale?: string; file?: string; undo?: boolean },
+      given: { channel?: string; locale?: string; file?: string; undo?: boolean },
     ) {
       const env = options.env()
       refuseAgent(this, env)
+      if (isPromptKey(key)) {
+        await editPrompt(this, key, given, env)
+        return
+      }
       const { address, kind, channel, schedule } = await addressOf(key, given, env, stateOf(app, env))
       const { current, previous } = await withStore(env, (store) => ({
         current: appliedBody(store, address, kind, schedule),
@@ -361,12 +467,32 @@ export const templatesCommand = (app: AppIdentity, options: TemplatesOptions): C
     .addOption(
       ownerOnlyOption("--file <file>", "preview this draft instead of the template that applies; - reads stdin"),
     )
-    .action(async function (
-      this: Command,
-      key: string,
-      given: { channel: ReportChannel; locale?: string; file?: string },
-    ) {
+    .action(async function (this: Command, key: string, given: { channel?: string; locale?: string; file?: string }) {
       const env = options.env()
+      if (isPromptKey(key)) {
+        refusePromptChannel(key, given.channel)
+        const language = promptLanguage(given.locale, await ownerLanguageOf(env))
+        const prompt =
+          given.file === undefined
+            ? await withStore(env, (store) => promptOf(store, key, language), { readOnly: true })
+            : undefined
+        const body = prompt?.body ?? readFileSync(given.file === "-" ? 0 : (given.file as string), "utf8")
+        const { problems, text } = await previewPrompt(body)
+        options.output(
+          itemOf({
+            key,
+            channel: PROMPT_CHANNEL,
+            language,
+            template: prompt?.source ?? given.file,
+            against: "a synthetic call with a client and a deal",
+            template_failed: problems.length > 0,
+            problems,
+            text,
+          }),
+          this,
+        )
+        return
+      }
       const { address, kind, channel, schedule } = await addressOf(key, given, env, stateOf(app, env))
       const stored =
         given.file === undefined
@@ -400,10 +526,25 @@ export const templatesCommand = (app: AppIdentity, options: TemplatesOptions): C
     .argument("<key>", "the template, such as report/morning-digest")
     .addOption(channelOption())
     .addOption(localeOption())
-    .action(async function (this: Command, key: string, given: { channel: ReportChannel; locale?: string }) {
+    .action(async function (this: Command, key: string, given: { channel?: string; locale?: string }) {
       const env = options.env()
       refuseAgent(this, env)
-      const { address } = await addressOf(key, given, env, stateOf(app, env))
+      if (isPromptKey(key) && !builtInPrompt(key))
+        throw new CliError(
+          "validation_error",
+          `${key} is your own prompt, with no shipped text to go back to; remove it with: ${app.command} templates delete ${key}`,
+          { reason: "template.unknown-key" },
+        )
+      if (isPromptKey(key)) refusePromptChannel(key, given.channel)
+      const { address } = isPromptKey(key)
+        ? {
+            address: {
+              key,
+              channel: PROMPT_CHANNEL,
+              language: promptLanguage(given.locale, await ownerLanguageOf(env)),
+            },
+          }
+        : await addressOf(key, given, env, stateOf(app, env))
       const changed = await withStore(env, (store) => store.templates.reset(address))
       options.diagnostic(
         changed
@@ -411,6 +552,85 @@ export const templatesCommand = (app: AppIdentity, options: TemplatesOptions): C
           : `${key} ${address.channel} ${address.language} already uses the shipped template`,
       )
       options.output(itemOf({ ...address, changed }), this)
+    })
+
+  grantsAuthority(
+    annotate(templates.command("create"), {
+      effects: LOCAL_WRITE,
+      examples: [`${app.command} templates create prompt/call-review --file call-review.liquid`],
+    }),
+  )
+    .summary("add your own prompt for recording rules; checked before it is saved")
+    .description(
+      "add your own prompt (prompt/<name>) for the steps of recording rules; it must render on a call with and without a known client",
+    )
+    .argument("<key>", "the prompt, prompt/<name>, such as prompt/call-review")
+    .requiredOption("--file <file>", "the prompt's text, Liquid; - reads stdin")
+    .addOption(localeOption())
+    .action(async function (this: Command, key: string, given: { file: string; locale?: string }) {
+      const env = options.env()
+      refuseAgent(this, env)
+      checkPromptKey(key)
+      const language = promptLanguage(given.locale, await ownerLanguageOf(env))
+      const address = { key, channel: PROMPT_CHANNEL, language }
+      const body = readFileSync(given.file === "-" ? 0 : given.file, "utf8")
+      await refuseBadPrompt(key, body, given.file === "-" ? undefined : given.file)
+      const saved = await withStore(env, (store) => {
+        if (builtInPrompt(key) || store.templates.get(address))
+          throw new CliError(
+            "conflict",
+            `${key} ${language} exists already; change it with: ${app.command} templates edit ${key} --locale ${language} --file ${given.file}`,
+            { reason: "template.exists" },
+          )
+        return store.templates.save(address, body, app.command)
+      })
+      options.diagnostic(`saved ${key} ${language}; a recording rule's step uses it as "prompt": "${key.slice(7)}"`)
+      options.output(itemOf({ ...address, created: true, updated_at: new Date(saved.updatedAt).toISOString() }), this)
+    })
+
+  grantsAuthority(
+    annotate(templates.command("delete"), {
+      effects: LOCAL_WRITE,
+      examples: [`${app.command} templates delete prompt/call-review`],
+    }),
+  )
+    .summary("remove your own prompt, in every language; refused while a rule uses it")
+    .description(
+      "remove your own prompt in every language; its text stays in the history. Refused while a recording rule uses it",
+    )
+    .argument("<key>", "the prompt, prompt/<name>")
+    .action(async function (this: Command, key: string) {
+      const env = options.env()
+      refuseAgent(this, env)
+      checkPromptKey(key)
+      if (builtInPrompt(key))
+        throw new CliError(
+          "validation_error",
+          `${key} is built in and cannot be removed; put back its shipped text with: ${app.command} templates reset ${key}`,
+          { reason: "template.built-in" },
+        )
+      const languages = await withStore(env, (store) => {
+        const using = rulesUsing(store, key)
+        if (using.length > 0)
+          throw new CliError(
+            "validation_error",
+            `${key} is used by the rule${using.length > 1 ? "s" : ""} ${using.map((one) => `"${one}"`).join(", ")}; change their steps first: ${app.command} recordings rules update "${using[0]}" --file <rule.json>`,
+            { reason: "template.in-use" },
+          )
+        const rows = store.templates.list().filter((one) => one.key === key && one.channel === PROMPT_CHANNEL)
+        if (rows.length === 0)
+          throw new CliError(
+            "not_found",
+            `there is no prompt ${key}; see them: ${app.command} templates list channel:ai`,
+            {
+              reason: "template.unknown-key",
+            },
+          )
+        for (const row of rows) store.templates.reset(row)
+        return rows.map((row) => row.language)
+      })
+      options.diagnostic(`removed ${key} (${languages.join(", ")}); its text stays in the history`)
+      options.output(itemOf({ key, channel: PROMPT_CHANNEL, deleted: languages }), this)
     })
 
   return templates

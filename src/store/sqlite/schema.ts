@@ -1655,6 +1655,7 @@ export const meetingSummaries = sqliteTable(
   ],
 )
 
+export { recordingOutcomes, recordingRules } from "./schema/recordings.js"
 /** Keyed by type and id: transcript rows, chat messages and summaries share the queue, and their ids overlap. */
 export const meetingIndexPending = sqliteTable(
   "meeting_index_pending",
@@ -2675,7 +2676,6 @@ export const transactionSplits = sqliteTable(
 export { decisionRequests } from "./schema/decision-requests.js"
 
 export { enrichments } from "./schema/enrichments.js"
-
 export { templates, templatesHistory } from "./schema/templates.js"
 
 /** What a source said about one of its records, as it said it: the layer under the entity an import makes. */

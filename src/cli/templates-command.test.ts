@@ -229,13 +229,13 @@ describe("templates", () => {
     const agent = fixture({ CLAUDECODE: "1" })
     await expect(
       agent.run("edit", KEY, "--channel", "text", "--file", agent.file("a", "{{ summary }}")),
-    ).rejects.toThrow(/only the owner changes a message template/)
+    ).rejects.toThrow(/only the owner changes a template or a prompt/)
     await expect(agent.run("reset", KEY, "--channel", "text")).rejects.toThrow(/only the owner/)
     await agent.run("show", KEY, "--channel", "text")
 
     const mcp = fixture({}, { mcp: true })
     await expect(mcp.run("edit", KEY, "--channel", "text", "--file", mcp.file("a", "{{ summary }}"))).rejects.toThrow(
-      /only the owner changes a message template/,
+      /only the owner changes a template or a prompt/,
     )
     await expect(mcp.run("reset", KEY, "--channel", "text")).rejects.toThrow(/only the owner/)
 

@@ -11,6 +11,7 @@ import { annotationTransferTable, documentHistoryTables, documentRemoval } from 
 import { enrichmentTables } from "./enrichments.mjs"
 import { financeTables } from "./finance.mjs"
 import { mailSortingTables } from "./mail-sorting.mjs"
+import { recordingTables } from "./recordings.mjs"
 import { recordTables } from "./records.mjs"
 import { linkRevisionsTable, RELATIONSHIP_KEY, relationshipColumns } from "./relationships.mjs"
 import { senderBotTables } from "./sender-bots.mjs"
@@ -1362,26 +1363,7 @@ const NEW = {
       ],
       keys: ["UNIQUE (meeting_id, external_id) WHERE external_id IS NOT NULL", "INDEX (meeting_id)"],
     },
-    {
-      name: "meeting_summaries",
-      doc: "A summary of a meeting, from the provider's AI, a bot, the owner or an LLM run here.",
-      cols: [
-        id(),
-        fk("meeting_id", "meetings", { notnull: true }),
-        c("source", "text", { notnull: true, note: "zoom-ai, fireflies, owner, llm" }),
-        c("title", "text"),
-        c("overview", "text"),
-        c("sections", "text", { note: "JSON: [{label, text}]" }),
-        c("next_steps", "text", { note: "JSON: [text]" }),
-        c("content", "text", { note: "the provider's full text" }),
-        c("doc_url", "text"),
-        c("external_created_at", "integer"),
-        c("external_updated_at", "integer"),
-        meta(),
-        ...ts(),
-      ],
-      keys: ["UNIQUE (meeting_id, source)"],
-    },
+    ...recordingTables,
     fts("meeting_words", "Word index over transcript rows, meeting chat and summaries.", "normalized_text, scope"),
     fts("meeting_stems", "Stem index, the pair of meeting_words.", "stems, scope"),
     queue("meeting_index_pending", "transcript rows, meeting chat and summaries"),
