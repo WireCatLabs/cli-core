@@ -81,6 +81,22 @@ local model, as before.
   `notifications.owner-only`. A bad rule file is refused with every problem, its fix and the command to run again.
 - **`notificationsCommand(app)`** mounts it, as `systemEventsCommand(app)` does. `startCli` runs the notices after
   the command; `notifications: false` in the entry turns that off, and a test that replaces `io` never runs them.
+- **One person in Telegram and in mail is now proposed as one.** When exactly two people have one full name and
+  come from different sources (a Telegram contact and a mail sender, a WhatsApp contact and a CRM contact), the
+  people scan proposes them to the owner: score 0.4 when their address spells the name, 0.3 when nothing else agrees.
+  The name is compared with script, spelling, word order and short forms set aside (`Аня Рябова`, `Anna Ryabova`).
+  It never merges by name: namesakes (a third holder), two accounts of one source, a single first name, and a pair
+  the owner rejected or separated get no proposal. A confirmed proposal is a recorded merge that
+  `people unmerge` undoes. The next scan after the upgrade reads every person once.
+- **Recording rules send their outputs.** A run now writes a comment and tasks to the client's contact in HubSpot,
+  Attio, Bitrix24 or amoCRM, a page in Notion, or a Markdown note in a folder, as the rule's `deliver` says. Each write
+  is sent once and logged. A failed one says why and how to fix it, and `recordings retry` sends it again; one that may
+  have arrived is never sent twice by itself. With `ask_first`, `recordings confirm` sends a proposal, edited or not,
+  and `recordings reject` drops it.
+- **`recordings update` takes your agent's answer** for a step with `"model": "agent"`. `recordings show` gives the
+  agent the prompt; the next run goes on with the later steps. A scheduled agent under the read-only lock may run it.
+- **`RowShape.chars`: a compact row keeps more of its text than the default 400.** For an answer that already sized
+  its text, such as a search hit's short record given whole; `--full` still keeps all.
 
 ### Changed — may break callers
 
@@ -128,6 +144,16 @@ local model, as before.
 - **A shared sync prints its progress lines only when WireCat Desktop runs it** (`WIRECAT_CALLER=desktop`). A script, an
   agent or a CLI's own tests see an empty stderr on a successful `sync --json` again. The run's log keeps the counts as
   `sync.progress` either way. `messages sync` is unchanged.
+- **A `search all` hit names who it is from, and a call says it is a call.** A phone call came back as kind `event`,
+  often titled only by its number, and no event, issue, comment or note said who it was from, so an agent could not
+  name the source. A call is now kind `call` with its other side in `sender_name`; an event names its organizer (from
+  the invitation, or the organizer a records import linked), with `sender_is_me` when that is the owner; an issue
+  names its assignee, else its creator; a comment its author; a note or document the `author:` of its front matter
+  (also `author` on a `search notes` hit); a mail the owner sent gives `recipients`. These names are marked untrusted,
+  as a message's sender is.
+- **A short record is its own excerpt.** A message, mail, note, event or tracker hit up to 1,200 characters
+  (`WHOLE_HIT_CHARS`) comes whole, its first line too, instead of a 240-character excerpt, so an agent cites it
+  without opening it.
 
 ## 3.11.1 — 03.12.2026
 
