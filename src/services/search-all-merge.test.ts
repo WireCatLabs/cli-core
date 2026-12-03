@@ -52,6 +52,13 @@ const nearest =
     })),
   })
 
+const scored =
+  (cosines: [number, number][]): MeaningLane =>
+  async () => ({
+    model: "e5-small",
+    ranked: cosines.map(([n, score]) => ({ ...MAIL, chatId: `thread-${n}`, id: `<${n}@example.com>`, score })),
+  })
+
 const search = (store: MessageStore, text: string, lane: MeaningLane) =>
   searchAll(
     store,
@@ -96,6 +103,65 @@ describe("search all's one list of mail and notes", () => {
     const found = await search(store, "zephyrine", nearest([12, ...mails.map((_, n) => n)]))
 
     expect(found.items.slice(0, 2).map(({ foundBy }) => foundBy)).toEqual([["words", "meaning"], ["words"]])
+  })
+
+  describe("a hit that holds every word of the query", () => {
+    const mails = [
+      "Retreat plans, part 1.",
+      "Retreat plans, part 2.",
+      "Retreat plans, part 3.",
+      "The zephyrine contract is signed.",
+      "Zephyrine contract invoice attached.",
+    ]
+    // The first of the two goes ahead as its source's best hit; the second competes on its cosine.
+    const second = (items: { text: string }[]) =>
+      items.findIndex(({ text }, n) => n > 0 && /zephyrine/i.test(text) && /zephyrine/i.test(items[0]?.text ?? ""))
+    const part2 = (items: { text: string }[]) => items.findIndex(({ text }) => text.includes("part 2"))
+
+    it("**goes ahead of a hit only meaning found** when their cosines are close", async () => {
+      const store = await seeded(mails, [])
+      const lane = scored([
+        [0, 0.7],
+        [1, 0.69],
+        [3, 0.665],
+        [4, 0.665],
+        [2, 0.5],
+      ])
+
+      const found = await search(store, "zephyrine contract", lane)
+
+      expect(second(found.items)).toBe(1)
+    })
+
+    it("stays behind a hit meaning found much closer", async () => {
+      const store = await seeded(mails, [])
+      const lane = scored([
+        [0, 0.7],
+        [1, 0.69],
+        [3, 0.62],
+        [4, 0.62],
+        [2, 0.5],
+      ])
+
+      const found = await search(store, "zephyrine contract", lane)
+
+      expect(second(found.items)).toBeGreaterThan(part2(found.items))
+    })
+
+    it("gains nothing in a question, where one word is enough to be found", async () => {
+      const store = await seeded(mails, [])
+      const lane = scored([
+        [0, 0.7],
+        [1, 0.69],
+        [3, 0.665],
+        [4, 0.665],
+        [2, 0.5],
+      ])
+
+      const found = await search(store, "where is the zephyrine contract?", lane)
+
+      expect(second(found.items)).toBeGreaterThan(part2(found.items))
+    })
   })
 
   it("keeps both hits of a rare word that meaning found neither of on the page", async () => {

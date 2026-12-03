@@ -69,21 +69,30 @@ export const fusedLane = (
 const hitKey = (item: SearchAllItem): string =>
   item.kind === "meeting" ? `${item.ref}\u0000${item.scope}\u0000${item.id}` : item.ref
 
+// Measured on the benchmark agents' queries: 0.02 to 0.05 raised the totals at both store sizes, 0.07 and up cost
+// whole questions (cli-testing performance/search/merge-sources).
+export const EVERY_WORD_GAIN = 0.05
+
 /**
  * Every source's hits as one list: each source's best hit first, then every other hit by cosine, then by its rank in
  * its source. Taking turns by rank (MEMO-37) gave each of two sources half of a ten-hit page however weak its hits;
  * one model scores every source, so cosine compares across them. A hit only words found takes the cosine of
  * the hit above it in its source: its source ranked it there, and with none it would follow every hit meaning found.
+ * A hit that every word of the query found gains a little over its cosine: holding all the words is evidence the
+ * cosine misses, so it passes a hit meaning alone scored only just higher. A question finds by any one word, so its
+ * hits gain nothing.
  */
-export const oneList = (lists: SearchAllItem[][], cosines: Map<string, number>): SearchAllItem[] => {
+export const oneList = (lists: SearchAllItem[][], cosines: Map<string, number>, everyWord = false): SearchAllItem[] => {
   const place = new Map<string, { item: SearchAllItem; rank: number; cosine: number }>()
+  const gain = (item: SearchAllItem) =>
+    everyWord && item.foundBy?.some((by) => by !== "meaning") ? EVERY_WORD_GAIN : 0
   for (const list of lists) {
     let above = Number.NEGATIVE_INFINITY
     list.forEach((item, rank) => {
       const key = hitKey(item)
       above = cosines.get(item.ref) ?? above
       const held = place.get(key)
-      if (!held || rank < held.rank) place.set(key, { item, rank, cosine: above })
+      if (!held || rank < held.rank) place.set(key, { item, rank, cosine: above + gain(item) })
     })
   }
   const head = (rank: number) => Math.min(rank, 1)
