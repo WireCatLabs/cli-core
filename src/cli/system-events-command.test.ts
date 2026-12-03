@@ -2,10 +2,12 @@ import { mkdtempSync, renameSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { captureStreams } from "@wirecat/cli-base"
+import { Command } from "commander"
 import { describe, expect, it } from "vitest"
 import { openCache } from "../store/open.js"
 import { openStore } from "../store/store.js"
 import { SYSTEM_EVENT_TYPES } from "../system-events/types.js"
+import { sectionOf } from "./help/sections.js"
 import { run } from "./program.js"
 import { followSystemEvents, systemEventsCommand } from "./system-events-command.js"
 
@@ -114,5 +116,10 @@ describe("system-events", () => {
       wait: async () => stop.abort(),
     })
     expect(seen).toEqual(["truncated at 2", "3 server.started"])
+  })
+
+  it("is listed under Automate in a CLI's commands, next to runs", () => {
+    const program = new Command("tg").addCommand(systemEventsCommand(app))
+    expect(program.commands.map(sectionOf)).toEqual(["automate"])
   })
 })

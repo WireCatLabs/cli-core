@@ -63,6 +63,7 @@ const CORE_SECTIONS: Readonly<Record<string, HelpSection>> = {
   mcp: "automate",
   replies: "automate",
   runs: "automate",
+  "system-events": "automate",
   schedule: "automate",
   templates: "automate",
   serve: "automate",
