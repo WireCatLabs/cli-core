@@ -26,6 +26,7 @@ import { tasksCommand } from "./messenger/tasks-command.js"
 import { commandWords, liftProfile } from "./profile.js"
 import { createProgram, run } from "./program.js"
 import { settingsFor } from "./settings.js"
+import { skillCommand } from "./skill-command.js"
 import { type CommandStep, commandAt, nextStep, runnable, STEPS, stepLine } from "./steps.js"
 
 const app = { command: "chat", appName: "chat-cli", envPrefix: "CHAT", description: "synthetic", version: "1.0.0" }
@@ -55,6 +56,7 @@ const program = createProgram({
     attachmentsCommand(messenger),
     conversationsCommand(messenger),
     doctorCommand(messenger),
+    skillCommand(app, new URL("file:///synthetic/SKILL.md")),
     mcpCommand(messenger),
     serverCommand(messenger),
     botCommand({

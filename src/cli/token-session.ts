@@ -1,6 +1,7 @@
 import { CliError, type KeyringStore, type StoredCredential } from "@wirecat/cli-base"
 import { annotate } from "@wirecat/cli-base/commands"
 import type { FetchLike } from "@wirecat/cli-base/http"
+import type { NextStep } from "@wirecat/cli-base/standards"
 import { Command } from "commander"
 import { at as valueAt } from "../crm/manifest/map.js"
 import type { CliVerify } from "../manifest/index.js"
@@ -15,12 +16,16 @@ import { refuseOffline } from "./early-refusal.js"
 import { FETCH, LOCAL_READ, LOCAL_WRITE, logsInOrOut, REMOTE_READ, refuseUnderReadOnly } from "./effects.js"
 import { itemOf, listOf, renderAnswer } from "./envelope.js"
 import { profilesHere, rememberAccount } from "./messenger/accounts.js"
+import { answerOf } from "./messenger/ask.js"
 import { commandWords, profileFree, refuseCommandName, rootOf } from "./profile.js"
 import { ProfileTokenStore, type TokenStorage } from "./profile-token.js"
 import { serviceApiCall } from "./service-api-call.js"
 import { type ServiceApiManifest, siteValue } from "./service-api-manifest.js"
 import type { GlobalFlags, ResolveOptions, Settings } from "./settings.js"
 import { sharedCommand } from "./shared-contracts.js"
+import { skillSourceOf } from "./skill-command.js"
+import { offerSkill, skipsSkillRefresh } from "./skill-refresh.js"
+import { nextStep } from "./steps.js"
 import { upkeepCommand } from "./upkeep.js"
 
 export interface TokenSessionOptions {
@@ -189,7 +194,22 @@ const tokenSessionCommandDefinition = (options: TokenSessionOptions): Command =>
     })
     return { ...base, profile: base.settings.profile, tokens }
   }
-  const answer = (command: Command, item: unknown) => renderAnswer(command, outputFor(command), itemOf(item))
+  const answer = (command: Command, item: unknown, next: NextStep[] = []) =>
+    renderAnswer(command, outputFor(command), itemOf(item, next.length ? { next } : {}))
+  /** The owner's yes installs the guide for agents; nobody at a terminal gets the command as the next step. */
+  const offeredSkill = async (command: Command): Promise<NextStep[]> => {
+    const { env, renderer } = contextOf(command)
+    const skill = skillSourceOf(rootOf(command), app.appName)
+    if (!skill || skipsSkillRefresh(app, env)) return []
+    const missing = await offerSkill({
+      app,
+      skill,
+      env,
+      ask: (question) => answerOf(command, question),
+      note: renderer.note,
+    })
+    return missing ? [nextStep("skill.install", {})] : []
+  }
 
   const siteOf = (site: string | undefined) => (options.site ? { site: site ?? null } : {})
   const ownerOf = (owner: string | undefined) => (options.owner ? { owner: owner ?? null } : {})
@@ -274,15 +294,19 @@ const tokenSessionCommandDefinition = (options: TokenSessionOptions): Command =>
       ...(site === undefined ? {} : { site }),
       ...(owner === undefined ? {} : { [OWNER]: owner }),
     })
-    answer(this, {
-      profile,
-      state: "saved",
-      stored_in: storedIn,
-      verified: true,
-      ...siteOf(site),
-      ...ownerOf(owner),
-      ...account,
-    })
+    answer(
+      this,
+      {
+        profile,
+        state: "saved",
+        stored_in: storedIn,
+        verified: true,
+        ...siteOf(site),
+        ...ownerOf(owner),
+        ...account,
+      },
+      await offeredSkill(this),
+    )
   })
 
   const status = annotate(new Command("status"), {

@@ -28,8 +28,10 @@ import { REMOTE_READ } from "./effects.js"
 import { itemOf, renderAnswer } from "./envelope.js"
 import { privateFiles } from "./messenger/private-files.js"
 import { unknownPermissionIssues } from "./permission-keys.js"
-import { profileFree } from "./profile.js"
+import { profileFree, rootOf } from "./profile.js"
 import type { Configuration } from "./settings.js"
+import { skillSourceOf } from "./skill-command.js"
+import { skillReport } from "./skill-refresh.js"
 import { upkeepCommand } from "./upkeep.js"
 
 export interface AppDoctorOptions {
@@ -240,6 +242,7 @@ export const appDoctorCommand = upkeepCommand(
         const env = environment.env ?? process.env
         const { report, fixes } = appDoctorReport(app, configuration, env, this, options)
         const local = await localCheck(env, this, options)
+        const skill = skillSourceOf(rootOf(this), app.appName) ? skillReport(app, env) : undefined
         const answer = async () => {
           const online = this.opts<{ online?: boolean }>().online
             ? await onlineCheck(app, env, environment.fetch ?? npmRegistry(), options, environment.scriptPath)
@@ -249,13 +252,19 @@ export const appDoctorCommand = upkeepCommand(
             this,
             output,
             itemOf(
-              { ...report, ...local.fields, ...(online ? { online } : {}) },
+              {
+                ...report,
+                ...(skill === undefined ? {} : { skill: skill && { targets: skill.targets } }),
+                ...local.fields,
+                ...(online ? { online } : {}),
+              },
               { meta: clockMeta(Date.now(), timezoneOf()) },
             ),
             options.view && ((body) => options.view?.((body as { item: Record<string, unknown> }).item) ?? ""),
           )
           for (const note of new Set([...fixes.map((fix) => `to make it private: ${fix}`), ...local.notes]))
             output.renderer.note(note)
+          if (skill?.problem) output.renderer.note(`for AI agents: ${skill.problem}`)
           for (const one of online?.deprecated ?? []) output.renderer.warn(deprecationLine(one))
           if (local.failing) setExitCode(this, 1)
         }

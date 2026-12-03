@@ -1,11 +1,12 @@
 import { lstatSync, readFileSync } from "node:fs"
 import { dirname } from "node:path"
-import { isMovedRun, loadConfigFile, saveConfigFile } from "@wirecat/cli-base"
+import { CliError, isMovedRun, loadConfigFile, saveConfigFile } from "@wirecat/cli-base"
 import {
   hermesCopyPath,
   installSkill,
   type SkillApp,
   type SkillTarget,
+  skillProblem,
   skillStatus,
   skillVersion,
   writeSkillFolder,
@@ -96,6 +97,45 @@ export const refreshSkills = ({ app, skill, env, markerPath }: SkillRefreshReque
     save()
     const reason = error instanceof Error ? error.message.split("\n")[0] : String(error)
     return `Could not update the ${app.command} instructions for agents (${reason}); \`${app.command} skill install\` does it`
+  }
+}
+
+/**
+ * `doctor`'s answer about the guide for agents: each installed copy, and the line that says how to fix them. Read from
+ * disk only. `null` when the copies cannot be looked for; doctor answers when everything else is broken.
+ */
+export const skillReport = (app: SkillApp, env: Env) => {
+  try {
+    return { targets: skillStatus(app, env), problem: skillProblem(app, env) }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * After a sign-in, with no copy of the guide anywhere: asks the person and installs it on their yes. `ask` answers
+ * `null` with nobody at a terminal, and then nothing is installed (WC-CMD-15). Answers whether the guide is still missing
+ * with nobody having been asked, so the caller names the command.
+ */
+export const offerSkill = async (request: {
+  app: SkillApp
+  skill: URL
+  env: Env
+  ask: (question: string) => Promise<string | null>
+  note: (line: string) => void
+}): Promise<boolean> => {
+  const { app, skill, env, ask, note } = request
+  try {
+    if (skillStatus(app, env).some(({ state }) => state !== "missing")) return false
+    const answer = await ask(`Install the ${app.command} guide for AI agents (Claude Code, Codex and others)? [y/N] `)
+    if (answer === null) return true
+    if (/^\s*y(es)?\s*$/i.test(answer)) note(`installed: ${installSkill(app, skill, { env }).join(", ")}`)
+    return false
+  } catch (error) {
+    // The sign-in is already saved: a closed prompt or a folder that cannot be written must not make it look failed.
+    if (!(error instanceof CliError && error.code === "cancelled"))
+      note(`the guide was not installed; \`${app.command} skill install\` does it`)
+    return false
   }
 }
 

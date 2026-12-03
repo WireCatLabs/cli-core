@@ -22,7 +22,9 @@ import { REMOTE_READ } from "../effects.js"
 import { itemOf, renderAnswer, snakeKeys } from "../envelope.js"
 import { unknownPermissionIssues } from "../permission-keys.js"
 import { NONE_NAMED } from "../settings.js"
-import { nextStep } from "../steps.js"
+import { skillSourceOf } from "../skill-command.js"
+import { skillReport } from "../skill-refresh.js"
+import { nextStep, rootOf } from "../steps.js"
 import { upkeepCommand } from "../upkeep.js"
 import { recalledAccount } from "./accounts.js"
 import { type DoctorCheck, type Messenger, messengerContext } from "./context.js"
@@ -43,6 +45,11 @@ export const doctorCommand = upkeepCommand((messenger: Messenger): Command => {
     .action(async function (this: Command) {
       const { online } = this.opts<{ online?: boolean }>()
       const { report, renderer, fixes = [] } = await diagnose(this, messenger)
+      const { app } = messenger
+      const skill = skillSourceOf(rootOf(this), app.appName)
+        ? skillReport(app, environmentOf(this).env ?? process.env)
+        : undefined
+      if (skill !== undefined) report.skill = skill && { targets: skill.targets }
       let deprecated: Deprecation[] = []
       if (online && renderer) {
         const found = deprecations(this, messenger)
@@ -66,6 +73,7 @@ export const doctorCommand = upkeepCommand((messenger: Messenger): Command => {
         itemOf(report, { next: unchecked ? [nextStep("doctor.online", { args: { online: true } })] : [] }),
       )
       for (const fix of fixes) (renderer ?? output.renderer).note(`to make it private: ${fix}`)
+      if (skill?.problem) (renderer ?? output.renderer).note(`for AI agents: ${skill.problem}`)
       for (const line of damageNotes(report.store)) (renderer ?? output.renderer).note(line)
       for (const one of deprecated) (renderer ?? output.renderer).warn(deprecationLine(one))
       const block = report[messenger.provider]

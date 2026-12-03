@@ -125,7 +125,7 @@ describe("the skill hint", () => {
     const first = await go(["probe", "--json"])
     expect(first.code).toBe(0)
     expect(first.stdout).toEqual([])
-    expect(first.stderr).toEqual(["agents: `chat skill install` installs this tool's guide"])
+    expect(first.stderr).toEqual(["agents: the chat-cli skill is not installed; run: chat skill install"])
     expect((await go(["probe"])).stderr).toEqual([])
   })
 

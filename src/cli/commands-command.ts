@@ -82,11 +82,23 @@ export const commandsCommand = upkeepCommand((app: AppIdentity): Command => {
   command.addCommand(
     annotate(new Command("info"), {
       effects: NO_EFFECTS,
-      examples: [`${app.command} commands info ${app.messenger === false ? "commands" : "messages list"}`],
+      examples: [
+        `${app.command} commands info ${app.messenger === false ? "commands" : "messages list"}`,
+        `${app.command} commands info ${app.messenger === false ? "commands" : "messages list"} --brief`,
+      ],
     })
       .description(DISCOVERY_DESCRIPTIONS.info)
       .argument("[path...]", "one command path; without one, export schemas, error reasons and explicit overrides")
       .action(function (this: Command, path: string[]) {
+        const given = this.optsWithGlobals<{ brief?: boolean; json?: unknown; jsonl?: boolean }>()
+        if (given.brief && path.length) {
+          const found = findCommand(rootOf(this), path)
+          const output = outputFor(this)
+          if (given.json === undefined && !given.jsonl && !environmentOf(this).agent)
+            output.streams.data(briefLines(found).join("\n"))
+          else renderDocument(output, { cli: app.command, path: commandPathOf(found), lines: briefLines(found) })
+          return
+        }
         renderDocument(outputFor(this), {
           cli: app.command,
           version: app.version,
@@ -109,6 +121,18 @@ export const commandsCommand = upkeepCommand((app: AppIdentity): Command => {
   )
   return command
 })
+
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim()
+
+/** One command as an agent needs it to type it: its usage, then a line for each argument and own flag. */
+const briefLines = (command: Command): string[] => [
+  `${commandPathOf(command).join(" ")} ${command.usage()}`.trim(),
+  ...command.registeredArguments.map((one) => `  <${one.name()}>  ${oneLine(one.description)}`),
+  ...describeOptions(command).map(
+    ({ flags, description, choices }) =>
+      `  ${flags}  ${oneLine(description)}${choices ? ` (${choices.join(", ")})` : ""}`,
+  ),
+]
 
 const scopeOf = (root: Command, all: CommandInfo[], path: string[]) => {
   let parent = root

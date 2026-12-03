@@ -2,11 +2,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFil
 import { tmpdir, userInfo } from "node:os"
 import { dirname, join } from "node:path"
 import { pathToFileURL } from "node:url"
+import { CliError } from "@wirecat/cli-base"
 import { Command } from "commander"
 import { describe, expect, it } from "vitest"
 import { createProgram } from "./program.js"
 import { skillCommand, skillSourceOf } from "./skill-command.js"
-import { refreshSkills, skipsSkillRefresh } from "./skill-refresh.js"
+import { offerSkill, refreshSkills, skipsSkillRefresh } from "./skill-refresh.js"
 
 const app = { command: "chat", appName: "chat-cli", envPrefix: "CHAT", description: "A test CLI", version: "2.0.0" }
 
@@ -107,6 +108,57 @@ describe("refreshing installed skills on a new version", () => {
     expect(broken()).toMatch(/^Could not update the chat instructions for agents \(.+\); `chat skill install` does it$/)
     expect(broken()).toBeUndefined()
     expect(readFileSync(claude, "utf8")).toBe(OLD)
+  })
+})
+
+describe("after a sign-in", () => {
+  const offer = async (answer: string | null | Error, put?: (path: string) => void) => {
+    const { root, claude } = setup()
+    put?.(claude)
+    const skill = join(root, "offered.md")
+    writeFileSync(skill, "---\nname: chat-cli\n---\n\n# chat\n")
+    const asked: string[] = []
+    const notes: string[] = []
+    const missing = await offerSkill({
+      app,
+      skill: pathToFileURL(skill),
+      env: { HOME: join(root, "home") },
+      ask: async (question) => {
+        asked.push(question)
+        if (answer instanceof Error) throw answer
+        return answer
+      },
+      note: (line) => notes.push(line),
+    })
+    return { missing, asked, notes, installed: existsSync(claude) }
+  }
+
+  it("installs the guide on the person's yes", async () => {
+    expect(await offer("y")).toMatchObject({ missing: false, installed: true })
+  })
+
+  it.each(["", "n", "sure"])("installs nothing on %j, and does not name the command again", async (answer) => {
+    expect(await offer(answer)).toMatchObject({ missing: false, installed: false, notes: [] })
+  })
+
+  it("installs nothing with nobody at a terminal, and says it is missing", async () => {
+    expect(await offer(null)).toMatchObject({ missing: true, installed: false, notes: [] })
+  })
+
+  it("takes a closed prompt as no: the sign-in is already saved", async () => {
+    expect(await offer(new CliError("cancelled", "cancelled"))).toMatchObject({
+      missing: false,
+      installed: false,
+      notes: [],
+    })
+  })
+
+  it("asks nothing when a copy is there, whatever its version", async () => {
+    const { asked } = await offer("y", (path) => {
+      mkdirSync(dirname(path), { recursive: true })
+      writeFileSync(path, OLD)
+    })
+    expect(asked).toEqual([])
   })
 })
 

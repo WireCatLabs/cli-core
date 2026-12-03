@@ -19,6 +19,12 @@ import { judgedTargets } from "./effects.js"
 export const STEPS = defineSteps([
   ...BASE_STEPS,
   {
+    id: "skill.install",
+    command: "skill install",
+    args: [],
+    why: "no agent on this computer has this tool's guide yet; this installs it, if the owner wants it",
+  },
+  {
     id: "messages.sync",
     command: "messages sync",
     args: [
