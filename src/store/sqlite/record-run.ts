@@ -12,6 +12,7 @@ import {
   type RelationshipNote,
   recordRelationshipsOver,
 } from "./record-relationships.js"
+import { type CompleteRun, recordSweepOver } from "./record-sweep.js"
 import type { Flag, recordWritesOver } from "./record-writes.js"
 import { outsideRehearsal, read, write } from "./transaction.js"
 
@@ -35,13 +36,12 @@ export interface RunOptions {
    */
   onIssue?: (error: IngestError) => void
   /**
-   * The run holds every record the source has for this account: after the last chunk, each live record of the
-   * account it did not list is deleted as a sent `delete` is. Held, deleting nothing, when a record was refused, or,
-   * beyond `allowDeletions`, when the run listed none or would delete more than half of ten or more.
+   * The run holds every record of these types the source has for the account: after the last chunk, each one stored
+   * before `since` that it did not list is deleted as a sent `delete` is. A type is held, deleting nothing of it, when
+   * a record was refused or unread, or, beyond `allowDeletions`, when the run listed none of it or would delete more
+   * than half of ten or more.
    */
-  complete?: boolean
-  /** How many unlisted records a held complete run may still delete: the caller's `sync --allow-deletions <count>`. */
-  allowDeletions?: number
+  complete?: CompleteRun
 }
 
 export interface Unmatched {
@@ -84,15 +84,12 @@ export interface RecordsRun {
   truncated: boolean
   /** A complete run only: how many of `deleted` were deleted because the run did not list them. */
   unlisted?: number
-  /** A complete run only: why it deleted none of the records it did not list, and what lets them through. */
-  held?: string
+  /** A complete run only: for each type it deleted nothing of, why, and what lets it through. */
+  held?: string[]
 }
 
 let runs = 0
 const PAGE = 500
-/** A complete run that would delete more than this share of an account's records is held: a failed read lists few. */
-const MOST_UNLISTED = 0.5
-const GUARDED_FROM = 10
 
 /**
  * Takes a stream of records per chunk, each chunk in one transaction. Duplicate keys are checked, and the receipt's
@@ -106,8 +103,9 @@ export const recordRunOver = (context: StoreContext, writes: ReturnType<typeof r
   return async (
     source: EnvelopeSource,
     items: AsyncIterable<RunItem> | Iterable<RunItem>,
-    { chunk = 1000, options = {}, limit = 1000, onIssue, complete = false, allowDeletions = 0 }: RunOptions,
+    { chunk = 1000, options = {}, limit = 1000, onIssue, complete }: RunOptions,
   ): Promise<RecordsRun> => {
+    const sweep = complete && recordSweepOver(context, source, complete)
     runs += 1
     const table = `records_run_${runs}`
     const proposedTable = `records_run_${runs}_proposed`
@@ -244,61 +242,6 @@ export const recordRunOver = (context: StoreContext, writes: ReturnType<typeof r
             },
           )
         })
-      // By the run's own rows, not by `batch_id`: an unchanged record keeps the batch that last changed it.
-      const sweep = (listed: number): Pick<RecordsRun, "unlisted" | "held"> => {
-        const found = read(database, () => {
-          const row = database
-            .prepare("SELECT id FROM accounts WHERE provider = ? AND external_id = ?")
-            .get(source.provider, source.account)
-          if (!row) return { stored: 0, missing: [] as Row[] }
-          const account = Number(row.id)
-          const live = "FROM records r WHERE r.account_id = ? AND r.deleted_at IS NULL"
-          return {
-            stored: Number(database.prepare(`SELECT count(*) AS n ${live}`).get(account)?.n),
-            missing: database
-              .prepare(
-                `SELECT r.type, r.external_id, r.revision ${live} AND NOT EXISTS ` +
-                  `(SELECT 1 FROM temp.${table} run WHERE run.record_id = r.id) ORDER BY r.id`,
-              )
-              .all(account),
-          }
-        })
-        const { stored, missing } = found
-        const unlisted = missing.length
-        if (unlisted === 0) return { unlisted: 0 }
-        // A refused record is not gone from the source: no count lets the sweep past it.
-        if (counts.refused > 0)
-          return {
-            unlisted: 0,
-            held:
-              `${counts.refused} records of this batch were refused, so the ${unlisted} stored records it did not ` +
-              "list stay; none was marked deleted. Fix the refused records, then import again",
-          }
-        const many = listed === 0 || (stored >= GUARDED_FROM && unlisted > stored * MOST_UNLISTED)
-        if (many && unlisted > allowDeletions)
-          return {
-            unlisted: 0,
-            held:
-              `${source.provider} listed ${listed} records, so ${unlisted} of the ${stored} stored would be marked ` +
-              `deleted; none was. Check the source, then run again with --allow-deletions ${unlisted} to let them ` +
-              "through",
-          }
-        const before = counts.deleted
-        const gone = missing.map(
-          (row, at): RunItem => ({
-            index: listed + at,
-            record: {
-              key: `unlisted:${String(row.type)}:${String(row.external_id)}`,
-              type: String(row.type),
-              external_id: String(row.external_id),
-              operation: "delete",
-              ...(row.revision == null ? {} : { revision: Number(row.revision) }),
-            },
-          }),
-        )
-        for (let at = 0; at < gone.length; at += chunk) takeChunk(gone.slice(at, at + chunk))
-        return { unlisted: counts.deleted - before }
-      }
       let batch: RunItem[] = []
       let seen = 0
       for await (const item of items) {
@@ -310,7 +253,9 @@ export const recordRunOver = (context: StoreContext, writes: ReturnType<typeof r
         }
       }
       if (batch.length > 0) takeChunk(batch)
-      const swept = complete ? sweep(seen) : undefined
+      const sent = counts.deleted
+      const held = sweep?.(table, { refused: counts.refused, chunk, from: seen, take: takeChunk })
+      const swept = held && { unlisted: counts.deleted - sent, ...(held.length > 0 ? { held } : {}) }
       return read(database, () => {
         // Read in pages by `idx` until the list is full: the driver offers no cursor, and a run may hold millions.
         const listed = <T>(from: string, where: string, of: (row: Row) => T | null, order = "run.idx"): T[] => {

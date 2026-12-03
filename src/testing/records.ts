@@ -21,7 +21,7 @@ export const recordsFixture = async (handles: { close(): unknown }[]) => {
     handles.push(database)
     return database
   }
-  return { store, path, sql }
+  return { store, path, sql, now: () => clock }
 }
 
 export const envelopeOf = (

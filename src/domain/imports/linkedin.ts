@@ -166,13 +166,15 @@ export const envelopeOfLinkedin = (
     if (!file) return undefined
     const read = tableOf(textOfFile(file), isHeader)
     if (!read) {
-      issues.push({ file: file.name, message: `no header with ${needs}: kept as a document` })
+      const message = `no header with ${needs}: kept as a document`
+      issues.push({ file: file.name, message, ...(mapped ? { unread: true } : {}) })
       return undefined
     }
     if (mapped) used.add(file)
     const report = (line: number | undefined, message: string) =>
       issues.push({ file: file.name, ...(line === undefined ? {} : { line }), message })
-    return { file: file.name, report, ...read }
+    const unread = (line: number, message: string) => issues.push({ file: file.name, line, message, unread: true })
+    return { file: file.name, report, unread, ...read }
   }
 
   const meet = (url: string, name: string | undefined) => {
@@ -309,16 +311,16 @@ export const envelopeOfLinkedin = (
       const report = (message: string) => messageFile?.report(row.line, message)
       const thread = cell(row, "conversation id")
       const sentAt = instantOf(cell(row, "date"))
+      if (/^(yes|true)$/i.test(cell(row, "is message draft"))) {
+        report("a draft, never sent: left out")
+        continue
+      }
       if (!thread) {
-        report("a message with no CONVERSATION ID: left out")
+        messageFile.unread(row.line, "a message with no CONVERSATION ID: left out")
         continue
       }
       if (sentAt === undefined) {
-        report(`the DATE ${cell(row, "date") || "(empty)"} is not a time: left out`)
-        continue
-      }
-      if (/^(yes|true)$/i.test(cell(row, "is message draft"))) {
-        report("a draft, never sent: left out")
+        messageFile.unread(row.line, `the DATE ${cell(row, "date") || "(empty)"} is not a time: left out`)
         continue
       }
       const from = cell(row, "from")
@@ -384,11 +386,11 @@ export const envelopeOfLinkedin = (
       const other = out ? invitee : inviter
       const sentAt = instantOf(cell(row, "sent at"))
       if (other === undefined) {
-        report(`the ${out ? "invitee" : "inviter"} has no profile page: left out`)
+        invitations.unread(row.line, `the ${out ? "invitee" : "inviter"} has no profile page: left out`)
         continue
       }
       if (sentAt === undefined) {
-        report(`Sent At ${cell(row, "sent at") || "(empty)"} is not a time: left out`)
+        invitations.unread(row.line, `Sent At ${cell(row, "sent at") || "(empty)"} is not a time: left out`)
         continue
       }
       meet(other, cell(row, out ? "to" : "from") || undefined)

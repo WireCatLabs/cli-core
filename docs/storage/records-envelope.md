@@ -188,15 +188,21 @@ without `ref`, `as` or `amount` keeps the fingerprint v1 stored, so an old file 
 
 ### A complete import
 
-A caller whose envelope is everything the source holds for the account, as a full snapshot is, passes
-`{ complete: true }` to `ingest` (or `ingestLines`, `ingestLinkedin` and the other converters). After the last chunk,
-each live record of the account (`provider` and `account`, every type) that the envelope did not list is deleted as a
-sent `delete` is, its key in the receipt `unlisted:<type>:<external_id>`. The receipt's `unlisted` counts them, and
-they are in `deleted` too. A record listed again later is live again. The sync guard holds the whole sweep, deleting
-nothing and saying why in `held`:
+A caller whose envelope is everything the source holds of some record types, as a full snapshot is, passes
+`complete: { types, since }` to `ingest`, `ingestLines` or `ingestLinkedin`. After the last chunk, each live record of
+the account and of those `types` that the envelope did not list is deleted as a sent `delete` is, its key in the
+receipt `unlisted:<type>:<external_id>`. The receipt's `unlisted` counts them, and they are in `deleted` too. A record
+listed again later is live again.
 
-- when a record of the envelope was refused, whatever the count: what the store could not take is not gone;
-- when the envelope listed no record, or the sweep would delete more than half of ten or more stored ones, unless
+`since` is when the caller began to read the source, in milliseconds, not when the import began: a record another
+import created or changed after it is newer than the list, and stays. One that import found unchanged is not marked
+as seen, so it does not count as newer.
+
+Each type is checked on its own. A held type loses nothing, and `held` says why, one entry a type:
+
+- a record of the envelope was refused, or a row could not be read (`unread`, which `ingestLinkedin` counts itself):
+  every type is held, whatever the count;
+- the envelope listed no record of the type, or more than half of its ten or more stored records would go, unless
   `allowDeletions` (the caller's `sync --allow-deletions <count>`) covers the count.
 
 A dry run reports the sweep and writes nothing. A caller that read nothing at all does not call `ingest`.
