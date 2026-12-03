@@ -309,6 +309,10 @@ describe("linkedinSnapshotFiles", () => {
       { snapshotDomain: "ARTICLES", snapshotData: [{ X: "a" }] },
       { snapshotDomain: "constructor", snapshotData: [{ X: "c" }] },
       { snapshotDomain: "login", snapshotData: [{ X: "l" }] },
+      { snapshotDomain: "messages", snapshotData: [{ X: "m" }] },
+      { snapshotDomain: "connections", snapshotData: [{ X: "n" }] },
+      { snapshotDomain: "../../x", snapshotData: [{ X: "x" }] },
+      { snapshotDomain: "A\\Connections", snapshotData: [{ X: "y" }] },
       { snapshotDomain: "EMPTY", snapshotData: [] },
     ])
     expect(files.map(({ name }) => name)).toEqual([
@@ -319,8 +323,19 @@ describe("linkedinSnapshotFiles", () => {
       "ARTICLES.csv",
       "constructor.csv",
       "login.csv",
+      "snapshot-messages.csv",
+      "snapshot-connections.csv",
+      ".._.._x.csv",
+      "A_Connections.csv",
     ])
     expect(files[0]?.text).toBe("A,B,C\r\n1,2,\r\n4,,3\r\n,5,\r\n")
+  })
+
+  it("leaves a cell empty for a key the row lacks, even one every object inherits", () => {
+    const [file] = linkedinSnapshotFiles([
+      { snapshotDomain: "ARTICLES", snapshotData: [{ constructor: "c", toString: "t" }, { A: "a" }] },
+    ])
+    expect(file?.text).toBe("constructor,toString,A\r\nc,t,\r\n,,a\r\n")
   })
 
   it("gives envelopeOfLinkedin the same people, organizations and messages as the archive", () => {

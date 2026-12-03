@@ -1,6 +1,6 @@
 import { profileUrlOf } from "../profile-url.js"
 import type { EnvelopeRecord, RecordRelation, RecordsEnvelope } from "../records.js"
-import { csvCell } from "../records-table.js"
+import { plainCsvCell } from "../records-table.js"
 import { foldedName, hashed, organizationId } from "../vcard.js"
 import { baseName, clipped, type ExportFile, fitted, type ImportIssue, tableOf, textOfFile, unpacked } from "./files.js"
 
@@ -55,8 +55,10 @@ export interface LinkedinSnapshotPage {
 /**
  * Snapshot pages as the archive's files, for `envelopeOfLinkedin`: a domain's pages make one file, its rows in page
  * order under the union of their keys. The text is plain RFC 4180, with no spreadsheet guard: a guard would change
- * message bodies and the ids made from them. A domain the archive has no file for is `<DOMAIN>.csv`; one with no rows
- * makes no file.
+ * message bodies and the ids made from them. A domain the archive has no file for is `<DOMAIN>.csv`, a slash in it
+ * made `_` so it names no folder, and `snapshot-<DOMAIN>.csv` where that name would read as a mapped file; one with
+ * no rows makes no file. Such a file is a document `file:<DOMAIN>.csv`, while the archive names its document by its
+ * own path, so importing both the archive and the snapshot into one account keeps that table twice.
  * @experimental
  */
 export const linkedinSnapshotFiles = (pages: readonly LinkedinSnapshotPage[]): ExportFile[] => {
@@ -67,11 +69,20 @@ export const linkedinSnapshotFiles = (pages: readonly LinkedinSnapshotPage[]): E
       .flatMap(({ snapshotData }) => snapshotData)
     const header = [...new Set(rows.flatMap((row) => Object.keys(row)))]
     if (header.length === 0) return []
-    const line = (cells: string[]) => cells.map((cell) => csvCell(cell, ",")).join(",")
-    const text = [line(header), ...rows.map((row) => line(header.map((key) => String(row[key] ?? ""))))].join("\r\n")
-    const name = Object.hasOwn(FILES, domain) ? FILES[domain as keyof typeof FILES] : `${domain}.csv`
-    return [{ name, text: `${text}\r\n` }]
+    const line = (cells: string[]) => cells.map((cell) => plainCsvCell(cell, ",")).join(",")
+    const cellOf = (row: (typeof rows)[number], key: string) => (Object.hasOwn(row, key) ? String(row[key] ?? "") : "")
+    const text = [line(header), ...rows.map((row) => line(header.map((key) => cellOf(row, key))))].join("\r\n")
+    return [{ name: snapshotFileName(domain), text: `${text}\r\n` }]
   })
+}
+
+const MAPPED = new Set(Object.values(FILES).map((name) => name.toLowerCase()))
+
+const snapshotFileName = (domain: string): string => {
+  if (Object.hasOwn(FILES, domain)) return FILES[domain as keyof typeof FILES]
+  const name = `${domain.replace(/[\\/]/g, "_")}.csv`
+  // envelopeOfLinkedin finds its files by name in any letter case: `messages` would read as INBOX.
+  return MAPPED.has(name.toLowerCase()) ? `snapshot-${name}` : name
 }
 
 const pad = (value: string | number) => String(value).padStart(2, "0")

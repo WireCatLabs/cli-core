@@ -153,7 +153,7 @@ export const recordColumns = (type: string): TableColumn[] => {
   ]
 }
 
-export const csvCell = (value: string, separator: string) =>
+export const plainCsvCell = (value: string, separator: string) =>
   /["\r\n]/.test(value) || value.includes(separator) ? `"${value.replaceAll('"', '""')}"` : value
 
 const example = (column: TableColumn): unknown => {
@@ -197,7 +197,7 @@ export const recordTemplate = (
 ): string => {
   const columns = recordColumns(type)
   if (columns.length === 0) throw new TableError([unknownType(type)])
-  if (format === "csv") return `${BOM}${columns.map((c) => csvCell(c.name, separator)).join(separator)}\r\n`
+  if (format === "csv") return `${BOM}${columns.map((c) => plainCsvCell(c.name, separator)).join(separator)}\r\n`
   const fields: Record<string, unknown> = {}
   for (const c of columns.filter((c) => c.kind === "field")) fields[c.name] = example(c)
   for (const c of columns.filter((c) => c.kind === "item")) {
