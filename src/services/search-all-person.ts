@@ -150,10 +150,15 @@ const addressesOf = (person: PersonRecord | undefined): string[] =>
 
 /**
  * A Telegram contact's mail sits on the same person under another identity, or on a namesake a scan proposed to join
- * (the same full name in two sources): each named person's mail, from them or to them, theirs first. The proposal is
+ * (the same full name in two sources): each named person's mail, from them or to them, theirs first, as `run` finds it. The proposal is
  * not the owner's yes, so its mail counts for less.
  */
-export const personMail = async (store: MessageStore, named: readonly Named[], text: string): Promise<PersonMail[]> => {
+export const personMail = async <T>(
+  store: MessageStore,
+  named: readonly Named[],
+  text: string,
+  run: (query: PersonMail) => Promise<T[]>,
+): Promise<T[]> => {
   const queries: PersonMail[] = []
   const seen = new Set<string>()
   const add = (addresses: string[], rest: string, hits: number, group: string) => {
@@ -173,5 +178,13 @@ export const personMail = async (store: MessageStore, named: readonly Named[], t
       for (const other of persons.filter((one) => one !== `person:${person.uid}`))
         add(addressesOf(await store.people.personByUid(other.slice("person:".length))), rest, PROPOSED_HITS, other)
   }
-  return queries.sort((a, b) => b.hits - a.hits)
+  const taken = new Map<string, number>()
+  let hits: T[] = []
+  for (const query of queries.sort((a, b) => b.hits - a.hits)) {
+    const left = query.hits - (taken.get(query.group) ?? 0)
+    const more = left > 0 ? (await run(query)).slice(0, left) : []
+    taken.set(query.group, query.hits - left + more.length)
+    hits = hits.concat(more)
+  }
+  return hits
 }

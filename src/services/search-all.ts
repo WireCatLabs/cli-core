@@ -633,18 +633,10 @@ export const searchAll = async (
       const where =
         messageAccounts ?? (await store.accounts.accounts()).filter(({ provider }) => holdsKind(provider, "messages"))
       named ??= await peopleNamed(store, where, asked.text)
+      if (kind === "mail") return await personMail(store, named, asked.text, (inside) => messagesOf("mail", inside))
       let hits: SearchAllItem[] = []
-      if (kind === "messages")
-        for (const inside of personChats(named, asked.text))
-          hits = hits.concat((await messagesOf("messages", inside)).slice(0, PERSON_HITS))
-      const taken = new Map<string, number>()
-      if (kind === "mail")
-        for (const inside of await personMail(store, named, asked.text)) {
-          const left = inside.hits - (taken.get(inside.group) ?? 0)
-          const more = left > 0 ? (await messagesOf("mail", inside)).slice(0, left) : []
-          taken.set(inside.group, inside.hits - left + more.length)
-          hits = hits.concat(more)
-        }
+      for (const inside of personChats(named, asked.text))
+        hits = hits.concat((await messagesOf("messages", inside)).slice(0, PERSON_HITS))
       return hits
     } catch (error) {
       if (error instanceof CliError) return []
