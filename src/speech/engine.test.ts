@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { aiKeys, aiSettingOf, aiSettingPath, writeAiSetting } from "../models/ai.js"
 import { writeSharedSection } from "../store/shared-config.js"
 import { type TranscriptionEngineDeps, transcriptionEngine } from "./engine.js"
+import { sharedTranscribeEngine } from "./engine-lazy.js"
 import { SAMPLE_RATE, type SpeechCutter } from "./recognize.js"
 import { writeSharedSpeech } from "./shared-setting.js"
 
@@ -150,6 +151,13 @@ describe("the engine a profile transcribes with", () => {
       speech: { isInstalled: () => true },
     })
     expect(local).toMatchObject({ name: "local", chosenIn: "profile" })
+  })
+
+  it("**tells a host with its own local pipeline which engine the shared setting chose**", async () => {
+    const { deps } = setUp({})
+    expect(await sharedTranscribeEngine(deps.env)).toBe("local")
+    writeSharedSpeech(deps.env, { engine: "openai" })
+    expect(await sharedTranscribeEngine(deps.env)).toBe("openai")
   })
 
   it("**refuses a broken shared setting** with the command that clears it, and a fully set profile never reads it", () => {

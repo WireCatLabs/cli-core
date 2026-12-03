@@ -17,7 +17,7 @@ export type {
   TranscriptionFailure,
   TranscriptionSpeech,
 } from "./engine.js"
-export { transcriptionEngine } from "./engine-lazy.js"
+export { sharedTranscribeEngine, transcriptionEngine } from "./engine-lazy.js"
 export {
   TRANSCRIBE_ENGINES,
   TRANSCRIBE_SETTINGS,
