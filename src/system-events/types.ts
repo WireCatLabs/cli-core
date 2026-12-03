@@ -152,6 +152,15 @@ export const SYSTEM_EVENT_TYPES: readonly SystemEventType[] = [
     notifiable: false,
     description: "one type wrote over 1,000 rows in a day; it keeps collapsing into its last row until the day passes",
   },
+  {
+    type: "notification.failed",
+    category: "notification",
+    level: "warning",
+    data: { notification: "count", route: "code", code: "code", attempts: "count" },
+    collapse: 3600,
+    notifiable: true,
+    description: "a notification reached none of its channels after its retries; `route` is the channel kind",
+  },
 ]
 
 const BY_TYPE = new Map(SYSTEM_EVENT_TYPES.map((entry) => [entry.type, entry]))

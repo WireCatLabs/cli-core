@@ -5,7 +5,7 @@ Every table of the shared store (tg, max, memo, zm) as its migrations create it.
 `drizzle/` must agree with it. `pnpm schema:check` fails when they do not, and `src/store/sqlite/schema.test.ts`
 checks every table and column of a new store against this page.
 
-170 tables, 46 full-text indexes.
+173 tables, 46 full-text indexes.
 
 ## Conventions
 
@@ -2954,6 +2954,60 @@ What happened in the tools that a person or an agent would act on: a sync starte
 *Keys and indexes:* `INDEX (type, at)`, `INDEX (level, at)`
 
 *Checks:* `CHECK ("data" IS NULL OR json_valid("data"))`
+
+### `notification_rules`
+
+A rule of the owner that turns system events into notifications: which events (a query over `system_events`), the channels, quiet hours and how long a repeat stays quiet. The shipped rules live in code; a row of the same name replaces one.
+
+| Column | Type | Constraints | References | Meaning |
+|---|---|---|---|---|
+| `id` | integer | PK |  |  |
+| `name` | text | not null, unique |  | the owner's name for it |
+| `body` | text | not null |  | JSON: `match` (the query), `to` (routes), `quiet_hours`, `bypass_quiet`, `dedupe` |
+| `enabled` | integer | not null |  | 0: kept, not used |
+| `created_at` | integer | not null |  | when this row was saved here |
+| `updated_at` | integer | not null |  | when this row last changed here |
+| `updated_by` | text | not null |  | the program that saved it last |
+
+*Checks:* `CHECK ("body" IS NULL OR json_valid("body"))`
+
+### `notifications`
+
+What the owner is told: made from a system event by a rule, or straight by a feature such as a schedule. The text is nulled after 7 days and the row goes after 30.
+
+| Column | Type | Constraints | References | Meaning |
+|---|---|---|---|---|
+| `id` | integer | PK |  |  |
+| `rule` | text |  |  | the rule's name; null when a feature made it |
+| `event_seq` | integer |  |  | the system event it came from, when one did |
+| `key` | text | not null |  | the template key: `event/auth.expired`, `notice/schedule-failed` |
+| `level` | text | not null |  | `info`, `notice`, `warning` or `error` |
+| `tool` | text | not null |  | the CLI the event or the feature was in |
+| `profile` | text |  |  |  |
+| `subject` | text |  |  | a ref: `account:3`, `schedule:morning` |
+| `title` | text |  |  | rendered on this computer; nulled by retention |
+| `body` | text |  |  | rendered on this computer; nulled by retention |
+| `created_at` | integer | not null |  | when this row was saved here |
+| `read_at` | integer |  |  | when the owner marked it read |
+
+*Keys and indexes:* `INDEX (created_at)`, `INDEX (rule, subject, created_at)`
+
+### `notification_deliveries`
+
+One channel's try at one notification. A channel that leaves the computer is sent only by a run that is neither an agent's call nor read-only.
+
+| Column | Type | Constraints | References | Meaning |
+|---|---|---|---|---|
+| `id` | integer | PK |  |  |
+| `notification_id` | integer | not null | → `notifications.id` | deleted with the notification |
+| `route` | text | not null |  | `os`, `desktop`, `telegram-bot:<profile>/<chat>`, `email:<profile>/<address>` |
+| `status` | text | not null |  | `pending`, `sent`, `failed`, `held` or `suppressed` |
+| `attempts` | integer | not null |  | tries so far |
+| `next_at` | integer |  |  | when a pending or held one is tried next |
+| `error_code` | text |  |  | the error code and reason of the last failed try, never its message |
+| `sent_at` | integer |  |  |  |
+
+*Keys and indexes:* `INDEX (status, next_at)`, `INDEX (notification_id)`
 
 ### `agent_actions`
 

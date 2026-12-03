@@ -43,8 +43,10 @@ const DEFAULTS = {
   "code_releases.revisions_status": "none",
   "code_sync_queue.resets": 0,
   "code_sync_queue.attempts": 0,
+  "notification_deliveries.attempts": 0,
 }
 const CASCADE = new Set([
+  "notification_deliveries.notification_id",
   "message_links.chat_id",
   "message_links.message_id",
   "message_links.parent_id",

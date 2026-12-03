@@ -1,4 +1,5 @@
 import type { CacheDatabase } from "../driver.js"
+import { pruneNotifications } from "./notifications.js"
 import { pruneSystemEvents } from "./system-events.js"
 import { write } from "./transaction.js"
 
@@ -12,7 +13,7 @@ export const LOG_RETENTION = { agentActionsMs: 90 * DAY, botUpdatePayloadsMs: 30
 export const pruneLogs = (
   database: CacheDatabase,
   now: number,
-): { agentActions: number; botUpdatePayloads: number; systemEvents: number } => {
+): { agentActions: number; botUpdatePayloads: number; systemEvents: number; notifications: number } => {
   return write(database, () => {
     const agentActions = database
       .prepare("DELETE FROM agent_actions WHERE started_at < ?")
@@ -21,10 +22,11 @@ export const pruneLogs = (
       .prepare("UPDATE bot_updates SET payload = 'null' WHERE handled_at < ? AND payload <> 'null'")
       .run(now - LOG_RETENTION.botUpdatePayloadsMs).changes
     const systemEvents = pruneSystemEvents(database, now)
+    const notifications = pruneNotifications(database, now)
     database
       .prepare("INSERT OR REPLACE INTO store_settings (key, value, at) VALUES (?, ?, ?)")
       .run(SETTING, String(now), now)
-    return { agentActions, botUpdatePayloads, systemEvents }
+    return { agentActions, botUpdatePayloads, systemEvents, notifications }
   })
 }
 

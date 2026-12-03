@@ -513,6 +513,17 @@ export type {
   RecordingRulesStore,
   StoredRecordingRule,
 } from "./sqlite/recording-rules.js"
+export type {
+  DeliveryChange,
+  DeliveryStatus,
+  NewNotification,
+  NotificationFilter,
+  NotificationRulesStore,
+  NotificationsStore,
+  StoredDelivery,
+  StoredNotification,
+  StoredNotificationRule,
+} from "./sqlite/notifications.js"
 export {
   type FlaggedRecord,
   type IncomingRelation,

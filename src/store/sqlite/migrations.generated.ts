@@ -2518,5 +2518,17 @@ export const GENERATED: { name: string; statements: string[] }[] = [
       "CREATE INDEX `recording_outcomes_by_status` ON `recording_outcomes` (`status`);",
       "CREATE INDEX `recording_outcomes_by_meeting_id` ON `recording_outcomes` (`meeting_id`);"
     ]
+  },
+  {
+    "name": "20261203041237_version-89-notifications",
+    "statements": [
+      "CREATE TABLE `notification_deliveries` (\n\t`id` integer PRIMARY KEY AUTOINCREMENT,\n\t`notification_id` integer NOT NULL,\n\t`route` text NOT NULL,\n\t`status` text NOT NULL,\n\t`attempts` integer DEFAULT 0 NOT NULL,\n\t`next_at` integer,\n\t`error_code` text,\n\t`sent_at` integer,\n\tCONSTRAINT `fk_notification_deliveries_notification_id_notifications_id_fk` FOREIGN KEY (`notification_id`) REFERENCES `notifications`(`id`) ON DELETE CASCADE\n);",
+      "CREATE TABLE `notification_rules` (\n\t`id` integer PRIMARY KEY AUTOINCREMENT,\n\t`name` text NOT NULL UNIQUE,\n\t`body` text NOT NULL,\n\t`enabled` integer NOT NULL,\n\t`created_at` integer NOT NULL,\n\t`updated_at` integer NOT NULL,\n\t`updated_by` text NOT NULL,\n\tCONSTRAINT \"notification_rules_body_json\" CHECK(\"body\" IS NULL OR json_valid(\"body\"))\n);",
+      "CREATE TABLE `notifications` (\n\t`id` integer PRIMARY KEY AUTOINCREMENT,\n\t`rule` text,\n\t`event_seq` integer,\n\t`key` text NOT NULL,\n\t`level` text NOT NULL,\n\t`tool` text NOT NULL,\n\t`profile` text,\n\t`subject` text,\n\t`title` text,\n\t`body` text,\n\t`created_at` integer NOT NULL,\n\t`read_at` integer\n);",
+      "CREATE INDEX `notification_deliveries_by_status_next_at` ON `notification_deliveries` (`status`,`next_at`);",
+      "CREATE INDEX `notification_deliveries_by_notification_id` ON `notification_deliveries` (`notification_id`);",
+      "CREATE INDEX `notifications_by_created_at` ON `notifications` (`created_at`);",
+      "CREATE INDEX `notifications_by_rule_subject_created_at` ON `notifications` (`rule`,`subject`,`created_at`);"
+    ]
   }
 ]

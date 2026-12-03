@@ -216,6 +216,9 @@ const CHECKS = {
   recording_rules: {
     json: ["body"],
   },
+  notification_rules: {
+    json: ["body"],
+  },
   recording_outcomes: {
     json: ["error", "output"],
   },
