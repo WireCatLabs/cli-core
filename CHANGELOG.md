@@ -5,6 +5,15 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.11.1 — 03.12.2026
+
+### Fixed
+
+- **`conversations embed` no longer fails after 30 s on a fresh store.** Its default limit is now 5 minutes. Without
+  `--chat` it stops before its limit, keeps what it embedded and names the chats left for the next run.
+- **`runs` shows how long a failed command really took.** A command stopped by its time limit could be recorded with a
+  run time of a few milliseconds, because the clock started when the failure was saved.
+
 ## 3.11.0 — 03.12.2026
 
 ### Added
