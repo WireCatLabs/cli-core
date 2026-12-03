@@ -4,6 +4,7 @@ import { Command } from "commander"
 import {
   AI_PROVIDERS,
   type AiSetting,
+  aiAddressAllowed,
   aiBaseUrl,
   aiImagesAllowed,
   aiKeys,
@@ -77,6 +78,53 @@ const previous = (path: string): AiSetting | undefined => {
   } catch {
     return undefined
   }
+}
+
+const originOf = (given: string): string => {
+  const url = URL.canParse(given) ? new URL(given) : undefined
+  if (!url || !["https:", "http:"].includes(url.protocol))
+    throw new CliError("validation_error", "give the address as https://host")
+  return url.origin
+}
+
+/**
+ * A key for an address alone, such as a transcription service's: the chosen model stays as it is. It goes to the same
+ * shared entry `models ai set --secret-stdin` writes, so every WireCat tool finds it by the address it calls.
+ */
+const aiKeysCommand = (app: AppIdentity, options: AiModelCommandOptions): Command => {
+  const keys = annotate(new Command("keys"), { effects: NO_EFFECTS }).description(
+    "keys stored for an address, shared by every WireCat tool; the chosen AI model stays as it is",
+  )
+  grantsAuthority(
+    annotate(keys.command("set"), {
+      effects: LOCAL_WRITE,
+      mcp: false,
+      output: { entity: "ai_model", view: "key-stored" },
+      examples: [`${app.command} models ai keys set https://api.openai.com`],
+    }),
+  )
+    .summary("store the key for an address, without choosing a model")
+    .description(
+      "store the API key for an address, typed at a hidden prompt or piped on stdin — never as an argument; the " +
+        "chosen AI model stays as it is",
+    )
+    .argument("<address>", "the service's address, for example https://api.openai.com or https://speech.example.com")
+    .option("--from-app", "you did this in WireCat Desktop")
+    .action(async function (this: Command, given: string) {
+      const env = options.env()
+      ownerOnly(this, env, "keys set")
+      const origin = originOf(given)
+      if (!aiAddressAllowed(origin))
+        throw new CliError("validation_error", `${origin} is refused: use https, or http only on this computer`, {
+          reason: "model.address-refused",
+        })
+      const input = options.stdin?.()
+      const secret = (await readSecret(`API key for ${origin}: `, input ? { input } : {})).trim()
+      if (!secret) throw new CliError("validation_error", "no key was given; nothing was changed")
+      const source = aiKeys(app, env, options.keyring).write(origin, secret)
+      options.output(itemOf({ origin, stored: true, source }), this)
+    })
+  return keys
 }
 
 /** `models ai`: the one model every WireCat tool may use in place of an agent, kept in the shared config. */
@@ -184,13 +232,7 @@ export const aiModelCommand = (app: AppIdentity, options: AiModelCommandOptions)
       const env = options.env()
       ownerOnly(this, env, "remove")
       const setting = given ? undefined : previous(aiSettingPath(env))
-      let origin = setting ? aiOrigin(setting) : ""
-      if (given) {
-        const url = URL.canParse(given) ? new URL(given) : undefined
-        if (!url || !["https:", "http:"].includes(url.protocol))
-          throw new CliError("validation_error", "give the address as https://host")
-        origin = url.origin
-      }
+      const origin = given ? originOf(given) : setting ? aiOrigin(setting) : ""
       if (!origin) throw new CliError("validation_error", "no model is chosen; name the address")
       const keys = aiKeys(app, env, options.keyring)
       const removed = keys.remove(origin)
@@ -219,6 +261,7 @@ export const aiModelCommand = (app: AppIdentity, options: AiModelCommandOptions)
       if (images !== undefined) writeAiSetting(path, kept)
       options.output(itemOf({ ...view(app, options, kept), changed: images !== undefined }), this)
     })
+  ai.addCommand(aiKeysCommand(app, options))
   reachesOtherService(
     annotate(ai.command("check"), {
       effects: FETCH,

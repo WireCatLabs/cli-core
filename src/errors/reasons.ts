@@ -799,7 +799,7 @@ const OTHERS: Entry[] = [
   validation("identity-link.dedicated-review", "an identity link is staged and decided through the people review"),
   validation("identity-split.dedicated-review", "a split of a person is staged and decided through the people review"),
   validation("organization-merge.dedicated-review", "a proposed merge of organizations is decided through the review"),
-  ["transcription.no-key", "authentication_error", "no OpenAI key is set for transcription"],
+  ["transcription.no-key", "authentication_error", "no key is stored for the transcription service's address"],
   validation("transcription.engine", "transcribe_engine is local or openai"),
   validation("transcription.model-unknown", "the transcription service does not know the model"),
   validation("audio.empty", "the recording has no audio"),

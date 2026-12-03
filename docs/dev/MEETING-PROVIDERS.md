@@ -408,8 +408,10 @@ gigabytes is never read into memory; only its samples are held. `decodeAudio` mi
 caller that wants one text.
 
 Speech goes to an outside service only when one profile asks for it. A host that transcribes recordings (Beeline,
-Zoom, Asterisk) declares two profile settings in its own schema, `transcribe_engine` (`local` or `openai`) and
-`transcribe_model`, and hands the profile's own section (never the shared defaults) to `transcriptionEngine`:
+Zoom, Asterisk) declares three profile settings in its own schema, `transcribe_engine` (`local` or `openai`),
+`transcribe_model` and `transcribe_url`, and hands the profile's own section (never the shared defaults) to
+`transcriptionEngine`. `TRANSCRIBE_SETTINGS` lists the three for the host's owner-only guard: an agent, by its
+markers or in a terminal (`agentOf`), changes none of them.
 
 ```ts
 const engine = await transcriptionEngine({ app, profile, env, keyring, configured, model, notify: renderer.warn, signal })
@@ -418,13 +420,14 @@ const recognition = engine.recognition
 ```
 
 `local` uses the local speech model `model`. `openai` sends each channel to an OpenAI-compatible
-`/audio/transcriptions` through `cloudSpeech`: OpenAI's own, or the address the shared AI model is set to (`wcat models
-ai set openai --base-url … --secret-stdin`), with the key kept for that address in the shared keyring entry. The model
-is `transcribe_model`, `gpt-transcribe` when not set.
+`/audio/transcriptions` through `cloudSpeech`: the profile's `transcribe_url`, else the address the shared AI model is
+set to (`wcat models ai set openai --base-url …`), else OpenAI's own. The key is the one kept for that address in the
+shared keyring entry; `wcat models ai keys set <address>` stores it alone, without changing the shared AI model. The
+model is `transcribe_model`, `gpt-transcribe` when not set.
 
 It refuses before any audio is read: a local model not downloaded, the voice detector missing (it comes with any local
-speech model), a read-only process, local only on, no key for an address off this computer (`transcription.no-key`,
-naming wcat's command that stores it). `notify` gets one line before the first request, naming the host the audio
+speech model), a `transcribe_url` in plain http off this computer (`model.address-refused`), a read-only process, local
+only on, no key for an address off this computer (`transcription.no-key`, naming `wcat models ai keys set <address>`). `notify` gets one line before the first request, naming the host the audio
 goes to. Each stretch of speech the voice detector finds is one request of at most ten minutes, under the provider's
 25 MB per file; `recognize(pcm, { bundle: true })` sends fewer, longer pieces when the turns do not matter. A host
 that cuts the audio itself into pieces of at most ten minutes (Zoom's 30-second windows) passes `bundle: true` to

@@ -85,7 +85,29 @@ describe("cloud speech for a host's recordings", () => {
     const { deps } = setUp({ transcribeWith: "openai" }, { key: false, baseUrl: "https://speech.example.test/v1" })
 
     expect(() => cloudSpeech(deps)).toThrow(
-      "no key for speech.example.test — `wcat models ai set openai --model gpt-5 --base-url https://speech.example.test/v1 --secret-stdin`",
+      "no key for speech.example.test — `wcat models ai keys set https://speech.example.test`",
+    )
+  })
+
+  it("**goes to the profile's transcribe_url** over the shared model's address, with that address's key", async () => {
+    const { deps, fetch, env } = setUp(
+      { transcribeWith: "openai", transcribeUrl: "https://own.example.test/v1/" },
+      { key: false, baseUrl: "https://shared.example.test/v1" },
+    )
+    aiKeys(app, env, deps.keyring).write("https://own.example.test", KEY)
+    const speech = cloudSpeech(deps)
+
+    expect(speech).toMatchObject({ baseUrl: "https://own.example.test/v1", ownAddress: true })
+    await speech?.recognize(call, { bundle: true })
+    expect(fetch.mock.calls[0]?.[0]).toBe("https://own.example.test/v1/audio/transcriptions")
+    expect(fetch.mock.calls[0]?.[1].headers).toEqual({ authorization: `Bearer ${KEY}` })
+  })
+
+  it("**refuses a transcribe_url in plain http off this computer**, naming the setting and its fix", () => {
+    const { deps } = setUp({ transcribeWith: "openai", transcribeUrl: "http://speech.example.test/v1" })
+
+    expect(() => cloudSpeech({ ...deps, profile: "office" })).toThrow(
+      "transcribe_url http://speech.example.test/v1 is refused: use https, or http only on this computer — `pbx office config set transcribe_url https://…`",
     )
   })
 
@@ -120,7 +142,7 @@ describe("cloud speech for a host's recordings", () => {
     )
 
     await expect(cloudSpeech({ ...deps, fetch: refusing })?.recognize(call, { bundle: true })).rejects.toThrow(
-      "speech.example.test refused the key (HTTP 401, invalid_api_key) — set it again with `wcat models ai set openai --model gpt-5 --base-url",
+      "speech.example.test refused the key (HTTP 401, invalid_api_key) — set it again with `wcat models ai keys set https://speech.example.test`",
     )
   })
 })

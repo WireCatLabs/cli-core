@@ -21,6 +21,7 @@ export {
   TRANSCRIBE_ENGINES,
   TRANSCRIBE_SETTINGS,
   type TranscribeEngineName,
+  transcribeUrlAllowed,
 } from "./engine-names.js"
 export {
   type Fetch,

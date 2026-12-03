@@ -146,6 +146,33 @@ describe("models ai", () => {
     await expect(run(undefined, "remove", "localhost:11434")).rejects.toMatchObject({ code: "validation_error" })
   })
 
+  it("keys set stores a key for an address alone, leaving the chosen model as it is", async () => {
+    const { run, last, answers, env, keyring } = fixture()
+    await run(undefined, "set", "anthropic", "--model", "m")
+    const before = readFileSync(aiSettingPath(env), "utf8")
+
+    await run(KEY, "keys", "set", "https://speech.example.test/v1")
+
+    expect(last()).toMatchObject({ origin: "https://speech.example.test", stored: true })
+    expect(aiKeys(app, env, keyring).read("https://speech.example.test")?.key).toBe(KEY)
+    expect(readFileSync(aiSettingPath(env), "utf8")).toBe(before)
+    expect(JSON.stringify(answers)).not.toContain(KEY)
+  })
+
+  it("keys set refuses plain http off this computer, an empty key and an agent", async () => {
+    const { run } = fixture()
+    await expect(run(KEY, "keys", "set", "http://speech.example.test")).rejects.toMatchObject({
+      details: { reason: "model.address-refused" },
+    })
+    await expect(run("  ", "keys", "set", "https://speech.example.test")).rejects.toThrow("no key was given")
+    await expect(run(KEY, "keys", "set", "speech.example.test")).rejects.toThrow("https://host")
+
+    const agent = fixture({ CLAUDECODE: "1" })
+    await expect(agent.run(KEY, "keys", "set", "https://speech.example.test")).rejects.toMatchObject({
+      details: { reason: "ai.owner-only" },
+    })
+  })
+
   it("refuses an agent, unless Desktop says the owner clicked", async () => {
     const { run, last } = fixture({ CLAUDECODE: "1" })
 

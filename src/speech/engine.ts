@@ -30,7 +30,7 @@ export interface TranscriptionEngineDeps {
    * The profile's own section, never the shared defaults: sending a business's recordings away is decided for one
    * profile at a time.
    */
-  configured: { transcribe_engine?: unknown; transcribe_model?: unknown }
+  configured: { transcribe_engine?: unknown; transcribe_model?: unknown; transcribe_url?: unknown }
   /** The local speech model; needed when the engine is local. */
   model?: string | undefined
   /**
@@ -114,25 +114,19 @@ const cloudFailure = (
   cloud: CloudSpeech,
   label: string,
   host: string,
-  commands: { rerun: string; toLocal: string; unsetModel: string },
+  commands: { rerun: string; toLocal: string; unsetModel: string; showAddress: string },
   reason: string,
 ): TranscriptionFailure | undefined => {
   const { rerun, toLocal } = commands
-  const store = cloud.keyChangesModel ? "store it (this also makes OpenAI WireCat's shared AI model)" : "store it"
   if (reason === "transcription.no-key")
     return fixed(
       reason,
-      `${label} needs a key and none is stored for ${host}; ${store}`,
+      `${label} needs a key and none is stored for ${host}; store it`,
       cloud.keyCommand ?? null,
       true,
     )
   if (reason === "auth.failed")
-    return fixed(
-      reason,
-      `${label} refused the key; ${store.replace("it", "the right one")}`,
-      cloud.keyCommand ?? null,
-      true,
-    )
+    return fixed(reason, `${label} refused the key; store the right one`, cloud.keyCommand ?? null, true)
   if (reason === "transcription.quota-exhausted")
     return fixed(
       reason,
@@ -166,7 +160,8 @@ const cloudFailure = (
   if (reason === "network.failed")
     return fixed(
       reason,
-      `${host} could not be reached; check the connection and the address (\`wcat models ai show\`), then run it again`,
+      `${host} could not be reached; check the connection and the address (\`${commands.showAddress}\`), then run ` +
+        "it again",
       rerun,
       true,
     )
@@ -248,10 +243,12 @@ export const transcriptionEngine = (deps: TranscriptionEngineDeps): Transcriptio
     app: deps.app,
     env: deps.env,
     keyring: deps.keyring,
+    profile: deps.profile,
     settings: {
       configured: {
         transcribeWith: deps.configured.transcribe_engine,
         transcribeModel: deps.configured.transcribe_model,
+        transcribeUrl: deps.configured.transcribe_url,
       },
     },
     notify: deps.notify,
@@ -280,6 +277,7 @@ export const transcriptionEngine = (deps: TranscriptionEngineDeps): Transcriptio
         rerun: command(rerun),
         toLocal,
         unsetModel: command("config unset transcribe_model"),
+        showAddress: cloud.ownAddress ? command("config show") : "wcat models ai show",
       }
       if (reason === "model.not-downloaded")
         return fixed(

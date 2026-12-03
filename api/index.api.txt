@@ -2341,6 +2341,12 @@ RowShape · interface · row: RowShape;
 RowShape · interface · chars?: number;
 RowShape · interface · };
 RowShape · interface · }
+RunAgent · interface · export interface RunAgent {
+RunAgent · interface · kind: string;
+RunAgent · interface · session_id: string | null;
+RunAgent · interface · from_chat?: true;
+RunAgent · interface · client?: RunClient;
+RunAgent · interface · }
 RunBotCommand · type · export type RunBotCommand = AgentProgram["run"];
 RunContext · type · export type RunContext = Pick<RunMetadata, "cliCommand" | "argv" | "unknownCommand" | "agent" | "via" | "mcp">;
 RunMetadata · interface · export interface RunMetadata {
@@ -3073,6 +3079,7 @@ agentFor · const · stdin: NodeJS.ReadableStream & {
 agentFor · const · isTTY?: boolean;
 agentFor · const · };
 agentFor · const · }, given: Agent | undefined, pad: number, prompt?: Pick<SecretInput, "input" | "output" | "signal">) => Promise<Agent>;
+agentOf · const · export declare const agentOf: (env: NodeJS.ProcessEnv) => RunAgent | undefined;
 answerEntity · const · export declare const answerEntity: (command: Command, name: string, schema: v.GenericSchema, options?: {
 answerEntity · const · project?: v.GenericSchema;
 answerEntity · const · row?: RowShape;

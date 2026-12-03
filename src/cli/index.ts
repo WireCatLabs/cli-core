@@ -182,7 +182,7 @@ export {
   runtime,
   startRun,
 } from "../runs/run.js"
-export { runContextOf, secretInput } from "../runs/run-context.js"
+export { agentOf, type RunAgent, runContextOf, secretInput } from "../runs/run-context.js"
 export {
   type Attempt,
   currentAttempt,
