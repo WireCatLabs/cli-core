@@ -131,6 +131,45 @@ const viewOf = (item: TrackerItem, extra: Record<string, unknown> = {}) => ({
 
 const trackerView = v.looseObject({ kind: v.picklist(TRACKER_KINDS), external_id: text, deleted: v.boolean() })
 
+const maybe = v.optional(v.nullable(v.unknown()))
+
+/** An issue row's fields, so `--json=identifier,due_date` picks them. */
+const issueView = v.looseObject({
+  ...trackerView.entries,
+  ...Object.fromEntries(
+    [
+      "key",
+      "identifier",
+      "title",
+      "description",
+      "url",
+      "state",
+      "state_name",
+      "state_type",
+      "team",
+      "team_key",
+      "project",
+      "project_name",
+      "milestone",
+      "milestone_name",
+      "sprint",
+      "assignee",
+      "assignee_name",
+      "creator",
+      "labels",
+      "parent",
+      "priority",
+      "priority_label",
+      "due_date",
+      "completed_at",
+      "canceled_at",
+      "created_at",
+      "updated_at",
+      "archived_at",
+    ].map((field) => [field, maybe]),
+  ),
+})
+
 const trackerSync = v.strictObject({
   provider: text,
   account: text,
@@ -621,7 +660,7 @@ const addTrackerCommandsDefinition = (program: Command, options: TrackerCommandO
             options.identifiers ? { effects: REMOTE_READ, offline: true } : { effects: LOCAL_READ },
           ),
           "tracker_issue",
-          trackerView,
+          issueView,
         ),
         ISSUES_QUERY,
       ).description("issues copied from the tracker, newest change first; run sync to bring them up to date"),
