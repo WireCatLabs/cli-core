@@ -87,7 +87,7 @@ describe("system events", () => {
     }
   })
 
-  it("filters by type pattern, category, the lowest level and profile; pages by seq", async () => {
+  it("filters by type pattern, categories, levels, tools and profile; pages by seq", async () => {
     const store = await openStore({ path: pathOf(), now: () => START })
     try {
       await store.systemEvents.emit({ type: "sync.started", tool: "tg", profile: "work", subject: "a" })
@@ -97,9 +97,10 @@ describe("system events", () => {
       const types = async (filter: Parameters<typeof store.systemEvents.list>[0]) =>
         (await store.systemEvents.list(filter)).items.map((event) => event.type)
       expect(await types({ types: ["sync.*"] })).toEqual(["sync.started", "sync.finished"])
-      expect(await types({ level: "notice" })).toEqual(["auth.expired", "server.started"])
-      expect(await types({ category: "auth" })).toEqual(["auth.expired"])
-      expect(await types({ profile: "home", tool: "tg" })).toEqual(["server.started"])
+      expect(await types({ levels: ["notice", "error"] })).toEqual(["auth.expired", "server.started"])
+      expect(await types({ categories: ["auth"] })).toEqual(["auth.expired"])
+      expect(await types({ profile: "home", tools: ["tg"] })).toEqual(["server.started"])
+      expect(await types({ tools: ["tg", "mail"], levels: ["error"] })).toEqual(["auth.expired"])
       const first = await store.systemEvents.list({ since: 0, limit: 3 })
       expect([first.items.length, first.hasMore, first.head]).toEqual([3, true, 4])
       expect(await types({ since: first.items.at(-1)?.seq ?? 0 })).toEqual(["server.started"])

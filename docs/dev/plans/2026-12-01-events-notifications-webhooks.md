@@ -384,6 +384,10 @@ Each slice ships on its own and is useful alone.
   `system-events`.
 - **`--profile` is not a flag of its own.** The profile typed as the first word (`tg work system-events list`) narrows
   the list, as in every other command; without one every profile is read and the answer says `profiles: "all"`.
+- **Filters are query fields, and the reader's place is `--cursor`** (the release after 3.10.5), as WC-CMD-12 and the
+  vocabulary's paging flag ask: `system-events list "level:(warning OR error)" type:sync.* tool:tg --cursor 812`.
+  `level:warning` is that level only. `list` answers `next_cursor`; `watch` without `--cursor` starts from now.
+  `--since`, `--type`, `--category`, `--level` and `--tool` in the tables above read as these fields.
 - **`watch` streams with `--jsonl`** (`{"type":"item"}` and `{"type":"reset"}` records), as other persistent commands
   do; `--json` is refused.
 - **`events_store_id` is set when a store is first opened for writing**, not by the migration: the test harness copies

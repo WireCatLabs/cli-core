@@ -187,7 +187,3 @@ export const allowedData = (
       return kind !== undefined && fits(kind, value)
     }),
   ) as Record<string, string | number>
-
-/** `info` < `notice` < `warning` < `error`. */
-export const levelsFrom = (level: SystemEventLevel): SystemEventLevel[] =>
-  SYSTEM_EVENT_LEVELS.slice(SYSTEM_EVENT_LEVELS.indexOf(level))

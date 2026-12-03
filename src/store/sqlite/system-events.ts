@@ -2,7 +2,6 @@ import { CliError } from "@wirecat/cli-base"
 import type { ListResult } from "@wirecat/cli-base/standards"
 import {
   allowedData,
-  levelsFrom,
   SYSTEM_EVENT_LEVELS,
   type SystemEventCategory,
   type SystemEventLevel,
@@ -62,12 +61,11 @@ export interface SystemEvent {
 export interface SystemEventFilter {
   /** Events after this `seq`, oldest first; left out, the newest `limit` of them. */
   since?: number
-  /** Exact types, or `sync.*` for every type of an area. */
+  /** Exact types, or `sync.*` for every type of an area; any of them. */
   types?: string[]
-  category?: SystemEventCategory
-  /** This level and those above it. */
-  level?: SystemEventLevel
-  tool?: string
+  categories?: SystemEventCategory[]
+  levels?: SystemEventLevel[]
+  tools?: string[]
   profile?: string
   limit?: number
   /**
@@ -285,24 +283,23 @@ const listIn = (database: CacheDatabase, filter: SystemEventFilter): SystemEvent
     where.push(clause.sql)
     for (const value of clause.values) values.push(value)
   }
-  for (const [column, value] of [
-    ["category", filter.category],
-    ["tool", filter.tool],
-    ["profile", filter.profile],
+  for (const level of filter.levels ?? [])
+    if (!SYSTEM_EVENT_LEVELS.includes(level))
+      throw new CliError(
+        "validation_error",
+        `"${level}" is not an event level; a level is one of ${SYSTEM_EVENT_LEVELS.join(", ")}`,
+        { param: "level" },
+      )
+  for (const [column, allowed] of [
+    ["category", filter.categories],
+    ["level", filter.levels],
+    ["tool", filter.tools],
+    ["profile", filter.profile === undefined ? undefined : [filter.profile]],
   ] as const)
-    if (value !== undefined) {
-      where.push(`${column} = ?`)
-      values.push(value)
+    if (allowed !== undefined && allowed.length > 0) {
+      where.push(`${column} IN (${allowed.map(() => "?").join(", ")})`)
+      for (const value of allowed) values.push(value)
     }
-  if (filter.level !== undefined) {
-    if (!SYSTEM_EVENT_LEVELS.includes(filter.level))
-      throw new CliError("validation_error", `a level is one of ${SYSTEM_EVENT_LEVELS.join(", ")}`, {
-        param: "level",
-      })
-    const levels = levelsFrom(filter.level)
-    where.push(`level IN (${levels.map(() => "?").join(", ")})`)
-    for (const level of levels) values.push(level)
-  }
   const clause = where.length > 0 ? `WHERE ${where.join(" AND ")}` : ""
   const order = filter.since === undefined ? "DESC" : "ASC"
   const rows = database

@@ -176,6 +176,7 @@ import {
   syncProgress,
 } from "./store-records.js"
 import { storeTable } from "./store-table.js"
+import { systemEvent } from "./system-event.js"
 import { automaticTags, tagChange } from "./tag-change.js"
 import { tagging } from "./tagging.js"
 import { task } from "./task.js"
@@ -391,6 +392,7 @@ export {
   storeReset,
   storeRestore,
   storeTable,
+  systemEvent,
   tagChange,
   tagging,
   task,
@@ -719,6 +721,7 @@ const DECLARED = {
   "recording_run.details": recordingLog as v.GenericSchema,
   recordings_status: recordingsStatus as v.GenericSchema,
   recording_rule_run: recordingRuleRun as v.GenericSchema,
+  system_event: systemEvent,
 } as const
 
 /** Every answer entity, each UTC time with its optional `<key>_local` companion. */
