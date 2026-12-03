@@ -658,6 +658,7 @@ CliEntry · interface · run: (entry: EntryContext) => Promise<number | undefine
 CliEntry · interface · fail: (error: unknown, entry: EntryContext) => number;
 CliEntry · interface · interactive?: (args: readonly string[], tty: boolean) => boolean;
 CliEntry · interface · reasons?: readonly ErrorReason[];
+CliEntry · interface · notifications?: boolean;
 CliEntry · interface · sqlite?: boolean;
 CliEntry · interface · io?: Partial<EntryIo>;
 CliEntry · interface · }

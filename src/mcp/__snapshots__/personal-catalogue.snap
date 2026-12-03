@@ -65,6 +65,11 @@ read  messages transcribe
 read  metadata show
 read  models chats show
 read  models list
+read  notifications list
+read  notifications rules list
+read  notifications rules show
+read  notifications rules test
+read  notifications show
 read  polls show
 read  recipients list
 read  replies consents show
@@ -224,6 +229,11 @@ write models download
 write models keys remove
 write models keys set
 write models set
+write notifications mark-read
+write notifications retry
+write notifications rules create
+write notifications rules delete
+write notifications rules update
 write polls close
 write polls create
 write polls vote

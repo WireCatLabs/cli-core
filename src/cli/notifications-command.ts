@@ -3,7 +3,7 @@ import { CliError } from "@wirecat/cli-base"
 import { annotate } from "@wirecat/cli-base/commands"
 import { type Predicate, type QueryRegistry, queryError, queryFieldsOf } from "@wirecat/cli-base/query"
 import { Command, Option } from "commander"
-import { notification as notificationEntity } from "../entities/notification.js"
+import { notification as notificationEntity, notificationRule } from "../entities/notification.js"
 import {
   DEFAULT_DEDUPE,
   matches,
@@ -36,6 +36,17 @@ export const NOTIFICATIONS_QUERY: QueryRegistry = {
   fields: queryFieldsOf(notificationEntity, {
     native: [...FIELDS],
     examples: { level: "level:error", tool: "tool:tg", rule: "rule:sign-in", read: "read:false" },
+  }).map((field) => (field.native ? { ...field, operators: field.operators.filter((one) => one === "term") } : field)),
+}
+
+const RULE_FIELDS = ["name", "enabled", "shipped"] as const
+
+const RULES_QUERY: QueryRegistry = {
+  entity: "notification_rule",
+  backend: "native",
+  fields: queryFieldsOf(notificationRule, {
+    native: [...RULE_FIELDS],
+    examples: { name: "name:sign-in", enabled: "enabled:false", shipped: "shipped:true" },
   }).map((field) => (field.native ? { ...field, operators: field.operators.filter((one) => one === "term") } : field)),
 }
 
@@ -363,11 +374,27 @@ export const notificationsCommand = upkeepCommand((app: AppIdentity): Command =>
     "the rules that turn system events into notifications: which events, which routes, quiet hours, repeats",
   )
 
-  annotate(rules.command("list"), { examples: [`${tool} notifications rules list`], effects: LOCAL_READ })
+  withQuery(
+    annotate(rules.command("list"), {
+      examples: [`${tool} notifications rules list`, `${tool} notifications rules list enabled:false`],
+      effects: LOCAL_READ,
+    }),
+    RULES_QUERY,
+  )
     .description("every rule, the shipped ones first, with what each takes and where it sends")
-    .action(async function (this: Command) {
+    .action(async function (this: Command, words: QueryWords) {
+      const values = valuesByField(typedQuery(words), RULES_QUERY, "notifications rules list", RULE_FIELDS, (node) =>
+        node.value.toLowerCase(),
+      )
       const saved = (await withStore(this, (store) => store.notificationRules.list())) ?? []
-      const items = rulesInForce(saved).map(ruleShown)
+      const items = rulesInForce(saved)
+        .map(ruleShown)
+        .filter((rule) =>
+          RULE_FIELDS.every((field) => {
+            const wanted = values.get(field)
+            return !wanted || wanted.includes(String(rule[field]).toLowerCase())
+          }),
+        )
       renderAnswer(
         this,
         outputFor(this),

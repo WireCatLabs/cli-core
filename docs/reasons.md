@@ -347,6 +347,13 @@ headings.
 | `name.invalid` | `validation_error` | the name is not valid |  |
 | `name.taken` | `validation_error` | the name is already used |  |
 | `network.host-undeclared` | `configuration_error` | the request went to a host the CLI does not declare, or not the model address's own; nothing was sent |  |
+| `notifications.not-found` | `not_found` | there is no notification by that id; they are kept 30 days | `id` |
+| `notifications.nothing-failed` | `conflict` | the notification failed on no route, so there is nothing to send again | `id` |
+| `notifications.owner-only` | `permission_error` | only the owner changes notification rules or marks notices, not an agent |  |
+| `notifications.rule-exists` | `conflict` | a notification rule by that name exists already | `rule` |
+| `notifications.rule-invalid` | `validation_error` | the notification rule has a wrong or missing field; nothing was saved | `rule`, `problems`, `fix` |
+| `notifications.rule-not-found` | `not_found` | there is no notification rule by that name | `rule` |
+| `notifications.rule-shipped` | `conflict` | a shipped rule cannot be removed; switch it off instead | `rule` |
 | `oauth.declined` | `authentication_error` | the provider's consent was declined |  |
 | `oauth.expired` | `authentication_error` | the provider refused the saved sign-in; sign in again |  |
 | `oauth.failed` | `authentication_error` | the provider returned no offline refresh token |  |

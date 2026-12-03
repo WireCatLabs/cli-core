@@ -99,7 +99,8 @@ export const sendersFor = ({ app, env, system = thisMachine() }: AfterCommandOpt
 }
 
 /**
- * After a command, in the process the owner or an agent started (NEED-11 A): new events become notifications by the
+ * After a command, in the process the owner or an agent started, because no background server exists yet to do it,
+ * and a run never sends on its own behalf: new events become notifications by the
  * rules, and what is due is sent, a few at a time. It never fails the command, and a store without the tables, an
  * older build's, is left alone: no store is opened to tell anyone anything.
  */

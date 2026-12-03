@@ -158,7 +158,7 @@ describe("after a command", () => {
     expect(sent.map((one) => one.route)).toEqual(["os"])
   })
 
-  it("sends outside the computer only from the owner's own command (NEED-11 A)", () => {
+  it("sends outside the computer only from the owner's own command", () => {
     const dir = mkdtempSync(join(tmpdir(), "notifications-senders-"))
     const env = ownerEnv(dir, join(dir, "wirecat.db"))
     const system = {} as ServerSystem

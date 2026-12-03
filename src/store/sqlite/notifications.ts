@@ -5,7 +5,7 @@ import { read, write } from "./transaction.js"
 type Row = Record<string, unknown>
 const DAY = 86_400_000
 
-/** The owner's retention (NEED-13, 2026-12-03): the text goes after 7 days, the rows after 30. */
+/** The text may name what went wrong, so it goes after 7 days; the rows, which only count, after 30. */
 export const NOTIFICATION_RETENTION = { textMs: 7 * DAY, rowsMs: 30 * DAY }
 
 /** How long a command holds the deliveries it is sending; one that dies mid-send leaves them due again after this. */
