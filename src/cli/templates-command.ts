@@ -36,7 +36,8 @@ import {
   refusePromptChannel,
   rulesUsing,
 } from "../recordings/prompt-templates.js"
-import { builtInPrompt, isPromptKey, PROMPT_CHANNEL } from "../recordings/prompts.js"
+import { builtInPrompt, isPromptKey, PROMPT_CHANNEL, PROMPT_PREFIX } from "../recordings/prompts.js"
+import { readGiven } from "../recordings/rules-command.js"
 import { agentOf } from "../runs/run-context.js"
 import { storePath } from "../store/path.js"
 import { type MessageStore, openStore, type TemplateAddress } from "../store/store.js"
@@ -92,7 +93,7 @@ const reportChannelOf = (key: string, channel: string | undefined): ReportChanne
     throw new CliError(
       "validation_error",
       `${key} needs --channel ${REPORT_CHANNELS.join(", ")}; channel ai is for prompts (prompt/…)`,
-      { reason: "template.unknown-key", param: "--channel" },
+      { reason: "template.channel-required", param: "--channel" },
     )
   return channel as ReportChannel
 }
@@ -201,7 +202,7 @@ export const templatesCommand = (app: AppIdentity, options: TemplatesOptions): C
     const language = promptLanguage(given.locale, await ownerLanguageOf(env))
     const address = { key, channel: PROMPT_CHANNEL, language }
     const { current, previous } = await withStore(env, (store) => ({
-      current: promptOf(store, key, language).body,
+      current: promptOf(store, key, language, app.command).body,
       previous: store.templates.history(address, 1)[0]?.body,
     }))
     let draft: string | undefined
@@ -213,7 +214,7 @@ export const templatesCommand = (app: AppIdentity, options: TemplatesOptions): C
         })
       body = previous
     } else if (given.file !== undefined) {
-      body = readFileSync(given.file === "-" ? 0 : given.file, "utf8")
+      body = readGiven(given.file)
     } else {
       draft = join(mkdtempSync(join(tmpdir(), "wirecat-template-")), `${key.replace("/", "-")}.${language}.liquid`)
       writeFileSync(draft, current, { mode: 0o600 })
@@ -310,7 +311,7 @@ export const templatesCommand = (app: AppIdentity, options: TemplatesOptions): C
         const item = await withStore(
           env,
           (store) => {
-            const prompt = promptOf(store, key, language)
+            const prompt = promptOf(store, key, language, app.command)
             return {
               ...address,
               source: prompt.source,
@@ -474,9 +475,9 @@ export const templatesCommand = (app: AppIdentity, options: TemplatesOptions): C
         const language = promptLanguage(given.locale, await ownerLanguageOf(env))
         const prompt =
           given.file === undefined
-            ? await withStore(env, (store) => promptOf(store, key, language), { readOnly: true })
+            ? await withStore(env, (store) => promptOf(store, key, language, app.command), { readOnly: true })
             : undefined
-        const body = prompt?.body ?? readFileSync(given.file === "-" ? 0 : (given.file as string), "utf8")
+        const body = prompt?.body ?? readGiven(given.file as string)
         const { problems, text } = await previewPrompt(body)
         options.output(
           itemOf({
@@ -533,7 +534,7 @@ export const templatesCommand = (app: AppIdentity, options: TemplatesOptions): C
         throw new CliError(
           "validation_error",
           `${key} is your own prompt, with no shipped text to go back to; remove it with: ${app.command} templates delete ${key}`,
-          { reason: "template.unknown-key" },
+          { reason: "template.own-prompt" },
         )
       if (isPromptKey(key)) refusePromptChannel(key, given.channel)
       const { address } = isPromptKey(key)
@@ -573,7 +574,7 @@ export const templatesCommand = (app: AppIdentity, options: TemplatesOptions): C
       checkPromptKey(key)
       const language = promptLanguage(given.locale, await ownerLanguageOf(env))
       const address = { key, channel: PROMPT_CHANNEL, language }
-      const body = readFileSync(given.file === "-" ? 0 : given.file, "utf8")
+      const body = readGiven(given.file)
       await refuseBadPrompt(key, body, given.file === "-" ? undefined : given.file)
       const saved = await withStore(env, (store) => {
         if (builtInPrompt(key) || store.templates.get(address))
@@ -584,7 +585,9 @@ export const templatesCommand = (app: AppIdentity, options: TemplatesOptions): C
           )
         return store.templates.save(address, body, app.command)
       })
-      options.diagnostic(`saved ${key} ${language}; a recording rule's step uses it as "prompt": "${key.slice(7)}"`)
+      options.diagnostic(
+        `saved ${key} ${language}; a recording rule's step uses it as "prompt": "${key.slice(PROMPT_PREFIX.length)}"`,
+      )
       options.output(itemOf({ ...address, created: true, updated_at: new Date(saved.updatedAt).toISOString() }), this)
     })
 
@@ -623,7 +626,7 @@ export const templatesCommand = (app: AppIdentity, options: TemplatesOptions): C
             "not_found",
             `there is no prompt ${key}; see them: ${app.command} templates list channel:ai`,
             {
-              reason: "template.unknown-key",
+              reason: "template.not-found",
             },
           )
         for (const row of rows) store.templates.reset(row)

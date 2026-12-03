@@ -5,10 +5,11 @@ import type { Profiles } from "../search/account-list.js"
 /** The tools whose recordings a rule may take: calls (Beeline, Asterisk), meetings (Zoom, Meet) and Telemost by mail. */
 export const RECORDING_SOURCES = ["beeline", "pbx", "zm", "gcal", "mail"] as const
 
-/** The CRMs whose `activities create comment|task` exists; Bitrix24 and amoCRM get theirs from another slice. */
+/** The CRMs whose `activities create comment|task` exists; Bitrix24's and amoCRM's are not built yet. */
 export const COMMENTING_CRMS = ["hubspot", "attio"] as const
 export const LATER_CRMS = ["b24", "amo"] as const
 
+/** @experimental */
 export const DEFAULT_LIMITS = { recordings_per_run: 20, tokens_per_run: 60_000, tokens_per_day: 1_000_000 } as const
 
 export const OUTPUT_SHAPES = ["text", "note", "tasks"] as const
@@ -18,6 +19,15 @@ const ID = /^[a-z0-9][a-z0-9-]{0,31}$/
 const PROFILE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/
 
+const LOCAL = new Set(["localhost", "127.0.0.1", "[::1]"])
+
+// A rule is exported and shared; a key in its address would travel with it.
+const safeAddress = (text: string) => {
+  const url = new URL(text)
+  if (url.username || url.password || url.search) return false
+  return url.protocol === "https:" || (url.protocol === "http:" && LOCAL.has(url.hostname))
+}
+
 const count = (max: number) => v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(max))
 const profile = v.pipe(v.string(), v.regex(PROFILE, "is not a profile name"))
 const stepRef = v.pipe(v.string(), v.regex(ID, "is not a step id"))
@@ -26,7 +36,16 @@ const MODEL = v.union([
   v.picklist(["default", "agent"]),
   v.strictObject({
     provider: v.picklist(["openai", "anthropic", "ollama"]),
-    base_url: v.optional(v.pipe(v.string(), v.url())),
+    base_url: v.optional(
+      v.pipe(
+        v.string(),
+        v.url(),
+        v.check(
+          safeAddress,
+          "is https, or http on this computer only, with no user, password or key in it; the key stays in the keyring",
+        ),
+      ),
+    ),
     model: v.pipe(v.string(), v.minLength(1)),
   }),
 ])

@@ -31,7 +31,7 @@ export const promptLanguage = (given: string | undefined, owner: string): string
 export const refusePromptChannel = (key: string, channel: string | undefined) => {
   if (channel !== undefined && channel !== PROMPT_CHANNEL)
     throw new CliError("validation_error", `${key} is a prompt, kept on channel ai; leave out --channel`, {
-      reason: "template.unknown-key",
+      reason: "template.prompt-channel",
       param: "--channel",
     })
 }
@@ -67,7 +67,7 @@ const listed = (key: string, language: string, about: string, row: StoredTemplat
 })
 
 /** The body that applies to a prompt in one language, and where it comes from; throws when there is no such prompt. */
-export const promptOf = (store: MessageStore, key: string, language: string) => {
+export const promptOf = (store: MessageStore, key: string, language: string, command: string) => {
   const row = store.templates.get({ key, channel: PROMPT_CHANNEL, language })
   const shipped = builtInPrompt(key)
   if (row) return { body: row.body, source: "stored" as const, row, shipped }
@@ -82,9 +82,9 @@ export const promptOf = (store: MessageStore, key: string, language: string) => 
   throw new CliError(
     "not_found",
     other.length > 0
-      ? `${key} has no ${language} text; it has ${other.join(", ")}. Pass --locale ${other[0]}, or add one: wcat templates create ${key} --locale ${language} --file <file>`
-      : `there is no prompt ${key}. See them: wcat templates list channel:ai. Make it: wcat templates create ${key} --file <file>`,
-    { reason: "template.unknown-key" },
+      ? `${key} has no ${language} text; it has ${other.join(", ")}. Pass --locale ${other[0]}, or add one: ${command} templates create ${key} --locale ${language} --file <file>`
+      : `there is no prompt ${key}. See them: ${command} templates list channel:ai. Make it: ${command} templates create ${key} --file <file>`,
+    { reason: "template.not-found" },
   )
 }
 

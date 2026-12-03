@@ -2,6 +2,12 @@ import { type Entry, validation } from "./sftp-reasons.js"
 
 /** Recording rules and their prompts (`recordings rules`, `templates … prompt/<name>`). */
 export const RECORDINGS: Entry[] = [
+  validation("template.channel-required", "a message template needs --channel; only prompts have none"),
+  validation("template.prompt-channel", "a prompt is kept on channel ai; leave out --channel"),
+  validation("template.own-prompt", "an own prompt has no shipped text to go back to; delete removes it"),
+  ["template.not-found", "not_found", "there is no prompt by that name, or not in that language"],
+  validation("recordings.file-unreadable", "the file given cannot be read; check the path"),
+  validation("recordings.file-exists", "the file is there already; an export never replaces a file"),
   validation("template.prompt-name", "a prompt is prompt/<name>: lower-case letters, digits and dashes"),
   ["template.exists", "conflict", "that prompt exists already in that language; edit changes it"],
   validation("template.built-in", "a built-in prompt cannot be removed; reset puts back its shipped text"),

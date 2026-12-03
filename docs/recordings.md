@@ -33,12 +33,13 @@ releases; until then a saved rule does nothing.
 |---|---|
 | `sources` | tools and profiles, each named: `beeline`, `pbx` (Asterisk), `zm` (Zoom), `gcal` (Meet), `mail` (Telemost). No profile is picked for you |
 | `match` | `kind` (call, meeting, any), `direction` (in, out, any), `min_seconds`, `outcome` (Asterisk only), `client` (`has_phone`, `tags`, `deal_stage`), `participants`, `title_contains`; all must match |
-| `trigger` | `on`: `new` (default), `schedule` with `at` (HH:MM), or `manual` |
+| `trigger` | `on`: `new` (default), `schedule` with `at` (HH:MM, this computer's local time), or `manual` |
 | `transcribe` | `when_missing` (default true) and `wait_hours` (default 24) for a provider's transcript |
 | `steps` | `id`, `prompt` (a prompt's name), `model` (`default`, `agent`, or `{provider, base_url, model}`; the key stays in the keyring), `output` (`text`, `note`, `tasks`), `provider_summary` (`use` or `only`), `max_chars` |
 | `deliver` | `wirecat` (default); `crm` (HubSpot, Attio) with `comment` and `tasks` steps; `notion` with `parent` or `into`; `folder` with a full path and `format` (`markdown`, `obsidian`) |
 | `limits` | per run: `recordings_per_run` (20), `tokens_per_run` (60,000); per day: `tokens_per_day` (1,000,000) |
 | `ask_first` | false by default; true makes every delivery but WireCat wait for the owner |
+| `language` | the language of the outputs: `call` (the call's own, the default) or a code such as `en` |
 
 Bitrix24 and amoCRM cannot take comments from WireCat yet, so a rule that sends to them is refused.
 
@@ -50,14 +51,15 @@ wcat recordings rules list
 wcat recordings rules show "sales calls"
 wcat recordings rules update "sales calls" --field tokens_per_day=2000000
 wcat recordings rules update "sales calls" --status disabled
-wcat recordings rules export "sales calls" --file sales-calls.wirecat.json
+wcat recordings rules export "sales calls" --output sales-calls.wirecat.json
 wcat recordings rules import sales-calls.wirecat.json --name "sales calls 2"
 wcat recordings rules delete "sales calls"
 ```
 
-`create`, `update`, `import` and `delete` are the owner's alone: an agent may read rules and never change one, and MCP
-does not offer them unless the profile allows `mcp.authority`. An export carries the rule and the text of the owner's
-own prompts it uses, never a key or a recording; an import lands switched off.
+`create`, `update`, `import`, `delete` and `export --output` are the owner's alone: an agent, over MCP or in a terminal,
+may read rules and never change one. An export carries the rule and the text of the owner's own prompts its steps use,
+never a key or a recording, and never replaces a file; an import lands switched off, and refuses a file that carries its
+own text for a built-in prompt.
 
 ## Prompts
 

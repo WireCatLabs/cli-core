@@ -289,6 +289,8 @@ write tasks release
 write tasks scan
 write tasks unmerge
 write tasks update
+write templates create
+write templates delete
 write templates edit
 write templates reset
 write topics create

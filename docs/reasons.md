@@ -516,6 +516,8 @@ headings.
 | `record.separated` | `validation_error` | the owner told the one entity these identifiers match apart from them |  |
 | `record.stale-revision` | `validation_error` | the store holds a newer revision of the record |  |
 | `recordings.destination-unsupported` | `validation_error` | the rule sends to a place WireCat cannot write to yet | `rule`, `problems`, `fix` |
+| `recordings.file-exists` | `validation_error` | the file is there already; an export never replaces a file |  |
+| `recordings.file-unreadable` | `validation_error` | the file given cannot be read; check the path |  |
 | `recordings.no-sources` | `validation_error` | the recording rule names no source, so it would never run | `rule`, `problems`, `fix` |
 | `recordings.owner-only` | `permission_error` | only the owner changes recording rules, not an agent |  |
 | `recordings.prompt-conflict` | `conflict` | an imported prompt has other text than the one saved here | `rule`, `prompts` |
@@ -678,13 +680,17 @@ headings.
 | `task.source-url` | `validation_error` | a task's source URL is not an http or https address |  |
 | `task.stale` | `conflict` | the task changed since it was read; read it again |  |
 | `template.built-in` | `validation_error` | a built-in prompt cannot be removed; reset puts back its shipped text |  |
+| `template.channel-required` | `validation_error` | a message template needs --channel; only prompts have none |  |
 | `template.check-failed` | `validation_error` | the template failed its check and was not saved; the message says why |  |
 | `template.exists` | `conflict` | that prompt exists already in that language; edit changes it |  |
 | `template.in-use` | `validation_error` | a recording rule uses the prompt; change the rule's steps first |  |
 | `template.no-editor` | `validation_error` | no editor is set: set VISUAL or EDITOR, or pass the template with --file |  |
 | `template.no-history` | `validation_error` | the template has no earlier body to put back |  |
 | `template.no-renderer` | `validation_error` | nothing renders that template key yet, so a template for it cannot be checked |  |
+| `template.not-found` | `not_found` | there is no prompt by that name, or not in that language |  |
+| `template.own-prompt` | `validation_error` | an own prompt has no shipped text to go back to; delete removes it |  |
 | `template.owner-only` | `permission_error` | only the owner changes a template or a prompt, not an agent |  |
+| `template.prompt-channel` | `validation_error` | a prompt is kept on channel ai; leave out --channel |  |
 | `template.prompt-name` | `validation_error` | a prompt is prompt/<name>: lower-case letters, digits and dashes |  |
 | `template.unknown-key` | `validation_error` | there is no message template by that key |  |
 | `template.unknown-language` | `validation_error` | cli-core ships no template in that language, so one would never be used |  |

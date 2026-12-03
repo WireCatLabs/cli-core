@@ -116,6 +116,8 @@ describe("command effects", () => {
         "skill install",
         "store recover run",
         "store restore",
+        "templates create",
+        "templates delete",
         "templates edit",
         "templates reset",
       ].sort(),

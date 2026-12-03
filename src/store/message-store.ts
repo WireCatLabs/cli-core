@@ -203,7 +203,7 @@ export interface MessageStoreAreas {
   readonly decisionRequests: DecisionRequestStore
   /** The message templates the owner saved over the shipped ones, with every body a change replaced. @experimental */
   readonly templates: TemplateStore
-  /** The owner's recording rules; the pipeline's ledger is read through them. */
+  /** The owner's recording rules. */
   readonly recordingRules: RecordingRulesStore
   /** What each import said, by the source's identity; `ingest` (services) is the way in. @experimental */
   readonly records: RecordStore

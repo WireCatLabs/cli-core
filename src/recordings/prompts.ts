@@ -173,15 +173,14 @@ export const checkPrompt = async (body: string): Promise<string[]> => {
 export const promptVersion = (body: string, shipped: string | undefined) =>
   body === shipped ? "shipped" : createHash("sha256").update(body).digest("hex").slice(0, 12)
 
-/** The body that applies: the owner's, else the shipped one in that language, else the shipped English one. */
+/** The body that applies: the owner's in that language, else the shipped one, else the owner's in another language. */
 export const promptBody = (templates: TemplateStore, name: string, language: string): string | undefined => {
   const key = promptKey(name)
-  const stored =
-    templates.get({ key, channel: PROMPT_CHANNEL, language }) ??
-    templates.list().find((one) => one.key === key && one.channel === PROMPT_CHANNEL)
-  if (stored) return stored.body
+  const own = templates.get({ key, channel: PROMPT_CHANNEL, language })
+  if (own) return own.body
   const shipped = builtInPrompt(key)
-  return shipped ? (shipped.bodies[language as "en" | "ru"] ?? shipped.bodies.en) : undefined
+  if (shipped) return shipped.bodies[language as "en" | "ru"] ?? shipped.bodies.en
+  return templates.list().find((one) => one.key === key && one.channel === PROMPT_CHANNEL)?.body
 }
 
 export const promptExists = (templates: TemplateStore) => {
