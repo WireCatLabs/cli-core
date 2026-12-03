@@ -1,6 +1,7 @@
 import { isRecordType, RECORD_TYPES, roleOf } from "../../domain/record-types.js"
 import { pointerPairs } from "./entity-types.js"
 import type { StoreContext } from "./open.js"
+import { ORGANIZATION_MERGE_KIND } from "./organization-merges.js"
 import type { Row } from "./record-projection.js"
 
 interface Thing {
@@ -12,11 +13,16 @@ interface Thing {
 export const recordRemapOver = ({ database, now }: StoreContext) => {
   /** Whether any row points at the entity: a pointer pair, a foreign key or a record; its own identities do not count. */
   const pointedAt = (type: string, id: number): boolean => {
-    for (const { table, pointer } of pointerPairs(database))
+    for (const { table, pointer } of pointerPairs(database)) {
+      // A proposal to merge it asks whether it is another one; nothing uses it through that.
+      const asked = table === "proposed_actions" ? ` AND kind <> '${ORGANIZATION_MERGE_KIND}'` : ""
       if (
-        database.prepare(`SELECT 1 FROM ${table} WHERE ${pointer}_type = ? AND ${pointer}_id = ? LIMIT 1`).get(type, id)
+        database
+          .prepare(`SELECT 1 FROM ${table} WHERE ${pointer}_type = ? AND ${pointer}_id = ?${asked} LIMIT 1`)
+          .get(type, id)
       )
         return true
+    }
     if (!isRecordType(type)) return false
     const target = RECORD_TYPES[type].table
     const OWN = new Set(["identity_links", "identity_link_events", "organization_identities"])

@@ -210,6 +210,17 @@ it("lets the owner map an unmatched person, and projects what waited on it", asy
   ).rejects.toMatchObject({ code: "not_found" })
 })
 
+it("answers an import-made organization unused when only a proposal to merge it names it", async () => {
+  const { store } = await recordsFixture(handles)
+  const ours = await store.knowledge.addOrganization({ kind: "company", name: "Acme" })
+  await take(store, envelopeOf([upsert("organization", "c-7", { name: "Acme" })]))
+  const made = (await store.records.get({ ...SOURCE, type: "organization", externalId: "c-7" }))?.entity
+  expect((await store.knowledge.matchOrganizations()).proposed).toHaveLength(1)
+
+  const mapped = await store.records.map({ ...SOURCE, type: "organization", externalId: "c-7" }, ours.ref, "owner")
+  expect(mapped).toMatchObject({ entity: ours.ref, unused: made })
+})
+
 it("remaps an import-made organization after the owner confirmed the invoice and payment that name it", async () => {
   const { store } = await recordsFixture(handles)
   const ours = await store.knowledge.addOrganization({ kind: "company", name: "Our client" })
