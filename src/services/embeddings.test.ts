@@ -869,6 +869,20 @@ describe("catching up without --chat", () => {
     await store.close()
   })
 
+  it("stops embedding at `until` without failing, names what is left, and the next run does it", async () => {
+    const { store, embeddings } = await withChats()
+    const stopped = await embeddings.refresh({ model: "tiny", threads: 1, until: Date.now() })
+    expect(stopped.embedded).toEqual([])
+    expect(stopped.left).toEqual(
+      expect.arrayContaining([
+        { chat: "9", needs: "embed" },
+        { chat: "10", needs: "embed" },
+      ]),
+    )
+    expect((await embeddings.refresh({ model: "tiny", threads: 1 })).left).toEqual([])
+    await store.close()
+  })
+
   it("refreshes only the chat named, even one never built", async () => {
     const { store, embeddings } = await withChats()
     const done = await embeddings.refresh({ chat: "11", model: "tiny", threads: 1 })

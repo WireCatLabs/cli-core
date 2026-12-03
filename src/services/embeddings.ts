@@ -45,6 +45,7 @@ export interface EmbeddingsService {
       threads?: number
       /** Stops after this many chunks; the next run resumes. */
       maxChunks?: number
+      check?: () => void
       progress?: (done: number, left: number) => void
     },
   ): Promise<Embedded>
@@ -97,6 +98,8 @@ export interface EmbeddingsService {
 export interface RefreshOptions {
   maxMessages?: number
   check?: () => void
+  /** Epoch ms: embedding stops before a batch that would end later, and `left` names the rest. */
+  until?: number
   chat?: string
   /** A local model id; a remote model is only ever chosen per chat, with the owner's yes. */
   model?: string

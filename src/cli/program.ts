@@ -288,6 +288,7 @@ const isMachine = (words: readonly string[]): boolean =>
   words.some((word) => word === "--json" || word.startsWith("--json=") || word === "--jsonl" || word === COMPACT_FLAG)
 
 const runOnce = async (typed: string[], definition: ProgramDefinition, options: RunOptions): Promise<number> => {
+  const startedAt = new Date()
   const mark = untrustedMarkOf(definition.app, options.env ?? process.env)
   const argv = mark ? typed.map((arg) => withoutRunMarks(arg, mark)) : typed
   const streams = options.streams ?? processStreams
@@ -681,7 +682,15 @@ const runOnce = async (typed: string[], definition: ProgramDefinition, options: 
         profile !== undefined && !/\s/.test(profile) ? [profile] : [],
       )
   } catch (failure) {
-    const settled = await settleFailure(failure, { definition, program, rest: lifted, argv, profile, options })
+    const settled = await settleFailure(failure, {
+      definition,
+      program,
+      rest: lifted,
+      argv,
+      profile,
+      options,
+      startedAt,
+    })
     return report(streams, reporting, failed(definition, program, lifted, failure, settled, debug))
   }
   if (profile !== undefined) program.setOptionValue("profile", profile)
@@ -700,7 +709,7 @@ const runOnce = async (typed: string[], definition: ProgramDefinition, options: 
       `"${profile}" is not a command, so it was read as a profile name — and no command followed it. ` +
       `Run \`${command} --help\` for the commands${asProfile}.`
     const failure = new CliError("validation_error", message, { param: "profile" })
-    const settled = await settleFailure(failure, { definition, program, rest, argv, profile, options })
+    const settled = await settleFailure(failure, { definition, program, rest, argv, profile, options, startedAt })
     return report(streams, reporting, failed(definition, program, rest, failure, settled, debug))
   }
 
@@ -750,11 +759,11 @@ const runOnce = async (typed: string[], definition: ProgramDefinition, options: 
         error.code === "commander.unknownCommand" ? unknownSubcommand(program, rest, message) : { message, next: [] }
       const reason = usageReason(error.code)
       const failure = new CliError("validation_error", hinted.message, reason ? { reason } : {})
-      const settled = await settleFailure(failure, { definition, program, rest, argv, profile, options })
+      const settled = await settleFailure(failure, { definition, program, rest, argv, profile, options, startedAt })
       return report(streams, reporting, failed(definition, program, rest, failure, settled, debug, hinted.next))
     }
     if (!options.agent) error = queryAfterDashes(error, commandAt(program, typedCommandPath(program, rest)), rest)
-    const settled = await settleFailure(error, { definition, program, rest, argv, profile, options })
+    const settled = await settleFailure(error, { definition, program, rest, argv, profile, options, startedAt })
     // An MCP call's profile is the one its server was started for, not a word typed now.
     const told = options.agent
       ? error
@@ -839,6 +848,7 @@ interface Failed {
   argv: string[]
   profile: string | undefined
   options: RunOptions
+  startedAt: Date
 }
 
 const settleFailure = async (failure: unknown, state: Failed): Promise<{ settlementFailed?: true }> => {
@@ -901,7 +911,7 @@ const failureSettings = (
 
 const keepFailure = async (
   failure: unknown,
-  { definition, program, rest, argv, profile, options }: Failed,
+  { definition, program, rest, argv, profile, options, startedAt }: Failed,
 ): Promise<void> => {
   if (wasSettled(failure)) return
   const env = options.env ?? process.env
@@ -913,6 +923,7 @@ const keepFailure = async (
     {
       app: definition.app,
       command,
+      startedAt,
       context: runContextOf({
         bin: definition.app.command,
         command: path ? command : options.agent ? "mcp" : "",

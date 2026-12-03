@@ -38,6 +38,8 @@ export interface RecordingOptions {
   keepStoreDays?: number
   maxBytes?: number
   now?: () => Date
+  /** When the command began, for a failure recorded only after it ended; now if not given. */
+  startedAt?: Date
   /** The caller's trace; otherwise the enclosing run's, otherwise `TRACEPARENT` from `env`. */
   traceId?: string
   /**
@@ -96,7 +98,7 @@ export interface Recording {
 export const startRecording = (options: RecordingOptions): Recording => {
   const streams = options.streams ?? processStreams
   const now = options.now ?? (() => new Date())
-  const startedAt = now()
+  const startedAt = options.startedAt ?? now()
   const runId = newRunId(startedAt, options.command)
   const traceId = options.traceId ?? enclosingTraceId() ?? traceOf(options.env ?? process.env).traceId
 

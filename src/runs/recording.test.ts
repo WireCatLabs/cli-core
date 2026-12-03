@@ -343,6 +343,23 @@ describe("what a run says about how it was started", () => {
   })
 })
 
+describe("a command that opens no run of its own", () => {
+  it("is kept with the time it really took when its deadline ends it", async () => {
+    const root = mkdtempSync(join(tmpdir(), "runs-recording-"))
+    const env = { APP_STATE_DIR: join(root, "state"), APP_CONFIG_DIR: join(root, "config") }
+    const code = await run(
+      ["wait", "--timeout", "200ms"],
+      { app, commands: () => [new Command("wait").action(() => new Promise<void>(() => {}))] },
+      { streams: captureStreams(), tty: false, env },
+    )
+
+    expect(code).not.toBe(0)
+    const [kept] = listRuns(runsDirFor(app, env))
+    expect(kept).toMatchObject({ command: "wait", errorCode: "timeout" })
+    expect(kept?.durationMs).toBeGreaterThanOrEqual(190)
+  })
+})
+
 describe("a failure before the command runs", () => {
   it("is kept, naming the command and keeping what was typed", async () => {
     const { code, runsDir } = await call(["messages", "send", TITLE, "--bogus"])

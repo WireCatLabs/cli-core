@@ -161,6 +161,18 @@ export const withEmbedder = async <T>(
   }
 }
 
+/** Asked before each batch: whether one as slow as the slowest so far would end after `until`. */
+const outOfTime = (until = Number.POSITIVE_INFINITY): (() => boolean) => {
+  let slowest = 0
+  let last: number | undefined
+  return () => {
+    const now = Date.now()
+    if (last !== undefined) slowest = Math.max(slowest, now - last)
+    last = now
+    return now + slowest >= until
+  }
+}
+
 export const embeddingsMaintenance = (
   deps: ServiceDeps,
 ): Pick<EmbeddingsService, "status" | "embed" | "readiness" | "refresh" | "clear"> => {
@@ -180,9 +192,11 @@ export const embeddingsMaintenance = (
       maxChunks = Number.POSITIVE_INFINITY,
       progress,
       check,
+      stop,
     }: {
       maxChunks?: number | undefined
-      check?: () => void
+      check?: (() => void) | undefined
+      stop?: () => boolean
       progress?: ((done: number, left: number) => void) | undefined
     },
   ): Promise<Embedded> => {
@@ -199,6 +213,8 @@ export const embeddingsMaintenance = (
         ...(after ? { after } : {}),
       })
       if (batch.length === 0) break
+      // Chunks are left, so the next run comes back to this chat and its images.
+      if (stop?.()) return { chat: chatId, model: target.id, embedded, skipped }
       after = batch.at(-1)?.hash
       const ready = batch.flatMap(({ hash, lines }) => {
         const text = chunkTextOf(lines)
@@ -339,11 +355,13 @@ export const embeddingsMaintenance = (
     target: EmbeddingTarget,
     embedder: Embedder,
     check: (() => void) | undefined,
+    stop: () => boolean,
   ): Promise<number> => {
     const store = await deps.store()
     const account = await deps.account()
     for (let at = 0; at < items.length; at += target.perBatch) {
       check?.()
+      if (stop()) return at
       const batch = items.slice(at, at + target.perBatch)
       const vectors = await embedder.embed(
         batch.map(({ text }) => text),
@@ -386,11 +404,11 @@ export const embeddingsMaintenance = (
       }
     },
 
-    embed: async (chat, { model: choice, threads, maxChunks, progress }) => {
+    embed: async (chat, { model: choice, threads, maxChunks, progress, check }) => {
       const { chatId } = await found(chat)
       const target = embeddingTarget(deps, choice)
       return withEmbedder(deps, target, choice, { threads }, (embedder) =>
-        embedInto(chatId, target, embedder, { maxChunks, progress }),
+        embedInto(chatId, target, embedder, { maxChunks, progress, check }),
       )
     },
 
@@ -416,6 +434,7 @@ export const embeddingsMaintenance = (
       progress,
       maxMessages,
       check,
+      until,
       messages = true,
     }) => {
       check?.()
@@ -461,16 +480,17 @@ export const embeddingsMaintenance = (
         if (queue.length > 0 || toEmbed?.items.length) {
           await withEmbedder(deps, target, choice, { threads }, async (embedder) => {
             let budget = maxChunks
+            const stop = outOfTime(until)
             for (const { chat } of queue) {
-              if (budget <= 0) break
+              if (budget <= 0 || stop()) break
               check?.()
-              const done = await embedInto(chat, target, embedder, { maxChunks: budget, check })
+              const done = await embedInto(chat, target, embedder, { maxChunks: budget, check, stop })
               budget -= done.embedded + done.skipped
               embedded.push(done)
               progress?.(`chat ${chat}: ${done.embedded} chunks embedded with ${target.id}`)
             }
             if (toEmbed?.items.length && budget > 0) {
-              messagesEmbedded = await embedMessages(toEmbed.items.slice(0, budget), target, embedder, check)
+              messagesEmbedded = await embedMessages(toEmbed.items.slice(0, budget), target, embedder, check, stop)
               progress?.(`${messagesEmbedded} messages embedded with ${target.id}`)
             }
           })

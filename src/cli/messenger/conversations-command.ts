@@ -4,6 +4,7 @@ import { Command, Option } from "commander"
 import { analysisConsents } from "../../analysis/consents.js"
 import { openAnalysis, providerIdentity } from "../../analysis/provider.js"
 import { runAnalysis } from "../../analysis/runner.js"
+import { deadlineMargin } from "../../background/budget.js"
 import { shownSpan, shownTime } from "../../domain/moment.js"
 import { DEFAULT_TEXT_MODEL } from "../../embeddings/models.js"
 import { isLocal } from "../../embeddings/remote.js"
@@ -448,7 +449,11 @@ export const conversationsCommand = (messenger: Messenger): Command => {
 
   const embed = withModelOptions(
     reachesOtherService(
-      annotate(new Command("embed"), { output: { entity: "conversation_embedding" }, effects: REMOTE_WRITE }),
+      annotate(new Command("embed"), {
+        output: { entity: "conversation_embedding" },
+        effects: REMOTE_WRITE,
+        cooperative: true,
+      }),
     )
       .summary("prepare conversation vectors for meaning search")
       .description(
@@ -479,10 +484,15 @@ export const conversationsCommand = (messenger: Messenger): Command => {
     const context = messengerContext(this, messenger)
     refuseLocalWrite(context, messenger.app.command, EMBED_KEY)
     const model = choiceOf(options, messenger, context)
+    const { deadline, signal } = environmentOf(this)
+    const check = () => signal?.throwIfAborted()
     if (options.chat === undefined) {
       localOnly(model, "embedding without --chat")
+      const ends = deadline?.()
       const refreshed = await context.withServices((services) =>
         services.embeddings.refresh({
+          check,
+          ...(ends ? { until: ends.endsAt - deadlineMargin(ends) } : {}),
           build: false,
           model: model as string,
           ...bounds(options),
@@ -512,6 +522,7 @@ export const conversationsCommand = (messenger: Messenger): Command => {
       }
       return services.embeddings.embed(chat, {
         model,
+        check,
         ...(options.threads ? { threads: options.threads } : {}),
         ...(options.maxChunks ? { maxChunks: options.maxChunks } : {}),
         progress: (embedded, left) => context.renderer.note(`${embedded} embedded, ${left} left`),
