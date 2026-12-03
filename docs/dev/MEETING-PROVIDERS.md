@@ -412,7 +412,7 @@ Zoom, Asterisk) declares two profile settings in its own schema, `transcribe_eng
 `transcribe_model`, and hands the profile's own section (never the shared defaults) to `transcriptionEngine`:
 
 ```ts
-const engine = transcriptionEngine({ app, profile, env, keyring, configured, model, notify: renderer.warn, signal })
+const engine = await transcriptionEngine({ app, profile, env, keyring, configured, model, notify: renderer.warn, signal })
 const recognize = (pcm: Pcm) => engine.recognize(pcm)
 const recognition = engine.recognition
 ```

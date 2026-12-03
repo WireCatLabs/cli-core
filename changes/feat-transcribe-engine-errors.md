@@ -1,6 +1,6 @@
 ### Added
 
-- **`transcriptionEngine`: one engine setting for every CLI that transcribes call and meeting recordings.** A profile's
+- **`transcriptionEngine` (async, loaded on first use): one engine setting for every CLI that transcribes call and meeting recordings.** A profile's
   `transcribe_engine` is `local` (the default, nothing leaves the computer) or `openai`, the user's own
   OpenAI-compatible service at the shared AI model's address, with `transcribe_model`. Every refusal comes before any
   recording is read. Its `failure(error, rerun)` turns a failed recording into a fixed message that names the engine,
