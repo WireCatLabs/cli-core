@@ -38,7 +38,15 @@ import { importAccounts, notesScopeOf, searchNotes } from "./notes-search.js"
 import { BUSINESS_WORDS_ONLY, searchBusiness } from "./search-all-business.js"
 import { type MeetingAccountCoverage, type MeetingSearchItem, meetingLane } from "./search-all-meetings.js"
 import { type HeldPeriods, heldPeriodsOf } from "./search-all-periods.js"
-import { PERSON_HITS, type PersonChat, personChats } from "./search-all-person.js"
+import {
+  type Named,
+  PERSON_HITS,
+  type PersonChat,
+  type PersonMail,
+  peopleNamed,
+  personChats,
+  personMail,
+} from "./search-all-person.js"
 import {
   contentWords,
   fusedLane,
@@ -507,9 +515,12 @@ export const searchAll = async (
   let meetings: MeetingAccountCoverage[] | undefined
   const reads: SearchReads = new Map()
 
-  /** A lane's hits; `inside` reads one person's private chat alone, from the archive, and tells the answer nothing. */
-  const messagesOf = async (kind: "messages" | "mail", inside?: PersonChat) => {
-    const given = inside ? [inside.account] : scope?.[kind]
+  /**
+   * A lane's hits; `inside` reads one person's private chat or mail alone, from the archive, and tells the answer
+   * nothing.
+   */
+  const messagesOf = async (kind: "messages" | "mail", inside?: PersonChat | PersonMail) => {
+    const given = inside && "account" in inside ? [inside.account] : scope?.[kind]
     // The server still gets the question as typed: a query that is not a sentence still finds what it holds.
     const discovers = discover && (kind === "mail" || request.backend !== "server")
     const text = inside?.text ?? request.text
@@ -614,13 +625,26 @@ export const searchAll = async (
     return [...fused.values()].sort((a, b) => b.score - a.score).map(({ item }) => item)
   }
 
-  // A failed lookup in a person's chat adds nothing: the lane's own hits stand.
-  const inPersonChats = async (): Promise<SearchAllItem[]> => {
-    if (request.exact || request.quick || request.backend === "server" || !messageAccounts) return []
+  let named: Named[] | undefined
+  // A failed lookup in a person's chat or mail adds nothing: the lane's own hits stand.
+  const inPersonRecords = async (kind: "messages" | "mail"): Promise<SearchAllItem[]> => {
+    if (request.exact || request.quick || request.backend === "server") return []
     try {
+      const where =
+        messageAccounts ?? (await store.accounts.accounts()).filter(({ provider }) => holdsKind(provider, "messages"))
+      named ??= await peopleNamed(store, where, asked.text)
       let hits: SearchAllItem[] = []
-      for (const inside of await personChats(store, messageAccounts, asked.text))
-        hits = hits.concat((await messagesOf("messages", inside)).slice(0, PERSON_HITS))
+      if (kind === "messages")
+        for (const inside of personChats(named, asked.text))
+          hits = hits.concat((await messagesOf("messages", inside)).slice(0, PERSON_HITS))
+      const taken = new Map<string, number>()
+      if (kind === "mail")
+        for (const inside of await personMail(store, named, asked.text)) {
+          const left = inside.hits - (taken.get(inside.group) ?? 0)
+          const more = left > 0 ? (await messagesOf("mail", inside)).slice(0, left) : []
+          taken.set(inside.group, inside.hits - left + more.length)
+          hits = hits.concat(more)
+        }
       return hits
     } catch (error) {
       if (error instanceof CliError) return []
@@ -905,7 +929,8 @@ export const searchAll = async (
           for (const { provider, account } of found.read) accounts.push({ resource, provider, account })
         } else {
           lists.push(await messagesOf(resource))
-          if (resource === "messages") personHits = await inPersonChats()
+          const mine = [...personHits, ...(await inPersonRecords(resource))]
+          personHits = [...new Map(mine.map((item) => [item.ref, item])).values()]
         }
         searched.push(resource)
       } catch (error) {

@@ -2,6 +2,7 @@ import { plainQuery } from "../search/lucene/plain.js"
 import { STOP_WORDS } from "../search/task-similarity.js"
 import { normalize } from "../store/normalize.js"
 import type { AccountKey, MessageStore } from "../store/store.js"
+import type { PersonRecord } from "../store/types.js"
 
 /** How many hits of each named person's chat go on top of the page. */
 export const PERSON_HITS = 3
@@ -61,8 +62,10 @@ const nameWords = (text: string): string[] =>
       ]
     : []
 
-interface Named {
+export interface Named {
   account: AccountKey
+  /** Their id in the account, which finds the person they are across sources. */
+  id: string
   chatId: string
   name: string
 }
@@ -83,7 +86,7 @@ export const peopleNamed = async (store: MessageStore, accounts: AccountKey[], t
         const dialog = (await store.chats.chatsWith(account, id)).find(({ kind }) => kind === "dialog")
         if (!dialog || found.some((one) => one.chatId === dialog.id && one.account.account === account.account))
           continue
-        found.push({ account, chatId: dialog.id, name: name as string })
+        found.push({ account, id, chatId: dialog.id, name: name as string })
       }
     }
   return found
@@ -111,10 +114,64 @@ export interface PersonChat {
  * Shen's shop?") misses their chat: each named person's private chat, with the question to ask inside it. Only for a
  * question in plain words, as typed: a field such as `chat:` says where to look already.
  */
-export const personChats = async (store: MessageStore, accounts: AccountKey[], text: string): Promise<PersonChat[]> =>
-  (await peopleNamed(store, accounts, text)).flatMap(({ account, chatId, name }) => {
-    const rest = withoutName(text, name)
-    if (!parts(rest).some((word) => !STOP_WORDS.has(word))) return []
+export const personChats = (named: readonly Named[], text: string): PersonChat[] =>
+  named.flatMap(({ account, chatId, name }) => {
+    const rest = asked(text, name)
     // A `chat:` in the text, not the request's `chat`, is a filter meaning follows too.
-    return [{ account, chatId, text: `chat:"${chatId.replaceAll('"', '\\"')}" ${plainQuery(rest)}` }]
+    return rest === undefined ? [] : [{ account, chatId, text: `chat:"${quoted(chatId)}" ${rest}` }]
   })
+
+/** A pending proposal's address may be someone else of that name: one hit of it, after the person's own. */
+const PROPOSED_HITS = 1
+const PROPOSALS = 10
+const ADDRESSES = 3
+
+export interface PersonMail {
+  /** The question inside mail from or to one of the person's addresses: its name left out. */
+  text: string
+  /** The most hits all the queries of one `group` give together: a person's own, or a namesake's. */
+  hits: number
+  group: string
+}
+
+const quoted = (value: string) => value.replaceAll('"', '\\"')
+
+const asked = (text: string, name: string): string | undefined => {
+  const rest = withoutName(text, name)
+  return parts(rest).some((word) => !STOP_WORDS.has(word)) ? plainQuery(rest) : undefined
+}
+
+const addressesOf = (person: PersonRecord | undefined): string[] =>
+  (person?.identities ?? []).flatMap(({ provider, id, email, emails }) => [
+    ...(provider === "email" ? [String(id)] : []),
+    ...(email ? [email] : []),
+    ...(emails ?? []),
+  ])
+
+/**
+ * A Telegram contact's mail sits on the same person under another identity, or on a namesake a scan proposed to join
+ * (the same full name in two sources): each named person's mail, from them or to them, theirs first. The proposal is
+ * not the owner's yes, so its mail counts for less.
+ */
+export const personMail = async (store: MessageStore, named: readonly Named[], text: string): Promise<PersonMail[]> => {
+  const queries: PersonMail[] = []
+  const seen = new Set<string>()
+  const add = (addresses: string[], rest: string, hits: number, group: string) => {
+    for (const address of [...new Set(addresses.map((one) => one.toLowerCase()))].slice(0, ADDRESSES)) {
+      if (seen.has(address)) continue
+      seen.add(address)
+      for (const field of ["from", "to"]) queries.push({ text: `${field}:"${quoted(address)}" ${rest}`, hits, group })
+    }
+  }
+  for (const { account, id, name } of named) {
+    const rest = asked(text, name)
+    const person = rest === undefined ? undefined : await store.people.personOf({ provider: account.provider, id })
+    if (rest === undefined || !person) continue
+    add(addressesOf(person), rest, PERSON_HITS, person.uid)
+    const { items } = await store.people.linkProposals({ person: person.uid, limit: PROPOSALS, offset: 0 })
+    for (const { persons } of items)
+      for (const other of persons.filter((one) => one !== `person:${person.uid}`))
+        add(addressesOf(await store.people.personByUid(other.slice("person:".length))), rest, PROPOSED_HITS, other)
+  }
+  return queries.sort((a, b) => b.hits - a.hits)
+}
