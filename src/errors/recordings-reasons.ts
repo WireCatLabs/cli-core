@@ -1,7 +1,9 @@
+import { NOTIFICATIONS, NOTIFICATIONS_DETAILS } from "./notifications-reasons.js"
 import { type Entry, validation } from "./sftp-reasons.js"
 
-/** Recording rules and their prompts (`recordings rules`, `templates … prompt/<name>`). */
+/** The owner's rules: recording rules and their prompts, and notification rules (`notifications rules`). */
 export const RECORDINGS: Entry[] = [
+  ...NOTIFICATIONS,
   validation("template.channel-required", "a message template needs --channel; only prompts have none"),
   validation("template.prompt-channel", "a prompt is kept on channel ai; leave out --channel"),
   validation("template.own-prompt", "an own prompt has no shipped text to go back to; delete removes it"),
@@ -41,6 +43,7 @@ const PROBLEMS = ["rule", "problems", "fix"]
 const FAILURE = ["rule", "recording", "step", "why", "fix", "next", "desktop", "limit"]
 
 export const RECORDINGS_DETAILS: Record<string, readonly string[]> = {
+  ...NOTIFICATIONS_DETAILS,
   "recordings.rule-invalid": PROBLEMS,
   "recordings.no-sources": PROBLEMS,
   "recordings.source-unknown": PROBLEMS,

@@ -124,7 +124,9 @@ export const ruleProblems = (body: Omit<RuleBody, "filter">): RuleProblem[] => {
 
 export const matches = (filter: EventMatch, event: Pick<SystemEvent, "type" | "category" | "level" | "tool">) =>
   (!filter.types?.length ||
-    filter.types.some((type) => (type.endsWith(".*") ? event.type.startsWith(type.slice(0, -1)) : event.type === type))) &&
+    filter.types.some((type) =>
+      type.endsWith(".*") ? event.type.startsWith(type.slice(0, -1)) : event.type === type,
+    )) &&
   (!filter.categories?.length || filter.categories.includes(event.category)) &&
   (!filter.levels?.length || filter.levels.includes(event.level)) &&
   (!filter.tools?.length || filter.tools.includes(event.tool))

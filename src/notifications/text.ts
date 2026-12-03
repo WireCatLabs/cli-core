@@ -11,7 +11,10 @@ type Language = "en" | "ru"
  * Refs and codes only (NEED-4): a notice may leave the computer by e-mail or a bot, so it never carries a title, a
  * name or an address. Each says what happened, to which tool and profile, why, and the command that puts it right.
  */
-const TEXT: Record<Language, Record<string, (event: SystemEvent, line: (words: string) => string) => string>> = {
+const TEXT: Record<
+  Language,
+  Record<string, (event: SystemEvent, line: (words: string, withProfile?: boolean) => string) => string>
+> = {
   en: {
     "auth.expired": (event, line) =>
       `The service refused the sign-in${codeOf(event)}, so nothing syncs. Sign in again: \`${line("session start")}\``,
@@ -78,7 +81,10 @@ export const eventNotice = (event: SystemEvent, language: string): NoticeText =>
     : lang === "ru"
       ? `Событие ${event.type}${codeOf(event)}. Подробно: \`${line(`system-events list type:${event.type}`, false)}\``
       : `Event ${event.type}${codeOf(event)}. Details: \`${line(`system-events list type:${event.type}`, false)}\``
-  return { title, body: event.count > 1 ? `${body}${lang === "ru" ? ` · раз: ${event.count}` : ` · ${event.count} times`}` : body }
+  return {
+    title,
+    body: event.count > 1 ? `${body}${lang === "ru" ? ` · раз: ${event.count}` : ` · ${event.count} times`}` : body,
+  }
 }
 
 /** A held batch for one route, sent as one message when quiet hours end or the hourly limit frees. */

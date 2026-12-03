@@ -88,9 +88,8 @@ export const sendDue = async (
   { now, language, max = 20 }: { now: number; language: string; max?: number },
 ): Promise<SendReport> => {
   const report: SendReport = { sent: 0, failed: 0, waiting: 0 }
-  const due = store.notifications
-    .due(now, 200)
-    .filter(({ delivery }) => delivery.route === "os" || (senders.outbound && delivery.route !== "desktop"))
+  // Without an outbound sender only this computer's notices are claimed; the rest stay due for the owner's command.
+  const due = store.notifications.due(now, 200, senders.outbound ? undefined : ["os"])
   const byRoute = new Map<string, Due[]>()
   for (const one of due) byRoute.set(one.delivery.route, [...(byRoute.get(one.delivery.route) ?? []), one])
   let messages = 0
@@ -98,7 +97,8 @@ export const sendDue = async (
     if (messages >= max) break
     const leaves = !(LOCAL_ROUTES as readonly string[]).includes(route)
     if (leaves && store.notifications.sentOn(route, now - HOUR) >= RATE_PER_HOUR) {
-      for (const { delivery } of group) store.notifications.settle(delivery.id, { status: "held", nextAt: now + 10 * MINUTE })
+      for (const { delivery } of group)
+        store.notifications.settle(delivery.id, { status: "held", nextAt: now + 10 * MINUTE })
       report.waiting += group.length
       continue
     }
@@ -120,7 +120,12 @@ export const sendDue = async (
           )
     for (const { delivery, notification } of group) {
       if (outcome.ok) {
-        store.notifications.settle(delivery.id, { status: "sent", sentAt: now, attempts: delivery.attempts + 1, errorCode: null })
+        store.notifications.settle(delivery.id, {
+          status: "sent",
+          sentAt: now,
+          attempts: delivery.attempts + 1,
+          errorCode: null,
+        })
         report.sent += 1
         continue
       }

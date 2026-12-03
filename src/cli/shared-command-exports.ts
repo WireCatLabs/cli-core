@@ -180,6 +180,7 @@ export const upgradeCommand = sharedCommand(upgradeCommandDefinition)
 import { recordingsCommand as recordingsDefinition } from "../recordings/rules-command.js"
 import { domainListsCommand as domainListsDefinition } from "./domain-lists-command.js"
 import { modelCatalogueCommand as modelCatalogueDefinition } from "./model-catalogue-command.js"
+import { notificationsCommand as notificationsDefinition } from "./notifications-command.js"
 import { systemEventsCommand as systemEventsDefinition } from "./system-events-command.js"
 import { templatesCommand as templatesDefinition } from "./templates-command.js"
 export const modelCatalogueCommand = sharedCommand(modelCatalogueDefinition)
@@ -189,5 +190,7 @@ export const domainListsCommand = sharedCommand(domainListsDefinition)
 export const templatesCommand = sharedCommand(templatesDefinition)
 /** @experimental */
 export const systemEventsCommand = sharedCommand(systemEventsDefinition)
+/** @experimental */
+export const notificationsCommand = sharedCommand(notificationsDefinition)
 /** @experimental */
 export const recordingsCommand = sharedCommand(recordingsDefinition)

@@ -56,6 +56,11 @@ export interface CliEntry {
   /** Whether a crash may print the human form; stdout being a terminal when left out. */
   interactive?: (args: readonly string[], tty: boolean) => boolean
   reasons?: readonly ErrorReason[]
+  /**
+   * False turns off the notices after a command: new system events becoming notifications by the owner's rules, and
+   * what is due being sent. On by default, off when `io` is replaced; it does nothing while the CLI has no store.
+   */
+  notifications?: boolean
   /** Swap a system SQLite that cannot hold the store before anything runs (`ensureSqlite`). */
   sqlite?: boolean
   io?: Partial<EntryIo>
@@ -159,6 +164,11 @@ export const startCli = async (entry: CliEntry): Promise<void> => {
   } finally {
     io.signals.off("SIGINT", sigint).off("SIGTERM", sigterm)
     release()
+  }
+  // A test that replaces the process's parts must not reach the owner's store or this computer's notices.
+  if ((entry.notifications ?? entry.io === undefined) && !controller.signal.aborted) {
+    const { notifyAfterCommand } = await import("../notifications/after-command.js")
+    await notifyAfterCommand({ app: entry.app, env: io.env })
   }
   // The listeners stay: output still flushing after the command can meet the closed pipe too.
   if (closed) io.setExitCode(0)

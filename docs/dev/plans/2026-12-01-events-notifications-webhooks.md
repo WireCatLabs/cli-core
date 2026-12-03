@@ -401,6 +401,28 @@ Each slice ships on its own and is useful alone.
   `store.migrated|reset|restored`, and `events.flooded`. `permission.changed`, `webhook.failed` and
   `notification.failed` join the registry with the slice that writes them.
 
+## Built in slice 2
+
+- **Commands use the vocabulary's words:** `notifications list|show|mark-read|retry` and
+  `notifications rules list|show|create|update|delete|test`. `read` is `mark-read`; `add|set|remove` are
+  `create|update|delete`, as recording rules have them. `rules test` runs a rule over stored events and sends
+  nothing, because `test` in the vocabulary does none of what it reports. There is no global `quiet set`: quiet hours
+  are per rule.
+- **`list` filters with query fields** `level`, `tool`, `rule` and `read` (`read:false` for `--unread`), and pages
+  with `--cursor`.
+- **A rule file** is `{"match": "<system-events query>", "to": [...], "quiet_hours": "22:00-08:00",
+  "bypass_quiet": false, "dedupe": "1h"}`. `match` is the `system-events list` query, parsed once when the rule is
+  saved. Shipped rules are in code; `update` on one saves the owner's copy, and `delete` on that copy restores it.
+- **`schedule.failed` is not a shipped rule:** a schedule already tells the owner by its own `--notify-on` and
+  `--deliver-to`, and a second notice of one failure is noise.
+- **Who sends (NEED-11 A):** `startCli` runs the notices after every command. The first look at a store starts at
+  its newest event, so the history is not told. `os` is shown unless the command came from WireCat Desktop, which
+  shows its own; `desktop` is marked sent at once, for the bell to read. Other routes are sent only when the caller
+  is neither an agent nor read-only; deliveries are claimed for 5 minutes, so two commands at once do not send one
+  twice. Under `commands --serve` the notices wait for the next command.
+- **Not in slice 2 yet:** owner-editable `event/<type>` templates (the text is built in code in English and Russian,
+  refs and codes only), and schedules moving onto the delivery records (they still send by `--deliver-to`).
+
 ## What changed from the first design
 
 - **Events are few and written by the app**, not one per changed row by SQL triggers. The table is `system_events`,

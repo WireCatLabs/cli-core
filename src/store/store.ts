@@ -64,13 +64,13 @@ import { sourceMentionStoreOver } from "./sqlite/mention-sources.js"
 import { transactionsStoreOver } from "./sqlite/money-transactions.js"
 import { noteSearchOver } from "./sqlite/note-search.js"
 import { notesStoreOver } from "./sqlite/notes.js"
+import { notificationRulesOver, notificationsStoreOver } from "./sqlite/notifications.js"
 import type { StoreContext } from "./sqlite/open.js"
 import { openStoreContext, type StoreOptions } from "./sqlite/open-store.js"
 import { ordersStoreOver } from "./sqlite/orders.js"
 import { productsStoreOver } from "./sqlite/products.js"
 import { projectAnnotationStoreOver } from "./sqlite/project-transfer/store.js"
 import { proposedActionsStoreOver } from "./sqlite/proposed-actions.js"
-import { notificationRulesOver, notificationsStoreOver } from "./sqlite/notifications.js"
 import { recordingOutcomesOver } from "./sqlite/recording-outcomes.js"
 import { recordingRulesOver } from "./sqlite/recording-rules.js"
 import { recordStoreOver } from "./sqlite/records.js"
@@ -90,6 +90,11 @@ import { type TagsStore, tagsStoreOver } from "./tags.js"
 import { type AccountVectors, accountVectorsOver, vectorsStoreOver } from "./vectors.js"
 
 export type { ChatHistoryShape, StoredHistorySkip } from "./sqlite/history-skips.js"
+export {
+  DELIVERY_STATUSES,
+  type StoredDelivery,
+  type StoredNotification,
+} from "./sqlite/notifications.js"
 export { BACKFILL_ON_OPEN, type StoreOptions } from "./sqlite/open-store.js"
 export type { ChatScope, NewestMessage, ReplyDelay, WaitingChat } from "./sqlite/reply-times.js"
 export { rollBack } from "./sqlite/rollback-copy.js"

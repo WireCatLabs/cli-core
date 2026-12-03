@@ -40,8 +40,6 @@ const SHAPE = "field:value terms joined by AND, and field:(a OR b) for several v
  */
 export const systemEventMatch = (text: string, command: string, tool: string): SystemEventMatch => {
   const context = { command, guide: LIST_QUERY_GUIDE }
-  const ast = listQuery(text, SYSTEM_EVENTS_QUERY, command)
-  const values = new Map<Field, string[]>()
   const wanted = (node: Predicate): string => {
     if (node.field === "type") {
       const value = node.value.toLowerCase()
@@ -63,12 +61,36 @@ export const systemEventMatch = (text: string, command: string, tool: string): S
       queryError("query.unsupported-placement", node.span, `${node.field} takes one whole value here`, context)
     return node.field === "tool" ? node.value : node.value.toLowerCase()
   }
+  const values = valuesByField(text, SYSTEM_EVENTS_QUERY, command, FIELDS, wanted)
+  const of = (field: Field) => values.get(field)
+  return {
+    ...(of("type") ? { types: of("type") } : {}),
+    ...(of("category") ? { categories: of("category") as SystemEventMatch["categories"] } : {}),
+    ...(of("level") ? { levels: of("level") as SystemEventMatch["levels"] } : {}),
+    ...(of("tool") ? { tools: of("tool") } : {}),
+  }
+}
+
+/**
+ * A typed query read as one list of values per field, AND across fields and OR within one; `wanted` checks and
+ * normalises each value. Anything else is refused with the shape the list takes.
+ */
+export const valuesByField = <F extends string>(
+  text: string,
+  registry: QueryRegistry,
+  command: string,
+  fields: readonly F[],
+  wanted: (node: Predicate) => string,
+): Map<F, string[]> => {
+  const context = { command, guide: LIST_QUERY_GUIDE }
+  const ast = listQuery(text, registry, command)
+  const values = new Map<F, string[]>()
   const take = (field: string, nodes: Predicate[], span: Predicate["span"]) => {
-    if (!(FIELDS as readonly string[]).includes(field))
-      queryError("query.unsupported-field", span, `this list narrows by ${FIELDS.join(", ")}`, context)
-    if (values.has(field as Field))
+    if (!(fields as readonly string[]).includes(field))
+      queryError("query.unsupported-field", span, `this list narrows by ${fields.join(", ")}`, context)
+    if (values.has(field as F))
       queryError("query.unsupported-placement", span, `${field} only once here; ${SHAPE}`, context)
-    values.set(field as Field, nodes.map(wanted))
+    values.set(field as F, nodes.map(wanted))
   }
   const oneFieldOr = (node: QueryNode): Predicate[] | undefined => {
     if (node.kind === "predicate") return [node]
@@ -86,11 +108,5 @@ export const systemEventMatch = (text: string, command: string, tool: string): S
     queryError("query.unsupported-placement", node.span, `this list takes ${SHAPE}`, context)
   }
   if (ast) add(ast.root)
-  const of = (field: Field) => values.get(field)
-  return {
-    ...(of("type") ? { types: of("type") } : {}),
-    ...(of("category") ? { categories: of("category") as SystemEventMatch["categories"] } : {}),
-    ...(of("level") ? { levels: of("level") as SystemEventMatch["levels"] } : {}),
-    ...(of("tool") ? { tools: of("tool") } : {}),
-  }
+  return values
 }

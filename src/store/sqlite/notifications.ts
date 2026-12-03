@@ -8,6 +8,9 @@ const DAY = 86_400_000
 /** The owner's retention (NEED-13, 2026-12-03): the text goes after 7 days, the rows after 30. */
 export const NOTIFICATION_RETENTION = { textMs: 7 * DAY, rowsMs: 30 * DAY }
 
+/** How long a command holds the deliveries it is sending; one that dies mid-send leaves them due again after this. */
+export const CLAIM_MS = 5 * 60_000
+
 export const DELIVERY_STATUSES = ["pending", "sent", "failed", "held", "suppressed"] as const
 /** @experimental */
 export type DeliveryStatus = (typeof DELIVERY_STATUSES)[number]
@@ -95,8 +98,15 @@ export interface NotificationsStore {
   lastOf(rule: string, subject: string | null, key: string, since: number): StoredNotification | undefined
   /** How many went out on `route` since `since`, for the hourly rate limit. */
   sentOn(route: string, since: number): number
-  /** Pending and held deliveries whose time has come, oldest first, with their notification. */
-  due(now: number, limit: number): { delivery: StoredDelivery; notification: StoredNotification }[]
+  /**
+   * Pending and held deliveries whose time has come, oldest first, with their notification, claimed for
+   * `CLAIM_MS`; only on `routes` when given.
+   */
+  due(
+    now: number,
+    limit: number,
+    routes?: readonly string[],
+  ): { delivery: StoredDelivery; notification: StoredNotification }[]
   settle(deliveryId: number, change: DeliveryChange): void
   /** A failed delivery goes back to pending, due now; answers how many. */
   retry(notificationId: number): number
@@ -220,7 +230,9 @@ export const notificationsStoreOver = ({ database, now }: StoreContext): Notific
           return database.prepare("UPDATE notifications SET read_at = ? WHERE read_at IS NULL").run(at).changes
         if (ids.length === 0) return 0
         return database
-          .prepare(`UPDATE notifications SET read_at = ? WHERE read_at IS NULL AND id IN (${ids.map(() => "?").join(", ")})`)
+          .prepare(
+            `UPDATE notifications SET read_at = ? WHERE read_at IS NULL AND id IN (${ids.map(() => "?").join(", ")})`,
+          )
           .run(at, ...ids).changes
       }),
     lastOf: (rule, subject, key, since) => {
@@ -235,22 +247,29 @@ export const notificationsStoreOver = ({ database, now }: StoreContext): Notific
     sentOn: (route, since) =>
       Number(
         database
-          .prepare("SELECT count(*) AS n FROM notification_deliveries WHERE route = ? AND status = 'sent' AND sent_at >= ?")
+          .prepare(
+            "SELECT count(*) AS n FROM notification_deliveries WHERE route = ? AND status = 'sent' AND sent_at >= ?",
+          )
           .get(route, since)?.n,
       ),
-    due: (at, limit) =>
-      read(database, () =>
-        database
+    due: (at, limit, routes) =>
+      write(database, () => {
+        const only = routes ? ` AND route IN (${routes.map(() => "?").join(", ")})` : ""
+        const rows = database
           .prepare(
-            "SELECT * FROM notification_deliveries WHERE status IN ('pending', 'held') AND coalesce(next_at, 0) <= ? " +
-              "ORDER BY coalesce(next_at, 0), id LIMIT ?",
+            "SELECT * FROM notification_deliveries WHERE status IN ('pending', 'held') AND coalesce(next_at, 0) <= ?" +
+              `${only} ORDER BY coalesce(next_at, 0), id LIMIT ?`,
           )
-          .all(at, limit)
-          .map((row) => {
-            const delivery = deliveryOf(row as Row)
-            return { delivery, notification: get(delivery.notificationId) as StoredNotification }
-          }),
-      ),
+          .all(at, ...(routes ?? []), limit)
+          .map((row) => deliveryOf(row as Row))
+        // Claimed for a while, so a second command running at once does not send the same one.
+        const claim = database.prepare("UPDATE notification_deliveries SET next_at = ? WHERE id = ?")
+        for (const delivery of rows) claim.run(at + CLAIM_MS, delivery.id)
+        return rows.map((delivery) => ({
+          delivery,
+          notification: get(delivery.notificationId) as StoredNotification,
+        }))
+      }),
     settle: (deliveryId, change) =>
       write(database, () => {
         const old = database.prepare("SELECT * FROM notification_deliveries WHERE id = ?").get(deliveryId)
@@ -288,7 +307,9 @@ export const notificationsStoreOver = ({ database, now }: StoreContext): Notific
 export const pruneNotifications = (database: CacheDatabase, now: number): number => {
   if (!database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'notifications'").get()) return 0
   database
-    .prepare("UPDATE notifications SET title = NULL, body = NULL WHERE created_at < ? AND (title IS NOT NULL OR body IS NOT NULL)")
+    .prepare(
+      "UPDATE notifications SET title = NULL, body = NULL WHERE created_at < ? AND (title IS NOT NULL OR body IS NOT NULL)",
+    )
     .run(now - NOTIFICATION_RETENTION.textMs)
   return database.prepare("DELETE FROM notifications WHERE created_at < ?").run(now - NOTIFICATION_RETENTION.rowsMs)
     .changes
@@ -325,7 +346,11 @@ const ruleOf = (row: Row): StoredNotificationRule => ({
 })
 
 export const notificationRulesOver = ({ database, now }: StoreContext): NotificationRulesStore => ({
-  list: () => database.prepare("SELECT * FROM notification_rules ORDER BY id").all().map((row) => ruleOf(row as Row)),
+  list: () =>
+    database
+      .prepare("SELECT * FROM notification_rules ORDER BY id")
+      .all()
+      .map((row) => ruleOf(row as Row)),
   get: (name) => {
     const row = database.prepare("SELECT * FROM notification_rules WHERE name = ?").get(name)
     return row ? ruleOf(row as Row) : undefined

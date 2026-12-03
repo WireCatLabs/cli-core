@@ -133,6 +133,7 @@ import { messageSend, messageWrite } from "./message-write.js"
 import { chosenModel, model } from "./model.js"
 import { modelKey, removedModelKey, storedModelKey } from "./model-key.js"
 import { note } from "./note.js"
+import { notification, notificationRule } from "./notification.js"
 import { officialStats } from "./official-stats.js"
 import { person } from "./person.js"
 import { poll, pollChange } from "./poll.js"
@@ -330,6 +331,8 @@ export {
   model,
   modelKey,
   note,
+  notification,
+  notificationRule,
   officialStats,
   organization,
   person,
@@ -722,6 +725,8 @@ const DECLARED = {
   recordings_status: recordingsStatus as v.GenericSchema,
   recording_rule_run: recordingRuleRun as v.GenericSchema,
   system_event: systemEvent,
+  notification,
+  notification_rule: notificationRule,
 } as const
 
 /** Every answer entity, each UTC time with its optional `<key>_local` companion. */
