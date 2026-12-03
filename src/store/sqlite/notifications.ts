@@ -98,15 +98,14 @@ export interface NotificationsStore {
   lastOf(rule: string, subject: string | null, key: string, since: number): StoredNotification | undefined
   /** How many went out on `route` since `since`, for the hourly rate limit. */
   sentOn(route: string, since: number): number
-  /**
-   * Pending and held deliveries whose time has come, oldest first, with their notification, claimed for
-   * `CLAIM_MS`; only on `routes` when given.
-   */
+  /** Pending and held deliveries whose time has come, oldest first, with their notification; only on `routes`. */
   due(
     now: number,
     limit: number,
     routes?: readonly string[],
   ): { delivery: StoredDelivery; notification: StoredNotification }[]
+  /** Holds the deliveries about to be sent for `CLAIM_MS`; answers the ids this caller got. */
+  claim(ids: readonly number[], now: number): number[]
   settle(deliveryId: number, change: DeliveryChange): void
   /** A failed delivery goes back to pending, due now; answers how many. */
   retry(notificationId: number): number
@@ -248,27 +247,33 @@ export const notificationsStoreOver = ({ database, now }: StoreContext): Notific
       Number(
         database
           .prepare(
-            "SELECT count(*) AS n FROM notification_deliveries WHERE route = ? AND status = 'sent' AND sent_at >= ?",
+            // One batched message settles its deliveries with one sent_at, so distinct times count messages.
+            "SELECT count(DISTINCT sent_at) AS n FROM notification_deliveries WHERE route = ? AND status = 'sent' " +
+              "AND sent_at >= ?",
           )
           .get(route, since)?.n,
       ),
-    due: (at, limit, routes) =>
+    due: (at, limit, routes) => {
+      const only = routes ? ` AND route IN (${routes.map(() => "?").join(", ")})` : ""
+      return database
+        .prepare(
+          "SELECT * FROM notification_deliveries WHERE status IN ('pending', 'held') AND coalesce(next_at, 0) <= ?" +
+            `${only} ORDER BY coalesce(next_at, 0), id LIMIT ?`,
+        )
+        .all(at, ...(routes ?? []), limit)
+        .map((row) => {
+          const delivery = deliveryOf(row as Row)
+          return { delivery, notification: get(delivery.notificationId) as StoredNotification }
+        })
+    },
+    claim: (ids, at) =>
       write(database, () => {
-        const only = routes ? ` AND route IN (${routes.map(() => "?").join(", ")})` : ""
-        const rows = database
-          .prepare(
-            "SELECT * FROM notification_deliveries WHERE status IN ('pending', 'held') AND coalesce(next_at, 0) <= ?" +
-              `${only} ORDER BY coalesce(next_at, 0), id LIMIT ?`,
-          )
-          .all(at, ...(routes ?? []), limit)
-          .map((row) => deliveryOf(row as Row))
-        // Claimed for a while, so a second command running at once does not send the same one.
-        const claim = database.prepare("UPDATE notification_deliveries SET next_at = ? WHERE id = ?")
-        for (const delivery of rows) claim.run(at + CLAIM_MS, delivery.id)
-        return rows.map((delivery) => ({
-          delivery,
-          notification: get(delivery.notificationId) as StoredNotification,
-        }))
+        // Only rows still due: a second command that read the same rows gets none of them.
+        const take = database.prepare(
+          "UPDATE notification_deliveries SET next_at = ? WHERE id = ? AND status IN ('pending', 'held') " +
+            "AND coalesce(next_at, 0) <= ?",
+        )
+        return ids.filter((id) => take.run(at + CLAIM_MS, id, at).changes > 0)
       }),
     settle: (deliveryId, change) =>
       write(database, () => {

@@ -85,23 +85,31 @@ type Due = { delivery: StoredDelivery; notification: StoredNotification }
 export const sendDue = async (
   store: Store,
   senders: Senders,
-  { now, language, max = 20 }: { now: number; language: string; max?: number },
+  { now, language, max = 20, deadline }: { now: number; language: string; max?: number; deadline?: () => boolean },
 ): Promise<SendReport> => {
   const report: SendReport = { sent: 0, failed: 0, waiting: 0 }
-  // Without an outbound sender only this computer's notices are claimed; the rest stay due for the owner's command.
+  // Without an outbound sender only this computer's notices are read; the rest stay due for the owner's command.
   const due = store.notifications.due(now, 200, senders.outbound ? undefined : ["os"])
   const byRoute = new Map<string, Due[]>()
   for (const one of due) byRoute.set(one.delivery.route, [...(byRoute.get(one.delivery.route) ?? []), one])
   let messages = 0
-  for (const [route, group] of byRoute) {
-    if (messages >= max) break
+  for (const [route, all] of byRoute) {
+    if (messages >= max || deadline?.()) break
     const leaves = !(LOCAL_ROUTES as readonly string[]).includes(route)
     if (leaves && store.notifications.sentOn(route, now - HOUR) >= RATE_PER_HOUR) {
-      for (const { delivery } of group)
+      for (const { delivery } of all)
         store.notifications.settle(delivery.id, { status: "held", nextAt: now + 10 * MINUTE })
-      report.waiting += group.length
+      report.waiting += all.length
       continue
     }
+    const claimed = new Set(
+      store.notifications.claim(
+        all.map(({ delivery }) => delivery.id),
+        now,
+      ),
+    )
+    const group = all.filter(({ delivery }) => claimed.has(delivery.id))
+    if (group.length === 0) continue
     const only = group.length === 1 ? group[0] : undefined
     const text = only
       ? { title: only.notification.title ?? only.notification.key, body: only.notification.body ?? "" }
@@ -160,8 +168,10 @@ const reachedNone = async (
 ) => {
   if (notification.key === "event/notification.failed") return
   const now = store.notifications.get(notification.id)
-  if (!now || now.deliveries.some((one) => one.status === "sent" || one.status === "pending" || one.status === "held"))
-    return
+  // `desktop` is marked sent when made, whether WireCat Desktop runs or not, so it proves nothing reached the owner.
+  const reached = (one: StoredDelivery) =>
+    one.route !== "desktop" && (one.status === "sent" || one.status === "pending" || one.status === "held")
+  if (!now || now.deliveries.some(reached)) return
   await store.systemEvents
     .emit({
       type: "notification.failed",

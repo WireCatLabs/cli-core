@@ -148,24 +148,27 @@ const refuseName = (name: string) => {
     )
 }
 
-const readJson = (file: string): unknown => {
+const readJson = (file: string, retry: string): unknown => {
   let text: string
   try {
     text = readFileSync(file === "-" ? 0 : file, "utf8")
   } catch (error) {
     throw new CliError(
       "validation_error",
-      `cannot read ${file}: ${(error as NodeJS.ErrnoException).code ?? "unreadable"}; check the path and run the command again`,
-      { reason: "notifications.rule-invalid", param: "--file" },
+      `cannot read ${file}: ${(error as NodeJS.ErrnoException).code ?? "unreadable"}; ` +
+        `give the path of a rule file such as ${EXAMPLE}, then run: ${retry}`,
+      { reason: "notifications.rule-invalid", param: "--file", fix: retry },
     )
   }
   try {
     return JSON.parse(text) as unknown
   } catch {
-    throw new CliError("validation_error", `${file} is not valid JSON; check it with a JSON validator`, {
-      reason: "notifications.rule-invalid",
-      param: "--file",
-    })
+    // The parser's message quotes the file, which may come from someone else.
+    throw new CliError(
+      "validation_error",
+      `${file} is not valid JSON; a rule file looks like ${EXAMPLE}. Fix it, then run: ${retry}`,
+      { reason: "notifications.rule-invalid", param: "--file", fix: retry },
+    )
   }
 }
 
@@ -244,7 +247,8 @@ export const notificationsCommand = upkeepCommand((app: AppIdentity): Command =>
       if (flags.cursor !== undefined && !/^\d+$/.test(flags.cursor))
         throw new CliError(
           "validation_error",
-          `--cursor takes the page.next_cursor of the page before, a whole number, not "${flags.cursor}"`,
+          `--cursor takes the page.next_cursor of the page before, a whole number, not "${flags.cursor}"; ` +
+            `start from the newest with \`${lineOf(this, "notifications list")}\``,
           { param: "cursor" },
         )
       const offset = Number(flags.cursor ?? 0)
@@ -406,7 +410,7 @@ export const notificationsCommand = upkeepCommand((app: AppIdentity): Command =>
       refuseAgent(this, "creates a notification rule")
       refuseName(name)
       const retry = lineOf(this, `notifications rules create ${name} --file ${given.file}`)
-      const body = checkedBody(name, readJson(given.file), retry, tool)
+      const body = checkedBody(name, readJson(given.file, retry), retry, tool)
       const saved = await withStore(
         this,
         (store) => {
@@ -454,7 +458,7 @@ export const notificationsCommand = upkeepCommand((app: AppIdentity): Command =>
         this,
         `notifications rules update ${name}${given.file ? ` --file ${given.file}` : ""}${given.status ? ` --status ${given.status}` : ""}`,
       )
-      const input = given.file === undefined ? undefined : readJson(given.file)
+      const input = given.file === undefined ? undefined : readJson(given.file, retry)
       const saved = await withStore(
         this,
         (store) => {
@@ -517,15 +521,9 @@ export const notificationsCommand = upkeepCommand((app: AppIdentity): Command =>
     .option("--limit <n>", "the newest events to try, 1–1000; 200 if not given", positiveCount("--limit"))
     .action(async function (this: Command, name: string, given: { file?: string; limit?: number }) {
       const limit = Math.min(given.limit ?? 200, 1000)
+      const retry = lineOf(this, `notifications rules test ${name} --file ${given.file}`)
       const fromFile =
-        given.file === undefined
-          ? undefined
-          : checkedBody(
-              name,
-              readJson(given.file),
-              lineOf(this, `notifications rules test ${name} --file ${given.file}`),
-              tool,
-            )
+        given.file === undefined ? undefined : checkedBody(name, readJson(given.file, retry), retry, tool)
       const result = await withStore(this, async (store) => {
         const rule = fromFile ? { name, enabled: true, body: fromFile } : ruleNamed(store, name, this)
         const events = (await store.systemEvents.list({ limit })).items

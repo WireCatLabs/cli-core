@@ -3,10 +3,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { captureStreams } from "@wirecat/cli-base"
 import { describe, expect, it } from "vitest"
+import type { ServerSystem } from "../background/system.js"
 import { notificationsCommand } from "../cli/notifications-command.js"
 import { run } from "../cli/program.js"
 import { openStore } from "../store/store.js"
-import { notifyAfterCommand } from "./after-command.js"
+import { NOTIFICATIONS_OFF, notifyAfterCommand, sendersFor } from "./after-command.js"
 import { notifyEvents, RETRY_AFTER_MS, type Senders, sendDue } from "./engine.js"
 import { quietUntil } from "./rules.js"
 
@@ -155,6 +156,73 @@ describe("after a command", () => {
     await again.close()
     await notifyAfterCommand({ app, env, senders })
     expect(sent.map((one) => one.route)).toEqual(["os"])
+  })
+
+  it("sends outside the computer only from the owner's own command (NEED-11 A)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "notifications-senders-"))
+    const env = ownerEnv(dir, join(dir, "wirecat.db"))
+    const system = {} as ServerSystem
+    expect(sendersFor({ app, env, system }).outbound).toBeTypeOf("function")
+    expect(sendersFor({ app, env: { ...env, AI_AGENT: "claude-code" }, system }).outbound).toBeUndefined()
+    expect(sendersFor({ app, env: { ...env, CLAUDECODE: "1" }, system }).outbound).toBeUndefined()
+    expect(sendersFor({ app, env: { ...env, APP_READ_ONLY: "1" }, system }).outbound).toBeUndefined()
+  })
+
+  it("leaves this computer's notice to WireCat Desktop for what it runs", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "notifications-desktop-"))
+    const env = { ...ownerEnv(dir, join(dir, "wirecat.db")), WIRECAT_CALLER: "desktop" }
+    const system = {
+      run: () => {
+        throw new Error("no notice may be shown")
+      },
+    } as unknown as ServerSystem
+    expect(await sendersFor({ app, env, system }).os("title", "body")).toBe(true)
+  })
+
+  it("does nothing in the sending CLI a notice started", async () => {
+    const { store, env } = await setUp()
+    await store.close()
+    const { sent, senders } = recording()
+    expect(await notifyAfterCommand({ app, env: { ...env, [NOTIFICATIONS_OFF]: "1" }, senders })).toBeUndefined()
+    expect(sent).toEqual([])
+  })
+
+  it("gives a delivery to one sender only, and holds a route past 10 messages an hour", async () => {
+    const { store } = await setUp()
+    const now = Date.UTC(2026, 11, 3, 12)
+    const made = notifyEvents(store, await expired(store), { now, language: "en" })
+    const os = made[0]?.deliveries.find((one) => one.route === "os")?.id as number
+    expect(store.notifications.claim([os], now)).toEqual([os])
+    expect(store.notifications.claim([os], now)).toEqual([])
+
+    const route = "telegram-bot:work/1"
+    for (let at = 0; at < 10; at += 1)
+      store.notifications.create({
+        rule: "own",
+        eventSeq: null,
+        key: "event/sync.failed",
+        level: "error",
+        tool: "tg",
+        profile: "work",
+        subject: `s${at}`,
+        title: "t",
+        body: "b",
+        deliveries: [{ route, status: "sent", sentAt: now - at * 1000 }],
+      })
+    store.notificationRules.save(
+      {
+        name: "bot",
+        body: { match: "type:sync.failed", filter: { types: ["sync.failed"] }, to: [route] },
+        enabled: true,
+      },
+      "tg",
+    )
+    await store.systemEvents.emit({ type: "sync.failed", tool: "tg", profile: "work", subject: "fresh" })
+    notifyEvents(store, (await store.systemEvents.list({ since: 1, limit: 10 })).items, { now, language: "en" })
+    const { sent, senders } = recording()
+    expect((await sendDue(store, senders, { now, language: "en" })).waiting).toBeGreaterThan(0)
+    expect(sent.filter((one) => one.route === route)).toEqual([])
+    await store.close()
   })
 
   it("does nothing where there is no store", async () => {
