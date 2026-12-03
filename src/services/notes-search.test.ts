@@ -267,18 +267,28 @@ describe("a note hit's excerpt", () => {
     )
   })
 
+  it("**gives a short note whole**, its first line too", async () => {
+    const text = "2026-11-12 · Collect the signed acts\n\nThe acts go to accounting by Friday."
+    expect(await excerpt(text, "accounting")).toBe(
+      "2026-11-12 · Collect the signed acts The acts go to accounting by Friday.",
+    )
+  })
+
+  // Past the length a hit is given whole at, so the excerpt picks a place.
+  const filler = `\n${"Weather was mild all week. ".repeat(50)}`
+
   it("**keeps a long matching line alone**", async () => {
     const line = `The parking garage under the office closes at ten, so ${"a car left later stays there ".repeat(2)}overnight.`
-    expect(await excerpt(`${line}\nSpace B2-117`, "parking")).toBe(line)
+    expect(await excerpt(`${line}\nSpace B2-117${filler}`, "parking")).toBe(line)
   })
 
   it("**shows the line holding the most query words**, not the first that holds one", async () => {
-    const text = `Перед матчем разминка обязательна, это правило клуба для всех.\n${"Состав обсудим позже. ".repeat(5)}\nСбор команды перед матчем: клуб, разминочная зона.`
+    const text = `Перед матчем разминка обязательна, это правило клуба для всех.${filler}\n${"Состав обсудим позже. ".repeat(5)}\nСбор команды перед матчем: клуб, разминочная зона.`
     expect(await excerpt(text, "команды перед матчем")).toBe("Сбор команды перед матчем: клуб, разминочная зона.")
   })
 
   it("**stops near 240 characters**", async () => {
-    const found = await excerpt(`Parking\n${"level two by the lift, ".repeat(20)}`, "parking")
+    const found = await excerpt(`Parking\n${"level two by the lift, ".repeat(20)}${filler}`, "parking")
     expect(found?.length).toBe(240)
   })
 })

@@ -1,3 +1,4 @@
+import { withoutFrontMatter } from "../documents/front-matter.js"
 import { createStemmer, type Stemmer } from "../search/stem.js"
 import { fold } from "../store/normalize.js"
 
@@ -49,9 +50,14 @@ export const densestPlace = (text: string, query: string, span: number): number 
  * About `size` characters of `text` on one line, around the place that holds the most words of `query`, or its start
  * when it holds none: enough to tell a hit apart, a fraction of a whole email.
  */
-export const excerpt = (text: string, query: string, size = 240, options: { literal?: boolean } = {}): string => {
+export const excerpt = (
+  text: string,
+  query: string,
+  size = 240,
+  options: { literal?: boolean; whole?: number } = {},
+): string => {
   const flat = text.replace(/\s+/g, " ").trim()
-  if (flat.length <= size) return flat
+  if (flat.length <= Math.max(size, options.whole ?? 0)) return flat
   const lower = flat.toLowerCase()
   const literalWords = new Set((query.match(/[\p{L}\p{N}]+/gu) ?? []).map(fold))
   const found = options.literal
@@ -71,8 +77,55 @@ export const excerpt = (text: string, query: string, size = 240, options: { lite
   return `${start > 0 ? "…" : ""}${flat.slice(start, end).trim()}${end < flat.length ? "…" : ""}`
 }
 
+/**
+ * A search hit's record up to this long is its own excerpt: the agent reads who, when and what in one line instead of
+ * opening it (39 % of an agent's calls were opens in the benchmark of 2026-12-03). Ten such hits stay near 12,000
+ * characters, the most one call should print.
+ */
+export const WHOLE_HIT_CHARS = 1200
+
+const MAX_LINE = 200
+const SHORT_LINE = 80
+/** As much as a message's or a mail's excerpt holds. */
+const MAX_EXCERPT = 240
+
+/** Headings say what the note is, which its title already shows; the excerpt is what it says. */
+const bodyLines = (lines: readonly string[]): string[] =>
+  lines.filter((line) => line.trim() !== "" && !/^#{1,6}\s/.test(line.trim()))
+
+/** A note hit's excerpt: the whole note when short; else the line holding the query's words, with what follows it. */
+export const noteExcerpt = (text: string, query: string): string => {
+  const words = queryWords(query)
+  const wanted = new Set(words.map(stemWord))
+  const wordsIn = (line: string) =>
+    new Set((line.match(/[\p{L}\p{N}]+/gu) ?? []).map(stemWord).filter((stem) => wanted.has(stem))).size
+  const all = withoutFrontMatter(text).split("\n")
+  const body = bodyLines(all)
+  const lines = body.length ? body : all
+  // Its first line too: that line often says what it is and with whom.
+  const flat = lines.join(" ").replace(/\s+/g, " ").trim()
+  if (flat.length <= WHOLE_HIT_CHARS) return flat
+  // The line holding the most of the words, in any form; else the first that holds one as typed.
+  const counts = lines.map(wordsIn)
+  const most = counts.reduce((best, count) => Math.max(best, count), 0)
+  const at = most ? counts.indexOf(most) : lines.findIndex((line) => words.some((w) => line.toLowerCase().includes(w)))
+  const from = at >= 0 ? at : lines.findIndex((line) => line.trim() !== "")
+  const line = (lines[from] ?? "").trim()
+  if (line.length >= SHORT_LINE) return line.slice(0, MAX_LINE)
+  // A short line is a heading ("Note: New parking space"): what the note says follows it.
+  let excerpt = line
+  for (const next of lines.slice(from + 1)) {
+    if (excerpt.length >= MAX_EXCERPT) break
+    if (next.trim()) excerpt += ` ${next.trim()}`
+  }
+  return excerpt.slice(0, MAX_EXCERPT)
+}
+
 /** A hit with its excerpt, taken from where the words were found; the text of that place is not passed on. */
 export const withExcerpt = <T extends { text: string; matchedText?: string }>(
   { matchedText, ...hit }: T,
   query: string,
-): Omit<T, "matchedText"> & { excerpt: string } => ({ ...hit, excerpt: excerpt(matchedText ?? hit.text, query) })
+): Omit<T, "matchedText"> & { excerpt: string } => ({
+  ...hit,
+  excerpt: excerpt(matchedText ?? hit.text, query, 240, { whole: WHOLE_HIT_CHARS }),
+})

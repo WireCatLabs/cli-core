@@ -54,6 +54,7 @@ export const hit = v.strictObject({
   ),
   sender_is_me: about(v.optional(v.boolean()), "A message's, mail's, call's or event's: whether that is the owner."),
   sender_ref: about(v.optional(v.nullable(reference)), "That person's `person:` reference, where the store has one."),
+  recipients: about(v.optional(text), "A mail the owner sent: whom it went to, names joined by commas."),
   found_by: v.optional(v.array(v.picklist(["title", "words", "meaning"]))),
   found_in: about(
     v.optional(v.picklist(["archive", "server", "both"])),

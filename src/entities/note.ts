@@ -33,7 +33,9 @@ export const note = v.strictObject({
   updated_at: time,
   deleted_at: v.optional(v.nullable(time)),
   tags: v.optional(v.array(text)),
-  /** The first line holding a word of a search; a short one goes on with the lines after it. */
+  /** A search hit's: who wrote it, from its front matter's `author:`. */
+  author: v.optional(text),
+  /** The whole note when short, else the first line holding a word of a search and the lines after a short one. */
   excerpt: v.optional(text),
   /** Which halves of a search found it. */
   found_by: v.optional(v.array(v.picklist(["title", "words", "meaning"]))),

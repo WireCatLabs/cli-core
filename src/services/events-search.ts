@@ -8,7 +8,7 @@ import { plainQuery } from "../search/lucene/plain.js"
 import { questionLookup, questionText } from "../search/question-plan.js"
 import type { EventHit, NearestEvent } from "../store/index.js"
 import { type AccountKey, type MessageStore, WHOLE_WORD_TIERS } from "../store/store.js"
-import { excerpt } from "./excerpt.js"
+import { excerpt, WHOLE_HIT_CHARS } from "./excerpt.js"
 import { meaningModel } from "./meaning-model.js"
 import { localModel, storeQuery, withLocal } from "./notes-search.js"
 import { plainQueryText, plainQueryWords, withTitleHits } from "./notes-title-tier.js"
@@ -113,7 +113,7 @@ export const foundEvent = (
   status: hit.event.status ?? null,
   location: hit.event.location,
   ...(hit.url ? { url: hit.url } : {}),
-  excerpt: excerpt(hit.text || (hit.event.title ?? ""), query),
+  excerpt: excerpt(hit.text || (hit.event.title ?? ""), query, 240, { whole: WHOLE_HIT_CHARS }),
   occurrences: hit.occurrences,
   updated_at: new Date(hit.event.updatedAt).toISOString(),
   found_by: foundBy,

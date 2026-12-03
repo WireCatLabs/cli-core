@@ -29,7 +29,7 @@ import type {
 } from "../store/store.js"
 import { nearestCrmActivities } from "./crm-meaning.js"
 import { calendarAccounts, searchEvents } from "./events-search.js"
-import { excerpt } from "./excerpt.js"
+import { excerpt, WHOLE_HIT_CHARS } from "./excerpt.js"
 import type { FoundMessage, SearchFound, SearchQuery } from "./messages.js"
 import { MAX_SEARCH_OFFSET, searchStore } from "./messages-archive-search.js"
 import { filterPks, type MeaningLane, type MeaningSkipped, nearEligible } from "./messages-discovery.js"
@@ -560,7 +560,7 @@ export const searchAll = async (
         account: at.account,
         title: hit.chatTitle,
         timestamp: hit.timestamp,
-        text: hit.excerpt ?? excerpt(hit.text ?? "", request.text),
+        text: hit.excerpt ?? excerpt(hit.text ?? "", request.text, 240, { whole: WHOLE_HIT_CHARS }),
         from: hit.email?.from
           ? { name: hit.email.from.name ?? hit.email.from.address, ref: hit.email.from.ref }
           : { name: hit.senderName, ref: null },
@@ -664,6 +664,7 @@ export const searchAll = async (
               title: hit.title,
               timestamp: hit.updated_at,
               text: hit.excerpt,
+              ...(hit.author === undefined ? {} : { from: { name: hit.author, ref: null } }),
               foundBy: hit.found_by,
             })),
           )
@@ -790,7 +791,9 @@ export const searchAll = async (
                   account: at.account,
                   title: deal.title,
                   timestamp: deal.updatedAt,
-                  text: excerpt([subject, body].filter(Boolean).join("\n"), request.text),
+                  text: excerpt([subject, body].filter(Boolean).join("\n"), request.text, 240, {
+                    whole: WHOLE_HIT_CHARS,
+                  }),
                   foundBy: ["meaning"],
                 }
                 return { hit, score }

@@ -26,6 +26,11 @@ export interface RowShape {
   columns: readonly RowColumn[]
   /** The free text, printed last; the first non-empty field wins. */
   text?: readonly string[]
+  /**
+   * Characters of that text kept, where this row's answer already sized it: a search hit's short record whole. The
+   * default is `TEXT_CHARS`; `--full` keeps all.
+   */
+  chars?: number
   /** An item answer's lists, drawn as rows of another entity: `{ items: "evidence_item" }`. */
   sections?: Readonly<Record<string, string>>
   /** An item answer's fields printed whole, never cut: a cursor that is pasted back. */
@@ -412,7 +417,8 @@ const dayColumn = (rows: readonly { cells: readonly (Cell | undefined)[] }[], sh
   return ordered(days) && new Set(days).size * 3 <= days.length ? index : -1
 }
 
-const rowsOfItems = (items: readonly unknown[], shape: RowShape, clock: Clock, chars: number): Drawn => {
+const rowsOfItems = (items: readonly unknown[], shape: RowShape, clock: Clock, given: number): Drawn => {
+  const chars = given === 0 ? 0 : (shape.chars ?? given)
   const dates: string[] = []
   const rows = items.map((item) => {
     if (!isFields(item)) return { cells: [], text: clean(String(item)) }

@@ -15,7 +15,7 @@ import type { FoundMessage, SearchFound } from "../../services/messages.js"
 import { MAX_SEARCH_OFFSET } from "../../services/messages-archive-search.js"
 import type { MeaningSkipped } from "../../services/messages-discovery.js"
 import type { FoundNote, NotesFoundOf } from "../../services/notes-search.js"
-import type { SearchAllFound, SearchAllItem } from "../../services/search-all.js"
+import type { SearchAllFound, SearchAllItem, SearchAllRecordItem } from "../../services/search-all.js"
 import { heldPeriodLines } from "../../services/search-all-periods.js"
 import type { StoredHistorySkip } from "../../store/store.js"
 import { type ListBody, listOf } from "../envelope.js"
@@ -359,7 +359,7 @@ const DOCUMENT_HIT_UNTRUSTED = ["title", "excerpt"]
 
 /** @experimental */
 export const noteHitItem = (hit: FoundNote): NoteHitItem =>
-  defined({ ...hit, untrusted: hit.kind === "document" ? DOCUMENT_HIT_UNTRUSTED : undefined })
+  defined({ ...hit, untrusted: hit.kind === "document" ? [...DOCUMENT_HIT_UNTRUSTED, "author"] : undefined })
 
 // Numbers and names come from the other side's documents or an import.
 const BUSINESS_UNTRUSTED = Object.fromEntries(
@@ -369,8 +369,8 @@ const BUSINESS_UNTRUSTED = Object.fromEntries(
 /** The text of each kind of `search all` hit that someone other than the owner may have written. */
 const ALL_HIT_UNTRUSTED: Record<HitItem["kind"], string[] | undefined> = {
   message: ["title", "excerpt", "sender_name", "attachments.name"],
-  mail: ["title", "excerpt", "sender_name", "attachments.name"],
-  document: DOCUMENT_HIT_UNTRUSTED,
+  mail: ["title", "excerpt", "sender_name", "recipients", "attachments.name"],
+  document: [...DOCUMENT_HIT_UNTRUSTED, "sender_name"],
   note: undefined,
   // The organizer's name comes from the invitation; a call's other side from the phone's contacts.
   event: ["title", "excerpt", "sender_name"],
@@ -396,6 +396,12 @@ const ALL_HIT_UNTRUSTED: Record<HitItem["kind"], string[] | undefined> = {
   // A memory rests on others' messages, and an agent may have written it from them.
   memory: ["title", "excerpt"],
   post: ["title", "excerpt"],
+}
+
+/** Whom the owner's own mail went to, on one line: the person a hit is about when he wrote it. */
+const recipientsOf = (item: SearchAllRecordItem): string | undefined => {
+  const to = item.email?.to.map(({ name, address }) => name ?? address).filter(Boolean) ?? []
+  return to.length ? to.join(", ") : undefined
 }
 
 /** @experimental */
@@ -437,6 +443,7 @@ export const allHitItem = (item: SearchAllItem): HitItem =>
         sender_name: item.from?.name,
         sender_is_me: item.senderIsMe,
         sender_ref: item.from?.ref,
+        recipients: item.senderIsMe ? recipientsOf(item) : undefined,
         found_by: item.foundBy,
         found_in: item.kind === "message" || item.kind === "mail" ? item.source : undefined,
         match: item.match,

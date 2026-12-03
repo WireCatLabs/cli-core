@@ -45,3 +45,9 @@ export const documentSource = (
     ...(remote && url !== undefined ? { url } : {}),
   }
 }
+
+/** Who wrote a note or document, as its front matter says (`author:`, as Obsidian, Hugo and Jekyll write it). */
+export const noteAuthor = (note: Note): { author?: string } => {
+  const author = (note.frontMatter as Record<string, unknown> | null)?.author
+  return typeof author === "string" && author.trim() ? { author: author.trim() } : {}
+}

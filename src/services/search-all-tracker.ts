@@ -9,7 +9,7 @@ import { plainQuery } from "../search/lucene/plain.js"
 import { questionPeriod } from "../search/question-period.js"
 import { questionLookup, questionText } from "../search/question-plan.js"
 import type { AccountKey, MessageStore, TrackerItem, TrackerNearest } from "../store/store.js"
-import { excerpt } from "./excerpt.js"
+import { excerpt, WHOLE_HIT_CHARS } from "./excerpt.js"
 import type { SearchAllFound, SearchAllRecordItem } from "./search-all.js"
 import {
   contentWords,
@@ -32,7 +32,9 @@ const trackerTitle = ({ kind, record }: TrackerItem): string => {
 }
 
 const trackerExcerpt = ({ kind, record }: TrackerItem, query: string): string =>
-  excerpt([trackerTitleOf(kind, record), trackerBodyOf(kind, record)].filter(Boolean).join("\n"), query)
+  excerpt([trackerTitleOf(kind, record), trackerBodyOf(kind, record)].filter(Boolean).join("\n"), query, 240, {
+    whole: WHOLE_HIT_CHARS,
+  })
 
 /**
  * One hit per tracker item, best first: the copies other sign-ins hold of one item (`items` maps a hit's ref to the

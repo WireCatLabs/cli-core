@@ -101,3 +101,55 @@ it("names an issue's assignee and a comment's author", async () => {
     expect.objectContaining({ kind: "issue_comment", sender_name: "Bob Builder" }),
   )
 })
+
+it("names a note's front-matter author, and gives a short note whole, its first line too", async () => {
+  const store = await openStore({ path: join(mkdtempSync(join(tmpdir(), "who-")), "store.db") })
+  handles.push(store)
+  const folder = await store.notes.addFolder({ name: "vault" })
+  const text = "2026-11-12 · task «Collect the signed acts» · in progress\nThe acts go to accounting by Friday."
+  await store.notes.saveFileNote({
+    folderId: folder.id,
+    path: "acts.md",
+    title: "Acts",
+    text,
+    frontMatter: { author: "Rhea Talbot" },
+  })
+  const [hit] = (
+    await searchAll(await indexed(store), ME, { text: "accounting", limit: 5, exact: true, only: ["notes"] })
+  ).items
+  expect(hit && allHitItem(hit)).toMatchObject({ sender_name: "Rhea Talbot", excerpt: text.replace("\n", " ") })
+})
+
+it("names whom the owner's own mail went to, and keeps a short mail whole", async () => {
+  const store = await openStore({ path: join(mkdtempSync(join(tmpdir(), "who-")), "store.db") })
+  handles.push(store)
+  const mail = { provider: "email", account: "owner@example.test" }
+  const accountId = await store.accounts.saveAccount(mail, { name: null })
+  const body = `${"The flat insurance renews in August, and the broker wants the signed form back. ".repeat(10)}Thanks.`
+  await store.mail.saveThread({
+    accountId,
+    externalId: "thread-1",
+    now: Date.UTC(2026, 7, 2),
+    emails: [
+      {
+        externalId: "<1@example.test>",
+        subject: "Flat insurance",
+        from: { address: "owner@example.test", name: "Owner" },
+        to: [{ address: "senya@example.test", name: "Arseny Volk" }],
+        sentAt: Date.UTC(2026, 7, 2),
+        receivedAt: Date.UTC(2026, 7, 2),
+        bodyText: body,
+      },
+    ],
+  })
+  const [hit] = (await searchAll(await indexed(store), ME, { text: "broker", limit: 5, exact: true, only: ["mail"] }))
+    .items
+  const item = hit && allHitItem(hit)
+  expect(item).toMatchObject({ sender_is_me: true, recipients: "Arseny Volk" })
+  expect(item?.excerpt).toContain("Thanks.")
+})
+
+const indexed = async (store: MessageStore) => {
+  await store.searchIndex.upkeep()
+  return store
+}
