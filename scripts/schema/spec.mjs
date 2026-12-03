@@ -11,11 +11,11 @@ import { annotationTransferTable, documentHistoryTables, documentRemoval } from 
 import { enrichmentTables } from "./enrichments.mjs"
 import { financeTables } from "./finance.mjs"
 import { mailSortingTables } from "./mail-sorting.mjs"
+import { notificationTables } from "./notifications.mjs"
 import { recordingTables } from "./recordings.mjs"
 import { recordTables } from "./records.mjs"
 import { linkRevisionsTable, RELATIONSHIP_KEY, relationshipColumns } from "./relationships.mjs"
 import { senderBotTables } from "./sender-bots.mjs"
-import { notificationTables } from "./notifications.mjs"
 import { systemEventsTables } from "./system-events.mjs"
 import { tagConsolidationTables, taggingTable } from "./tag-consolidations.mjs"
 import { templateSection } from "./templates.mjs"
@@ -986,8 +986,8 @@ const NEW = {
       ],
       keys: ["INDEX (status, created_at)"],
     },
-    ...systemEventsTables,
     ...notificationTables,
+    ...systemEventsTables,
     {
       name: "agent_actions",
       doc: "Every tool an agent called through the CLIs or MCP: who, which tool, at what access tier, on what. The audit trail of what agents did.",

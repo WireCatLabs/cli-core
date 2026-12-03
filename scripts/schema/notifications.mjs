@@ -42,7 +42,10 @@ export const notificationTables = [
     cols: [
       id(),
       fk("notification_id", "notifications", { notnull: true, note: "deleted with the notification" }),
-      c("route", "text", { notnull: true, note: "`os`, `desktop`, `telegram-bot:<profile>/<chat>`, `email:<profile>/<address>`" }),
+      c("route", "text", {
+        notnull: true,
+        note: "`os`, `desktop`, `telegram-bot:<profile>/<chat>`, `email:<profile>/<address>`",
+      }),
       c("status", "text", { notnull: true, note: "`pending`, `sent`, `failed`, `held` or `suppressed`" }),
       c("attempts", "integer", { notnull: true, note: "tries so far" }),
       c("next_at", "integer", { note: "when a pending or held one is tried next" }),
