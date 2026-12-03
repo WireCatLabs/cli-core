@@ -5,6 +5,7 @@ import type { CliError } from "@wirecat/cli-base"
 import * as v from "valibot"
 import { beforeEach, describe, expect, expectTypeOf, it } from "vitest"
 import { levelFor } from "../sends/permissions.js"
+import { transcribeUrlAllowed } from "../speech/engine-names.js"
 import { settingsFor } from "./settings.js"
 
 const { changeSetting, configuredProfiles, resolveSettings } = settingsFor({
@@ -492,6 +493,22 @@ describe("changing a setting", () => {
     expect(() => ids.changeSetting(path(), { profile: "cloud", setting: "phone_number_id", value: "12ab" })).toThrow(
       /phone_number_id cannot be "12ab"/,
     )
+  })
+
+  it("**never shows a refused address back**, since it may carry a key", () => {
+    const addresses = settingsFor(
+      { command: "app", appName: "app-cli", envPrefix: "APP", description: "", version: "0.0.0" },
+      { profile: { transcribe_url: v.optional(v.pipe(v.string(), v.check(transcribeUrlAllowed, "has to be https"))) } },
+    )
+    const refused = () =>
+      addresses.changeSetting(path(), {
+        profile: "work",
+        setting: "transcribe_url",
+        value: "https://user:synthetic-secret@speech.example.test/v1",
+      })
+
+    expect(refused).toThrow("transcribe_url cannot be that address")
+    expect(refused).not.toThrow("synthetic-secret")
   })
 
   it("**writes one permission key at a time**, and refuses a level that is not one", () => {

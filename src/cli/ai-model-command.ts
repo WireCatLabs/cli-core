@@ -83,8 +83,31 @@ const previous = (path: string): AiSetting | undefined => {
 const originOf = (given: string): string => {
   const url = URL.canParse(given) ? new URL(given) : undefined
   if (!url || !["https:", "http:"].includes(url.protocol))
-    throw new CliError("validation_error", "give the address as https://host")
+    throw new CliError("validation_error", "give the address as https://host, such as https://api.openai.com")
   return url.origin
+}
+
+/** Checked as given, not by its origin: a user name or key typed into the address is refused, and never shown back. */
+const keyOriginOf = (app: AppIdentity, given: string): string => {
+  const origin = originOf(given)
+  if (aiAddressAllowed(given) && aiAddressAllowed(origin)) return origin
+  const { host } = new URL(origin)
+  const allowed = aiAddressAllowed(origin) ? origin : `https://${host}`
+  throw new CliError(
+    "validation_error",
+    `the address of ${host} is refused: use https, or http only on this computer, without a user name, key or query ` +
+      `in it: \`${app.command} models ai keys set ${allowed}\``,
+    { reason: "model.address-refused" },
+  )
+}
+
+const removeKey = (app: AppIdentity, options: AiModelCommandOptions, origin: string): Body => {
+  const keys = aiKeys(app, options.env(), options.keyring)
+  const removed = keys.remove(origin)
+  // An older per-tool key or OPENAI_API_KEY/ANTHROPIC_API_KEY still answers for the official addresses.
+  const still = keys.read(origin)?.source ?? null
+  if (still) options.diagnostic(`a key for ${origin} is still found in ${still}; remove it there too`)
+  return itemOf({ origin, removed: removed.length > 0, still_found: still })
 }
 
 /**
@@ -106,23 +129,39 @@ const aiKeysCommand = (app: AppIdentity, options: AiModelCommandOptions): Comman
     .summary("store the key for an address, without choosing a model")
     .description(
       "store the API key for an address, typed at a hidden prompt or piped on stdin — never as an argument; the " +
-        "chosen AI model stays as it is",
+        "chosen AI model stays as it is. One key per host: it replaces the one kept for the same host",
     )
     .argument("<address>", "the service's address, for example https://api.openai.com or https://speech.example.com")
     .option("--from-app", "you did this in WireCat Desktop")
     .action(async function (this: Command, given: string) {
       const env = options.env()
       ownerOnly(this, env, "keys set")
-      const origin = originOf(given)
-      if (!aiAddressAllowed(origin))
-        throw new CliError("validation_error", `${origin} is refused: use https, or http only on this computer`, {
-          reason: "model.address-refused",
-        })
+      const origin = keyOriginOf(app, given)
       const input = options.stdin?.()
       const secret = (await readSecret(`API key for ${origin}: `, input ? { input } : {})).trim()
-      if (!secret) throw new CliError("validation_error", "no key was given; nothing was changed")
+      if (!secret)
+        throw new CliError(
+          "validation_error",
+          `no key was given for ${origin}; nothing was changed. Type it at the prompt or pipe it on stdin: ` +
+            `\`${app.command} models ai keys set ${origin}\``,
+        )
       const source = aiKeys(app, env, options.keyring).write(origin, secret)
       options.output(itemOf({ origin, stored: true, source }), this)
+    })
+  grantsAuthority(
+    annotate(keys.command("remove"), {
+      effects: LOCAL_WRITE,
+      mcp: false,
+      output: { entity: "ai_model", view: "key-removed" },
+      examples: [`${app.command} models ai keys remove https://api.openai.com`],
+    }),
+  )
+    .description("remove the key stored for an address; the chosen AI model stays as it is")
+    .argument("<address>", "the service's address, for example https://api.openai.com")
+    .option("--from-app", "you did this in WireCat Desktop")
+    .action(function (this: Command, given: string) {
+      ownerOnly(this, options.env(), "keys remove")
+      options.output(removeKey(app, options, originOf(given)), this)
     })
   return keys
 }
@@ -234,12 +273,7 @@ export const aiModelCommand = (app: AppIdentity, options: AiModelCommandOptions)
       const setting = given ? undefined : previous(aiSettingPath(env))
       const origin = given ? originOf(given) : setting ? aiOrigin(setting) : ""
       if (!origin) throw new CliError("validation_error", "no model is chosen; name the address")
-      const keys = aiKeys(app, env, options.keyring)
-      const removed = keys.remove(origin)
-      // An older per-tool key or OPENAI_API_KEY/ANTHROPIC_API_KEY still answers for the official addresses.
-      const still = keys.read(origin)?.source ?? null
-      if (still) options.diagnostic(`a key for ${origin} is still found in ${still}; remove it there too`)
-      options.output(itemOf({ origin, removed: removed.length > 0, still_found: still }), this)
+      options.output(removeKey(app, options, origin), this)
     })
   grantsAuthority(
     annotate(ai.command("revoke"), {

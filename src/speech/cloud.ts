@@ -51,23 +51,31 @@ export interface CloudSpeech {
    * `cloudSpeech` still fits; without it a key failure names no command.
    */
   keyCommand?: string
-  /** Kept so a host's own fake still fits; the key command no longer changes the shared AI model, so it is false. */
+  /** @deprecated Never set: `keyCommand` stores the key alone. */
   keyChangesModel?: boolean
 }
 
 /**
- * Where the audio goes: the profile's own `transcribe_url`, else the shared AI model's address when it is OpenAI or
- * compatible (`models ai set openai --base-url …`), else OpenAI's own. The key is the one kept for that address,
- * never another's.
+ * The profile's own `transcribe_url`, checked. A value that is not an allowed address is refused, never skipped: the
+ * audio would go to another service than the one the owner meant. The refusal shows no more than its scheme and host,
+ * since a hand-edited address may carry a key.
  */
-const addressOf = (own: unknown, setting: AiSetting | undefined, refuse: () => CliError): string => {
-  if (typeof own === "string" && own.trim()) {
-    const given = own.trim().replace(/\/+$/, "")
-    if (!modelAddressAllowed(given)) throw refuse()
-    return given
-  }
-  return setting?.provider === "openai" && setting.base_url ? setting.base_url : OPENAI_URL
+const ownAddressOf = (value: unknown, toLocal: string): string | undefined => {
+  if (value === undefined || value === null || value === "") return undefined
+  const given = typeof value === "string" ? value.trim().replace(/\/+$/, "") : ""
+  if (modelAddressAllowed(given)) return given
+  const url = URL.canParse(given) ? new URL(given) : undefined
+  const shown = url?.host && ["https:", "http:"].includes(url.protocol) ? ` (${url.protocol}//${url.host})` : ""
+  throw new CliError(
+    "validation_error",
+    `transcribe_url${shown} is refused: it has to be an https address, or http only on this computer, without a user ` +
+      `name, key or query in it. Set it again, or transcribe on this computer: \`${toLocal}\``,
+    { reason: "model.address-refused" },
+  )
 }
+
+const sharedAddressOf = (setting: AiSetting | undefined): string =>
+  setting?.provider === "openai" && setting.base_url ? setting.base_url : OPENAI_URL
 
 /** `models ai keys` lives in wcat alone, so a call or meeting CLI names wcat's. */
 const keyCommandOf = (origin: string): string => `wcat models ai keys set ${origin}`
@@ -81,18 +89,11 @@ const keyCommandOf = (origin: string): string => `wcat models ai keys set ${orig
 export const cloudSpeech = (deps: CloudSpeechDeps): CloudSpeech | null => {
   const { configured } = deps.settings
   if (configured.transcribeWith !== "openai") return null
-  const own = configured.transcribeUrl
-  const ownAddress = typeof own === "string" && own.trim() !== ""
-  const baseUrl = addressOf(
-    own,
-    ownAddress ? undefined : readAiSetting(aiSettingPath(deps.env)),
-    () =>
-      new CliError(
-        "validation_error",
-        `transcribe_url ${String(own).trim()} is refused: use https, or http only on this computer — \`${typedCommand(deps.app.command, "config set transcribe_url https://…", deps.profile)}\``,
-        { reason: "model.address-refused" },
-      ),
+  const own = ownAddressOf(
+    configured.transcribeUrl,
+    typedCommand(deps.app.command, "config set transcribe_engine local", deps.profile),
   )
+  const baseUrl = own ?? sharedAddressOf(readAiSetting(aiSettingPath(deps.env)))
   const origin = aiOrigin({ provider: "openai", base_url: baseUrl })
   const host = new URL(origin).host
   const official = origin === "https://api.openai.com"
@@ -114,10 +115,9 @@ export const cloudSpeech = (deps: CloudSpeechDeps): CloudSpeech | null => {
   let told = false
   return {
     baseUrl,
-    ownAddress,
+    ownAddress: own !== undefined,
     leavesComputer,
     keyCommand: setKey,
-    keyChangesModel: false,
     recognition: { engine: official ? "openai" : host, model },
     recognize: async (audio, options = {}) => {
       if (!told) {

@@ -950,7 +950,9 @@ export const settingsFor = <T extends object = Record<never, never>>(
       const asText = tried(value.trim())
       if (!asText.added) ({ changed, added } = asText)
     }
-    if (added) throw new CliError("validation_error", `${setting} cannot be "${value}": ${added.what}`)
+    // A refused address may carry a key or a password, so it is never shown back.
+    const shown = setting.endsWith("_url") || value.includes("://") ? "that address" : `"${value}"`
+    if (added) throw new CliError("validation_error", `${setting} cannot be ${shown}: ${added.what}`)
     const checked = v.safeParse(readSchema, changed)
     saveConfigFile(path, withDefaults(checked.success ? checked.output : changed).config)
     return valueAt(checked.success ? checked.output : changed, at) ?? null

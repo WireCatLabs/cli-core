@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs"
+import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { memoryKeyring } from "@wirecat/cli-base/testing"
@@ -103,12 +103,32 @@ describe("cloud speech for a host's recordings", () => {
     expect(fetch.mock.calls[0]?.[1].headers).toEqual({ authorization: `Bearer ${KEY}` })
   })
 
-  it("**refuses a transcribe_url in plain http off this computer**, naming the setting and its fix", () => {
-    const { deps } = setUp({ transcribeWith: "openai", transcribeUrl: "http://speech.example.test/v1" })
-
-    expect(() => cloudSpeech({ ...deps, profile: "office" })).toThrow(
-      "transcribe_url http://speech.example.test/v1 is refused: use https, or http only on this computer — `pbx office config set transcribe_url https://…`",
+  it("**names the transcribe_url's own address when no key is kept for it**, whatever the shared model is", () => {
+    const { deps, env } = setUp(
+      { transcribeWith: "openai", transcribeUrl: "https://own.example.test/v1" },
+      { baseUrl: "https://shared.example.test/v1" },
     )
+    writeFileSync(aiSettingPath(env), JSON.stringify({ ai: { provider: "broken" } }))
+
+    expect(() => cloudSpeech(deps)).toThrow(
+      "no key for own.example.test — `wcat models ai keys set https://own.example.test`",
+    )
+  })
+
+  it.each([
+    "http://speech.example.test/v1",
+    `https://user:${KEY}@speech.example.test/v1`,
+    `https://speech.example.test/v1?key=${KEY}`,
+    `user:${KEY}@speech.example.test`,
+    123,
+    ["https://speech.example.test/v1"],
+  ])("**refuses a transcribe_url it cannot use and never shows a key in it** (%#)", (transcribeUrl) => {
+    const { deps } = setUp({ transcribeWith: "openai", transcribeUrl })
+    const refused = () => cloudSpeech({ ...deps, profile: "office" })
+
+    expect(refused).toThrow("transcribe_url")
+    expect(refused).toThrow("`pbx office config set transcribe_engine local`")
+    expect(refused).not.toThrow(KEY)
   })
 
   it("**refuses with local only on**, and in a read-only process, before any audio is read", () => {

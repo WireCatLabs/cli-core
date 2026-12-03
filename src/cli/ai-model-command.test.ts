@@ -157,6 +157,17 @@ describe("models ai", () => {
     expect(aiKeys(app, env, keyring).read("https://speech.example.test")?.key).toBe(KEY)
     expect(readFileSync(aiSettingPath(env), "utf8")).toBe(before)
     expect(JSON.stringify(answers)).not.toContain(KEY)
+
+    await run(undefined, "keys", "remove", "https://speech.example.test/v1")
+
+    expect(last()).toMatchObject({ origin: "https://speech.example.test", removed: true, still_found: null })
+    expect(readFileSync(aiSettingPath(env), "utf8")).toBe(before)
+  })
+
+  it("keys set keeps a key for a service on this computer too", async () => {
+    const { run, env, keyring } = fixture()
+    await run(KEY, "keys", "set", "http://127.0.0.1:8000/v1")
+    expect(aiKeys(app, env, keyring).read("http://127.0.0.1:8000")?.key).toBe(KEY)
   })
 
   it("keys set refuses plain http off this computer, an empty key and an agent", async () => {
@@ -164,13 +175,24 @@ describe("models ai", () => {
     await expect(run(KEY, "keys", "set", "http://speech.example.test")).rejects.toMatchObject({
       details: { reason: "model.address-refused" },
     })
+    for (const address of [`https://user:${KEY}@speech.example.test`, `https://speech.example.test/?key=${KEY}`]) {
+      const refused = run(KEY, "keys", "set", address)
+      await expect(refused).rejects.toThrow("`fixture models ai keys set https://speech.example.test`")
+      await expect(refused).rejects.not.toThrow(KEY)
+    }
     await expect(run("  ", "keys", "set", "https://speech.example.test")).rejects.toThrow("no key was given")
     await expect(run(KEY, "keys", "set", "speech.example.test")).rejects.toThrow("https://host")
 
     const agent = fixture({ CLAUDECODE: "1" })
-    await expect(agent.run(KEY, "keys", "set", "https://speech.example.test")).rejects.toMatchObject({
-      details: { reason: "ai.owner-only" },
-    })
+    for (const verb of ["set", "remove"])
+      await expect(agent.run(KEY, "keys", verb, "https://speech.example.test")).rejects.toMatchObject({
+        details: { reason: "ai.owner-only" },
+      })
+    await agent.run(KEY, "keys", "set", "https://speech.example.test", "--from-app")
+    expect(agent.last()).toMatchObject({ stored: true })
+    await expect(run(KEY, "keys", "set", "http://u:k@127.0.0.1:8000/v1")).rejects.toThrow(
+      "`fixture models ai keys set http://127.0.0.1:8000`",
+    )
   })
 
   it("refuses an agent, unless Desktop says the owner clicked", async () => {

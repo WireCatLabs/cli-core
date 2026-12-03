@@ -186,9 +186,8 @@ export const modelCatalogueCommand = upkeepCommand((app: AppIdentity, options: M
     models.addCommand(chatSendingCommand(app, options))
     models.addCommand(pictureReadingCommand(app, options))
   }
-  if (options.jsonOption)
-    for (const command of models.commands.flatMap((one) => (one.commands.length ? one.commands : [one])))
-      command.option("--json", "print JSON")
+  const leaves = (group: Command): Command[] => (group.commands.length ? group.commands.flatMap(leaves) : [group])
+  if (options.jsonOption) for (const command of leaves(models)) command.option("--json", "print JSON")
   return models
 })
 

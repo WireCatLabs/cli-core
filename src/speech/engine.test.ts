@@ -224,9 +224,15 @@ describe("the engine a profile transcribes with", () => {
     expect(failed("audio.unreadable")).toMatchObject({ stopsRun: false, fix: null })
     expect(failed("audio.needs-ffmpeg")?.message).toContain("install ffmpeg")
     expect(failed("transcription.model-unknown")).toMatchObject({
-      fix: "beeline work config unset transcribe_model",
+      fix: "beeline work config set transcribe_engine local",
       stopsRun: true,
     })
+    expect(failed("transcription.model-unknown")?.message).toContain("transcribe_url")
+    const named = transcriptionEngine({ ...deps, configured: { ...deps.configured, transcribe_model: "whisper-9" } })
+    expect(
+      named.failure(new CliError("validation_error", "any", { reason: "transcription.model-unknown" }), "any"),
+    ).toMatchObject({ fix: "beeline work config unset transcribe_model" })
+    expect(failed("network.failed")?.message).toContain("`wcat models ai show`")
     expect(engine.failure(new Error("library text"), "meetings transcribe id:7")).toBeUndefined()
   })
 

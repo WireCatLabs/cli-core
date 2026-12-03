@@ -114,7 +114,7 @@ const cloudFailure = (
   cloud: CloudSpeech,
   label: string,
   host: string,
-  commands: { rerun: string; toLocal: string; unsetModel: string; showAddress: string },
+  commands: { rerun: string; toLocal: string; unsetModel: string | undefined; showAddress: string },
   reason: string,
 ): TranscriptionFailure | undefined => {
   const { rerun, toLocal } = commands
@@ -138,8 +138,11 @@ const cloudFailure = (
   if (reason === "transcription.model-unknown")
     return fixed(
       reason,
-      `${label} does not know that speech model; go back to the default one`,
-      commands.unsetModel,
+      commands.unsetModel
+        ? `${label} does not know that speech model; go back to the default one`
+        : `${label} does not know its default speech model, or the address is not its base URL, which usually ends in ` +
+            "/v1; set transcribe_model or transcribe_url, or transcribe on this computer",
+      commands.unsetModel ?? toLocal,
       true,
     )
   if (reason === "access.denied")
@@ -276,7 +279,7 @@ export const transcriptionEngine = (deps: TranscriptionEngineDeps): Transcriptio
       const commands = {
         rerun: command(rerun),
         toLocal,
-        unsetModel: command("config unset transcribe_model"),
+        unsetModel: deps.configured.transcribe_model ? command("config unset transcribe_model") : undefined,
         showAddress: cloud.ownAddress ? command("config show") : "wcat models ai show",
       }
       if (reason === "model.not-downloaded")
