@@ -3158,6 +3158,8 @@ answerSchema · const · readonly window: v.OptionalSchema<v.StrictObjectSchema<
 answerSchema · const · readonly since: v.OptionalSchema<v.SchemaWithPipe<readonly [v.StringSchema<undefined>, v.IsoTimestampAction<string, "an ISO 8601 time in UTC">, v.EndsWithAction<string, "Z", "an ISO 8601 time in UTC, ending in `Z`">]>, undefined>;
 answerSchema · const · readonly until: v.OptionalSchema<v.SchemaWithPipe<readonly [v.StringSchema<undefined>, v.IsoTimestampAction<string, "an ISO 8601 time in UTC">, v.EndsWithAction<string, "Z", "an ISO 8601 time in UTC, ending in `Z`">]>, undefined>;
 answerSchema · const · }, undefined>, undefined>;
+answerSchema · const · readonly as_of: v.OptionalSchema<v.SchemaWithPipe<readonly [v.StringSchema<undefined>, v.IsoTimestampAction<string, "an ISO 8601 time in UTC">, v.EndsWithAction<string, "Z", "an ISO 8601 time in UTC, ending in `Z`">]>, undefined>;
+answerSchema · const · readonly stale: v.OptionalSchema<v.BooleanSchema<undefined>, undefined>;
 answerSchema · const · readonly ranking: v.OptionalSchema<v.StrictObjectSchema<{
 answerSchema · const · readonly applied: v.BooleanSchema<undefined>;
 answerSchema · const · readonly reason_id: v.OptionalSchema<v.SchemaWithPipe<readonly [v.StringSchema<undefined>, v.RegexAction<string, "dotted lower-case words, such as `page.next`">]>, undefined>;
@@ -3252,6 +3254,8 @@ answerSchema · const · readonly window: v.OptionalSchema<v.StrictObjectSchema<
 answerSchema · const · readonly since: v.OptionalSchema<v.SchemaWithPipe<readonly [v.StringSchema<undefined>, v.IsoTimestampAction<string, "an ISO 8601 time in UTC">, v.EndsWithAction<string, "Z", "an ISO 8601 time in UTC, ending in `Z`">]>, undefined>;
 answerSchema · const · readonly until: v.OptionalSchema<v.SchemaWithPipe<readonly [v.StringSchema<undefined>, v.IsoTimestampAction<string, "an ISO 8601 time in UTC">, v.EndsWithAction<string, "Z", "an ISO 8601 time in UTC, ending in `Z`">]>, undefined>;
 answerSchema · const · }, undefined>, undefined>;
+answerSchema · const · readonly as_of: v.OptionalSchema<v.SchemaWithPipe<readonly [v.StringSchema<undefined>, v.IsoTimestampAction<string, "an ISO 8601 time in UTC">, v.EndsWithAction<string, "Z", "an ISO 8601 time in UTC, ending in `Z`">]>, undefined>;
+answerSchema · const · readonly stale: v.OptionalSchema<v.BooleanSchema<undefined>, undefined>;
 answerSchema · const · readonly ranking: v.OptionalSchema<v.StrictObjectSchema<{
 answerSchema · const · readonly applied: v.BooleanSchema<undefined>;
 answerSchema · const · readonly reason_id: v.OptionalSchema<v.SchemaWithPipe<readonly [v.StringSchema<undefined>, v.RegexAction<string, "dotted lower-case words, such as `page.next`">]>, undefined>;
