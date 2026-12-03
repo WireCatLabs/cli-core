@@ -92,7 +92,10 @@ describe("shared wording", () => {
     expect(option(program, "--record")).toBe(
       "keep this run even where the config says record false; record_input false leaves the typed words out",
     )
-    expect(metaOf(at(program, "commands", "info")).examples).toEqual(["chat commands info messages list"])
+    expect(metaOf(at(program, "commands", "info")).examples).toEqual([
+      "chat commands info messages list",
+      "chat commands info messages list --brief",
+    ])
     expect(at(program, "commands").registeredArguments[0]?.description).toContain("for example: search messages")
     expect(storeChangeRefusal(sharedProgram.app)).toBe("change the message store")
     expect(metaOf(at(program, "meetings", "scheduled")).examples).toEqual(["chat meetings scheduled --dry-run --json"])
@@ -111,7 +114,10 @@ describe("shared wording", () => {
     expect(option(program, "--brief")).toBe("found items as reference, title, time, author and excerpt only")
     expect(option(program, "--full")).toBe("found items with their whole text and every provider field")
     expect(option(program, "--trace")).toBe("the connection's own log lines on stderr — never content")
-    expect(metaOf(at(program, "commands", "info")).examples).toEqual(["notes commands info commands"])
+    expect(metaOf(at(program, "commands", "info")).examples).toEqual([
+      "notes commands info commands",
+      "notes commands info commands --brief",
+    ])
     expect(at(program, "commands").registeredArguments[0]?.description).toContain("for example: commands info")
     expect(storeChangeRefusal(notesApp)).toBe("change the local store")
     expect(at(program, "config", "set").registeredArguments[0]?.description).not.toContain("sender_colors")
