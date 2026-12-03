@@ -51,7 +51,7 @@ export const formatOf = (bytes: Uint8Array): Format => {
 
 const everyChannel = (decoded: { channelData: Float32Array[]; samplesDecoded: number; sampleRate: number }): Pcm[] => {
   if (!decoded.channelData[0] || decoded.samplesDecoded === 0)
-    throw new CliError("validation_error", "no audio in that file")
+    throw new CliError("validation_error", "no audio in that file", { reason: "audio.empty" })
   return decoded.channelData.map((samples) => ({ samples, rate: decoded.sampleRate }))
 }
 
@@ -98,7 +98,9 @@ const decodeMp3 = async (bytes: Uint8Array): Promise<Pcm[]> => {
 }
 
 const tooLongError = () =>
-  new CliError("validation_error", `the audio is longer than ${LONGEST_AUDIO_SECONDS / 60} minutes`)
+  new CliError("validation_error", `the audio is longer than ${LONGEST_AUDIO_SECONDS / 60} minutes`, {
+    reason: "audio.too-long",
+  })
 
 const FLOAT = 3
 const LONGEST_HEADER = 64 * 1024
@@ -120,7 +122,7 @@ export const wavStream = (most: number) => {
   const header = (): boolean => {
     if (head.length < 12) return false
     if (head.toString("latin1", 0, 4) !== "RIFF" || head.toString("latin1", 8, 12) !== "WAVE")
-      throw new CliError("validation_error", "ffmpeg did not answer with WAV audio")
+      throw new CliError("validation_error", "ffmpeg did not answer with WAV audio", { reason: "audio.unreadable" })
     for (let at = 12; at + 8 <= head.length; ) {
       const id = head.toString("latin1", at, at + 4)
       const size = head.readUInt32LE(at + 4)
@@ -135,7 +137,9 @@ export const wavStream = (most: number) => {
         channels = head.readUInt16LE(at + 10)
         rate = head.readUInt32LE(at + 12)
         if ((tag !== FLOAT && tag !== EXTENSIBLE) || head.readUInt16LE(at + 22) !== 32 || channels < 1)
-          throw new CliError("validation_error", "ffmpeg did not answer with 32-bit float samples")
+          throw new CliError("validation_error", "ffmpeg did not answer with 32-bit float samples", {
+            reason: "audio.unreadable",
+          })
         parts = Array.from({ length: channels }, () => [])
       }
       at += 8 + size + (size % 2)
@@ -146,7 +150,8 @@ export const wavStream = (most: number) => {
     push: (chunk: Buffer): boolean => {
       if (channels === 0 || head.length > 0) {
         head = Buffer.concat([head, chunk])
-        if (head.length > LONGEST_HEADER) throw new CliError("validation_error", "ffmpeg's WAV header never ended")
+        if (head.length > LONGEST_HEADER)
+          throw new CliError("validation_error", "ffmpeg's WAV header never ended", { reason: "audio.unreadable" })
         if (!header()) return true
         chunk = Buffer.alloc(0)
       }
@@ -165,7 +170,7 @@ export const wavStream = (most: number) => {
       return length <= most
     },
     end: (): Pcm[] => {
-      if (channels === 0) throw new CliError("validation_error", "no audio in that file")
+      if (channels === 0) throw new CliError("validation_error", "no audio in that file", { reason: "audio.empty" })
       return parts.map((pieces, channel) => {
         const samples = new Float32Array(length)
         let at = 0
@@ -235,7 +240,9 @@ export const runFfmpegFile = (path: string): Promise<Pcm[]> =>
     child.on("error", (error: NodeJS.ErrnoException) =>
       reject(
         error.code === "ENOENT"
-          ? new CliError("validation_error", "only ffmpeg reads this audio format, and ffmpeg is not installed")
+          ? new CliError("validation_error", "only ffmpeg reads this audio format, and ffmpeg is not installed", {
+              reason: "audio.needs-ffmpeg",
+            })
           : error,
       ),
     )
@@ -243,7 +250,11 @@ export const runFfmpegFile = (path: string): Promise<Pcm[]> =>
       if (long) return reject(tooLongError())
       if (broken) return reject(broken)
       if (code !== 0)
-        return reject(new CliError("validation_error", `ffmpeg could not read the audio: ${errors.trim() || code}`))
+        return reject(
+          new CliError("validation_error", `ffmpeg could not read the audio: ${errors.trim() || code}`, {
+            reason: "audio.unreadable",
+          }),
+        )
       try {
         resolve(wav.end())
       } catch (error) {
@@ -306,7 +317,8 @@ export const decodeChannels = async (
               throw error
             }),
         )
-  if (decoded.channels.length === 0) throw new CliError("validation_error", "no audio in that file")
+  if (decoded.channels.length === 0)
+    throw new CliError("validation_error", "no audio in that file", { reason: "audio.empty" })
   if (decoded.channels.some(tooLong)) throw tooLongError()
   return decoded
 }
@@ -350,7 +362,7 @@ export const decodeChannelsFile = async (
 /** Every channel averaged into one, so a caller that wants one text keeps both sides of a stereo recording. */
 export const mixDown = (channels: readonly Pcm[]): Pcm => {
   const [first] = channels
-  if (!first) throw new CliError("validation_error", "no audio in that file")
+  if (!first) throw new CliError("validation_error", "no audio in that file", { reason: "audio.empty" })
   if (channels.length === 1) return first
   const length = channels.reduce((longest, { samples }) => Math.max(longest, samples.length), 0)
   const samples = new Float32Array(length)

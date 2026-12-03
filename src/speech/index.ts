@@ -11,6 +11,15 @@ export {
   runFfmpegFile,
 } from "./decode.js"
 export {
+  TRANSCRIBE_ENGINES,
+  type TranscribeEngineName,
+  type TranscriptionEngine,
+  type TranscriptionEngineDeps,
+  type TranscriptionFailure,
+  type TranscriptionSpeech,
+  transcriptionEngine,
+} from "./engine.js"
+export {
   type Fetch,
   install,
   installedBytes,

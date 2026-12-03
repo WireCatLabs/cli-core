@@ -85,7 +85,7 @@ describe("cloud speech for a host's recordings", () => {
     const { deps } = setUp({ transcribeWith: "openai" }, { key: false, baseUrl: "https://speech.example.test/v1" })
 
     expect(() => cloudSpeech(deps)).toThrow(
-      "no key for speech.example.test — `pbx models ai set openai --base-url https://speech.example.test/v1 --secret-stdin`",
+      "no key for speech.example.test — `wcat models ai set openai --model gpt-5 --base-url https://speech.example.test/v1 --secret-stdin`",
     )
   })
 
@@ -120,7 +120,7 @@ describe("cloud speech for a host's recordings", () => {
     )
 
     await expect(cloudSpeech({ ...deps, fetch: refusing })?.recognize(call, { bundle: true })).rejects.toThrow(
-      "speech.example.test refused the key (HTTP 401, invalid_api_key) — set it again with `pbx models ai set openai --base-url",
+      "speech.example.test refused the key (HTTP 401, invalid_api_key) — set it again with `wcat models ai set openai --model gpt-5 --base-url",
     )
   })
 })

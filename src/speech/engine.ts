@@ -1,0 +1,262 @@
+import { existsSync } from "node:fs"
+import { CliError, isCliError, type KeyringStore } from "@wirecat/cli-base"
+import type { AppIdentity } from "../ports/app.js"
+import { typedCommand } from "../runs/scope.js"
+import { type CloudSpeech, type CloudSpeechDeps, cloudSpeech } from "./cloud.js"
+import type { Pcm } from "./decode.js"
+import { isInstalled, modelsDirectory, vadPath } from "./install.js"
+import { localSpeechRecognitionModel, recognizeLocalPieces } from "./local.js"
+import { findModel } from "./models.js"
+import type { TimedText } from "./recognize.js"
+
+/** `local` keeps the audio on this computer; `openai` sends it to OpenAI or the compatible address of the AI model. */
+export const TRANSCRIBE_ENGINES = ["local", "openai"] as const
+export type TranscribeEngineName = (typeof TRANSCRIBE_ENGINES)[number]
+
+export interface TranscriptionSpeech {
+  findModel: typeof findModel
+  isInstalled: typeof isInstalled
+  modelsDirectory: typeof modelsDirectory
+  localSpeechRecognitionModel: typeof localSpeechRecognitionModel
+  recognizeLocalPieces: typeof recognizeLocalPieces
+  cloudSpeech: typeof cloudSpeech
+  vadPath: typeof vadPath
+}
+
+export interface TranscriptionEngineDeps {
+  app: AppIdentity
+  profile: string | undefined
+  env: NodeJS.ProcessEnv
+  keyring?: KeyringStore | undefined
+  /**
+   * The profile's own section, never the shared defaults: sending a business's recordings away is decided for one
+   * profile at a time.
+   */
+  configured: { transcribe_engine?: unknown; transcribe_model?: unknown }
+  /** The local speech model, when the engine is local. */
+  model: string
+  /** Called once, before the first audio leaves the computer. */
+  notify: (line: string) => void
+  signal?: AbortSignal | undefined
+  /** A test's speech functions in place of the real ones, which need models hundreds of MB large. */
+  speech?: Partial<TranscriptionSpeech> | undefined
+  fetch?: CloudSpeechDeps["fetch"]
+  cutter?: CloudSpeechDeps["cutter"]
+}
+
+export interface TranscriptionFailure {
+  reason: string
+  /** Fixed wording built from the reason: the engine, the cause and what to do; never a provider's or library's text. */
+  message: string
+  /** The exact command that fixes the cause, or that runs the recording again. */
+  fix: string
+  /** The same cause refuses every other recording too, so the run stops instead of listing it again for each. */
+  stopsRun: boolean
+}
+
+export interface TranscriptionEngine {
+  name: TranscribeEngineName
+  /** Who hears the audio, as errors name it: `the local model gigaam-v3`, `api.openai.com (gpt-transcribe)`. */
+  label: string
+  recognition: { engine: string; model: string; version?: string }
+  recognize(audio: Pcm, options?: { bundle?: boolean }): Promise<TimedText[]>
+  /**
+   * What a failed recording says, for an error this module knows; `undefined` for any other. `rerun` is the
+   * command's words that run this one recording again, such as `meetings transcribe id:12`.
+   */
+  failure(error: unknown, rerun: string): TranscriptionFailure | undefined
+}
+
+const nameOf = (value: unknown, command: string): TranscribeEngineName => {
+  if (value === undefined || value === null || value === "") return "local"
+  if (TRANSCRIBE_ENGINES.includes(value as TranscribeEngineName)) return value as TranscribeEngineName
+  throw new CliError("validation_error", `transcribe_engine is local or openai — \`${command}\``, {
+    reason: "transcription.engine",
+  })
+}
+
+const fixed = (reason: string, message: string, fix: string, stopsRun: boolean): TranscriptionFailure => ({
+  reason,
+  message: `${message}: \`${fix}\``,
+  fix,
+  stopsRun,
+})
+
+const audioFailure = (reason: string, rerun: string, toLocal?: string): TranscriptionFailure | undefined => {
+  if (reason === "audio.needs-ffmpeg")
+    return fixed(
+      reason,
+      "the recording is in a format only ffmpeg reads; install ffmpeg, then run it again",
+      rerun,
+      false,
+    )
+  if (reason === "audio.unreadable")
+    return fixed(reason, "the recording's audio format cannot be read; it was left as it is", rerun, false)
+  if (reason === "audio.empty") return fixed(reason, "the recording has no audio; it was left as it is", rerun, false)
+  if (reason === "audio.too-long" || reason === "file.too-large")
+    return fixed(
+      reason,
+      "the recording is longer or larger than one transcription reads; transcribe a shorter one",
+      toLocal ?? rerun,
+      false,
+    )
+  return undefined
+}
+
+const cloudFailure = (
+  cloud: CloudSpeech,
+  label: string,
+  host: string,
+  commands: { rerun: string; toLocal: string; model: string },
+  reason: string,
+): TranscriptionFailure | undefined => {
+  const { rerun, toLocal, model } = commands
+  if (reason === "transcription.no-key")
+    return fixed(reason, `${label} needs a key and none is stored for ${host}; store it`, cloud.keyCommand, true)
+  if (reason === "auth.failed")
+    return fixed(reason, `${label} refused the key; store the right one`, cloud.keyCommand, true)
+  if (reason === "transcription.quota-exhausted")
+    return fixed(
+      reason,
+      `${label}: the account has no credit or spend limit left; top it up on the service's billing page, or ` +
+        "transcribe on this computer",
+      toLocal,
+      true,
+    )
+  if (reason === "access.denied")
+    return fixed(
+      reason,
+      `${label} refused the request: the key's project may not use the model, or the region is not served; choose ` +
+        "another model, or transcribe on this computer",
+      model,
+      true,
+    )
+  if (reason === "transcription.too-large")
+    return fixed(
+      reason,
+      `${label} refused a piece of the recording as too large; transcribe it on this computer`,
+      toLocal,
+      false,
+    )
+  if (reason === "network.failed")
+    return fixed(
+      reason,
+      `${host} could not be reached; check the connection and the address (\`wcat models ai show\`), then run it again`,
+      rerun,
+      true,
+    )
+  if (reason === "provider.rate-limited")
+    return fixed(reason, `${label} is limiting the requests; wait a few minutes, then run it again`, rerun, true)
+  if (reason === "provider.unavailable")
+    return fixed(reason, `${label} is unavailable; run it again later`, rerun, true)
+  if (reason === "provider.refused" || reason === "provider.invalid-response")
+    return fixed(reason, `${label} answered with an error for this recording; run it again`, rerun, false)
+  return undefined
+}
+
+/**
+ * The engine a profile transcribes recordings with: the local speech model, or the user's own OpenAI-compatible
+ * service when the profile sets `transcribe_engine openai`. Every refusal comes before any recording is read: a model
+ * not downloaded, the voice detector missing, no key, local only on, a read-only process.
+ */
+export const transcriptionEngine = (deps: TranscriptionEngineDeps): TranscriptionEngine => {
+  const speech: TranscriptionSpeech = {
+    findModel,
+    isInstalled,
+    modelsDirectory,
+    localSpeechRecognitionModel,
+    recognizeLocalPieces,
+    cloudSpeech,
+    vadPath,
+    ...deps.speech,
+  }
+  const command = (words: string) => typedCommand(deps.app.command, words, deps.profile)
+  const toLocal = command("config set transcribe_engine local")
+  const name = nameOf(deps.configured.transcribe_engine, toLocal)
+  const directory = speech.modelsDirectory(deps.env)
+  const download = (model: string) => typedCommand(deps.app.command, `models download ${model}`, "")
+  if (name === "local") {
+    const chosen = speech.findModel(deps.model)
+    if (!chosen)
+      throw new CliError(
+        "validation_error",
+        `no speech model ${deps.model}; see \`${typedCommand(deps.app.command, "models list", "")}\``,
+      )
+    if (!speech.isInstalled(chosen, directory))
+      throw new CliError(
+        "not_found",
+        `the speech model ${deps.model} is not on this computer; download it once: \`${download(deps.model)}\``,
+        { reason: "model.not-downloaded" },
+      )
+    const local = speech.localSpeechRecognitionModel(deps.model)
+    const label = `the local model ${deps.model}`
+    return {
+      name,
+      label,
+      recognition: { engine: local.engine, model: local.model, version: local.version },
+      recognize: (audio) =>
+        speech.recognizeLocalPieces(deps.model, audio, {
+          env: deps.env,
+          ...(deps.signal ? { signal: deps.signal } : {}),
+        }),
+      failure: (error, rerun) => {
+        const reason = isCliError(error) && typeof error.details.reason === "string" ? error.details.reason : ""
+        if (reason === "model.not-downloaded")
+          return fixed(
+            reason,
+            `${label} is missing or broken on this computer; download it again`,
+            download(deps.model),
+            true,
+          )
+        return audioFailure(reason, command(rerun))
+      },
+    }
+  }
+  const cloud = speech.cloudSpeech({
+    app: deps.app,
+    env: deps.env,
+    keyring: deps.keyring,
+    settings: {
+      configured: {
+        transcribeWith: deps.configured.transcribe_engine,
+        transcribeModel: deps.configured.transcribe_model,
+      },
+    },
+    notify: deps.notify,
+    ...(deps.signal ? { signal: deps.signal } : {}),
+    ...(deps.fetch ? { fetch: deps.fetch } : {}),
+    ...(deps.cutter ? { cutter: deps.cutter } : {}),
+  })
+  if (!cloud) throw new CliError("configuration_error", "transcribe_engine openai did not choose a service")
+  const host = new URL(cloud.baseUrl).host
+  const label = `${host} (${cloud.recognition.model})`
+  if (!deps.cutter && !existsSync(speech.vadPath(directory)))
+    throw new CliError(
+      "not_found",
+      `the voice detector that finds the speech before it goes to ${host} is not on this computer; it comes with ` +
+        `any local speech model: \`${download(deps.model)}\``,
+      { reason: "model.not-downloaded" },
+    )
+  return {
+    name,
+    label,
+    recognition: cloud.recognition,
+    recognize: (audio, options) => cloud.recognize(audio, options),
+    failure: (error, rerun) => {
+      const reason = isCliError(error) && typeof error.details.reason === "string" ? error.details.reason : ""
+      const commands = {
+        rerun: command(rerun),
+        toLocal,
+        model: command("config set transcribe_model <model>"),
+      }
+      if (reason === "model.not-downloaded")
+        return fixed(
+          reason,
+          "the voice detector is missing or broken on this computer; download it again",
+          download(deps.model),
+          true,
+        )
+      return cloudFailure(cloud, label, host, commands, reason) ?? audioFailure(reason, commands.rerun, toLocal)
+    },
+  }
+}
