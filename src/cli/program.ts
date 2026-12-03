@@ -718,7 +718,7 @@ const runOnce = async (typed: string[], definition: ProgramDefinition, options: 
   try {
     await control.race(() =>
       // An agent's answer carries what its call prints: the counts of a bar it never draws are noise there.
-      withSyncProgress(lifted, options.agent ? () => {} : control.streams.diagnostic, () =>
+      withSyncProgress(lifted, options.env ?? process.env, options.agent ? () => {} : control.streams.diagnostic, () =>
         program.parseAsync(rest, { from: "user" }),
       ),
     )

@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import { stepLines } from "../terminal/step-lines.js"
 import type { EventSink } from "./events.js"
+import { viaOf } from "./run-context.js"
 import { runEvent } from "./scope.js"
 
 /** At most this often a progress line, so a run of fast pages or of chats already current does not flood the window. */
@@ -63,10 +64,12 @@ const report = (tally: Tally, always = false) =>
 
 /**
  * Runs a command with somewhere for its sync engines to report to. Only a `sync` prints: `mail send` and a reminder
- * sync on the way to their own answer.
+ * sync on the way to their own answer. Only WireCat Desktop draws the bar, and a script or a CLI's own tests read
+ * stderr as empty on success, so the lines go out only when Desktop ran the command; the run's log keeps them always.
  */
 export const withSyncProgress = async <T>(
   argv: readonly string[],
+  env: NodeJS.ProcessEnv,
   diagnostic: (line: string) => void,
   body: () => Promise<T>,
 ): Promise<T> => {
@@ -78,7 +81,7 @@ export const withSyncProgress = async <T>(
     total: null,
     unknown: false,
     unsaid: false,
-    line: syncProgress(stepLines(diagnostic, asksJson(words)), () => tally.log ?? runEvent),
+    line: syncProgress(stepLines(diagnostic, asksJson(words) && viaOf(env) === "desktop"), () => tally.log ?? runEvent),
   }
   const result = await tallies.run(tally, body)
   // A program that printed its own failure returns its exit code, and the failure stays the last line.

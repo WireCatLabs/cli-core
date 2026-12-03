@@ -213,6 +213,7 @@ describe("a sync of a tree larger than one call's bound", () => {
     const lines: string[] = []
     const result = await withSyncProgress(
       ["sync", "--json"],
+      { WIRECAT_CALLER: "desktop" },
       (line) => lines.push(line),
       () => syncDocuments({ ...tree.options, maxEntries: 2_000, max: 5_000 }),
     )

@@ -25,7 +25,15 @@ const sandbox = async () => {
   const home = mkdtempSync(join(tmpdir(), "sync-progress-"))
   const store = await openStore({ path: join(home, "store.db") })
   onTestFinished(() => store.close())
-  return { store, env: { HOME: home, APP_STATE_DIR: join(home, "state"), APP_CONFIG_DIR: join(home, "config") } }
+  return {
+    store,
+    env: {
+      HOME: home,
+      APP_STATE_DIR: join(home, "state"),
+      APP_CONFIG_DIR: join(home, "config"),
+      WIRECAT_CALLER: "desktop",
+    },
+  }
 }
 
 const linesOf = (text: string) =>
@@ -41,7 +49,7 @@ const logged = (env: NodeJS.ProcessEnv) => {
   )
 }
 
-it("**a shared sync prints its counts on stderr under --json**, never a title, and logs them either way", async () => {
+it("**a shared sync Desktop runs prints its counts on stderr under --json**, never a title, and logs them either way", async () => {
   const { store, env } = await sandbox()
   const source = fakeContentSource({ rows: exampleContentRows(), clock: () => NOW })
   const definition = {
@@ -59,19 +67,27 @@ it("**a shared sync prints its counts on stderr under --json**, never a title, a
         now: () => NOW,
       }),
   }
-  const call = async (...args: string[]) => {
+  const call = async (args: string[], caller: NodeJS.ProcessEnv = env) => {
     const streams = captureStreams()
-    expect(await run(args, definition, { env, streams, tty: false })).toBe(0)
+    expect(await run(args, definition, { env: caller, streams, tty: false })).toBe(0)
     return streams.stderr.join("\n")
   }
 
-  const shown = await call("sync", "--json", "--record")
+  const shown = await call(["sync", "--json", "--record"])
   const lines = linesOf(shown)
   expect(lines.at(-1)).toMatchObject({ step: "sync", chats: null, chats_done: null, total: null })
   expect(lines.at(-1).fetched).toBeGreaterThan(lines[0].fetched)
   expect(shown).not.toContain("Version 2 is out")
   expect(logged(env)).not.toHaveLength(0)
-  expect(linesOf(await call("sync", "--rescan"))).toEqual([])
+  expect(linesOf(await call(["sync", "--rescan"]))).toEqual([])
+  // A script or a CLI's own test reads a sync's stderr as empty on success.
+  expect(
+    await call(["sync", "--json"], {
+      HOME: env.HOME,
+      APP_STATE_DIR: env.APP_STATE_DIR,
+      APP_CONFIG_DIR: env.APP_CONFIG_DIR,
+    }),
+  ).toBe("")
 })
 
 it("**a program behind startCli gets them too**, with the total its source lists, in its own run's log", async () => {
@@ -131,6 +147,7 @@ it("a mailbox's sync says how many it will read; sending mail, which syncs on th
     const said: string[] = []
     await withSyncProgress(
       argv,
+      { WIRECAT_CALLER: "desktop" },
       (line) => said.push(line),
       () =>
         syncMail(fakeMailSource({ messages }), store, {
