@@ -16,3 +16,5 @@
 - **An issue row always has `assignee_name`**, `null` when nobody has it, and now `identifier`, `team_key`,
   `project_name` and `milestone_name` too.
 - **`users`, `teams`, `states` and `labels list` show up to 500 rows** instead of 50, and a cut list says so on stderr.
+- **A new field reaches the rows already copied**: a tracker's next `sync` lists a kind once more when the CLI reads more
+  of it than before.

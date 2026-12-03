@@ -214,6 +214,14 @@ describe("trackerSourceFromManifest over a Linear-shaped GraphQL fake", () => {
       await c.run()
     })
 
+  it("lists a kind again when the cursor was kept before the manifest read its present fields", async () => {
+    const source = tracker().sourceAt()
+    const page = await source.changes("issue", null)
+    if ("reset" in page) throw new Error("a full list is never a reset")
+    expect(await source.changes("issue", new Date(SEEDED).toISOString())).toEqual({ reset: true })
+    expect(await source.changes("issue", `${new Date(SEEDED).toISOString()}#00000000`)).toEqual({ reset: true })
+  })
+
   it("maps a row onto the tracker domain, reading a null object as none, and names the signed-in user", async () => {
     const one = tracker()
     const source = one.sourceAt()
