@@ -5,6 +5,110 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.12.0 — 03.12.2026
+
+### Added
+
+- **`session start` offers the guide for AI agents.** When no copy of the CLI's skill is installed, it asks the person at
+  the terminal and installs it on a yes. With nobody at a terminal it installs nothing and names `skill install` as the
+  next step. This is for the CLIs that sign in with a token.
+- **`doctor` reports the guide for agents.** `skill.targets` gives each installed copy's version and state, and a missing
+  or old one is a line on stderr with the command that fixes it.
+- **`commands info <path> --brief` gives one line per argument and flag**, in place of the whole contract; with `--json`
+  the same lines are in `lines`.
+- **Recording rules run.** `recordings start|stop|status` process new calls and meetings in the background, off until
+  the owner starts it. `recordings rules run` does it now, and `recordings rules test` shows what a rule would take, its
+  tokens and its prompt, and saves nothing. `recordings list` and `recordings show` are the run log. The results are
+  kept on the recording, where search finds them; a CRM, Notion or folder destination is logged as skipped for now.
+- **Every failure of a rule says what happened, to which recording, why, and the command that fixes it.** A limit adds
+  the tokens used, the limit and when it resets (`recordings.limit-reached`).
+- **One transcription setting for every WireCat tool: `models speech show | set | unset`** (wcat). `set local` keeps
+  recordings on this computer; `set openai [--model <model>] [--base-url <url>]` sends them to OpenAI or a service that
+  works like it. It is kept in the `speech` section of the shared config, beside the AI model. `transcriptionEngine`
+  uses it for each of `transcribe_engine`, `transcribe_model` and `transcribe_url` a profile leaves unset; a profile's
+  own value still wins. The key is stored apart with `models ai keys set <address>`. Only the owner runs `set` and
+  `unset` (`ai.owner-only`); Desktop passes `--from-app`. A broken section is refused with
+  `ai.setting-invalid`, naming `wcat models speech unset`.
+- **A transcription failure names the level of the value at fault**, shared or the profile's, and its fix works at
+  that level: `wcat models speech set local` when the shared setting chose the service. `TranscriptionEngine.chosenIn`
+  is `profile`, `shared` or `default`.
+- **`models local-only show` lists transcription**, with the address the shared setting sends recordings to.
+
+A call or meeting CLI follows the shared setting once it is on this version. Until the owner sets it, that is the
+local model, as before.
+- **Every shared sync prints its progress under `--json`.** CRM, tracker, code, calendar, content, mail, document and
+  meeting syncs write `{"event":"progress","step":"sync","chats":null,"chats_done":null,"fetched","total"}` to stderr, at
+  most twice a second, as `messages sync` already did: counts only, never a name. `total` is set where the source says
+  how much there is (documents, meetings, most mailboxes), else null. The run's log keeps the same counts as
+  `sync.progress`. A CLI gets this from `run()` or `startCli`, with no code of its own; an agent's MCP call prints none.
+- **`system_event` is an answer entity**, so `system-events list` lists its query fields in help and in
+  `commands --json`. The shared commands' lint test now mounts `system-events`.
+- **Tracker CLIs: more to find by.** `issues list` takes `due:` (a day, a range or `none`), `type:open` and
+  `milestone:`. A project,
+  milestone or person is also found by a handle or a part of the name only one row has. `projects list node` finds by a
+  word, and `issues comments list ENG-12` lists one issue's comments.
+- **Tracker CLIs: more to write.** `issues create` and `update` take `--due` and `--milestone`, `update` takes
+  `--add-label` and `--remove-label`, and `milestones create` makes a milestone, where the tracker has them.
+- **Tracker reads say how old the copy is**: `meta.as_of` and `meta.stale`, with a line on stderr after 15 minutes.
+- **`sharedTranscribeEngine(env)`** answers which engine `wcat models speech set` chose for every tool, `local` when
+  unset. A host that runs its own local pipeline and calls `transcriptionEngine` only for a service (Zoom) uses it, so
+  a profile with no `transcribe_engine` follows the shared setting too.
+- **`models ai keys set <address>` stores a key for an address alone**, and `models ai keys remove <address>` removes
+  it. The key is typed at a hidden prompt or piped on stdin and kept in the shared keyring entry every WireCat tool
+  reads; the chosen AI model stays as it is. Only the owner runs them; an agent is refused (`ai.owner-only`).
+- **A profile's `transcribe_url` names its own transcription service.** With `transcribe_engine openai`, the audio goes
+  to `transcribe_url` when the profile sets it, else to the shared AI model's address as before, else to OpenAI's. The
+  key is the one kept for that address. An address that is not https (or http on this computer), or that carries a user
+  name, key or query, is refused before a recording is read (`model.address-refused`), and the refusal shows only its
+  scheme and host. A host offers it by declaring `transcribe_url` in its profile schema, checked with the new
+  `transcribeUrlAllowed`. `TRANSCRIBE_SETTINGS` lists it, so an owner-only guard built from that list covers it.
+- **`agentOf(env)` and its `RunAgent` are exported**: the agent whose terminal runs the tool (Claude Code, Codex and
+  others), for a CLI's own owner-only guards.
+
+### Changed — may break callers
+
+- **`system-events list` and `watch` narrow with a query and go on with `--cursor`, so a CLI can mount them.**
+  `cli-dev lint` refused the flags of 3.10.4, and no CLI had mounted the command yet. Now:
+  `system-events list "level:(warning OR error)" type:sync.* tool:tg --cursor 812`. The fields are `type` (a type,
+  or an area and `.*`), `category`, `level` and `tool`. Terms of different fields are joined by AND, and one field
+  takes several values as `field:(a OR b)`. `level:warning` is that level only, no longer "and above". A type the
+  registry does not have is refused and names `system-events types`. `--cursor` replaces `--since <seq>`.
+- **`system-events list` answers the shared list envelope.** The events are `items`, and `page.next_cursor` is where
+  the next page starts; on the last page a reader goes on from the last event's `seq`. Without `--cursor` the list is
+  the newest events. `store`, `head`, `floor` and `profiles` are no longer in the answer, and `--json=type,level`
+  now narrows each event. `watch` without `--cursor` starts from now, so the `now` value is gone. In the TypeScript
+  API, `SystemEventFilter` takes `categories`, `levels` and `tools` lists instead of `category`, `level` (the
+  lowest) and `tool`.
+- **A lost place and a missing store name the command to run.** A cursor whose events were pruned
+  (`system-events.truncated`) or that is past the newest event because the store was reset or restored (the new
+  `system-events.ahead`) answers the exact `system-events list … --cursor` line, with the query as typed.
+- **A tracker write's `--dry-run` finds what it names.** A wrong id or name is now an error there, where it used to
+  pass. `plan` shows each field before and after, and `refused_by` names a permission that would refuse the write.
+- **`TRACKER_KINDS` has `milestone`** and `TRACKER_WRITES` too: a record keyed by every kind needs the new one.
+
+### Fixed
+
+- A wrong value in a recording rule no longer prints the field's name twice, and a limit's error says its range.
+- A rule whose step names an address the AI settings refuse (Ollama off this computer) is refused when it is saved.
+- **A raw `api` write can keep the tracker's rules**, for a CLI that passes `references`. It takes names for ids, checks `issues.assign-others` as
+  `issues update` does, and its answer reaches the copy, so the next read shows it.
+- **An issue row always has `assignee_name`**, `null` when nobody has it, and now `identifier`, `team_key`,
+  `project_name` and `milestone_name` too. A comment has `author_name`.
+- **`users`, `teams`, `states` and `labels list` show up to 500 rows** instead of 50, and a cut list says so on stderr.
+- **A new field reaches the rows already copied**: a tracker's next `sync` lists a kind once more when the CLI reads more
+  of it than before. The first sync after this release is therefore a long one, and may need a second run.
+- **A write's `--dry-run` still names its keys when it cannot find what it names**: with no body for a raw `api`
+  write, or with no profile or sign-in on this computer. A body or a name the copy lacks still fails the preview.
+- **A large LinkedIn table is cut to what a document takes, not refused whole.** `envelopeOfLinkedin` cut a table with
+  no record type of its own to 1 MiB of JSON, but a document's text takes at most 1,000,000 characters, so a plain
+  ASCII table between the two (a long login history) was refused whole instead of kept up to that length. It is now
+  cut at the last line under both limits, and the import still says the rest is not searchable.
+- **`config set` no longer shows a refused address back**, since it may carry a key or a password.
+- **A missing or refused transcription key names a command that changes nothing else.** It named
+  `wcat models ai set openai …`, which also switched WireCat's shared AI model; it now names
+  `wcat models ai keys set <address>`. A test that pins the old message or `fix` text needs the new one.
+  `CloudSpeech.keyChangesModel` is no longer set.
+
 ## 3.11.1 — 03.12.2026
 
 ### Fixed
