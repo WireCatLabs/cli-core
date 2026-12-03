@@ -19,7 +19,7 @@
 - **A raw `api` write can keep the tracker's rules**, for a CLI that passes `references`. It takes names for ids, checks `issues.assign-others` as
   `issues update` does, and its answer reaches the copy, so the next read shows it.
 - **An issue row always has `assignee_name`**, `null` when nobody has it, and now `identifier`, `team_key`,
-  `project_name` and `milestone_name` too.
+  `project_name` and `milestone_name` too. A comment has `author_name`.
 - **`users`, `teams`, `states` and `labels list` show up to 500 rows** instead of 50, and a cut list says so on stderr.
 - **A new field reaches the rows already copied**: a tracker's next `sync` lists a kind once more when the CLI reads more
   of it than before. The first sync after this release is therefore a long one, and may need a second run.

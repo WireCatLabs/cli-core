@@ -126,7 +126,9 @@ describe("what an agent asks a tracker", () => {
     const { cli } = await setup()
     expect((await cli("projects", "list", "node")).items.map((one) => one.external_id)).toEqual(["project-2"])
     expect((await cli("milestones", "list", "project:Billing")).items.map((one) => one.name)).toEqual(["Beta"])
-    expect((await cli("issues", "comments", "list", "ENG-1")).items).toHaveLength(1)
+    expect((await cli("issues", "comments", "list", "ENG-1")).items).toMatchObject([
+      { author_name: expect.any(String) },
+    ])
     expect((await cli("issues", "comments", "list", "ENG-2")).items).toEqual([])
   })
 

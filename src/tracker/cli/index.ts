@@ -432,6 +432,27 @@ const syncedAt = async (run: TrackerRun, kind: TrackerKind): Promise<number | un
   return times.sort((a, b) => a - b)[0]
 }
 
+/** Comments with their author's name beside the id, as an issue row names its assignee. */
+const authored = async (run: TrackerRun, items: readonly TrackerItem<"comment">[]) => {
+  const ids = [...new Set(items.flatMap((one) => (one.record.author ? [one.record.author] : [])))]
+  const names = new Map(
+    await Promise.all(
+      ids.map(
+        async (id) =>
+          [
+            id,
+            ((await run.store.tracker.get(run.account, "user", id))?.record as { name?: string } | undefined)?.name ??
+              null,
+          ] as const,
+      ),
+    ),
+  )
+  return items.map((one) => ({
+    ...viewOf(one),
+    author_name: one.record.author ? (names.get(one.record.author) ?? null) : null,
+  }))
+}
+
 const issueOf = async (run: TrackerRun, reference: string) => {
   const found = await trackerIssueNamed(run.store, run.account, reference)
   if (!found) throw new InvalidArgumentError(`no issue ${reference} in the copy; run sync, then try again`)
@@ -756,7 +777,7 @@ const addTrackerCommandsDefinition = (program: Command, options: TrackerCommandO
         limit: MOST,
       })
       return itemOf(
-        { ...issue, comments: comments.items.map((one) => viewOf(one)) },
+        { ...issue, comments: await authored(run, comments.items) },
         { meta: { ...(await freshness(command, run, "issue")), ...(comments.hasMore ? { complete: false } : {}) } },
       )
     })
@@ -862,7 +883,7 @@ const addTrackerCommandsDefinition = (program: Command, options: TrackerCommandO
       })
       more(command, found.hasMore, opts.limit)
       return listOf("issues comments list", {
-        items: found.items.map((one) => viewOf(one)),
+        items: await authored(run, found.items),
         limit: opts.limit,
         page: opts.page,
         has_more: found.hasMore,
