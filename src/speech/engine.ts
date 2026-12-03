@@ -9,6 +9,7 @@ import { isInstalled, modelsDirectory, vadPath } from "./install.js"
 import { localSpeechRecognitionModel, recognizeLocalPieces } from "./local.js"
 import { DEFAULT_ORDER, findModel } from "./models.js"
 import type { TimedText } from "./recognize.js"
+import { readSharedSpeech, SPEECH_COMMAND } from "./shared-setting.js"
 
 export interface TranscriptionSpeech {
   findModel: typeof findModel
@@ -27,8 +28,8 @@ export interface TranscriptionEngineDeps {
   env: NodeJS.ProcessEnv
   keyring?: KeyringStore | undefined
   /**
-   * The profile's own section, never the shared defaults: sending a business's recordings away is decided for one
-   * profile at a time.
+   * The profile's own section, never a CLI's shared defaults. Each setting it leaves unset comes from the shared speech
+   * setting, `wcat models speech` (owner, 2026-12-03).
    */
   configured: { transcribe_engine?: unknown; transcribe_model?: unknown; transcribe_url?: unknown }
   /** The local speech model; needed when the engine is local. */
@@ -57,8 +58,13 @@ export interface TranscriptionFailure {
   stopsRun: boolean
 }
 
+/** Where a transcription setting came from: the profile's config, the shared speech setting, or neither. */
+export type TranscribeLevel = "profile" | "shared" | "default"
+
 export interface TranscriptionEngine {
   name: TranscribeEngineName
+  /** Where the engine was chosen; `default` is the local model nobody chose. */
+  chosenIn?: TranscribeLevel
   /** Who hears the audio, as errors name it: `the local model gigaam-v3`, `api.openai.com (gpt-transcribe)`. */
   label: string
   recognition: { engine: string; model: string; version?: string }
@@ -115,13 +121,16 @@ const cloudFailure = (
   label: string,
   host: string,
   commands: { rerun: string; toLocal: string; unsetModel: string | undefined; showAddress: string },
+  /** Where the engine, the model and the address came from, as the messages say it. */
+  where: { engine: string; model: string | undefined; address: string; settings: string },
   reason: string,
 ): TranscriptionFailure | undefined => {
   const { rerun, toLocal } = commands
+  const local = `transcribe on this computer (the service is chosen in ${where.engine})`
   if (reason === "transcription.no-key")
     return fixed(
       reason,
-      `${label} needs a key and none is stored for ${host}; store it`,
+      `${label} needs a key and none is stored for ${host} (${where.address}); store it`,
       cloud.keyCommand ?? null,
       true,
     )
@@ -130,8 +139,7 @@ const cloudFailure = (
   if (reason === "transcription.quota-exhausted")
     return fixed(
       reason,
-      `${label}: the account has no credit or spend limit left; top it up on the service's billing page, or ` +
-        "transcribe on this computer",
+      `${label}: the account has no credit or spend limit left; top it up on the service's billing page, or ${local}`,
       toLocal,
       true,
     )
@@ -139,9 +147,9 @@ const cloudFailure = (
     return fixed(
       reason,
       commands.unsetModel
-        ? `${label} does not know that speech model; go back to the default one`
-        : `${label} does not know its default speech model, or the address is not its base URL, which usually ends in ` +
-            "/v1; set transcribe_model or transcribe_url, or transcribe on this computer",
+        ? `${label} does not know that speech model, set in ${where.model}; go back to the default one`
+        : `${label} does not know its default speech model, or the address (${where.address}) is not its base URL, ` +
+            `which usually ends in /v1; set ${where.settings}, or ${local}`,
       commands.unsetModel ?? toLocal,
       true,
     )
@@ -149,22 +157,17 @@ const cloudFailure = (
     return fixed(
       reason,
       `${label} refused the request: the key's project may not use the model, or the region is not served; choose ` +
-        "another model with transcribe_model, or transcribe on this computer",
+        `another model, or ${local}`,
       toLocal,
       true,
     )
   if (reason === "transcription.too-large")
-    return fixed(
-      reason,
-      `${label} refused a piece of the recording as too large; transcribe it on this computer`,
-      toLocal,
-      false,
-    )
+    return fixed(reason, `${label} refused a piece of the recording as too large; ${local}`, toLocal, false)
   if (reason === "network.failed")
     return fixed(
       reason,
-      `${host} could not be reached; check the connection and the address (\`${commands.showAddress}\`), then run ` +
-        "it again",
+      `${host} (${where.address}) could not be reached; check the connection and the address ` +
+        `(\`${commands.showAddress}\`), then run it again`,
       rerun,
       true,
     )
@@ -177,10 +180,15 @@ const cloudFailure = (
   return undefined
 }
 
+const isSet = (value: unknown): boolean => value !== undefined && value !== null && value !== ""
+
+const UNSET = { value: undefined, level: "default" } as const
+
 /**
  * The engine a profile transcribes recordings with: the local speech model, or the user's own OpenAI-compatible
- * service when the profile sets `transcribe_engine openai`. Every refusal comes before any recording is read: a model
- * not downloaded, the voice detector missing, no key, local only on, a read-only process.
+ * service when `transcribe_engine` is `openai`. Each setting is the profile's own, else the shared speech setting's.
+ * Every refusal comes before any recording is read: a model not downloaded, the voice detector missing, no key, local
+ * only on, a read-only process.
  */
 export const transcriptionEngine = (deps: TranscriptionEngineDeps): TranscriptionEngine => {
   const speech: TranscriptionSpeech = {
@@ -195,8 +203,19 @@ export const transcriptionEngine = (deps: TranscriptionEngineDeps): Transcriptio
     ...deps.speech,
   }
   const command = (words: string) => typedCommand(deps.app.command, words, deps.profile)
-  const toLocal = command("config set transcribe_engine local")
-  const name = nameOf(deps.configured.transcribe_engine, toLocal)
+  const own = deps.configured
+  // Read only when the profile leaves a setting to it, so a profile that names all three is not stopped by it.
+  const shared =
+    own.transcribe_engine === "local" ||
+    (isSet(own.transcribe_engine) && isSet(own.transcribe_model) && isSet(own.transcribe_url))
+      ? undefined
+      : readSharedSpeech(deps.env)
+  const pick = (mine: unknown, common: unknown): { value: unknown; level: TranscribeLevel } =>
+    isSet(mine) ? { value: mine, level: "profile" } : isSet(common) ? { value: common, level: "shared" } : UNSET
+  const engine = pick(own.transcribe_engine, shared?.engine)
+  const toLocal =
+    engine.level === "shared" ? `${SPEECH_COMMAND} set local` : command("config set transcribe_engine local")
+  const name = nameOf(engine.value, command("config set transcribe_engine local"))
   const directory = speech.modelsDirectory(deps.env)
   const download = (model = DEFAULT_ORDER[0]) => typedCommand(deps.app.command, `models download ${model}`, "")
   if (name === "local") {
@@ -222,6 +241,7 @@ export const transcriptionEngine = (deps: TranscriptionEngineDeps): Transcriptio
     const label = `the local model ${model}`
     return {
       name,
+      chosenIn: engine.level,
       label,
       recognition: { engine: local.engine, model: local.model, version: local.version },
       recognize: (audio) =>
@@ -242,23 +262,35 @@ export const transcriptionEngine = (deps: TranscriptionEngineDeps): Transcriptio
       },
     }
   }
-  const cloud = speech.cloudSpeech({
-    app: deps.app,
-    env: deps.env,
-    keyring: deps.keyring,
-    profile: deps.profile,
-    settings: {
-      configured: {
-        transcribeWith: deps.configured.transcribe_engine,
-        transcribeModel: deps.configured.transcribe_model,
-        transcribeUrl: deps.configured.transcribe_url,
+  const model = pick(own.transcribe_model, shared?.model)
+  const address = pick(own.transcribe_url, shared?.base_url)
+  const fromShared = engine.level === "shared" || address.level === "shared"
+  const sharedNote = `, as the shared speech setting chose (\`${SPEECH_COMMAND} show\`)`
+  let cloud: CloudSpeech | null
+  try {
+    cloud = speech.cloudSpeech({
+      app: deps.app,
+      env: deps.env,
+      keyring: deps.keyring,
+      profile: deps.profile,
+      settings: {
+        configured: { transcribeWith: name, transcribeModel: model.value, transcribeUrl: address.value },
       },
-    },
-    notify: deps.notify,
-    ...(deps.signal ? { signal: deps.signal } : {}),
-    ...(deps.fetch ? { fetch: deps.fetch } : {}),
-    ...(deps.cutter ? { cutter: deps.cutter } : {}),
-  })
+      notify: fromShared ? (line) => deps.notify(`${line}${sharedNote}`) : deps.notify,
+      ...(deps.signal ? { signal: deps.signal } : {}),
+      ...(deps.fetch ? { fetch: deps.fetch } : {}),
+      ...(deps.cutter ? { cutter: deps.cutter } : {}),
+    })
+  } catch (error) {
+    // A refusal before any audio (no key, local only, read-only) must still say the shared setting chose the service.
+    if (engine.level !== "shared" || !isCliError(error)) throw error
+    throw new CliError(
+      error.code,
+      `${error.message}; the shared speech setting chose this service, and \`${toLocal}\` keeps recordings on this ` +
+        "computer",
+      error.details,
+    )
+  }
   if (!cloud) throw new CliError("configuration_error", "transcribe_engine openai did not choose a service")
   const host = new URL(cloud.baseUrl).host
   const label = `${host} (${cloud.recognition.model})`
@@ -269,8 +301,26 @@ export const transcriptionEngine = (deps: TranscriptionEngineDeps): Transcriptio
         `any local speech model: \`${download(deps.model)}\``,
       { reason: "model.not-downloaded" },
     )
+  const levelText = (level: TranscribeLevel) =>
+    level === "shared" ? "the shared speech setting" : "the profile's config"
+  const where = {
+    engine: levelText(engine.level),
+    model: model.level === "default" ? undefined : levelText(model.level),
+    address:
+      address.level !== "default"
+        ? `its address is set in ${levelText(address.level)}`
+        : new URL(cloud.baseUrl).origin === "https://api.openai.com"
+          ? "OpenAI's own address"
+          : "the shared AI model's address",
+    settings:
+      engine.level === "shared"
+        ? `the shared speech setting's --model or --base-url (\`${SPEECH_COMMAND} set openai\`)`
+        : "transcribe_model or transcribe_url",
+  }
+  const sharedBaseUrl = shared?.base_url ? ` --base-url ${shared.base_url}` : ""
   return {
     name,
+    chosenIn: engine.level,
     label,
     recognition: cloud.recognition,
     recognize: (audio, options) => cloud.recognize(audio, deps.bundle ? { bundle: true } : options),
@@ -279,8 +329,18 @@ export const transcriptionEngine = (deps: TranscriptionEngineDeps): Transcriptio
       const commands = {
         rerun: command(rerun),
         toLocal,
-        unsetModel: deps.configured.transcribe_model ? command("config unset transcribe_model") : undefined,
-        showAddress: cloud.ownAddress ? command("config show") : "wcat models ai show",
+        unsetModel:
+          model.level === "profile"
+            ? command("config unset transcribe_model")
+            : model.level === "shared"
+              ? `${SPEECH_COMMAND} set openai${sharedBaseUrl}`
+              : undefined,
+        showAddress:
+          address.level === "profile"
+            ? command("config show")
+            : address.level === "shared"
+              ? `${SPEECH_COMMAND} show`
+              : "wcat models ai show",
       }
       if (reason === "model.not-downloaded")
         return fixed(
@@ -289,7 +349,7 @@ export const transcriptionEngine = (deps: TranscriptionEngineDeps): Transcriptio
           download(deps.model),
           true,
         )
-      return cloudFailure(cloud, label, host, commands, reason) ?? audioFailure(reason, commands.rerun)
+      return cloudFailure(cloud, label, host, commands, where, reason) ?? audioFailure(reason, commands.rerun)
     },
   }
 }

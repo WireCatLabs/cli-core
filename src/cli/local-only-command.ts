@@ -10,6 +10,7 @@ import type { AppIdentity } from "../ports/app.js"
 import { agentOf } from "../runs/run-context.js"
 import { enrichmentEndpoint, readEnrichmentSetting } from "../services/enrichment-setting.js"
 import { readHarderSetting } from "../services/search-harder.js"
+import { fallbackSpeechAddressOf, readSharedSpeech } from "../speech/shared-setting.js"
 import { environmentOf } from "./context.js"
 import { grantsAuthority, LOCAL_READ, LOCAL_WRITE } from "./effects.js"
 import { type Body, itemOf } from "./envelope.js"
@@ -107,6 +108,19 @@ const features = (command: string, env: NodeJS.ProcessEnv, on: boolean): Feature
         ? "the downloaded speech model only"
         : "the downloaded speech model first, else the messenger's own service; OpenAI only when asked by name",
     ),
+    ...(() => {
+      const speech = read(() => readSharedSpeech(env))
+      const address = speech?.engine === "openai" ? (speech.base_url ?? read(() => fallbackSpeechAddressOf(env))) : null
+      return [
+        one(
+          "transcription",
+          "Transcription of calls and meetings",
+          address ? placeOf(address) : "this-computer",
+          address ?? null,
+          `\`${command} models speech set\` chooses it for every tool; a profile's own transcribe_engine wins`,
+        ),
+      ]
+    })(),
     ...(() => {
       const pictures = readPictureReading(env)
       return [

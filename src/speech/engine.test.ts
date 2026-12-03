@@ -7,8 +7,10 @@ import { CliError } from "@wirecat/cli-base"
 import { memoryKeyring } from "@wirecat/cli-base/testing"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { aiKeys, aiSettingOf, aiSettingPath, writeAiSetting } from "../models/ai.js"
+import { writeSharedSection } from "../store/shared-config.js"
 import { type TranscriptionEngineDeps, transcriptionEngine } from "./engine.js"
 import { SAMPLE_RATE, type SpeechCutter } from "./recognize.js"
+import { writeSharedSpeech } from "./shared-setting.js"
 
 const app = { command: "beeline", appName: "beeline-cli", envPrefix: "BEELINE", description: "", version: "1" }
 const KEY = "sk-synthetic-engine-41c9"
@@ -109,6 +111,69 @@ describe("the engine a profile transcribes with", () => {
     )
     const local = transcriptionEngine({ ...deps, speech: { isInstalled: () => true } })
     expect(local).toMatchObject({ name: "local", label: "the local model gigaam-v3" })
+  })
+
+  it("**follows the shared speech setting** when the profile sets nothing, and its errors name that level", async () => {
+    const service = await fakeService(json(429, { error: { code: "insufficient_quota" } }))
+    const { deps, notify } = setUp({})
+    writeSharedSpeech(deps.env, { engine: "openai", model: "whisper-large-v3", base_url: service.baseUrl })
+    const engine = transcriptionEngine(deps)
+
+    expect(engine).toMatchObject({ name: "openai", chosenIn: "shared", recognition: { model: "whisper-large-v3" } })
+    const failure = engine.failure(await failureOf(engine.recognize(silence)), "meetings transcribe id:1")
+    expect(failure).toMatchObject({ fix: "wcat models speech set local", stopsRun: true })
+    expect(failure?.message).toContain("chosen in the shared speech setting")
+    expect(notify.mock.calls[0]?.[0]).toContain("as the shared speech setting chose (`wcat models speech show`)")
+    const unknown = engine.failure(
+      new CliError("validation_error", "any", { reason: "transcription.model-unknown" }),
+      "meetings transcribe id:1",
+    )
+    expect(unknown?.fix).toBe(`wcat models speech set openai --base-url ${service.baseUrl}`)
+    expect(unknown?.message).toContain("set in the shared speech setting")
+  })
+
+  it("**lets the profile win setting by setting** over the shared one", () => {
+    const { deps } = setUp({ transcribe_model: "whisper-1", transcribe_url: "https://own.example.test/v1" })
+    writeSharedSpeech(deps.env, { engine: "openai", model: "shared-model", base_url: "https://shared.example.test/v1" })
+    aiKeys(app, deps.env, deps.keyring).write("https://own.example.test", KEY)
+    const engine = transcriptionEngine(deps)
+    expect(engine).toMatchObject({ chosenIn: "shared", label: "own.example.test (whisper-1)" })
+    const network = engine.failure(
+      new CliError("validation_error", "any", { reason: "network.failed" }),
+      "meetings transcribe id:2",
+    )
+    expect(network?.message).toContain("its address is set in the profile's config")
+    expect(network?.message).toContain("(`beeline work config show`)")
+
+    const local = transcriptionEngine({
+      ...setUp({ transcribe_engine: "local" }).deps,
+      speech: { isInstalled: () => true },
+    })
+    expect(local).toMatchObject({ name: "local", chosenIn: "profile" })
+  })
+
+  it("**refuses a broken shared setting** with the command that clears it, and a fully set profile never reads it", () => {
+    const { deps } = setUp({})
+    writeSharedSection(aiSettingPath(deps.env), "speech", { engine: "openai", base_url: `https://u:${KEY}@x.test` })
+    const refused = (() => {
+      try {
+        transcriptionEngine(deps)
+      } catch (error) {
+        return String(error)
+      }
+    })()
+    expect(refused).toContain("`wcat models speech unset`")
+    expect(refused).not.toContain(KEY)
+    const own = { transcribe_engine: "local" }
+    expect(transcriptionEngine({ ...deps, configured: own, speech: { isInstalled: () => true } }).name).toBe("local")
+  })
+
+  it("**says the shared setting chose the service** when it refuses before any audio, with its way back", () => {
+    const { deps } = setUp({})
+    writeSharedSpeech(deps.env, { engine: "openai" })
+    expect(() => transcriptionEngine(deps)).toThrow(
+      "the shared speech setting chose this service, and `wcat models speech set local` keeps recordings",
+    )
   })
 
   it("**refuses an engine it does not know**, naming the command that sets it back", () => {
@@ -219,7 +284,7 @@ describe("the engine a profile transcribes with", () => {
       fix: "beeline work meetings transcribe id:7",
       stopsRun: true,
     })
-    expect(failed("network.failed")?.message).toContain("api.openai.com could not be reached")
+    expect(failed("network.failed")?.message).toContain("api.openai.com (OpenAI's own address) could not be reached")
     expect(failed("provider.rate-limited")?.message).toContain("api.openai.com (gpt-transcribe) is limiting")
     expect(failed("audio.unreadable")).toMatchObject({ stopsRun: false, fix: null })
     expect(failed("audio.needs-ffmpeg")?.message).toContain("install ffmpeg")

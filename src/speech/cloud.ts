@@ -1,7 +1,7 @@
 import { CliError, type KeyringStore } from "@wirecat/cli-base"
 import type { Settings } from "../cli/settings.js"
-import { type Fetch, OPENAI_URL } from "../embeddings/remote.js"
-import { type AiSetting, aiKeys, aiOrigin, aiSettingPath, readAiSetting } from "../models/ai.js"
+import type { Fetch } from "../embeddings/remote.js"
+import { aiKeys, aiOrigin } from "../models/ai.js"
 import { modelAddressAllowed, onThisComputer } from "../models/endpoint.js"
 import { localOnly, localOnlyRefusal } from "../models/local-only.js"
 import { type AppIdentity, readOnlyLockOf, readOnlyRefusal } from "../ports/app.js"
@@ -9,15 +9,15 @@ import { typedCommand } from "../runs/scope.js"
 import type { Pcm } from "./decode.js"
 import { OPENAI_TRANSCRIBE_MODEL } from "./models.js"
 import type { SpeechCutter, TimedText } from "./recognize.js"
+import { fallbackSpeechAddressOf } from "./shared-setting.js"
 
 export interface CloudSpeechDeps {
   app: AppIdentity
   env: NodeJS.ProcessEnv
   keyring?: KeyringStore | undefined
   /**
-   * The profile's settings. Only the profile's own `transcribeWith: "openai"` turns cloud speech on, never the shared
-   * defaults: sending a business's calls away is decided for one profile at a time. `transcribeUrl` is the service's
-   * address, when the profile sets one.
+   * The transcription settings as `transcriptionEngine` resolved them: the profile's own, else the shared speech
+   * setting's (owner, 2026-12-03). `transcribeUrl` is the service's address, when either names one.
    */
   settings: Pick<Settings, "configured">
   /** The profile the refusals' commands name; the run's when not given. */
@@ -40,9 +40,12 @@ export interface CloudSpeech {
   recognize(audio: Pcm, options?: { bundle?: boolean }): Promise<TimedText[]>
   /** What a host keeps with the transcript: `openai`, or the host name of a compatible service, and the model. */
   recognition: { engine: string; model: string }
-  /** The address the audio goes to: the profile's `transcribe_url`, the shared AI model's `--base-url`, or OpenAI's. */
+  /**
+   * The address the audio goes to: the profile's `transcribe_url`, the shared speech setting's, the shared AI model's
+   * `--base-url`, or OpenAI's.
+   */
   baseUrl: string
-  /** The address came from the profile's `transcribe_url`, not from the shared AI model. */
+  /** The address came from a transcription setting (the profile's or the shared one), not from the shared AI model. */
   ownAddress?: boolean
   /** False only for a compatible service on this computer. */
   leavesComputer: boolean
@@ -74,17 +77,14 @@ const ownAddressOf = (value: unknown, toLocal: string): string | undefined => {
   )
 }
 
-const sharedAddressOf = (setting: AiSetting | undefined): string =>
-  setting?.provider === "openai" && setting.base_url ? setting.base_url : OPENAI_URL
-
 /** `models ai keys` lives in wcat alone, so a call or meeting CLI names wcat's. */
 const keyCommandOf = (origin: string): string => `wcat models ai keys set ${origin}`
 
 /**
  * Speech to text by an OpenAI-compatible `/audio/transcriptions`, for a host that transcribes recordings (calls,
- * meetings). `null` unless the profile set `transcribeWith` to `openai`: the default is a local model and nothing
- * leaves the computer. Refuses, before any audio is read, in a read-only process, with local only on for an address
- * off this computer, and without a key for the address.
+ * meetings). `null` unless `transcribeWith` is `openai`: the default is a local model and nothing leaves the computer.
+ * Refuses, before any audio is read, in a read-only process, with local only on for an address off this computer, and
+ * without a key for the address.
  */
 export const cloudSpeech = (deps: CloudSpeechDeps): CloudSpeech | null => {
   const { configured } = deps.settings
@@ -93,7 +93,7 @@ export const cloudSpeech = (deps: CloudSpeechDeps): CloudSpeech | null => {
     configured.transcribeUrl,
     typedCommand(deps.app.command, "config set transcribe_engine local", deps.profile),
   )
-  const baseUrl = own ?? sharedAddressOf(readAiSetting(aiSettingPath(deps.env)))
+  const baseUrl = own ?? fallbackSpeechAddressOf(deps.env)
   const origin = aiOrigin({ provider: "openai", base_url: baseUrl })
   const host = new URL(origin).host
   const official = origin === "https://api.openai.com"

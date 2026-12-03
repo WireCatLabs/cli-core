@@ -64,9 +64,9 @@ const view = (app: AppIdentity, options: AiModelCommandOptions, setting: AiSetti
 
 // An agent that pointed the model elsewhere, or spent the owner's credit, would act for the owner; only they may.
 // --from-app is Desktop saying the owner clicked; like the other owner-only guards, it stops mistakes, not attacks.
-const ownerOnly = (command: Command, env: NodeJS.ProcessEnv, what: string) => {
+export const ownerOnly = (command: Command, env: NodeJS.ProcessEnv, what: string, group = "models ai") => {
   if ((environmentOf(command).agent || agentOf(env)) && !command.opts<{ fromApp?: boolean }>().fromApp)
-    throw new CliError("permission_error", `only the owner runs models ai ${what}, not an agent`, {
+    throw new CliError("permission_error", `only the owner runs ${group} ${what}, not an agent`, {
       reason: "ai.owner-only",
     })
 }

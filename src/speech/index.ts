@@ -11,6 +11,7 @@ export {
   runFfmpegFile,
 } from "./decode.js"
 export type {
+  TranscribeLevel,
   TranscriptionEngine,
   TranscriptionEngineDeps,
   TranscriptionFailure,

@@ -54,8 +54,8 @@ headings.
 | `ai.key-missing` | `configuration_error` | no API key is stored for the AI model's address |  |
 | `ai.not-set` | `configuration_error` | no AI model is chosen; models ai set chooses one |  |
 | `ai.ok` | `invalid_response` | models ai check: the model answered (a result, never raised) |  |
-| `ai.owner-only` | `permission_error` | only the owner chooses, unsets, checks or removes the AI model and its key, or revokes its consent |  |
-| `ai.setting-invalid` | `configuration_error` | the ai section or the model given is not one WireCat can use |  |
+| `ai.owner-only` | `permission_error` | only the owner chooses, unsets, checks or removes the AI model, its key or the speech setting, or revokes consent |  |
+| `ai.setting-invalid` | `configuration_error` | the ai or speech section, or a model given, is not one we can use |  |
 | `api.disabled` | `configuration_error` | the provider's API is turned off for this OAuth project |  |
 | `api.unknown-method` | `validation_error` | the provider has no method by this name |  |
 | `audio.empty` | `validation_error` | the recording has no audio |  |

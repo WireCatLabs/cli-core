@@ -22,6 +22,7 @@ import { listQuery, nativeTerms, termField, typedQuery, withQuery } from "./list
 import { localOnlyCommand } from "./local-only-command.js"
 import { pictureReadingCommand } from "./picture-reading-command.js"
 import { harderConsentsCommand } from "./search-harder-consents-command.js"
+import { speechSettingCommand } from "./speech-setting-command.js"
 import { upkeepCommand } from "./upkeep.js"
 
 /** @experimental */
@@ -182,6 +183,7 @@ export const modelCatalogueCommand = upkeepCommand((app: AppIdentity, options: M
     models.addCommand(harderConsentsCommand(app, options))
     models.addCommand(providerKeysCommand(app, options))
     models.addCommand(aiModelCommand(app, options))
+    models.addCommand(speechSettingCommand(app, options))
     models.addCommand(localOnlyCommand(app, options))
     models.addCommand(chatSendingCommand(app, options))
     models.addCommand(pictureReadingCommand(app, options))

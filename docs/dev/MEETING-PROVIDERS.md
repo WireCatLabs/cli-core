@@ -407,11 +407,17 @@ audio. `decodeChannelsFile(path, { maxBytes })` hands a WAV or GSM file to ffmpe
 gigabytes is never read into memory; only its samples are held. `decodeAudio` mixes the channels into one, for a
 caller that wants one text.
 
-Speech goes to an outside service only when one profile asks for it. A host that offers it declares three profile
-settings in its own schema, `transcribe_engine` (`local` or `openai`), `transcribe_model` and `transcribe_url` (checked
-with `transcribeUrlAllowed`), and hands the profile's own section (never the shared defaults) to
-`transcriptionEngine`. `TRANSCRIBE_SETTINGS` lists the three for the host's owner-only guard: an agent, by its
-markers or in a terminal (`agentOf`), changes none of them.
+Speech goes to an outside service only when the owner asks for it: for every tool at once with the shared speech
+setting (`wcat models speech set openai …`, the `speech` section of the shared config, the owner's ruling
+of 2026-12-03), or for one profile. A host that offers the profile level declares three profile settings in its own
+schema, `transcribe_engine` (`local` or `openai`), `transcribe_model` and `transcribe_url` (checked with
+`transcribeUrlAllowed`), and hands the profile's own section (never a CLI's shared defaults) to `transcriptionEngine`.
+Each of the three the profile leaves unset comes from the shared speech setting, so a host with no such settings
+(`configured: {}`) follows the shared one. `TRANSCRIBE_SETTINGS` lists the three for the host's owner-only guard: an
+agent, by its markers or in a terminal (`agentOf`), changes none of them; `models speech set` and `unset` are owner
+only too. The engine's `chosenIn` says where the engine came from (`profile`, `shared` or `default`), and each failure
+names the level of the value at fault, with a fix at that level: `wcat models speech set local` for the shared one,
+`<tool> <profile> config set transcribe_engine local` for a profile's.
 
 ```ts
 const engine = await transcriptionEngine({ app, profile, env, keyring, configured, model, notify: renderer.warn, signal })
@@ -420,10 +426,11 @@ const recognition = engine.recognition
 ```
 
 `local` uses the local speech model `model`. `openai` sends each channel to an OpenAI-compatible
-`/audio/transcriptions` through `cloudSpeech`: the profile's `transcribe_url`, else the address the shared AI model is
-set to (`wcat models ai set openai --base-url …`), else OpenAI's own. The key is the one kept for that address in the
+`/audio/transcriptions` through `cloudSpeech`: the profile's `transcribe_url`, else the shared speech setting's
+`--base-url`, else the address the shared AI model is set to (`wcat models ai set openai --base-url …`), else OpenAI's own. The key is the one kept for that address in the
 shared keyring entry; `wcat models ai keys set <address>` stores it alone, without changing the shared AI model. The
-model is `transcribe_model`, `gpt-transcribe` when not set.
+model is `transcribe_model`, else the shared speech setting's `--model`, else `gpt-transcribe`. A refusal before any
+audio, while the shared setting chose the service, adds that it did and names `wcat models speech set local`.
 
 It refuses before any audio is read: a local model not downloaded, the voice detector missing (it comes with any local
 speech model), a `transcribe_url` in plain http off this computer or with a user name, key or query in it
