@@ -120,7 +120,8 @@ wcat recordings update meeting:1/42 "sales calls" summary --file answer.json
 
 The answer is text, or the note or tasks JSON the step's `output` names. `update` fills only a step that waits, and
 changes no rule or prompt, so a scheduled agent under the read-only lock may run it. The next run goes on with the
-later steps and the places.
+later steps and the places. Give the step `"agent": "claude-code"` (or `codex`, …) and only that agent's sessions may
+write it; any other caller is refused and nothing is saved.
 
 ### Sending the outputs
 
@@ -129,7 +130,8 @@ profile the rule names.
 
 - A CRM gets a comment and one task per item on the client's contact. With `"on": "contact+deal"`, the comment also
   goes on the contact's deal. The contact is the one CRM contact linked to the client's person. With none or two,
-  nothing is sent, and `show` says why and which command lists the contacts.
+  nothing is sent, and `show` says why and which command lists the contacts. Once the contact is linked,
+  `rules run "<rule>" --meeting <ref>` sends it with the outputs already made, so no model is called again.
 - Notion gets a new page under `parent`, or in the database `into`.
 - A folder gets one Markdown file per recording. `--replace` rewrites that file. It never posts a second CRM comment
   or Notion page.

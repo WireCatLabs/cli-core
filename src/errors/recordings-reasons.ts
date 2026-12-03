@@ -39,6 +39,7 @@ export const RECORDINGS: Entry[] = [
   ["recordings.delivery-failed", "provider_error", "a place the rule sends to did not take the outputs"],
   ["recordings.outcome-not-found", "not_found", "there is no proposal or delivery with that id"],
   ["recordings.step-not-pending", "conflict", "the step does not wait for an agent on that recording"],
+  ["recordings.agent-other", "permission_error", "the step is written by another agent than the one calling"],
   validation("recordings.agent-answer-invalid", "the agent's answer does not fit the step's output; nothing was saved"),
 ]
 
@@ -56,6 +57,7 @@ export const RECORDINGS_DETAILS: Record<string, readonly string[]> = {
   "recordings.rule-exists": ["rule"],
   "recordings.prompt-conflict": ["rule", "prompts"],
   "recordings.step-not-pending": ["rule", "step"],
+  "recordings.agent-other": ["rule", "step"],
   "recordings.agent-answer-invalid": ["rule", "step", "param"],
   ...Object.fromEntries(
     [

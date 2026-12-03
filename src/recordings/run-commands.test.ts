@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { memoryKeyring } from "@wirecat/cli-base"
@@ -369,7 +369,10 @@ describe("recordings rules run", () => {
     const { root, env, call, run, rule, asked, failure, logOf } = await fixture()
     await rule({
       ...RULE,
-      steps: [{ id: "summary", prompt: "call-summary", output: "note", model: "agent" }, RULE.steps[1]],
+      steps: [
+        { id: "summary", prompt: "call-summary", output: "note", model: "agent", agent: "claude-code" },
+        RULE.steps[1],
+      ],
     })
     const ref = await call("a")
     await run("rules", "run")
@@ -386,6 +389,14 @@ describe("recordings rules run", () => {
     env.CLAUDECODE = "1"
     const words = ["update", ref, "sales calls", "summary", "--file", answer]
     expect((await failure(...words)).details.reason).toBe("recordings.agent-answer-invalid")
+    env.CODEX_THREAD_ID = "t-1"
+    delete env.CLAUDECODE
+    expect((await failure(...words)).message).toContain("is written by claude-code, and this is codex")
+    delete env.CODEX_THREAD_ID
+    expect((await failure(...words)).message).toContain(
+      'and this is not an agent; nothing was saved. Run it from a claude-code session, or have the owner remove "agent"',
+    )
+    env.CLAUDECODE = "1"
     writeFileSync(answer, '{"overview": "Asked for a quote.", "next_steps": ["Send it"]}')
     expect((await run(...words)).item).toMatchObject({ step: "summary", status: "done", model: "claude-code" })
     expect((await failure(...words)).details.reason).toBe("recordings.step-not-pending")
@@ -605,8 +616,8 @@ describe("deliveries", () => {
     expect(readFileSync(join(root, "Calls", "2026-12-03 Casey Client.md"), "utf8")).toContain("asked for a discount")
   })
 
-  it("keeps the outputs when the client has no CRM contact, and says how to link one", async () => {
-    const { root, env, call, run, rule, ran, logOf } = await fixture()
+  it("keeps the outputs when the client has no CRM contact, says how to link one, and sends once it is linked", async () => {
+    const { root, env, call, run, rule, ran, logOf, asked } = await fixture()
     await signedIn(root, env, "hubspot")
     await rule({ ...RULE, deliver: [{ to: "crm", tool: "hubspot", profile: "work", comment: "summary" }] })
     const ref = await call("a")
@@ -616,8 +627,82 @@ describe("deliveries", () => {
     expect((await logOf(ref)).find((one) => one.kind === "delivery")).toMatchObject({
       what: "hubspot/work",
       status: "skipped",
-      error: expect.objectContaining({ fix: "hubspot work people list" }),
+      error: expect.objectContaining({
+        fix: "hubspot work people list",
+        next: `once fixed: fixture recordings rules run "sales calls" --meeting ${ref}`,
+      }),
     })
+
+    await withContact(env)
+    await run("rules", "run", "sales calls", "--meeting", ref)
+    await run("rules", "run", "sales calls", "--meeting", ref)
+    expect(ran.map((argv) => argv[4])).toEqual(["comment"])
+    expect(asked).toHaveLength(2)
+    expect((await logOf(ref)).filter((one) => one.kind === "delivery").map((one) => one.status)).not.toContain(
+      "skipped",
+    )
+  })
+
+  it("says what failed for a missing CLI, a folder it may not write to and a client with two contacts", async () => {
+    const { root, env, call, run, rule } = await fixture()
+    await signedIn(root, env, "hubspot")
+    await withStore(env, async (store) => {
+      await store.accounts.saveAccount({ provider: "notion", account: "acme-notion" }, { name: null })
+      await store.accounts.saveProfile("notion", "work", { provider: "notion", account: "acme-notion" })
+    })
+    const locked = join(root, "locked")
+    mkdirSync(locked, { mode: 0o500 })
+    await rule({
+      ...RULE,
+      deliver: [
+        { to: "notion", profile: "work", parent: "calls-page" },
+        { to: "folder", path: join(locked, "Calls") },
+        { to: "crm", tool: "hubspot", profile: "work", comment: "summary" },
+      ],
+    })
+    const ref = await call("a")
+    await withContact(env)
+    await withStore(env, async (store) => {
+      await store.people.savePeople(HUB, [{ id: "acme-hub/contact/502", name: "Casey Client" }])
+      await store.people.linkIdentities(
+        { provider: "hubspot", id: "acme-hub/contact/502" },
+        { provider: "beeline", id: "phone:+15550100" },
+        { method: "manual", by: "owner" },
+      )
+    })
+
+    const [result] = (await run("rules", "run")).items as { failures: Record<string, unknown>[] }[]
+    const failures = result?.failures
+    const common = {
+      reason: "recordings.delivery-failed",
+      rule: "sales calls",
+      recording: expect.stringContaining(ref),
+    }
+    expect(failures).toEqual([
+      expect.objectContaining({
+        ...common,
+        message: "notion/work:calls-page did not take the outputs",
+        why: "notion is not installed, or not on PATH",
+        fix: "install notion, then run the command under Next",
+        next: `then send it again: fixture recordings retry ${ref} notion/work:calls-page; the other places got theirs`,
+      }),
+      expect.objectContaining({
+        ...common,
+        why: `WireCat may not write to ${join(locked, "Calls")}`,
+        fix: `make ${join(locked, "Calls")} a folder you can write to, or change the rule's path`,
+      }),
+    ])
+    expect((await run("show", ref)).item?.rules).toEqual([
+      expect.objectContaining({
+        log: expect.arrayContaining([
+          expect.objectContaining({
+            what: "hubspot/work",
+            status: "skipped",
+            error: expect.objectContaining({ why: "the client has 2 contacts in hubspot work" }),
+          }),
+        ]),
+      }),
+    ])
   })
 
   it("says why a write failed and how to fix it, sends it again with retry, and never repeats one that may be there", async () => {

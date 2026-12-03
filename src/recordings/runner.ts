@@ -580,26 +580,29 @@ export const runRule = async (
   ) => {
     const { recording } = subject
     const name = destinationName(destination)
-    const earlierOf = (what: string) => latest.find((one) => one.kind === "delivery" && one.what === what)
+    const earlierOf = (what: string) =>
+      latest.find((one) => one.kind === "delivery" && one.what === what && one.status !== "skipped")
     // A comment, a task or a page is never posted again: made again, the outputs could post a second one.
     const posted = latest.some(
-      (one) => one.kind === "delivery" && (one.what === name || one.what.startsWith(`${name}:`)),
+      (one) =>
+        one.kind === "delivery" && one.status !== "skipped" && (one.what === name || one.what.startsWith(`${name}:`)),
     )
     if (posted && destination.to !== "folder") return
     const plan = await planned(store, { name: rule.name, body }, destination, subject, outputs)
+    const skipped = latest.find((one) => one.kind === "delivery" && one.what === name && one.status === "skipped")
     if (!Array.isArray(plan)) {
-      if (earlierOf(name)) return
-      outcomes.add({
-        ...deliveryRow(recording, name),
-        status: "skipped",
-        error: {
-          message: "not sent; the outputs stay on the recording in WireCat",
-          ...plan,
-          next: `once fixed: ${command} recordings rules run ${ruleArgument(rule.name)} --meeting ${recordingRef(recording)} --replace`,
-        },
-      })
+      const error = {
+        message: "not sent; the outputs stay on the recording in WireCat",
+        ...plan,
+        // Done steps are kept, so this sends without calling a model again.
+        next: `once fixed: ${command} recordings rules run ${ruleArgument(rule.name)} --meeting ${recordingRef(recording)}`,
+      }
+      if (skipped) outcomes.change(skipped.id, { error })
+      else outcomes.add({ ...deliveryRow(recording, name), status: "skipped", error })
       return
     }
+    // The writes below carry their own rows; the skip they follow no longer holds.
+    if (skipped) outcomes.change(skipped.id, { status: "done", error: null })
     for (const planned of plan) {
       const earlier = earlierOf(planned.what)
       const rewrite = planned.to === "folder" && earlier?.status === "done" && earlier.id <= old && earlier.ref

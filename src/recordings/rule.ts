@@ -67,6 +67,8 @@ const STEP = v.strictObject({
   output: v.picklist(OUTPUT_SHAPES),
   provider_summary: v.optional(v.picklist(["use", "only"])),
   max_chars: v.optional(count(1_000_000)),
+  /** With `model: "agent"`: the harness whose sessions may write the step, such as claude-code or codex. */
+  agent: v.optional(v.pipe(v.string(), v.regex(/^[a-z][a-z0-9.-]{0,39}$/, "is an agent's name, such as claude-code"))),
 })
 
 const DESTINATION = v.variant("to", [
@@ -291,6 +293,13 @@ export const ruleProblems = (body: RuleBody, context: RuleContext): RuleProblem[
           "correct the step's model, or use the shared one: default",
         )
       }
+    if (step.agent !== undefined && step.model !== "agent")
+      add(
+        `${at}.agent`,
+        "recordings.rule-invalid",
+        `"agent" names who writes a step, and this step's model is not "agent"`,
+        'remove "agent", or set "model": "agent"',
+      )
     if (step.provider_summary && step.output === "tasks")
       add(
         `${at}.provider_summary`,

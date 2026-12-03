@@ -523,6 +523,7 @@ headings.
 | `record.separated` | `validation_error` | the owner told the one entity these identifiers match apart from them |  |
 | `record.stale-revision` | `validation_error` | the store holds a newer revision of the record |  |
 | `recordings.agent-answer-invalid` | `validation_error` | the agent's answer does not fit the step's output; nothing was saved | `rule`, `step`, `param` |
+| `recordings.agent-other` | `permission_error` | the step is written by another agent than the one calling | `rule`, `step` |
 | `recordings.agent-pending` | `conflict` | a step waits for the owner's agent to write it | `rule`, `recording`, `step`, `why`, `fix`, `next`, `desktop`, `limit` |
 | `recordings.answer-invalid` | `invalid_response` | the model's answer does not fit the step's output | `rule`, `recording`, `step`, `why`, `fix`, `next`, `desktop`, `limit` |
 | `recordings.busy` | `conflict` | another run is processing recordings now |  |
