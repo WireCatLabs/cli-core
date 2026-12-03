@@ -1,0 +1,236 @@
+import { mkdtempSync } from "node:fs"
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
+import type { AddressInfo } from "node:net"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { CliError } from "@wirecat/cli-base"
+import { memoryKeyring } from "@wirecat/cli-base/testing"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { aiKeys, aiSettingOf, aiSettingPath, writeAiSetting } from "../models/ai.js"
+import { type TranscriptionEngineDeps, transcriptionEngine } from "./engine.js"
+import { SAMPLE_RATE, type SpeechCutter } from "./recognize.js"
+
+const app = { command: "beeline", appName: "beeline-cli", envPrefix: "BEELINE", description: "", version: "1" }
+const KEY = "sk-synthetic-engine-41c9"
+
+const machine = () => {
+  const root = mkdtempSync(join(tmpdir(), "speech-engine-"))
+  return {
+    WIRECAT_STATE_DIR: root,
+    WIRECAT_CONFIG_DIR: join(root, "wirecat"),
+    MESSAGING_STORE: join(root, "store.db"),
+    BEELINE_CONFIG_DIR: join(root, "config"),
+    BEELINE_STATE_DIR: join(root, "state"),
+  } as NodeJS.ProcessEnv
+}
+
+/** Two stretches of synthetic speech, found where they are; no real detector or recording. */
+const cutter = (): SpeechCutter => ({
+  cut: () => [
+    { start: 0.5, end: 1.5 },
+    { start: 3, end: 4 },
+  ],
+  free: () => {},
+})
+
+const silence = { samples: new Float32Array(SAMPLE_RATE * 5), rate: SAMPLE_RATE }
+
+let server: Server | undefined
+afterEach(() => server?.close())
+
+/** A fake OpenAI-compatible `/v1/audio/transcriptions` on this computer. */
+const fakeService = async (answer: (request: IncomingMessage, response: ServerResponse) => void) => {
+  const seen: { path: string; authorization: string | undefined; model: string | undefined }[] = []
+  const listening = createServer((request, response) => {
+    let body = ""
+    request.on("data", (chunk) => {
+      body += chunk.toString("latin1")
+    })
+    request.on("end", () => {
+      seen.push({
+        path: request.url ?? "",
+        authorization: request.headers.authorization,
+        model: /name="model"\r\n\r\n([^\r]+)/.exec(body)?.[1],
+      })
+      answer(request, response)
+    })
+  })
+  server = listening
+  await new Promise<void>((resolve) => listening.listen(0, "127.0.0.1", resolve))
+  const port = (listening.address() as AddressInfo).port
+  return { seen, baseUrl: `http://127.0.0.1:${port}/v1` }
+}
+
+const json = (status: number, body: unknown) => (_request: IncomingMessage, response: ServerResponse) => {
+  response.writeHead(status, { "content-type": "application/json" })
+  response.end(JSON.stringify(body))
+}
+
+const setUp = (
+  configured: TranscriptionEngineDeps["configured"],
+  options: { baseUrl?: string; key?: boolean } = {},
+) => {
+  const env = machine()
+  const keyring = memoryKeyring()
+  if (options.baseUrl)
+    writeAiSetting(
+      aiSettingPath(env),
+      aiSettingOf({ provider: "openai", model: "gpt-5-mini", baseUrl: options.baseUrl }),
+    )
+  if (options.key) aiKeys(app, env, keyring).write(new URL(options.baseUrl ?? "https://api.openai.com").origin, KEY)
+  const notify = vi.fn()
+  const deps: TranscriptionEngineDeps = {
+    app,
+    profile: "work",
+    env,
+    keyring,
+    configured,
+    model: "gigaam-v3",
+    notify,
+    cutter: () => cutter(),
+  }
+  return { deps, notify }
+}
+
+const failureOf = async (run: Promise<unknown>) => {
+  const error = await run.then(
+    () => undefined,
+    (thrown: unknown) => thrown,
+  )
+  expect(error).toBeInstanceOf(CliError)
+  return error
+}
+
+describe("the engine a profile transcribes with", () => {
+  it("**is the local model unless the profile sets openai**, and names the download when it is missing", () => {
+    const { deps } = setUp({})
+    expect(() => transcriptionEngine(deps)).toThrow(
+      "the speech model gigaam-v3 is not on this computer; download it once: `beeline models download gigaam-v3`",
+    )
+    const local = transcriptionEngine({ ...deps, speech: { isInstalled: () => true } })
+    expect(local).toMatchObject({ name: "local", label: "the local model gigaam-v3" })
+  })
+
+  it("**refuses an engine it does not know**, naming the command that sets it back", () => {
+    const { deps } = setUp({ transcribe_engine: "whisper" })
+    expect(() => transcriptionEngine(deps)).toThrow("`beeline work config set transcribe_engine local`")
+  })
+
+  it("**sends the speech to the user's own compatible service**, with the profile's model, and says so once", async () => {
+    const service = await fakeService(json(200, { text: "алло, это тест" }))
+    const { deps, notify } = setUp(
+      { transcribe_engine: "openai", transcribe_model: "whisper-large-v3" },
+      { baseUrl: service.baseUrl },
+    )
+    const engine = transcriptionEngine(deps)
+
+    expect(engine).toMatchObject({
+      name: "openai",
+      label: `${new URL(service.baseUrl).host} (whisper-large-v3)`,
+      recognition: { engine: new URL(service.baseUrl).host, model: "whisper-large-v3" },
+    })
+    expect(await engine.recognize(silence)).toEqual([
+      { start: 0.5, end: 1.5, text: "алло, это тест" },
+      { start: 3, end: 4, text: "алло, это тест" },
+    ])
+    expect(service.seen.map(({ path, model }) => [path, model])).toEqual([
+      ["/v1/audio/transcriptions", "whisper-large-v3"],
+      ["/v1/audio/transcriptions", "whisper-large-v3"],
+    ])
+    expect(notify).toHaveBeenCalledTimes(1)
+  })
+
+  it("**sends the stored key and never shows it**; a refused key names the exact command that stores it", async () => {
+    const service = await fakeService(json(401, { error: { code: "invalid_api_key", message: `bad ${KEY}` } }))
+    const { deps, notify } = setUp({ transcribe_engine: "openai" }, { baseUrl: service.baseUrl, key: true })
+    const engine = transcriptionEngine(deps)
+    const error = await failureOf(engine.recognize(silence))
+    const failure = engine.failure(error, "meetings transcribe id:4494")
+
+    expect(service.seen[0]?.authorization).toBe(`Bearer ${KEY}`)
+    expect(failure).toEqual({
+      reason: "auth.failed",
+      message:
+        `${new URL(service.baseUrl).host} (gpt-transcribe) refused the key; store the right one: ` +
+        `\`wcat models ai set openai --model gpt-5-mini --base-url ${service.baseUrl} --secret-stdin\``,
+      fix: `wcat models ai set openai --model gpt-5-mini --base-url ${service.baseUrl} --secret-stdin`,
+      stopsRun: true,
+    })
+    expect(JSON.stringify([failure, notify.mock.calls, String(error)])).not.toContain(KEY)
+  })
+
+  it("**says the quota is used up** and how to go on with the local model", async () => {
+    const service = await fakeService(json(429, { error: { code: "insufficient_quota" } }))
+    const { deps } = setUp({ transcribe_engine: "openai" }, { baseUrl: service.baseUrl })
+    const engine = transcriptionEngine(deps)
+    const failure = engine.failure(await failureOf(engine.recognize(silence)), "meetings transcribe id:1")
+
+    expect(failure).toMatchObject({
+      reason: "transcription.quota-exhausted",
+      fix: "beeline work config set transcribe_engine local",
+      stopsRun: true,
+    })
+    expect(failure?.message).toContain("no credit or spend limit left")
+    expect(service.seen).toHaveLength(1)
+  })
+
+  it("**lists a piece refused as too large against that recording alone**, and the run goes on", async () => {
+    const service = await fakeService(json(413, { error: { type: "invalid_request_error" } }))
+    const { deps } = setUp({ transcribe_engine: "openai" }, { baseUrl: service.baseUrl })
+    const engine = transcriptionEngine(deps)
+    const failure = engine.failure(await failureOf(engine.recognize(silence)), "meetings transcribe id:1")
+
+    expect(failure).toMatchObject({ reason: "transcription.too-large", stopsRun: false })
+    expect(failure?.message).toContain("refused a piece of the recording as too large")
+  })
+
+  it("**without a key for an address off this computer, refuses before any audio**, naming wcat's command", () => {
+    const { deps } = setUp({ transcribe_engine: "openai" })
+    expect(() => transcriptionEngine(deps)).toThrow(
+      "no key for api.openai.com — `wcat models ai set openai --model gpt-5-mini --secret-stdin` (it also makes OpenAI the shared AI model), or OPENAI_API_KEY",
+    )
+  })
+
+  it("**names the network, the rate limit and an unreadable format** with the command that runs the recording again", () => {
+    const { deps } = setUp({ transcribe_engine: "openai" }, { key: true })
+    const engine = transcriptionEngine(deps)
+    const failed = (reason: string) =>
+      engine.failure(new CliError("validation_error", "any", { reason }), "meetings transcribe id:7")
+
+    expect(failed("network.failed")).toMatchObject({
+      fix: "beeline work meetings transcribe id:7",
+      stopsRun: true,
+    })
+    expect(failed("network.failed")?.message).toContain("api.openai.com could not be reached")
+    expect(failed("provider.rate-limited")?.message).toContain("api.openai.com (gpt-transcribe) is limiting")
+    expect(failed("audio.unreadable")).toMatchObject({ stopsRun: false, fix: null })
+    expect(failed("audio.needs-ffmpeg")?.message).toContain("install ffmpeg")
+    expect(failed("transcription.model-unknown")).toMatchObject({
+      fix: "beeline work config unset transcribe_model",
+      stopsRun: true,
+    })
+    expect(engine.failure(new Error("library text"), "meetings transcribe id:7")).toBeUndefined()
+  })
+
+  it("**without the voice detector, refuses before any audio goes out**, naming the download", () => {
+    const { deps } = setUp({ transcribe_engine: "openai" }, { key: true })
+    const { cutter: _, ...real } = deps
+    expect(() => transcriptionEngine(real)).toThrow("`beeline models download gigaam-v3`")
+  })
+
+  it("**in bundle mode needs no voice detector and sends each piece the host gives as one request**", async () => {
+    const service = await fakeService(json(200, { text: "встреча началась" }))
+    const { deps } = setUp({ transcribe_engine: "openai" }, { baseUrl: service.baseUrl })
+    const { cutter: _, model: __, ...real } = deps
+    const engine = transcriptionEngine({ ...real, bundle: true })
+
+    expect(await engine.recognize(silence)).toEqual([{ start: 0, end: 5, text: "встреча началась" }])
+    expect(service.seen).toHaveLength(1)
+  })
+
+  it("**asks for a local model by name** when the profile transcribes locally and none is given", () => {
+    const { deps } = setUp({ transcribe_engine: "local" })
+    const { model: _, ...unnamed } = deps
+    expect(() => transcriptionEngine(unnamed)).toThrow("name the local speech model with --model")
+  })
+})

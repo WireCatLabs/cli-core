@@ -10,6 +10,18 @@ export {
   runFfmpeg,
   runFfmpegFile,
 } from "./decode.js"
+export type {
+  TranscriptionEngine,
+  TranscriptionEngineDeps,
+  TranscriptionFailure,
+  TranscriptionSpeech,
+} from "./engine.js"
+export { transcriptionEngine } from "./engine-lazy.js"
+export {
+  TRANSCRIBE_ENGINES,
+  TRANSCRIBE_SETTINGS,
+  type TranscribeEngineName,
+} from "./engine-names.js"
 export {
   type Fetch,
   install,

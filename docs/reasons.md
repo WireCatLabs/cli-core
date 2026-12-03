@@ -58,6 +58,10 @@ headings.
 | `ai.setting-invalid` | `configuration_error` | the ai section or the model given is not one WireCat can use |  |
 | `api.disabled` | `configuration_error` | the provider's API is turned off for this OAuth project |  |
 | `api.unknown-method` | `validation_error` | the provider has no method by this name |  |
+| `audio.empty` | `validation_error` | the recording has no audio |  |
+| `audio.needs-ffmpeg` | `validation_error` | only ffmpeg reads this audio format, and ffmpeg is not installed |  |
+| `audio.too-long` | `validation_error` | the recording is longer than one transcription reads |  |
+| `audio.unreadable` | `validation_error` | the audio format cannot be read |  |
 | `busy.feed` | `validation_error` | a feed calendar has no busy times to ask; read its events with events list |  |
 | `busy.no-calendars` | `validation_error` | no calendar syncs and no person was named, so there is nobody to ask |  |
 | `busy.offline` | `permission_error` | calendars busy asks the provider; --offline was given |  |
@@ -683,8 +687,10 @@ headings.
 | `transaction.payment` | `validation_error` | the payment is not the same money: currency, direction and amount differ |  |
 | `transaction.ref` | `validation_error` | the reference names no transaction or wallet |  |
 | `transaction.split` | `validation_error` | the splits come to more than the transaction, or name no category |  |
+| `transcription.engine` | `validation_error` | transcribe_engine is local or openai |  |
+| `transcription.model-unknown` | `validation_error` | the transcription service does not know the model |  |
 | `transcription.no-key` | `authentication_error` | no OpenAI key is set for transcription |  |
-| `transcription.quota-exhausted` | `permission_error` | the transcription provider account has no credit or limit left |  |
+| `transcription.quota-exhausted` | `permission_error` | the transcription account has no credit or spend limit left |  |
 | `transcription.too-large` | `validation_error` | the audio is over the transcription provider's size limit |  |
 | `upgrade.install-failed` | `provider_error` | the installer failed; the old version stays |  |
 | `upload.mismatch` | `conflict` | the uploaded file reads back with other content; the local file changed meanwhile |  |

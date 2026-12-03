@@ -7,8 +7,11 @@ import { spawnSync } from "node:child_process"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 
-/** Measured 2026-11-28: `.` loads 10.9 MB of the bundle, `./start` 0.02 MB. */
-export const ENTRY_BYTES = { index: 11_300_000, start: 200_000 }
+/**
+ * Measured 2026-11-28: `.` loads 10.9 MB of the bundle, `./start` 0.02 MB. 2026-12-03: 11.30 MB with the speech decode
+ * reasons; the transcription engine itself loads on first use.
+ */
+export const ENTRY_BYTES = { index: 11_350_000, start: 200_000 }
 
 const HOOK = (bundle: string) => `import { registerHooks } from "node:module"
 let bytes = 0
