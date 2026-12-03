@@ -208,6 +208,8 @@ export interface DealFilter {
   pipeline?: string
   project?: string
   organization?: string
+  /** `person:<id>`: only deals that person is on, in any role. */
+  person?: string
   proposedBy?: ProposedByFilter
   /** A CRM copy's assignee as the identity `<account>/user/<id>`; `null` is none. */
   owner?: string | null
@@ -735,8 +737,23 @@ export const dealOperationsOver = (context: StoreContext) => {
         since: filter.closed?.since === undefined ? undefined : dayIn(filter.closed.since, zone),
         until: filter.closed?.until === undefined ? undefined : dayIn(filter.closed.until, zone),
       }
+      const person = partyThing(filter.person, "the person")
+      if (person !== undefined && person.type !== "person")
+        throw new CliError("validation_error", `the person is a person:<id>, not ${filter.person}`, {
+          reason: "finance.party",
+        })
       const within = [
         ...(filter.viewer ? [viewerSql("d", filter.viewer)] : []),
+        ...(person === undefined
+          ? []
+          : [
+              {
+                sql:
+                  `EXISTS (SELECT 1 FROM links k WHERE k.from_type = ? AND k.from_id = d.id AND k.kind = ${linkKind("related-to")} ` +
+                  `AND k.to_type = 'person' AND k.to_id = ? AND k.deleted_at IS NULL AND ${notOverriddenSql("k")})`,
+                params: [kind, String(person.id)],
+              },
+            ]),
         ...bounded("d.updated_at", filter.updated),
         ...bounded("d.closed_date", filter.closed && days),
         ...bounded("d.created_at", filter.created),

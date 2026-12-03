@@ -9,6 +9,9 @@ export interface OrganizationFilter {
   category?: Category
   /** Relationships a source account reported count only from these; the owner's always count. Every one when absent. */
   accounts?: AccountKey[]
+  /** At most 500. */
+  limit?: number
+  offset?: number
 }
 
 const OWN = "(SELECT id FROM organizations WHERE deleted_at IS NULL AND json_extract(metadata, '$.own') = 1)"

@@ -66,6 +66,8 @@ export interface OrganizationIndexRow {
   people: number
   /** Its deals still open. */
   openDeals: number
+  /** The source accounts (`<provider>:<account>`) whose records are this organization: one per CRM or import it joins. */
+  sources: string[]
 }
 
 /** A person's current `member-of` an organization, with the role and position the link holds. */
@@ -79,8 +81,11 @@ export interface OrganizationMember {
 }
 
 export interface OrganizationsStore {
-  /** Every live organization with its identifiers and counts, for search by company and the companies list. */
-  organizationIndex(): Promise<OrganizationIndexRow[]>
+  /**
+   * Every live organization with its identifiers, counts and sources, for search by company and the companies list;
+   * with `refs`, only those.
+   */
+  organizationIndex(refs?: readonly string[]): Promise<OrganizationIndexRow[]>
   /** Every current `member-of` an organization; with `people`, only theirs. */
   organizationMembers(people?: readonly string[]): Promise<OrganizationMember[]>
   /** At most 500, by name; with `filter.category`, only that category's, chosen in SQL. */
@@ -260,7 +265,7 @@ type Writes =
   | "decideOrganizationMerge"
 
 const organizationsReadsOver = ({ database, now }: StoreContext): Omit<OrganizationsStore, Writes> => ({
-  organizationIndex: async () =>
+  organizationIndex: async (refs) =>
     database
       .prepare(
         `SELECT o.id, o.name, o.created_at,
@@ -274,10 +279,18 @@ const organizationsReadsOver = ({ database, now }: StoreContext): Omit<Organizat
             AND l.to_type = 'organization' AND l.to_id = o.id AND l.deleted_at IS NULL
             AND (l.ends_at IS NULL OR l.ends_at > ?)) AS people,
           (SELECT count(*) FROM deals d WHERE d.organization_id = o.id AND d.deleted_at IS NULL
-            AND ifnull(d.status, 'open') = 'open') AS open_deals
-        FROM organizations o WHERE o.deleted_at IS NULL ORDER BY o.name, o.id LIMIT 5000`,
+            AND ifnull(d.status, 'open') = 'open') AS open_deals,
+          (SELECT json_group_array(DISTINCT a.provider || ':' || a.external_id) FROM records r
+            JOIN accounts a ON a.id = r.account_id WHERE r.entity_type = 'organization' AND r.entity_id = o.id
+            AND r.deleted_at IS NULL) AS sources
+        FROM organizations o WHERE o.deleted_at IS NULL
+          AND (? IS NULL OR o.id IN (SELECT value FROM json_each(?))) ORDER BY o.name, o.id LIMIT 5000`,
       )
-      .all(now())
+      .all(
+        now(),
+        refs === undefined ? null : 1,
+        JSON.stringify(refs?.map((ref) => Number(/([1-9]\d*)$/u.exec(ref)?.[1])).filter(Number.isInteger) ?? []),
+      )
       .map((row) => ({
         ref: `organization:${row.id}`,
         name: String(row.name),
@@ -285,6 +298,7 @@ const organizationsReadsOver = ({ database, now }: StoreContext): Omit<Organizat
         identifiers: (JSON.parse(String(row.identifiers ?? "[]")) as string[]).filter(Boolean),
         people: Number(row.people),
         openDeals: Number(row.open_deals),
+        sources: (JSON.parse(String(row.sources ?? "[]")) as (string | null)[]).filter((one) => one !== null).sort(),
       })),
   organizationMembers: async (people) => {
     const ids = people?.map((ref) => Number(/([1-9]\d*)$/u.exec(ref)?.[1])).filter(Number.isInteger)
@@ -308,6 +322,8 @@ const organizationsReadsOver = ({ database, now }: StoreContext): Omit<Organizat
       }))
   },
   organizations: async (query, filter = {}) => {
+    const limit = Math.min(500, Math.max(1, Math.trunc(filter.limit ?? 500)))
+    const offset = Math.max(0, Math.trunc(filter.offset ?? 0))
     const category = categorySql(filter, now())
     const inCategory = category ? ` AND ${category.sql}` : ""
     // `lower()` folds ASCII only and an organization has no folded copy, so a name filter runs on the rows.
@@ -319,7 +335,7 @@ const organizationsReadsOver = ({ database, now }: StoreContext): Omit<Organizat
       )
         .map(organizationOf)
         .filter((one) => evaluate(query, ORGANIZATIONS_QUERY.fields, { ...one, created_at: one.createdAt }))
-        .slice(0, 500)
+        .slice(offset, offset + limit)
     const where =
       query &&
       queryFilter(
@@ -336,9 +352,9 @@ const organizationsReadsOver = ({ database, now }: StoreContext): Omit<Organizat
     return database
       .prepare(
         `SELECT * FROM organizations o WHERE deleted_at IS NULL${where ? ` AND (${where.sql})` : ""}${inCategory} ` +
-          "ORDER BY name, id LIMIT 500",
+          "ORDER BY name, id LIMIT ? OFFSET ?",
       )
-      .all(...(where?.params ?? []), ...(category?.params ?? []))
+      .all(...(where?.params ?? []), ...(category?.params ?? []), limit, offset)
       .map(organizationOf)
   },
   ownOrganizations: async () =>

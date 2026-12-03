@@ -56,6 +56,22 @@ it("keeps a deal with its people, moves it within its pipeline, and closes it in
   })
 })
 
+it("lists only the deals a person is on, whatever their role", async () => {
+  const { store, client, buyer } = await fixture()
+  const other = await store.people.add({ name: "Борис" })
+  const theirs = await store.deals.add({
+    by: "owner",
+    title: "Сайт",
+    stage: "звонок",
+    organization: client.ref,
+    people: [{ person: `person:${buyer.uid}`, role: "decision-maker" }],
+  })
+  await store.deals.add({ by: "owner", title: "Логотип", stage: "звонок", organization: client.ref })
+  expect((await store.deals.list({ person: `person:${buyer.uid}` })).items.map(({ ref }) => ref)).toEqual([theirs.ref])
+  expect((await store.deals.list({ person: `person:${other.uid}` })).items).toEqual([])
+  await expect(store.deals.list({ person: client.ref })).rejects.toMatchObject({ details: { reason: "finance.party" } })
+})
+
 it("counts how far deals got through a pipeline from the stages they entered", async () => {
   const { store, sales } = await fixture()
   const add = (title: string) => store.deals.add({ by: { bot: "claude-code" }, title, stage: "Звонок" })

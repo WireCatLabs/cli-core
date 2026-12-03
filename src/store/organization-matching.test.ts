@@ -270,4 +270,22 @@ describe("organizations across sources (NEED-2964)", () => {
     await store.crm.saveOrganizations(B24, [{ externalId: "1", name: "Northwind", own: false, website: "nw-test.org" }])
     expect((await store.knowledge.ownOrganizations()).map(({ name }) => name)).toEqual(["Northwind"])
   })
+
+  it("pages organizations and tells each one's sources, and reads the index for the refs asked", async () => {
+    const { store } = await setup()
+    await store.crm.saveOrganizations(B24, [{ externalId: "1", name: "Acme", website: "acme-test.org" }])
+    await store.crm.saveOrganizations(HUB, [{ externalId: "9", name: "Acme Holding", website: "acme-test.org" }])
+    await store.knowledge.addOrganization({ name: "Zeta", kind: "company" })
+    await store.knowledge.matchOrganizations()
+    const names = async (filter: { limit: number; offset: number }) =>
+      (await store.knowledge.organizations(undefined, filter)).map(({ name }) => name)
+    expect([...(await names({ limit: 1, offset: 0 })), ...(await names({ limit: 1, offset: 1 }))]).toEqual([
+      "Acme",
+      "Zeta",
+    ])
+    const [acme] = await store.knowledge.organizations(undefined, { limit: 1 })
+    expect(await store.knowledge.organizationIndex([String(acme?.ref)])).toEqual([
+      expect.objectContaining({ name: "Acme", sources: ["example-crm:portal-a", "other-crm:portal-b"] }),
+    ])
+  })
 })
