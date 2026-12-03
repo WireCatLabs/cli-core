@@ -1705,6 +1705,17 @@ const samples: Record<EntityName, unknown> = {
     },
     failures: [],
   },
+  recording_delivery: {
+    id: 7,
+    ref: "meeting:1/42",
+    rule: "sales calls",
+    to: "hubspot/work:comment:contact",
+    attempt: 2,
+    status: "failed",
+    result: null,
+    problem: "hubspot/work:comment:contact did not take the outputs: hubspot asks before activities.create",
+    fix: "hubspot work config set permissions.activities.create allow",
+  },
   system_event: {
     seq: 812,
     type: "sync.failed",

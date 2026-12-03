@@ -26,15 +26,15 @@ import {
   writeSchedule,
 } from "../cli/schedule/schedule-command.js"
 import { recordingRun } from "../entities/recording-rule.js"
-import { acquireLock } from "../files/lock.js"
 import { parseMeetingReference } from "../meetings/index.js"
 import type { AppIdentity } from "../ports/app.js"
 import { momentOf } from "../services/moment.js"
-import { storePath } from "../store/path.js"
 import type { RecordingOutcome, StoredRecording } from "../store/sqlite/recording-outcomes.js"
 import type { StoredRecordingRule } from "../store/sqlite/recording-rules.js"
 import type { MessageStore } from "../store/store.js"
-import { type RecordingsOptions, refuseAgent, ruleOf, withStore } from "./command-support.js"
+import { addAgentCommands } from "./agent-commands.js"
+import { type RecordingsOptions, refuseAgent, ruleOf, withRunLock, withStore } from "./command-support.js"
+import { addDeliveryCommands, REJECTED_KEPT_MS } from "./delivery-commands.js"
 import { failureError, failureText, lastMidnight, recordingRef } from "./failures.js"
 import { providerSummaryOf, sourcesOf, subjectOf, transcriptOf } from "./recording-view.js"
 import { type RuleBody, raiseLimitCommand, ruleArgument } from "./rule.js"
@@ -480,16 +480,9 @@ export const addRunCommands = (
           reason: "recordings.rule-invalid",
           param: "--replace",
         })
-      const lock = await acquireLock(`${storePath(env)}.recordings`).catch((error: unknown) => {
-        if ((error as CliError).details?.reason !== "file.locked") throw error
-        throw new CliError(
-          "conflict",
-          "another run is processing recordings now; nothing was started. Run the command again when it ends",
-          { reason: "recordings.busy" },
-        )
-      })
-      try {
+      await withRunLock(env, async () => {
         const runs: RuleRun[] = await withStore(env, async (store) => {
+          store.recordingOutcomes.forgetRejected(now() - REJECTED_KEPT_MS)
           const deps = depsOf(this, store, given.yes)
           const background = (rule: StoredRecordingRule) =>
             rule.enabled && (rule.body as RuleBody).trigger.on !== "manual"
@@ -527,10 +520,11 @@ export const addRunCommands = (
           }),
           this,
         )
-      } finally {
-        await lock.release()
-      }
+      })
     })
+
+  addDeliveryCommands(recordings, app, options, systemOf, recordingFor)
+  addAgentCommands(recordings, app, options, recordingFor)
 }
 
 /** The last time a rule with a set hour was due; undefined for a rule that runs at any time. */

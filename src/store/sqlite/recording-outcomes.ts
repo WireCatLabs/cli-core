@@ -81,6 +81,9 @@ export interface RecordingOutcomesStore {
   latest(ruleId: number, recordingKey: string): RecordingOutcome[]
   /** Everything every rule did to one recording, oldest first: its run log. */
   history(recordingKey: string): RecordingOutcome[]
+  outcome(id: number): RecordingOutcome | undefined
+  /** Drops the text of proposals the owner rejected before a time; the row stays, so it is not proposed again. */
+  forgetRejected(before: number): number
   /** Tokens the rule's steps used since a time. */
   tokensSince(ruleId: number, since: number): number
   /** The accounts a source's recordings are stored under. */
@@ -216,6 +219,21 @@ export const recordingOutcomesOver = ({ database, now }: StoreContext): Recordin
       .prepare("SELECT * FROM recording_outcomes WHERE recording_key = ? ORDER BY id")
       .all(recordingKey)
       .map(outcomeOf),
+  outcome: (id) => {
+    const row = database.prepare("SELECT * FROM recording_outcomes WHERE id = ?").get(id) as Row | undefined
+    return row ? outcomeOf(row) : undefined
+  },
+  forgetRejected: (before) =>
+    write(
+      database,
+      () =>
+        database
+          .prepare(
+            `UPDATE recording_outcomes SET output = NULL, updated_at = ?
+             WHERE status = 'rejected' AND output IS NOT NULL AND updated_at < ?`,
+          )
+          .run(now(), before).changes,
+    ),
   tokensSince: (ruleId, since) =>
     Number(
       database

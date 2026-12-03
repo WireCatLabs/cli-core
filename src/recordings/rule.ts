@@ -6,9 +6,8 @@ import type { Profiles } from "../search/account-list.js"
 /** The tools whose recordings a rule may take: calls (Beeline, Asterisk), meetings (Zoom, Meet) and Telemost by mail. */
 export const RECORDING_SOURCES = ["beeline", "pbx", "zm", "gcal", "mail"] as const
 
-/** The CRMs whose `activities create comment|task` exists; Bitrix24's and amoCRM's are not built yet. */
-export const COMMENTING_CRMS = ["hubspot", "attio"] as const
-export const LATER_CRMS = ["b24", "amo"] as const
+/** The CRMs whose `activities create comment|task` exists. */
+export const COMMENTING_CRMS = ["hubspot", "attio", "b24", "amo"] as const
 
 /** @experimental */
 export const DEFAULT_LIMITS = { recordings_per_run: 20, tokens_per_run: 60_000, tokens_per_day: 1_000_000 } as const
@@ -321,15 +320,6 @@ export const ruleProblems = (body: RuleBody, context: RuleContext): RuleProblem[
   const checkDestination = (destination: RuleDestination, index: number): void => {
     const at = `deliver.${index}`
     if (destination.to === "crm") {
-      if ((LATER_CRMS as readonly string[]).includes(destination.tool)) {
-        add(
-          `${at}.tool`,
-          "recordings.destination-unsupported",
-          `${destination.tool} cannot take comments from WireCat yet`,
-          `keep the outputs in WireCat for now, or use ${COMMENTING_CRMS.join(" or ")}`,
-        )
-        return
-      }
       if (!(COMMENTING_CRMS as readonly string[]).includes(destination.tool)) {
         add(
           `${at}.tool`,

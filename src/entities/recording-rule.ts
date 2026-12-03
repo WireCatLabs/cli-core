@@ -95,6 +95,19 @@ export const recordingRuleRun = v.strictObject({
   failures: v.array(recordingFailure),
 })
 
+/** One write to a place other than WireCat: an item of `recordings retry`, `confirm` and `reject`. */
+export const recordingDelivery = v.strictObject({
+  id: count,
+  ref: reference,
+  rule: text,
+  to: text,
+  attempt: count,
+  status: v.picklist(["done", "failed", "outcome_unknown", "proposed", "rejected"]),
+  result: v.nullable(text),
+  problem: v.nullable(text),
+  fix: v.nullable(text),
+})
+
 export const recordingRule = v.strictObject({
   id: count,
   name: text,

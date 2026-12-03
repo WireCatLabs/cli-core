@@ -241,12 +241,13 @@ describe("command effects", () => {
       return leaf
     }
 
-    it("is a closed list of four paths", () => {
+    it("is a closed list of five paths", () => {
       expect([...PROPOSE_COMMANDS]).toEqual([
         "messages acknowledge",
         "mail findings add",
         "projects actions add",
         "meetings actions add",
+        "recordings update",
       ])
     })
 

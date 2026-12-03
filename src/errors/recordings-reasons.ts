@@ -34,6 +34,10 @@ export const RECORDINGS: Entry[] = [
   ["recordings.no-summary", "not_found", "the step needs the provider's own summary, and there is none"],
   ["recordings.transcription-failed", "invalid_response", "the source's own CLI could not transcribe the recording"],
   ["recordings.agent-pending", "conflict", "a step waits for the owner's agent to write it"],
+  ["recordings.delivery-failed", "provider_error", "a place the rule sends to did not take the outputs"],
+  ["recordings.outcome-not-found", "not_found", "there is no proposal or delivery with that id"],
+  ["recordings.step-not-pending", "conflict", "the step does not wait for an agent on that recording"],
+  validation("recordings.agent-answer-invalid", "the agent's answer does not fit the step's output; nothing was saved"),
 ]
 
 const PROBLEMS = ["rule", "problems", "fix"]
@@ -48,6 +52,8 @@ export const RECORDINGS_DETAILS: Record<string, readonly string[]> = {
   "recordings.destination-unsupported": PROBLEMS,
   "recordings.rule-exists": ["rule"],
   "recordings.prompt-conflict": ["rule", "prompts"],
+  "recordings.step-not-pending": ["rule", "step"],
+  "recordings.agent-answer-invalid": ["rule", "step", "param"],
   ...Object.fromEntries(
     [
       "limit-reached",
@@ -61,6 +67,7 @@ export const RECORDINGS_DETAILS: Record<string, readonly string[]> = {
       "no-summary",
       "transcription-failed",
       "agent-pending",
+      "delivery-failed",
     ].map((reason) => [`recordings.${reason}`, FAILURE]),
   ),
 }

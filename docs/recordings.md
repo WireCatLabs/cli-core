@@ -37,12 +37,10 @@ destination as skipped.
 | `trigger` | `on`: `new` (default), `schedule` with `at` (HH:MM, this computer's local time), or `manual` |
 | `transcribe` | `when_missing` (default true) and `wait_hours` (default 24) for a provider's transcript |
 | `steps` | `id`, `prompt` (a prompt's name), `model` (`default`, `agent`, or `{provider, base_url, model}`; the key stays in the keyring), `output` (`text`, `note`, `tasks`), `provider_summary` (`use` or `only`), `max_chars` |
-| `deliver` | `wirecat` (default); `crm` (HubSpot, Attio) with `comment` and `tasks` steps; `notion` with `parent` or `into`; `folder` with a full path and `format` (`markdown`, `obsidian`) |
+| `deliver` | `wirecat` (default); `crm` (HubSpot, Attio, Bitrix24, amoCRM) with `comment` and `tasks` steps; `notion` with `parent` or `into`; `folder` with a full path and `format` (`markdown`, `obsidian`) |
 | `limits` | per run: `recordings_per_run` (20), `tokens_per_run` (60,000); per day: `tokens_per_day` (1,000,000) |
 | `ask_first` | false by default; true makes every delivery but WireCat wait for the owner |
 | `language` | the language of the outputs: `call` (the call's own, the default) or a code such as `en` |
-
-Bitrix24 and amoCRM cannot take comments from WireCat yet, so a rule that sends to them is refused.
 
 ## Commands
 
@@ -108,6 +106,55 @@ Next: 1 recording waits and runs after the limit resets at 00:00 (in 3 h 20 min)
 
 Every failure of a run has these four lines, and the same as data in `details`: `rule`, `recording`, `step`, `why`,
 `fix`, `next`, `desktop` and, for a limit, `limit` with `used`, `max` and `resets_at`.
+
+### Steps your agent writes
+
+A step with `"model": "agent"` calls no model. The run marks it `pending` and keeps the prompt it would have sent.
+Your agent (Claude Code, Codex) reads that prompt in `show` and writes the answer:
+
+```sh
+wcat recordings list status:pending
+wcat recordings show meeting:1/42
+wcat recordings update meeting:1/42 "sales calls" summary --file answer.json
+```
+
+The answer is text, or the note or tasks JSON the step's `output` names. `update` fills only a step that waits, and
+changes no rule or prompt, so a scheduled agent under the read-only lock may run it. The next run goes on with the
+later steps and the places.
+
+### Sending the outputs
+
+Once a recording's steps are done, the run sends the outputs to each place in `deliver`. It runs your own CLI with the
+profile the rule names.
+
+- A CRM gets a comment and one task per item on the client's contact. With `"on": "contact+deal"`, the comment also
+  goes on the contact's deal. The contact is the one CRM contact linked to the client's person. With none or two,
+  nothing is sent, and `show` says why and which command lists the contacts.
+- Notion gets a new page under `parent`, or in the database `into`.
+- A folder gets one Markdown file per recording. `--replace` rewrites that file. It never posts a second CRM comment
+  or Notion page.
+
+Each write is sent once. A write that failed waits for `retry`. A write whose answer was lost (`outcome_unknown`, such
+as a CLI that did not answer in 2 minutes) may be there already, so `retry` sends it only when you name that place.
+
+```text
+Rule "sales calls", beeline meeting:1/42 of 2026-12-03 20:40: hubspot/work:comment:contact did not take the outputs
+Why: hubspot work asks before activities.create, and nobody can answer in the background
+Fix: hubspot work config set permissions.activities.create allow, or set ask_first in the rule
+Next: then send it again: wcat recordings retry meeting:1/42 hubspot/work:comment:contact; the other places got theirs
+```
+
+With `"ask_first": true`, each write waits for you instead. `show` lists it as `proposed`, with its id and text.
+
+```sh
+wcat recordings retry meeting:1/42
+wcat recordings retry meeting:1/42 hubspot/work:comment:contact
+wcat recordings confirm 7 --file edited.md
+wcat recordings reject 8
+```
+
+`confirm` sends a proposal as it is, or with the text of `--file`. `reject` drops it, and it is not proposed again;
+its text is deleted after 30 days. These three commands are the owner's alone.
 
 ## Prompts
 

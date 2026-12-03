@@ -140,7 +140,7 @@ describe("recordings rules", () => {
       ],
       steps: [{ id: "summary", prompt: "my-review", output: "note" }],
       deliver: [
-        { to: "crm", tool: "b24", profile: "work", comment: "summary" },
+        { to: "crm", tool: "pipedrive", profile: "work", comment: "summary" },
         { to: "folder", path: "notes/calls" },
       ],
     }
@@ -158,7 +158,7 @@ describe("recordings rules", () => {
     expect(error.message).toContain('steps.0.prompt: there is no prompt "my-review"')
     expect(error.message).toContain("fixture templates create prompt/my-review")
     expect(error.message).not.toContain("wcat templates")
-    expect(error.message).toContain("deliver.0.tool: b24 cannot take comments from WireCat yet")
+    expect(error.message).toContain("deliver.0.tool: pipedrive is not a CRM WireCat writes to")
     const missing = await failure("templates", "show", "prompt/nope", "--locale", "en")
     expect(missing.details.reason).toBe("template.not-found")
     expect(missing.message).toContain("fixture templates create prompt/nope")

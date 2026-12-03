@@ -3,6 +3,7 @@ import { CliError, type KeyringStore } from "@wirecat/cli-base"
 import type { Command } from "commander"
 import { environmentOf } from "../cli/context.js"
 import type { Body } from "../cli/envelope.js"
+import { acquireLock } from "../files/lock.js"
 import type { AppIdentity } from "../ports/app.js"
 import { agentOf } from "../runs/run-context.js"
 import { storePath } from "../store/path.js"
@@ -30,6 +31,23 @@ export const withStore = async <T>(
     return await work(store)
   } finally {
     await store.close()
+  }
+}
+
+/** One process at a time runs rules or sends their outputs, so no write is sent twice. */
+export const withRunLock = async <T>(env: NodeJS.ProcessEnv, work: () => Promise<T>): Promise<T> => {
+  const lock = await acquireLock(`${storePath(env)}.recordings`).catch((error: unknown) => {
+    if ((error as CliError).details?.reason !== "file.locked") throw error
+    throw new CliError(
+      "conflict",
+      "another run is processing recordings now; nothing was started. Run the command again when it ends",
+      { reason: "recordings.busy" },
+    )
+  })
+  try {
+    return await work()
+  } finally {
+    await lock.release()
   }
 }
 

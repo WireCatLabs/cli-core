@@ -95,6 +95,8 @@ export const PROPOSE_COMMANDS = [
   "mail findings add",
   "projects actions add",
   "meetings actions add",
+  // The answer of a step a rule leaves to the owner's agent, which a read-only scheduled agent writes.
+  "recordings update",
 ] as const
 
 const PROPOSES = new WeakSet<Command>()

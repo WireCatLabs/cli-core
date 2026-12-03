@@ -143,7 +143,14 @@ import { reaction } from "./reaction.js"
 import { reactionChange } from "./reaction-change.js"
 import { recipient, recipientAdded, recipientChange, recipientOff, recipientRemoved } from "./recipient.js"
 import { recordedRun, runDetails, runHit, runLocation } from "./recorded-run.js"
-import { recordingLog, recordingRule, recordingRuleRun, recordingRun, recordingsStatus } from "./recording-rule.js"
+import {
+  recordingDelivery,
+  recordingLog,
+  recordingRule,
+  recordingRuleRun,
+  recordingRun,
+  recordingsStatus,
+} from "./recording-rule.js"
 import { relationship } from "./relationship.js"
 import { responseTimes, waitingChats } from "./reply-stats.js"
 import { retention } from "./retention.js"
@@ -347,6 +354,7 @@ export {
   recipientOff,
   recipientRemoved,
   recordedRun,
+  recordingDelivery,
   recordingLog,
   recordingRule,
   recordingRuleRun,
@@ -721,6 +729,7 @@ const DECLARED = {
   "recording_run.details": recordingLog as v.GenericSchema,
   recordings_status: recordingsStatus as v.GenericSchema,
   recording_rule_run: recordingRuleRun as v.GenericSchema,
+  recording_delivery: recordingDelivery as v.GenericSchema,
   system_event: systemEvent,
 } as const
 

@@ -7,6 +7,7 @@ import { costOf } from "../services/enrichment-setting.js"
 import type { RecordingOutcome, StoredRecording } from "../store/sqlite/recording-outcomes.js"
 import type { StoredRecordingRule } from "../store/sqlite/recording-rules.js"
 import type { MessageStore } from "../store/store.js"
+import { deliveryFailure, planned, sendRow, type Write } from "./destinations.js"
 import { lastMidnight, limitFailure, type RecordingFailure, recordingName, recordingRef } from "./failures.js"
 import { builtInPrompt, promptBody, promptKey, promptVersion, renderPrompt } from "./prompts.js"
 import {
@@ -20,7 +21,7 @@ import {
   subjectOf,
   transcriptOf,
 } from "./recording-view.js"
-import { destinationName, type RuleBody, type RuleStep, ruleArgument } from "./rule.js"
+import { destinationName, type RuleBody, type RuleDestination, type RuleStep, ruleArgument } from "./rule.js"
 import { canTranscribe, transcribeAtSource, transcribeCommand } from "./source-cli.js"
 import {
   ANSWER_TOKENS,
@@ -433,14 +434,21 @@ export const runRule = async (
       )
     })
     if (step.model === "agent") {
+      // The agent reads what a model would have been given, so its answer follows the same prompt.
       if (earlier?.status !== "pending")
-        outcomes.add({ ...base, meetingId: recording.meetingId, status: "pending", promptVersion: request.version })
+        outcomes.add({
+          ...base,
+          meetingId: recording.meetingId,
+          status: "pending",
+          promptVersion: request.version,
+          output: { system: request.system, prompt: request.prompt, shape: step.output },
+        })
       throw new Failed(
         failureOf(subject, step.id, {
           reason: "recordings.agent-pending",
           message: "it waits for your agent",
           why: "the step is written by your own agent, not by a model WireCat calls",
-          fix: `${command} recordings list status:pending`,
+          fix: `your agent reads the prompt in ${command} recordings show ${recordingRef(recording)}, then writes the answer: ${command} recordings update ${recordingRef(recording)} ${name} ${step.id} --file <answer>`,
           next: "the rule goes on in the first run after the agent wrote it",
         }),
         "waiting",
@@ -551,22 +559,66 @@ export const runRule = async (
       if (!transcriptOf(subject).text) throw noTranscript(subject, deadline)
       outputs[step.id] = await runStep(subject, step, outputs, earlier)
     }
-    for (const destination of body.deliver) {
-      const what = destinationName(destination)
-      if (destination.to === "wirecat" || latest.some((one) => one.kind === "delivery" && one.what === what)) continue
+    for (const destination of body.deliver) await deliver(subject, destination, outputs, latest, old)
+  }
+
+  const deliveryRow = (recording: StoredRecording, what: string) => ({
+    ruleId: rule.id,
+    recordingKey: recording.key,
+    meetingId: recording.meetingId,
+    kind: "delivery" as const,
+    what,
+  })
+
+  /** Each write once: one that failed or may have happened waits for `retry`, and only a file is written again. */
+  const deliver = async (
+    subject: Subject,
+    destination: RuleDestination,
+    outputs: Record<string, StepOutput>,
+    latest: RecordingOutcome[],
+    old: number,
+  ) => {
+    const { recording } = subject
+    const name = destinationName(destination)
+    const earlierOf = (what: string) => latest.find((one) => one.kind === "delivery" && one.what === what)
+    // A comment, a task or a page is never posted again: made again, the outputs could post a second one.
+    const posted = latest.some(
+      (one) => one.kind === "delivery" && (one.what === name || one.what.startsWith(`${name}:`)),
+    )
+    if (posted && destination.to !== "folder") return
+    const plan = await planned(store, { name: rule.name, body }, destination, subject, outputs)
+    if (!Array.isArray(plan)) {
+      if (earlierOf(name)) return
       outcomes.add({
-        ruleId: rule.id,
-        recordingKey: recording.key,
-        meetingId: recording.meetingId,
-        kind: "delivery",
-        what,
+        ...deliveryRow(recording, name),
         status: "skipped",
         error: {
-          message: "not sent; the output is kept on the recording in WireCat",
-          why: `this version of ${command} does not send to other places yet`,
+          message: "not sent; the outputs stay on the recording in WireCat",
+          ...plan,
+          next: `once fixed: ${command} recordings rules run ${ruleArgument(rule.name)} --meeting ${recordingRef(recording)} --replace`,
         },
       })
+      return
     }
+    for (const planned of plan) {
+      const earlier = earlierOf(planned.what)
+      const rewrite = planned.to === "folder" && earlier?.status === "done" && earlier.id <= old && earlier.ref
+      if (earlier && !rewrite) continue
+      const write = rewrite ? { ...planned, replaces: rewrite } : planned
+      if (body.ask_first) {
+        outcomes.add({ ...deliveryRow(recording, write.what), status: "proposed", output: write })
+        continue
+      }
+      const sent = await sendWrite(recording, write)
+      if (sent) run.failures.push(failureOf(subject, null, sent))
+    }
+  }
+
+  const sendWrite = async (recording: StoredRecording, write: Write) => {
+    const row = outcomes.add({ ...deliveryRow(recording, write.what), status: "outcome_unknown", output: write })
+    const { written } = await sendRow(store, deps.system, deps.env, row, write)
+    if (written.status === "done") return undefined
+    return deliveryFailure({ command, recording, what: write.what, written })
   }
 
   const finish = (recording: StoredRecording, ended: Ended, failure?: RecordingFailure) => {

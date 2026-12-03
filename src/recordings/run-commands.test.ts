@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdtempSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { memoryKeyring } from "@wirecat/cli-base"
@@ -365,9 +365,12 @@ describe("recordings rules run", () => {
     expect(ran).toHaveLength(2)
   })
 
-  it("leaves a step for the owner's agent and goes on without it only once it is written", async () => {
-    const { call, run, rule, asked } = await fixture()
-    await rule({ ...RULE, steps: [{ id: "summary", prompt: "call-summary", output: "note", model: "agent" }] })
+  it("leaves a step for the owner's agent, takes its answer, and goes on with the next step", async () => {
+    const { root, env, call, run, rule, asked, failure, logOf } = await fixture()
+    await rule({
+      ...RULE,
+      steps: [{ id: "summary", prompt: "call-summary", output: "note", model: "agent" }, RULE.steps[1]],
+    })
     const ref = await call("a")
     await run("rules", "run")
     await run("rules", "run")
@@ -375,6 +378,42 @@ describe("recordings rules run", () => {
       expect.objectContaining({ ref, steps: { summary: "pending" } }),
     ])
     expect(asked).toHaveLength(0)
+    const pending = (await logOf(ref)).find((one) => one.what === "summary")
+    expect(pending?.output).toMatchObject({ shape: "note", prompt: expect.stringContaining("I need a quote.") })
+
+    const answer = join(root, "answer.json")
+    writeFileSync(answer, "not json")
+    env.CLAUDECODE = "1"
+    const words = ["update", ref, "sales calls", "summary", "--file", answer]
+    expect((await failure(...words)).details.reason).toBe("recordings.agent-answer-invalid")
+    writeFileSync(answer, '{"overview": "Asked for a quote.", "next_steps": ["Send it"]}')
+    expect((await run(...words)).item).toMatchObject({ step: "summary", status: "done", model: "claude-code" })
+    expect((await failure(...words)).details.reason).toBe("recordings.step-not-pending")
+    env.FIXTURE_READ_ONLY = "1"
+    expect((await failure("rules", "update", "sales calls", "--status", "disabled")).details.reason).toBe(
+      "recordings.owner-only",
+    )
+    delete env.CLAUDECODE
+    delete env.FIXTURE_READ_ONLY
+
+    await run("rules", "run")
+    expect(asked).toHaveLength(1)
+    expect((await run("list")).items).toEqual([
+      expect.objectContaining({ ref, status: "done", steps: { summary: "done", todo: "done" } }),
+    ])
+  })
+
+  it("lets a read-only scheduled agent write a pending step", async () => {
+    const { root, env, call, run, rule } = await fixture()
+    await rule({ ...RULE, steps: [{ id: "summary", prompt: "call-summary", output: "text", model: "agent" }] })
+    const ref = await call("a")
+    await run("rules", "run")
+    const answer = join(root, "answer.txt")
+    writeFileSync(answer, "Asked for a quote.")
+    env.FIXTURE_READ_ONLY = "1"
+    expect((await run("update", ref, "sales calls", "summary", "--file", answer)).item).toMatchObject({
+      status: "done",
+    })
   })
 
   it("leaves what arrives after a scheduled rule's hour for the next day, and misses no day", async () => {
@@ -408,9 +447,18 @@ describe("recordings rules run", () => {
     await rule()
     const lock = await acquireLock(`${env.MESSAGING_STORE}.recordings`)
     expect((await failure("rules", "run")).details.reason).toBe("recordings.busy")
+    expect((await failure("confirm", "1")).details.reason).toBe("recordings.busy")
     await lock.release()
     env.CLAUDECODE = "1"
-    for (const words of ["start", "stop", "rules run", "rules test calls"])
+    for (const words of [
+      "start",
+      "stop",
+      "rules run",
+      "rules test calls",
+      "retry meeting:1/1",
+      "confirm 1",
+      "reject 1",
+    ])
       expect((await failure(...words.split(" "))).details.reason).toBe("recordings.owner-only")
   })
 
@@ -438,6 +486,226 @@ describe("recordings rules test", () => {
       expect.objectContaining({ step: "todo", prompt: expect.stringContaining("I need a quote.") }),
     ])
     expect((await run("list")).items).toEqual([])
+  })
+})
+
+describe("deliveries", () => {
+  const HUB = { provider: "hubspot", account: "acme-hub" }
+
+  const withStore = async (
+    env: NodeJS.ProcessEnv,
+    work: (store: Awaited<ReturnType<typeof openStore>>) => Promise<unknown>,
+  ) => {
+    const store = await openStore({ env })
+    try {
+      await work(store)
+    } finally {
+      await store.close()
+    }
+  }
+
+  /** The tools are on PATH and signed in as `work`. */
+  const signedIn = (root: string, env: NodeJS.ProcessEnv, ...tools: string[]) => {
+    for (const tool of tools) {
+      writeFileSync(join(root, tool), "")
+      chmodSync(join(root, tool), 0o755)
+    }
+    return withStore(env, async (store) => {
+      for (const tool of tools) {
+        const key = tool === "hubspot" ? HUB : { provider: tool, account: `acme-${tool}` }
+        await store.accounts.saveAccount(key, { name: null })
+        await store.accounts.saveProfile(tool, "work", key)
+      }
+    })
+  }
+
+  /** The client's person gets one contact in HubSpot, as a CRM sync links it. */
+  const withContact = (env: NodeJS.ProcessEnv) =>
+    withStore(env, async (store) => {
+      await store.people.savePeople(HUB, [{ id: "acme-hub/contact/501", name: "Casey Client" }])
+      await store.people.savePeople({ provider: "beeline", account: "acme-test-pbx" }, [
+        { id: "phone:+15550100", name: "Casey Client" },
+      ])
+      await store.people.linkIdentities(
+        { provider: "hubspot", id: "acme-hub/contact/501" },
+        { provider: "beeline", id: "phone:+15550100" },
+        { method: "manual", by: "owner" },
+      )
+    })
+
+  const sending = (root: string, folder: string) => ({
+    ...RULE,
+    deliver: [
+      { to: "wirecat" },
+      { to: "crm", tool: "hubspot", profile: "work", comment: "summary", tasks: "todo" },
+      { to: "notion", profile: "work", parent: "calls-page" },
+      { to: "folder", path: join(root, folder), format: "obsidian" },
+    ],
+  })
+
+  it("sends a comment and tasks to the client's CRM contact, a Notion page and a note file, each once", async () => {
+    let asked = "a quote"
+    const { root, env, call, run, rule, ran, machine, logOf } = await fixture({
+      model: (prompt) => noteOrTasks(prompt).replace("a quote", asked),
+    })
+    await signedIn(root, env, "hubspot", "notion")
+    await rule(sending(root, "Calls"))
+    machine.answer = (argv) => ({
+      code: 0,
+      stdout: JSON.stringify({
+        item: argv[0]?.endsWith("notion") ? { url: "https://notion.test/p1" } : { activity: { external_id: "a-9" } },
+      }),
+      stderr: "",
+    })
+    const ref = await call("a")
+    await withContact(env)
+
+    expect((await run("rules", "run")).items?.[0]).toMatchObject({ done: [ref], failures: [] })
+    const sent = ran.map((argv) => argv.slice(1))
+    expect(sent).toContainEqual([
+      "work",
+      "activities",
+      "create",
+      "comment",
+      "--subject=person:crm:501",
+      "--text=The client asked for a quote.\n\n- Send the quote\n\nWireCat, sales calls",
+      "--json",
+    ])
+    expect(sent).toContainEqual(
+      expect.arrayContaining(["task", "--subject=person:crm:501", "--title=Send the quote", "--due=2026-12-04"]),
+    )
+    expect(sent).toContainEqual([
+      "work",
+      "documents",
+      "create",
+      "--parent",
+      "calls-page",
+      "--title",
+      "2026-12-03 Casey Client",
+      "--file",
+      "-",
+      "--json",
+    ])
+    const note = readFileSync(join(root, "Calls", "2026-12-03 Casey Client.md"), "utf8")
+    expect(note).toContain('client: "[[Casey Client]]"')
+    expect(note).toContain("## summary\n\nThe client asked for a quote.")
+
+    const deliveries = (await logOf(ref)).filter((one) => one.kind === "delivery")
+    expect(deliveries.map((one) => [one.what, one.status, one.result])).toEqual([
+      ["hubspot/work:comment:contact", "done", "a-9"],
+      ["hubspot/work:task:1", "done", "a-9"],
+      [`notion/work:calls-page`, "done", "https://notion.test/p1"],
+      [`folder:${join(root, "Calls")}`, "done", join(root, "Calls", "2026-12-03 Casey Client.md")],
+    ])
+    const before = ran.length
+    asked = "a discount"
+    await run("rules", "run", "sales calls", "--meeting", ref, "--replace")
+    expect(ran.length).toBe(before)
+    expect(existsSync(join(root, "Calls", "2026-12-03 Casey Client 2.md"))).toBe(false)
+    expect(readFileSync(join(root, "Calls", "2026-12-03 Casey Client.md"), "utf8")).toContain("asked for a discount")
+  })
+
+  it("keeps the outputs when the client has no CRM contact, and says how to link one", async () => {
+    const { root, env, call, run, rule, ran, logOf } = await fixture()
+    await signedIn(root, env, "hubspot")
+    await rule({ ...RULE, deliver: [{ to: "crm", tool: "hubspot", profile: "work", comment: "summary" }] })
+    const ref = await call("a")
+
+    expect((await run("rules", "run")).items?.[0]).toMatchObject({ done: [ref], failures: [] })
+    expect(ran).toEqual([])
+    expect((await logOf(ref)).find((one) => one.kind === "delivery")).toMatchObject({
+      what: "hubspot/work",
+      status: "skipped",
+      error: expect.objectContaining({ fix: "hubspot work people list" }),
+    })
+  })
+
+  it("says why a write failed and how to fix it, sends it again with retry, and never repeats one that may be there", async () => {
+    const { root, env, call, run, rule, machine, lines, failure } = await fixture()
+    await signedIn(root, env, "hubspot")
+    await rule({
+      ...RULE,
+      deliver: [{ to: "crm", tool: "hubspot", profile: "work", comment: "summary", tasks: "todo" }],
+    })
+    const ref = await call("a")
+    await withContact(env)
+    machine.answer = (argv) =>
+      argv.includes("comment")
+        ? {
+            code: 1,
+            stdout: "",
+            stderr: JSON.stringify({
+              error: { code: "confirmation_required", message: "activities.create asks before it acts" },
+            }),
+          }
+        : { code: 124, stdout: "", stderr: "" }
+
+    const first = (await run("rules", "run")).items?.[0] as { failures: Record<string, unknown>[] }
+    expect(first.failures).toEqual([
+      expect.objectContaining({
+        reason: "recordings.delivery-failed",
+        rule: "sales calls",
+        recording: expect.stringContaining(`beeline ${ref}`),
+        message: "hubspot/work:comment:contact did not take the outputs",
+        why: "hubspot work asks before activities.create, and nobody can answer in the background",
+        fix: "hubspot work config set permissions.activities.create allow, or set ask_first in the rule",
+        next: `then send it again: fixture recordings retry ${ref} hubspot/work:comment:contact; the other places got theirs`,
+      }),
+      expect.objectContaining({
+        why: "hubspot did not answer in 2 minutes",
+        fix: "look in hubspot work whether it is there",
+        next: expect.stringContaining("it is not sent again by itself, as it may be there"),
+      }),
+    ])
+    expect(lines.join("\n")).toContain("Why: hubspot work asks before activities.create")
+
+    machine.answer = () => ({ code: 0, stdout: '{"item":{"activity":{"external_id":"a-1"}}}', stderr: "" })
+    const retried = await run("retry", ref)
+    expect(retried.items).toEqual([
+      expect.objectContaining({ to: "hubspot/work:comment:contact", attempt: 2, status: "done", result: "a-1" }),
+    ])
+    expect((await failure("retry", ref)).details.reason).toBe("recordings.outcome-not-found")
+    expect((await run("retry", ref, "hubspot/work:task:1")).items).toEqual([
+      expect.objectContaining({ to: "hubspot/work:task:1", attempt: 2, status: "done" }),
+    ])
+  })
+
+  it("asks first: proposes each write, sends one as the owner edited it, drops another, and forgets its text in 30 days", async () => {
+    const { root, env, call, run, rule, ran, logOf, failure } = await fixture()
+    await signedIn(root, env, "hubspot", "notion")
+    await rule({
+      ...RULE,
+      ask_first: true,
+      deliver: [
+        { to: "crm", tool: "hubspot", profile: "work", comment: "summary" },
+        { to: "notion", profile: "work", into: "calls-db" },
+      ],
+    })
+    const ref = await call("a")
+    await withContact(env)
+    await run("rules", "run")
+    expect(ran).toEqual([])
+    const [comment, page] = (await logOf(ref)).filter((one) => one.kind === "delivery")
+    expect(comment).toMatchObject({ status: "proposed", output: expect.objectContaining({ to: "crm" }) })
+
+    const edited = join(root, "edited.md")
+    writeFileSync(edited, "Quote sent on Friday.")
+    expect((await run("confirm", String(comment?.id), "--file", edited)).item).toMatchObject({ status: "done" })
+    expect(ran[0]).toContain("--text=Quote sent on Friday.")
+    expect((await run("reject", String(page?.id))).item).toMatchObject({ status: "rejected" })
+    expect((await failure("confirm", String(page?.id))).message).toContain("is rejected, not waiting for you")
+    await run("rules", "run")
+    expect(ran).toHaveLength(1)
+
+    vi.setSystemTime(START + 31 * 24 * HOUR)
+    await run("rules", "run")
+    expect((await logOf(ref)).find((one) => one.id === page?.id)).toMatchObject({ status: "rejected", output: null })
+  })
+
+  it("names an unknown proposal and sends nothing for it", async () => {
+    const { failure } = await fixture()
+    expect((await failure("confirm", "99")).details.reason).toBe("recordings.outcome-not-found")
+    expect((await failure("retry", "meeting:1/99")).details.reason).toBe("recordings.recording-not-found")
   })
 })
 
