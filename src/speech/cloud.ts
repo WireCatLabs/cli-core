@@ -40,10 +40,13 @@ export interface CloudSpeech {
   baseUrl: string
   /** False only for a compatible service on this computer. */
   leavesComputer: boolean
-  /** The exact command that stores the key for this address, with the shared model as it is now. */
-  keyCommand: string
+  /**
+   * The exact command that stores the key for this address, with the shared model as it is now. Optional so a host's
+   * own fake of `cloudSpeech` still fits; without it a key failure names no command.
+   */
+  keyCommand?: string
   /** Storing the key that way also makes OpenAI WireCat's shared AI model, in place of the one chosen now. */
-  keyChangesModel: boolean
+  keyChangesModel?: boolean
 }
 
 /**

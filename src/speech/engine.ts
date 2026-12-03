@@ -120,9 +120,19 @@ const cloudFailure = (
   const { rerun, toLocal } = commands
   const store = cloud.keyChangesModel ? "store it (this also makes OpenAI WireCat's shared AI model)" : "store it"
   if (reason === "transcription.no-key")
-    return fixed(reason, `${label} needs a key and none is stored for ${host}; ${store}`, cloud.keyCommand, true)
+    return fixed(
+      reason,
+      `${label} needs a key and none is stored for ${host}; ${store}`,
+      cloud.keyCommand ?? null,
+      true,
+    )
   if (reason === "auth.failed")
-    return fixed(reason, `${label} refused the key; ${store.replace("it", "the right one")}`, cloud.keyCommand, true)
+    return fixed(
+      reason,
+      `${label} refused the key; ${store.replace("it", "the right one")}`,
+      cloud.keyCommand ?? null,
+      true,
+    )
   if (reason === "transcription.quota-exhausted")
     return fixed(
       reason,
