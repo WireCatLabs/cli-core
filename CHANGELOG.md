@@ -5,6 +5,14 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.10.4 — 03.12.2026
+
+### Added
+
+- **`organizations()` pages with `limit` and `offset`; `deals.list` takes `person`** for the deals a person is on;
+  `organizationIndex` takes the refs to read and names each organization's `sources`, the source accounts whose
+  records it joins. `scopeOf` is exported beside `organizationCategories`, so a caller can read every row's categories.
+
 ## 3.10.3 — 03.12.2026
 
 ### Fixed
