@@ -1,7 +1,7 @@
 import { type Predicate, type QueryRegistry, timezoneOf } from "@wirecat/cli-base/query"
 import { nativeField, termField, timeBounds } from "../../cli/list-query.js"
 import { dayIn } from "../../domain/moment.js"
-import { STATE_TYPES, type TrackerKind } from "../../domain/tracker.js"
+import { STATE_TYPES, type StateType, type TrackerKind } from "../../domain/tracker.js"
 
 /** How a tracker names one kind: `{ one: "repository", many: "repos" }`; `many` is the command word. */
 export interface TrackerWords {
@@ -60,7 +60,10 @@ export const issuesQuery = (words: Record<"team" | "sprint", TrackerWords>, mile
       termField("state", "kw", 'state:"In Progress"', {
         relation: "the state's name or id, as states list shows it; with team:, that team's",
       }),
-      termField("type", "enum", "type:started", { values: [...STATE_TYPES], relation: "repeat for any of several" }),
+      termField("type", "enum", "type:started", {
+        values: ["open", ...STATE_TYPES],
+        relation: "open is every type before done; repeat for any of several",
+      }),
       termField("label", "kw", "label:Bug", { relation: "the label's name or id, as labels list shows it" }),
       termField("sprint", "kw", "sprint:12", {
         relation: `the ${words.sprint.one}'s name, number or id, as ${words.sprint.many} list shows it, or none`,
@@ -68,6 +71,11 @@ export const issuesQuery = (words: Record<"team" | "sprint", TrackerWords>, mile
       ARCHIVED,
     ],
   }) satisfies QueryRegistry
+
+const DONE = new Set<string>(["completed", "canceled", "duplicate"])
+
+export const stateTypesOf = (typed: readonly string[]): StateType[] =>
+  STATE_TYPES.filter((type) => typed.includes(type) || (typed.includes("open") && !DONE.has(type)))
 
 /** `due:` as whole days, `null` for `due:none`; `a..b` is read too, as agents write it. */
 export const dueOf = (term: Predicate | undefined): { from?: string; to?: string } | null | undefined => {

@@ -247,7 +247,8 @@ export const trackerSourceFromManifest = (input: unknown, options: TrackerManife
                 at(await options.call(one.call.operation, trackerInputOf(one.call, { id: reference })), one.path),
               )
             } catch (error) {
-              if (isCliError(error) && error.code === "not_found") return null
+              // GraphQL has no 404: Linear answers an unknown id as an invalid input.
+              if (isCliError(error) && ["not_found", "validation_error"].includes(error.code)) return null
               throw error
             }
           },

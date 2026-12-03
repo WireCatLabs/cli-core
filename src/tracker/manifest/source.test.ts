@@ -1,3 +1,4 @@
+import { CliError } from "@wirecat/cli-base"
 import { type GraphqlFakeCall, graphqlFake, type Selection } from "@wirecat/cli-base/codegen"
 import { describe, expect, it } from "vitest"
 import { serviceApiCall } from "../../cli/service-api-call.js"
@@ -213,6 +214,28 @@ describe("trackerSourceFromManifest over a Linear-shaped GraphQL fake", () => {
     it(c.name, async () => {
       await c.run()
     })
+
+  it("an identifier the tracker refuses names no row, and other text is never asked about", async () => {
+    const asked: string[] = []
+    const source = trackerSourceFromManifest(
+      {
+        ...MANIFEST,
+        identified: {
+          project: { pattern: "^P-\\d+$", call: { operation: "viewer", variables: { id: "{id}" } }, path: "id" },
+        },
+      },
+      {
+        api,
+        call: async (operation) => {
+          asked.push(operation)
+          throw new CliError("validation_error", "Entity not found")
+        },
+      },
+    )
+    expect(await source.identified?.("project", "P-9")).toBeNull()
+    expect(await source.identified?.("project", "Billing")).toBeUndefined()
+    expect(asked).toEqual(["viewer"])
+  })
 
   it("lists a kind again when the cursor was kept before the manifest read its present fields", async () => {
     const source = tracker().sourceAt()

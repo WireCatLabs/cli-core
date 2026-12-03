@@ -12,13 +12,7 @@ import { type Body, itemOf, listOf, renderAnswer } from "../../cli/envelope.js"
 import { listQuery, nativeTermLists, searchText, typedQuery, withQuery } from "../../cli/list-query.js"
 import { commandAt, lineOf, nextStep, rootOf } from "../../cli/steps.js"
 import { aheadOf } from "../../domain/moment.js"
-import {
-  type StateType,
-  TRACKER_KINDS,
-  TRACKER_PRIORITY_LABELS,
-  type TrackerKind,
-  type TrackerRecords,
-} from "../../domain/tracker.js"
+import { TRACKER_KINDS, TRACKER_PRIORITY_LABELS, type TrackerKind, type TrackerRecords } from "../../domain/tracker.js"
 import { chosenTextModel } from "../../embeddings/models.js"
 import { count, text } from "../../entities/fields.js"
 import type { AppIdentity } from "../../ports/app.js"
@@ -38,7 +32,7 @@ import {
   trackerMatches,
   unknownTrackerReference,
 } from "../writes.js"
-import { COMMENTS_QUERY, dueOf, issuesQuery, listQueryOf, type TrackerWords } from "./queries.js"
+import { COMMENTS_QUERY, dueOf, issuesQuery, listQueryOf, stateTypesOf, type TrackerWords } from "./queries.js"
 import { addTrackerWriteCommands } from "./writes.js"
 
 export type { TrackerWords }
@@ -640,7 +634,7 @@ const addTrackerCommandsDefinition = (program: Command, options: TrackerCommandO
     lists.delete("due")
     if ([...lists.values()].flat().some((one) => one.operator !== "term" && one.operator !== "phrase"))
       throw new InvalidArgumentError("issues list takes field:value terms, each one whole value")
-    const types = (lists.get("type") ?? []).map((one) => one.value.toLowerCase() as StateType)
+    const types = stateTypesOf((lists.get("type") ?? []).map((one) => one.value.toLowerCase()))
     const terms = new Map(
       [...lists].filter(([field]) => field !== "type").map(([field, [one]]) => [field, one?.value as string]),
     )

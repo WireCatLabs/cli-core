@@ -89,6 +89,14 @@ describe("what an agent asks a tracker", () => {
     expect(keys(await cli("issues", "list", "due:none"))).toEqual(["ENG-3"])
   })
 
+  it("type:open is every issue not done", async () => {
+    const { cli } = await setup()
+    const open = keys(await cli("issues", "list", "type:open"))
+    const done = keys(await cli("issues", "list", "type:completed", "type:canceled"))
+    expect([...open, ...done].sort()).toEqual(["ENG-1", "ENG-2", "ENG-3"])
+    expect(open).toContain("ENG-1")
+  })
+
   it("a handle, a first name, a part of a name and an identifier name one row; several are refused with each", async () => {
     const { cli, run } = await setup()
     expect(keys(await cli("issues", "list", "assignee:bobby"))).toEqual(["ENG-2"])
