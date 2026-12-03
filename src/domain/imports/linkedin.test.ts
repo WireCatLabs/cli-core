@@ -308,6 +308,7 @@ describe("linkedinSnapshotFiles", () => {
       { snapshotDomain: "INVITATIONS", snapshotData: [{ X: "i" }] },
       { snapshotDomain: "ARTICLES", snapshotData: [{ X: "a" }] },
       { snapshotDomain: "constructor", snapshotData: [{ X: "c" }] },
+      { snapshotDomain: "login", snapshotData: [{ X: "l" }] },
       { snapshotDomain: "EMPTY", snapshotData: [] },
     ])
     expect(files.map(({ name }) => name)).toEqual([
@@ -317,6 +318,7 @@ describe("linkedinSnapshotFiles", () => {
       "Invitations.csv",
       "ARTICLES.csv",
       "constructor.csv",
+      "login.csv",
     ])
     expect(files[0]?.text).toBe("A,B,C\r\n1,2,\r\n4,,3\r\n,5,\r\n")
   })
