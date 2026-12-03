@@ -846,3 +846,94 @@ describe("a person on one of the owner's own accounts", () => {
     expect(person?.name).toBe("Mila K. Orlova")
   })
 })
+
+describe("one full name in two sources and nothing else in common", () => {
+  const TG: AccountKey = { provider: "telegram", account: "1" }
+  const MAIL: AccountKey = { provider: "email", account: "me@pochta.test" }
+  const nameProposals = async (store: MessageStore) =>
+    (await store.people.linkProposals({ limit: 50, offset: 0 })).items.filter(({ signal }) => signal === "name")
+
+  it("proposes a Telegram contact and a mail sender written in Latin, and the owner's confirm makes one person", async () => {
+    const store = await open()
+    await store.people.savePeople(TG, [{ id: "11", name: "Анна Рябова" }])
+    await store.people.savePeople(MAIL, [{ id: "anna.ryabova@semya.test", name: "Anna Ryabova" }])
+
+    const scan = await store.people.scanMatches({ full: true })
+
+    expect(scan.merged).toEqual([])
+    const [proposal, ...rest] = await nameProposals(store)
+    expect(rest).toEqual([])
+    expect(proposal).toMatchObject({
+      joins: "person",
+      score: 0.4,
+      reason: expect.stringContaining("the address spells"),
+    })
+    expect(await uidOf(store, "telegram", "11")).not.toBe(await uidOf(store, "email", "anna.ryabova@semya.test"))
+
+    await store.people.decideLink(proposal?.id as string, { confirm: true, by: "owner" })
+
+    const person = await store.people.personOf({ provider: "telegram", id: "11" })
+    expect(person?.identities.map(({ provider }) => provider).sort()).toEqual(["email", "telegram"])
+    expect(await store.people.merges(person?.uid as string)).toHaveLength(1)
+  })
+
+  it("reads a short form as its full name, and scores a name the address does not spell lower", async () => {
+    const store = await open()
+    await store.people.savePeople(TG, [{ id: "12", name: "Аня Рябова" }])
+    await store.people.savePeople(MAIL, [{ id: "a.r@semya.test", name: "Анна Рябова" }])
+
+    await store.people.scanMatches({ full: true })
+
+    expect(await nameProposals(store)).toMatchObject([{ score: 0.3, reason: expect.stringContaining("nothing else") }])
+  })
+
+  it("proposes nobody for namesakes, relatives, near names, a first name alone or two accounts of one source", async () => {
+    const store = await open()
+    await store.people.savePeople(MAX, [{ id: "22", name: "Сергей Волков" }])
+    await store.people.savePeople(TG, [
+      { id: "21", name: "Сергей Волков" },
+      { id: "23", name: "Анна Рябова" },
+      { id: "24", name: "Степан Орлов" },
+      { id: "25", name: "Марина" },
+    ])
+    await store.people.savePeople(MAIL, [
+      { id: "s.volkov@kladovka.test", name: "Сергей Волков" },
+      { id: "alisa.ryabova@semya.test", name: "Алиса Рябова" },
+      { id: "stepan.belov@kladovka.test", name: "Степан Белов" },
+      { id: "marina@kladovka.test", name: "Марина" },
+      { id: "oleg.petrov@one.test", name: "Олег Петров" },
+      { id: "petrov.oleg@two.test", name: "Петров Олег" },
+    ])
+
+    const scan = await store.people.scanMatches({ full: true })
+
+    expect(scan.merged).toEqual([])
+    expect(await nameProposals(store)).toEqual([])
+  })
+
+  it("never proposes again a pair the owner rejected or a merge the owner undid", async () => {
+    const store = await open()
+    await store.people.savePeople(TG, [
+      { id: "31", name: "Роза Хасанова" },
+      { id: "32", name: "Денис Кузьмин" },
+    ])
+    await store.people.savePeople(MAIL, [
+      { id: "roza.khasanova@dom.test", name: "Роза Хасанова" },
+      { id: "denis.kuzmin@kladovka.test", name: "Денис Кузьмин" },
+    ])
+    await store.people.scanMatches({ full: true })
+    const proposals = await nameProposals(store)
+    const roza = proposals.find(({ reason }) => reason?.includes("Роза"))
+    const denis = proposals.find(({ reason }) => reason?.includes("Денис"))
+    await store.people.decideLink(roza?.id as string, { confirm: false, by: "owner" })
+    await store.people.decideLink(denis?.id as string, { confirm: true, by: "owner" })
+    const [merge] = await store.people.merges(await uidOf(store, "telegram", "32"))
+    await store.people.undoMerge(merge?.to as string, merge?.from as string, "owner")
+
+    const scan = await store.people.scanMatches({ full: true })
+
+    expect(scan.proposed).toEqual([])
+    expect(scan.merged).toEqual([])
+    expect(await uidOf(store, "telegram", "32")).not.toBe(await uidOf(store, "email", "denis.kuzmin@kladovka.test"))
+  })
+})

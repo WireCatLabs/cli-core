@@ -1,6 +1,6 @@
 import { isEmailAddress, isNoReplyAddress, isPersonLikeRoleAddress, isRoleAddress } from "../../domain/addresses.js"
 import { displayName, isReadable } from "../../domain/display-names.js"
-import { variantKey } from "../../domain/name-variants.js"
+import { fullFormKey, nameSkeletons, variantKey } from "../../domain/name-variants.js"
 import { BARE_INTERNATIONAL_PROVIDERS, isMobilePhone, nationalPhone, storedPhone } from "../../domain/phones.js"
 import type { CacheDatabase } from "../driver.js"
 import type { IdentityLinkSignal, MatchScan, SharedMailbox } from "../identity-links.js"
@@ -28,7 +28,7 @@ const MOST_SHARING = 6
 const CURSOR = "people.scan"
 
 /** Raised when a rule changes what a pass finds in values nobody touched: the next pass then reads everything once. */
-const RULES = 7
+const RULES = 8
 
 /**
  * A shared mailbox says little alone, so its proposal is scored by what else the two people have in common.
@@ -41,7 +41,8 @@ const SHARED_SCORE = { alone: 0.1, personLike: 0.05, name: 0.4, trace: 0.3, weak
  * people alone have but that does not join (a CRM's or a card's), one name with a phone or an address only these two
  * hold, and a pair the owner rejected that meets new evidence of that kind are 0.7; one name with a chat or a company
  * domain in one source, and a meeting guest's typed address, 0.5; a phone or personal address 3–6 people share, 0.4;
- * one name alone, written in private chats the owner answers on two messengers, 0.3.
+ * one name alone, written in private chats the owner answers on two messengers, 0.3. One full name held by exactly
+ * one person in each of two sources is 0.4 when their address spells it and 0.3 when nothing else agrees.
  */
 export const PROPOSAL_SCORE = {
   ownPhone: 0.7,
@@ -50,7 +51,9 @@ export const PROPOSAL_SCORE = {
   nameAndPlace: 0.5,
   guestEmail: 0.5,
   group: 0.4,
+  nameAndAddress: 0.4,
   nameInChats: 0.3,
+  nameAcrossSources: 0.3,
 }
 
 /**
@@ -591,6 +594,52 @@ const sameNameInChats = (pass: Pass, holders: { identity: number; provider: stri
     }
 }
 
+const identitiesOf = ({ database }: StoreContext, person: number) =>
+  database
+    .prepare(
+      "SELECT i.id, i.provider, i.external_id, i.email FROM identity_links l JOIN identities i ON i.id = l.identity_id " +
+        "WHERE l.person_id = ? ORDER BY i.id",
+    )
+    .all(person)
+
+/** `anna.ryabova@…` or `ryabova_anna@…` spells `Анна Рябова`; a bare first name or initials spell nobody. */
+const addressSpells = (address: unknown, key: string): boolean => {
+  const local = addressOf(address)?.split("@")[0]
+  return local !== undefined && nameSkeletons(local).length >= 2 && fullFormKey(local) === key
+}
+
+/**
+ * One full name, short forms read as full, held by exactly two people whose sources do not overlap, such as a
+ * Telegram contact and a mail sender. A messenger rarely shows an address or a number, so the name is all the two
+ * have in common: never a join, a proposal the owner decides. A third holder makes them namesakes, and one name in a
+ * single source is two accounts, so neither proposes. A pair the owner rejected or separated stays apart.
+ */
+const sameNameAcrossSources = (pass: Pass, [from, to]: [number, number], key: string) => {
+  const { context, index, notByName } = pass
+  if (notByName.has(from) || notByName.has(to) || nameSkeletons(key).length < 2) return
+  if (index.rejected(from, to) !== undefined || separated(context, from, to)) return
+  const [one, other] = [identitiesOf(context, from), identitiesOf(context, to)]
+  const theirs = new Set(other.map(({ provider }) => String(provider)))
+  if (one.length === 0 || other.length === 0 || one.some(({ provider }) => theirs.has(String(provider)))) return
+  const spelled = [...one, ...other].some(
+    (row) => addressSpells(row.email, key) || (row.provider === "email" && addressSpells(row.external_id, key)),
+  )
+  const where = (rows: Record<string, unknown>[]) =>
+    [...new Set(rows.map(({ provider }) => String(provider)))].join(", ")
+  propose(pass, {
+    identity: Number(one[0]?.id),
+    with: Number(other[0]?.id),
+    from,
+    to,
+    joins: "person",
+    signal: "name",
+    score: spelled ? PROPOSAL_SCORE.nameAndAddress : PROPOSAL_SCORE.nameAcrossSources,
+    reason:
+      `the same name «${nameOf(context, from)}» on ${where(one)} and «${nameOf(context, to)}» on ${where(other)}` +
+      (spelled ? "; the address spells it" : "; nothing else in common"),
+  })
+}
+
 /**
  * The person an identity of one of the owner's own accounts sits on (a second profile they use) is named after that
  * profile's label: their own name from their other identities is better, the fullest one first.
@@ -724,6 +773,9 @@ export const scanMatches = (context: StoreContext, { full = false }: { full?: bo
   for (const holders of chatNames(database).values())
     if (holders.length > 1 && (changed === undefined || holders.some(({ identity }) => changed.has(identity))))
       write(database, () => sameNameInChats(pass, holders))
+  for (const [key, { people }] of peopleByNameKey(database, fullFormKey))
+    if (people.length === 2 && (changedPeople === undefined || people.some((one) => changedPeople.has(one))))
+      write(database, () => sameNameAcrossSources(pass, people as [number, number], key))
   write(database, () => renameFromOwnAccounts(context))
   write(database, () =>
     database

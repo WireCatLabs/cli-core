@@ -10,7 +10,10 @@ import { referenceOfThing } from "./things.js"
  * People, owner aside, by the name they share once case, quotes, word order, script and spelling are set aside:
  * `Светлана Кузнецова` and `Svetlana Kuznetsova` are one name here.
  */
-export const peopleByNameKey = (database: CacheDatabase): Map<string, { people: number[]; name: string }> => {
+export const peopleByNameKey = (
+  database: CacheDatabase,
+  keyOf: (name: string) => string | null = variantKey,
+): Map<string, { people: number[]; name: string }> => {
   const found = new Map<string, { people: number[]; name: string }>()
   for (const row of database
     .prepare(
@@ -19,7 +22,7 @@ export const peopleByNameKey = (database: CacheDatabase): Map<string, { people: 
     )
     .all()) {
     const name = String(row.name)
-    const key = variantKey(name)
+    const key = keyOf(name)
     if (key === null) continue
     const held = found.get(key) ?? { people: [], name: displayName(name) ?? name }
     held.people.push(Number(row.id))
