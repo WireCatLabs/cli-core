@@ -9,4 +9,9 @@
   as a message's sender is.
 - **A short record is its own excerpt.** A message, mail, note, event or tracker hit up to 1,200 characters
   (`WHOLE_HIT_CHARS`) comes whole, its first line too, instead of a 240-character excerpt, so an agent cites it
-  without opening it. A compact row can keep more of its text than the default 400 with the row shape's new `chars`.
+  without opening it.
+
+### Added
+
+- **`RowShape.chars`: a compact row keeps more of its text than the default 400.** For an answer that already sized
+  its text, such as a search hit's short record given whole; `--full` still keeps all.
