@@ -38,7 +38,7 @@ import {
   trackerMatches,
   unknownTrackerReference,
 } from "../writes.js"
-import { dueOf, issuesQuery, listQueryOf, type TrackerWords } from "./queries.js"
+import { COMMENTS_QUERY, dueOf, issuesQuery, listQueryOf, type TrackerWords } from "./queries.js"
 import { addTrackerWriteCommands } from "./writes.js"
 
 export type { TrackerWords }
@@ -805,15 +805,24 @@ const addTrackerCommandsDefinition = (program: Command, options: TrackerCommandO
     "comments on the tracker's issues",
   )
   example(
-    paging(
-      answerEntity(annotate(comments.command("list"), { effects: LOCAL_READ }), "tracker_comment", trackerView)
-        .description("an issue's comments, newest change first; an empty list means it has none in the copy")
-        .argument("<issue>", "the issue's key (ENG-12), id or tracker: ref"),
+    withQuery(
+      paging(
+        answerEntity(annotate(comments.command("list"), { effects: LOCAL_READ }), "tracker_comment", trackerView)
+          .description("an issue's comments, newest change first; an empty list means it has none in the copy")
+          .argument("<issue>", "the issue's key (ENG-12), id or tracker: ref"),
+      ),
+      COMMENTS_QUERY,
     ),
     "issues comments list ENG-12",
-  ).action(async (reference: string, opts: { limit: number; page: number }, command: Command) => {
+  ).action(async (reference: string, words: string[], opts: { limit: number; page: number }, command: Command) => {
+    const terms = nativeTermLists(
+      listQuery(typedQuery(words), COMMENTS_QUERY, "issues comments list"),
+      "issues comments list",
+      [],
+    )
     await within(command, true, async (run) => {
       const found = await run.store.tracker.list(run.account, "comment", {
+        ...(terms.has("archived") ? { archived: true } : {}),
         parent: (await issueOf(run, reference)).record.externalId,
         limit: opts.limit,
         offset: (opts.page - 1) * opts.limit,
@@ -824,7 +833,7 @@ const addTrackerCommandsDefinition = (program: Command, options: TrackerCommandO
         limit: opts.limit,
         page: opts.page,
         has_more: found.hasMore,
-        args: { issue: reference },
+        args: { issue: reference, ...(words.length ? { query: words } : {}) },
         meta: await freshness(command, run, "comment"),
       })
     })

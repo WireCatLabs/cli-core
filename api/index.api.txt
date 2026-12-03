@@ -159,6 +159,7 @@ ApiCommands · interface · bodyFile?: string;
 ApiCommands · interface · }) => string | undefined;
 ApiCommands · interface · readBytes?: (command: Command, path: string) => Uint8Array<ArrayBuffer>;
 ApiCommands · interface · execute: (command: Command, operation: ManifestOperation, input: ApiCommandInput) => Promise<void>;
+ApiCommands · interface · plan?: (command: Command, operation: ManifestOperation, gather: () => ApiCommandInput) => Promise<PreviewPlan | undefined>;
 ApiCommands · interface · configure?: (command: Command, operation: ManifestOperation) => void;
 ApiCommands · interface · }
 AppCompletionOptions · interface · export interface AppCompletionOptions {
@@ -2007,6 +2008,16 @@ PollVoteEvent · interface · chatTitle: string | null;
 PollVoteEvent · interface · messageId: Id;
 PollVoteEvent · interface · vote: PollVote;
 PollVoteEvent · interface · }
+PreviewPlan · interface · export interface PreviewPlan {
+PreviewPlan · interface · changes: {
+PreviewPlan · interface · field: string;
+PreviewPlan · interface · from?: unknown;
+PreviewPlan · interface · to: unknown;
+PreviewPlan · interface · }[];
+PreviewPlan · interface · target?: Record<string, unknown>;
+PreviewPlan · interface · refusedBy?: readonly string[];
+PreviewPlan · interface · serviceContacted?: boolean;
+PreviewPlan · interface · }
 PrivacySettings · interface · export interface PrivacySettings {
 PrivacySettings · interface · findByPhone?: Audience;
 PrivacySettings · interface · phoneNumber?: Audience;
@@ -2662,6 +2673,7 @@ ServiceApiOptions · interface · reason: string;
 ServiceApiOptions · interface · }[];
 ServiceApiOptions · interface · shown?: Readonly<Record<string, unknown>>;
 ServiceApiOptions · interface · failure?: (status: number, answer: unknown, operation: ManifestOperation) => CliError | undefined;
+ServiceApiOptions · interface · references?: ServiceApiReferences;
 ServiceApiOptions · interface · failedAnswer?: (answer: unknown, operation: ManifestOperation) => CliError | undefined;
 ServiceApiOptions · interface · }
 ServiceApiPermissionsInput · interface · export interface ServiceApiPermissionsInput {
@@ -2669,8 +2681,19 @@ ServiceApiPermissionsInput · interface · manifest: ServiceApiManifest;
 ServiceApiPermissionsInput · interface · bodyPermissions?: Readonly<Record<string, readonly BodyPermission[]>>;
 ServiceApiPermissionsInput · interface · limits?: ServiceApiLimits;
 ServiceApiPermissionsInput · interface · }
+ServiceApiReferences · interface · export interface ServiceApiReferences {
+ServiceApiReferences · interface · resolve(command: Command, operation: ManifestOperation, body: Readonly<Record<string, unknown>>, options: {
+ServiceApiReferences · interface · preview: boolean;
+ServiceApiReferences · interface · }): Promise<{
+ServiceApiReferences · interface · body: Record<string, unknown>;
+ServiceApiReferences · interface · keys: readonly PermissionKey[];
+ServiceApiReferences · interface · plan?: PreviewPlan | undefined;
+ServiceApiReferences · interface · }>;
+ServiceApiReferences · interface · written(command: Command, operation: ManifestOperation, answer: unknown): Promise<void>;
+ServiceApiReferences · interface · }
 ServiceApiWrite · type · export type ServiceApiWrite = (command: Command, operation: string, input: ApiCommandInput, options?: {
 ServiceApiWrite · type · confirmed?: readonly PermissionKey[];
+ServiceApiWrite · type · keys?: readonly PermissionKey[];
 ServiceApiWrite · type · }) => Promise<{
 ServiceApiWrite · type · operation_id: string;
 ServiceApiWrite · type · result: unknown;
@@ -4499,6 +4522,8 @@ pickChat · const · export declare const pickChat: (reference: string, chats: C
 pickPerson · const · export declare const pickPerson: (reference: string, people: PeopleLookup) => Contact;
 plain · const · export declare const plain: (rule: string) => (issue: v.BaseIssue<unknown>) => string;
 plainQr · const · export declare const plainQr: (link: string) => string;
+plansPreview · const · export declare const plansPreview: (command: Command, planner: Planner) => Command;
+plansPreview · const · type Planner = (command: Command) => Promise<PreviewPlan | undefined>;
 pollsCommand · const · export declare const pollsCommand: (messenger: import("./index.js").Messenger) => import("commander").Command;
 positiveCount · const · export declare const positiveCount: (flag: string) => (value: string) => number;
 printItem · const · export declare const printItem: ({ renderer, format }: Pick<AnswerOutput, "renderer" | "format">, item: unknown) => void;

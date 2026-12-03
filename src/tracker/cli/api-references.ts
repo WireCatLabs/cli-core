@@ -1,5 +1,6 @@
 import { isCliError } from "@wirecat/cli-base"
 import type { Command } from "commander"
+import { apiJson, apiPlainJson, parseApiJson } from "../../cli/bot/api-input.js"
 import type { PreviewPlan } from "../../cli/preview-plan.js"
 import type { ServiceApiReferences } from "../../cli/service-api.js"
 import type { ServiceApiManifest } from "../../cli/service-api-manifest.js"
@@ -69,7 +70,7 @@ export const trackerApiReferences = (
 
   return {
     async resolve(command, operation, body, { preview }) {
-      const copy = structuredClone(body) as Record<string, unknown>
+      const copy = parseApiJson(apiJson(body)) as Record<string, unknown>
       // `labelIds` of a project are project labels: a field means the same on every input only for these kinds.
       const ofIssue = issueInputs.has(inputOf(operation.id) ?? "")
       const kindOf = (field: string) => {
@@ -82,7 +83,7 @@ export const trackerApiReferences = (
       )
       const issue = operation.id === updates && typeof copy.id === "string" ? copy.id : undefined
       const fieldsOf = () => Object.entries(crmValues.isRaw(copy.input) ? copy.input : copy)
-      const plain = { changes: fieldsOf().map(([field, to]) => ({ field, to })) }
+      const plain = { changes: fieldsOf().map(([field, to]) => ({ field, to: apiPlainJson(to) })) }
       if (!bags.length && issue === undefined) return { body: copy, keys: [], plan: plain }
 
       let run: TrackerRun
@@ -140,7 +141,7 @@ export const trackerApiReferences = (
             return {
               field,
               ...(ours ? { from: (record as unknown as Record<string, unknown>)[ours] ?? null } : {}),
-              to,
+              to: apiPlainJson(to),
             }
           }),
         }

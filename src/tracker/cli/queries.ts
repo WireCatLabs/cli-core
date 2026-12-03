@@ -28,6 +28,8 @@ export const listQueryOf = (kind: TrackerKind): QueryRegistry => ({
   fields: [NAME, ARCHIVED, ...(kind === "milestone" ? [PROJECT] : [])],
 })
 
+export const COMMENTS_QUERY: QueryRegistry = { entity: "tracker_comment", backend: "native", fields: [ARCHIVED] }
+
 /** What `issues list` narrows by: each by its name or the tracker's id, as `issues show` and the lists name them. */
 export const issuesQuery = (words: Record<"team" | "sprint", TrackerWords>, milestones: boolean) =>
   ({
