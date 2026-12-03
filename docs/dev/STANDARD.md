@@ -188,7 +188,7 @@ table. "Not" lists the words a term replaces. How `cli-dev lint` runs over a CLI
 | `unmute` | undo a mute |  |
 | `block` | block a person |  |
 | `unblock` | unblock a person |  |
-| `mark-read` | mark a chat read; the other person sees it |  |
+| `mark-read` | mark a chat or a notification read; in a chat the other person sees it |  |
 | `mark-unread` | mark a chat unread on the owner's own devices; nobody in it is told |  |
 | `archive` | move a chat into the messenger's archive, out of the main chat list; nobody in it is told |  |
 | `unarchive` | bring an archived chat back to the main chat list |  |
@@ -247,6 +247,7 @@ table. "Not" lists the words a term replaces. How `cli-dev lint` runs over a CLI
 | `agenda` | what needs a look today |
 | `busy` | when calendars or people are taken, without what takes them |
 | `categories` | the categories a thing takes, with what each means |
+| `types` | the types a thing comes in, with what each means and what it carries |
 | `domains` | the internet domains links point to, most linked first |
 | `places` | the street addresses confirmed as places, most mentioned first |
 | `mentions` | the people and organizations named in a selected thing's text |
@@ -284,6 +285,8 @@ table. "Not" lists the words a term replaces. How `cli-dev lint` runs over a CLI
 | `replies` | collection | the automatic replies of a profile |  |
 | `sends` | collection | messages waiting to be sent, or sent by this tool |  |
 | `runs` | collection | past runs of this tool |  |
+| `system-events` | collection | typed records of what happened in the tools, such as a sync that failed or a sign-in that expired; few, no content |  |
+| `notifications` | collection | what the tools tell the owner, on the channels the owner chose: this computer, Desktop, e-mail or a bot |  |
 | `topics` | collection | forum topics in a group |  |
 | `models` | collection | local or remote models |  |
 | `tags` | collection | labels the owner puts on things |  |
@@ -352,7 +355,7 @@ table. "Not" lists the words a term replaces. How `cli-dev lint` runs over a CLI
 | `calendars` | collection | calendars of an account, each synced or not |  |
 | `events` | collection | calendar entries: meetings, appointments and other things on a calendar |  |
 | `people` | collection | persons the owner deals with, such as the attendees of events |  |
-| `recordings` | collection | the files a provider recorded of a meeting |  |
+| `recordings` | collection | recorded calls and meetings: a provider's recording files, and what WireCat makes of them |  |
 | `jobs` | collection | work this tool runs in the background or on a timer |  |
 | `actions` | collection | what an agent proposes to do; the owner confirms or rejects each |  |
 | `findings` | collection | what an agent read in stored mail, staged in batches with citations; nothing is recorded until the owner confirms. What it proposes to do is actions |  |
@@ -380,7 +383,7 @@ table. "Not" lists the words a term replaces. How `cli-dev lint` runs over a CLI
 | `gaps` | collection | ranges a source could contain that the local store does not hold |  |
 | `callbacks` | collection | button presses a bot received and may answer |  |
 | `webhooks` | collection | addresses a messenger pushes a bot's updates to |  |
-| `templates` | collection | messages a business has approved in advance, the only kind some messengers deliver late |  |
+| `templates` | collection | texts kept to be filled in: messages a business approved in advance, the owner's message templates and AI prompts |  |
 | `media` | collection | files people sent, held by the messenger under an id |  |
 | `session` | singular | this tool's login |  |
 | `account` | singular | the messenger or mail account behind a profile |  |
@@ -904,6 +907,9 @@ table. "Not" lists the words a term replaces. How `cli-dev lint` runs over a CLI
 | `--assignee` | `<person...>` | list | who does it: people by UID (<person...>), or one tracker user by id, name or e-mail (<user>) |  |
 | `--priority` | `<n>` | string | how urgent: low, medium, high, critical or none, a score from 0.0 to 1.0, or the old 0 urgent … 4 low |  |
 | `--team` | `<team>` | string | the tracker team that owns an issue, by id, key or name |  |
+| `--milestone` | `<milestone>` | string | the project milestone it belongs to: its name or id |  |
+| `--add-label` | `<label>` | string | a label to add, keeping the others |  |
+| `--remove-label` | `<label>` | string | a label to take away, keeping the others |  |
 | `--clone` | `<dir>` | path | the folder of the user's own local clone of a code repository, read with git, never written or fetched |  |
 
 <!-- flags: end -->
