@@ -5,6 +5,13 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.10.3 — 03.12.2026
+
+### Fixed
+
+- **An import-made organization is answered unused again when only a merge proposal names it.** After 3.10.2 a
+  same-name organization got a merge proposal, and remapping its record no longer said the made one was unused.
+
 ## 3.10.2 — 03.12.2026
 
 ### Added
