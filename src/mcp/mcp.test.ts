@@ -903,6 +903,8 @@ describe("the MCP server", () => {
       "store recover",
       "store status",
       "store tables list",
+      "system-events list",
+      "system-events types",
       "tags list",
       "tasks agenda",
       "tasks categories",

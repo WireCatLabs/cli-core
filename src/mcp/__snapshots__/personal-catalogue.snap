@@ -114,6 +114,8 @@ read  store jobs show
 read  store recover
 read  store status
 read  store tables list
+read  system-events list
+read  system-events types
 read  tags list
 read  tasks agenda
 read  tasks categories
