@@ -81,6 +81,18 @@ local model, as before.
   `notifications.owner-only`. A bad rule file is refused with every problem, its fix and the command to run again.
 - **`notificationsCommand(app)`** mounts it, as `systemEventsCommand(app)` does. `startCli` runs the notices after
   the command; `notifications: false` in the entry turns that off, and a test that replaces `io` never runs them.
+- **Recording rules send their outputs.** A run now writes a comment and tasks to the client's contact in HubSpot,
+  Attio, Bitrix24 or amoCRM, a page in Notion, or a Markdown note in a folder, as the rule's `deliver` says. Each write
+  is sent once and logged. A failed one says why and how to fix it, and `recordings retry` sends it again; one that may
+  have arrived is never sent twice by itself. With `ask_first`, `recordings confirm` sends a proposal, edited or not,
+  and `recordings reject` drops it.
+- **`recordings update` takes your agent's answer** for a step with `"model": "agent"`. `recordings show` gives the
+  agent the prompt; the next run goes on with the later steps. A scheduled agent under the read-only lock may run it.
+- **A step your agent writes can name the agent.** `"agent": "claude-code"` (or `codex`, …) on a `"model": "agent"`
+  step lets only that agent's sessions write it with `recordings update`; any other caller gets
+  `recordings.agent-other` and nothing is saved.
+- **`RowShape.chars`: a compact row keeps more of its text than the default 400.** For an answer that already sized
+  its text, such as a search hit's short record given whole; `--full` still keeps all.
 
 ### Changed — may break callers
 
@@ -102,6 +114,18 @@ local model, as before.
 - **A tracker write's `--dry-run` finds what it names.** A wrong id or name is now an error there, where it used to
   pass. `plan` shows each field before and after, and `refused_by` names a permission that would refuse the write.
 - **`TRACKER_KINDS` has `milestone`** and `TRACKER_WRITES` too: a record keyed by every kind needs the new one.
+- **One first and last name now joins people, in one source or across sources.** By the owner's ruling (a false
+  merge costs less than a missed one), the people scan joins people of one full name: a Telegram contact and a mail
+  sender, two CRM contacts, two company mailboxes of one name, and namesakes too. The name is compared with script,
+  spelling, word order and short forms set aside (`Аня Рябова`, `Anna Ryabova`, `Alex` for `Александр`). Each join
+  is a rule merge recorded as `same-name`, or `same-name-namesakes` when more than two people had the name, and
+  `undoMerge` (`people unmerge merge:<to>-<from>`) takes each back exactly. A first name alone, a short form of two
+  names (`Саша`, `Женя`), a word without letters, a bot or a sender already known as a program, a company, the
+  owner, and a pair the owner rejected or separated stay apart. `MatchScan.merged[].signal` gains `same-name` and
+  `same-name-namesakes`: a caller that switches on it meets two new values.
+- **The first `sync` or `people scan` after the upgrade joins every same-name pair and every group of namesakes
+  already in the store.** `people.merges(<person>)` lists each with its method, one person at a time; no list yet
+  shows every name merge in a store.
 
 ### Fixed
 
@@ -128,6 +152,34 @@ local model, as before.
 - **A shared sync prints its progress lines only when WireCat Desktop runs it** (`WIRECAT_CALLER=desktop`). A script, an
   agent or a CLI's own tests see an empty stderr on a successful `sync --json` again. The run's log keeps the counts as
   `sync.progress` either way. `messages sync` is unchanged.
+- **A skipped CRM or Notion write goes out once its cause is fixed.** When the client had no linked contact (or two),
+  the skipped write counted as sent and never went out. Now `recordings rules run "<rule>" --meeting <ref>` sends it,
+  with the outputs already made, so no model is called again.
+- **A `search all` hit names who it is from, and a call says it is a call.** A phone call came back as kind `event`,
+  often titled only by its number, and no event, issue, comment or note said who it was from, so an agent could not
+  name the source. A call is now kind `call` with its other side in `sender_name`; an event names its organizer (from
+  the invitation, or the organizer a records import linked), with `sender_is_me` when that is the owner; an issue
+  names its assignee, else its creator; a comment its author; a note or document the `author:` of its front matter
+  (also `author` on a `search notes` hit); a mail the owner sent gives `recipients`. These names are marked untrusted,
+  as a message's sender is.
+- **A short record is its own excerpt.** A message, mail, note, event or tracker hit up to 1,200 characters
+  (`WHOLE_HIT_CHARS`) comes whole, its first line too, instead of a 240-character excerpt, so an agent cites it
+  without opening it.
+- **`models speech` and `models ai keys` answers are described**: the entities `speech_setting` (with `changed` for
+  `set` and `unset`) and `ai_key` (`stored`, `removed`) are registered, so `commands info` and the commands page list
+  the fields WireCat Desktop reads.
+- **`models speech show` and `set` still answer when the keyring does not**: `key.stored` is `null` and a line on
+  stderr says whether a key is stored is not known. Before, they stopped with `keyring.unreachable`.
+- **`models speech show` reads the address as a run does**: a broken AI model section is refused there too, instead of
+  showing OpenAI's address that a run would not use.
+- **A refusal before any audio names the shared setting when only the address came from it**, and the line before
+  audio leaves says so when only the model came from it. A profile's refused `transcribe_url` no longer blames the
+  shared setting.
+- **A shared `speech` section with a model or address beside `local` is refused** (`ai.setting-invalid`): a profile
+  that chose openai would have sent its audio there unseen.
+- **The owner-only refusal says nothing was changed and how the owner does it**; refusals of `models speech set` name
+  a command that works. A model name out of range is `ai.setting-invalid`, not `transcription.engine`.
+- **`models keys` and `models ai keys` help say which key each one stores.**
 
 ## 3.11.1 — 03.12.2026
 
