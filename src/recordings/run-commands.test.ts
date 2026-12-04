@@ -47,7 +47,13 @@ const noteOrTasks = (prompt: string) =>
     ? '{"tasks": [{"title": "Send the quote", "due": "2026-12-04", "assignee": null}]}'
     : '{"overview": "The client asked for a quote.", "next_steps": ["Send the quote"]}'
 
-const fixture = async ({ model = (prompt: string): Answer => noteOrTasks(prompt), usage = 1_000 } = {}) => {
+const BEELINE = { tool: "beeline", provider: "beeline", account: "acme-test-pbx" }
+
+const fixture = async ({
+  model = (prompt: string): Answer => noteOrTasks(prompt),
+  usage = 1_000,
+  source = BEELINE,
+} = {}) => {
   const root = mkdtempSync(join(tmpdir(), "recordings-run-"))
   const env: NodeJS.ProcessEnv = {
     WIRECAT_STATE_DIR: root,
@@ -61,9 +67,9 @@ const fixture = async ({ model = (prompt: string): Answer => noteOrTasks(prompt)
   const local = { provider: "openai", model: "synthetic", baseUrl: "http://127.0.0.1:9/v1" }
   writeAiSetting(aiSettingPath(env), aiSettingOf(local))
   const signIn = async (store: Awaited<ReturnType<typeof openStore>>) => {
-    const key = { provider: "beeline", account: "acme-test-pbx" }
+    const key = { provider: source.provider, account: source.account }
     const accountId = await store.accounts.saveAccount(key, { name: null })
-    await store.accounts.saveProfile("beeline", "work", key)
+    await store.accounts.saveProfile(source.tool, "work", key)
     return accountId
   }
   const store = await openStore({ env })
@@ -96,7 +102,12 @@ const fixture = async ({ model = (prompt: string): Answer => noteOrTasks(prompt)
         participants: [
           {
             ...input.participants[0],
-            identity: { provider: "beeline", externalId: "phone:+15550100", name: "Casey Client", metadata: null },
+            identity: {
+              provider: source.provider,
+              externalId: "phone:+15550100",
+              name: "Casey Client",
+              metadata: null,
+            },
             displayName: "Casey Client",
             email: null,
             role: "client",
@@ -657,6 +668,40 @@ describe("recordings rules test", () => {
       expect.objectContaining({ step: "todo", prompt: expect.stringContaining("I need a quote.") }),
     ])
     expect((await run("list")).items).toEqual([])
+  })
+})
+
+describe("a Bitrix24 source", () => {
+  const B24 = { tool: "b24", provider: "bitrix24", account: "acme-test.bitrix24.example" }
+  const NOTE = {
+    sources: [{ tool: "b24", profile: "work" }],
+    match: { kind: "call", min_seconds: 60 },
+    trigger: { on: "manual" },
+    steps: [{ id: "note", prompt: "crm-note", output: "text" }],
+  }
+
+  it("takes a stored call, and its CRM note asks to mark a doubtful sum instead of stating it", async () => {
+    const { call, run, rule } = await fixture({ source: B24 })
+    const ref = await call("b24-call-1", { text: "Let us settle on one and a half million for the order." })
+    await rule(NOTE, "b24 calls")
+    expect((await run("rules", "test", "b24 calls")).item).toMatchObject({ recordings: [{ ref, transcript: true }] })
+    const draft = await run("rules", "test", "b24 calls", "--meeting", ref, "--draft")
+    expect(draft.item?.steps).toEqual([
+      expect.objectContaining({
+        step: "note",
+        prompt: expect.stringMatching(/check every price and sum[\s\S]*one and a half million for the order/),
+      }),
+    ])
+  })
+
+  it("asks b24 for a call's missing transcript", async () => {
+    const { root, call, run, rule, ran } = await fixture({ source: B24 })
+    writeFileSync(join(root, "b24"), "")
+    chmodSync(join(root, "b24"), 0o755)
+    await rule(NOTE, "b24 calls")
+    await call("b24-call-2", { text: "" })
+    await run("rules", "run", "b24 calls")
+    expect(ran).toEqual([[join(root, "b24"), "work", "meetings", "transcribe", 'provider_id:"b24-call-2"', "--json"]])
   })
 })
 

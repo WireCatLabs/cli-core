@@ -31,8 +31,8 @@ search finds it, and is sent to each CRM, Notion page or folder the rule names (
 
 | Field | What it holds |
 |---|---|
-| `sources` | tools and profiles, each named: `beeline`, `pbx` (Asterisk), `zm` (Zoom), `gcal` (Meet), `mail` (Telemost). No profile is picked for you |
-| `match` | `kind` (call, meeting, any), `direction` (in, out, any), `min_seconds`, `outcome` (Asterisk only), `client` (`has_phone`, `tags`, `deal_stage`), `participants`, `title_contains`; all must match |
+| `sources` | tools and profiles, each named: `beeline`, `pbx` (Asterisk), `b24` (Bitrix24 calls), `zm` (Zoom), `gcal` (Meet), `mail` (Telemost). No profile is picked for you |
+| `match` | `kind` (call, meeting, any), `direction` (in, out, any), `min_seconds`, `outcome` (Asterisk and Bitrix24), `client` (`has_phone`, `tags`, `deal_stage`), `participants`, `title_contains`; all must match |
 | `trigger` | `on`: `new` (default), `schedule` with `at` (HH:MM, this computer's local time), or `manual` |
 | `transcribe` | `when_missing` (default true) and `wait_hours` (default 24) for a provider's transcript |
 | `steps` | `id`, `prompt` (a prompt's name), `model` (`default`, `agent`, or `{provider, base_url, model}`; the key stays in the keyring), `output` (`text`, `note`, `tasks`), `provider_summary` (`use` or `only`), `max_chars` |
@@ -89,7 +89,8 @@ A step's model runs under the same two settings as every other model: `models lo
 background job cannot ask, so a model outside this computer needs `wcat models chats set allowed`. Run by hand, `--yes`
 answers for that run. Starting, stopping, testing and running rules is the owner's alone.
 
-A missing transcript is made by the source's own CLI (`beeline`, `pbx`), tried once an hour until `wait_hours` is over.
+A missing transcript is made by the source's own CLI (`beeline`, `pbx`, `b24`), tried once an hour until
+`wait_hours` is over.
 
 ### Limits
 

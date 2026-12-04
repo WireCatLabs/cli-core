@@ -4,8 +4,11 @@ import { aiSettingOf } from "../models/ai.js"
 import type { Profiles } from "../search/account-list.js"
 import type { ActivityCreate } from "./destinations.js"
 
-/** The tools whose recordings a rule may take: calls (Beeline, Asterisk), meetings (Zoom, Meet) and Telemost by mail. */
-export const RECORDING_SOURCES = ["beeline", "pbx", "zm", "gcal", "mail"] as const
+/**
+ * The tools whose recordings a rule may take: calls (Beeline, Asterisk, Bitrix24), meetings (Zoom, Meet) and Telemost
+ * by mail.
+ */
+export const RECORDING_SOURCES = ["beeline", "pbx", "b24", "zm", "gcal", "mail"] as const
 
 /** The CRMs WireCat writes to with `activities create`; which kinds each takes, its installed CLI says. */
 export const COMMENTING_CRMS = ["hubspot", "attio", "b24", "amo"] as const

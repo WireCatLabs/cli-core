@@ -22,12 +22,12 @@ const PARTICIPANTS = {
   en: `Participants:
 {% for person in participants %}- {{ person.name }}{% if person.role %} ({{ person.role }}){% endif %}
 {% endfor %}{% if client %}Client: {{ client.name }}{% if client.organization %}, {{ client.organization }}{% endif %}
-{% endif %}{% if deal %}Open deal: {{ deal.title }}, stage {{ deal.stage }}
+{% endif %}{% if deal %}Open deal: {{ deal.title }}, stage {{ deal.stage }}{% if deal.amount %}, amount {{ deal.amount }}{% endif %}
 {% endif %}`,
   ru: `Участники:
 {% for person in participants %}- {{ person.name }}{% if person.role %} ({{ person.role }}){% endif %}
 {% endfor %}{% if client %}Клиент: {{ client.name }}{% if client.organization %}, {{ client.organization }}{% endif %}
-{% endif %}{% if deal %}Открытая сделка: {{ deal.title }}, этап {{ deal.stage }}
+{% endif %}{% if deal %}Открытая сделка: {{ deal.title }}, этап {{ deal.stage }}{% if deal.amount %}, сумма {{ deal.amount }}{% endif %}
 {% endif %}`,
 }
 
@@ -76,9 +76,9 @@ ${HEAD.ru}${TRANSCRIPT.ru}`,
     output: "text",
     about: "a short neutral note for a CRM card, at most 1,000 characters",
     bodies: {
-      en: `Write a short, neutral note about this conversation for the client's CRM card, at most 1,000 characters: the client's need, what was agreed, and the next step. No greetings and no opinions about people.
+      en: `Write a short, neutral note about this conversation for the client's CRM card, at most 1,000 characters: the client's need, what was agreed, and the next step. No greetings and no opinions about people. Speech recognition gets numbers wrong: check every price and sum against the rest of the conversation and the deal, and write a number you doubt as doubtful ("1.5 million? unclear in the recording") instead of stating it.
 ${HEAD.en}${TRANSCRIPT.en}`,
-      ru: `Напиши короткую нейтральную заметку о разговоре для карточки клиента в CRM, не длиннее 1000 символов: что нужно клиенту, о чем договорились, следующий шаг. Без приветствий и оценок людей.
+      ru: `Напиши короткую нейтральную заметку о разговоре для карточки клиента в CRM, не длиннее 1000 символов: что нужно клиенту, о чем договорились, следующий шаг. Без приветствий и оценок людей. Распознавание речи ошибается в числах: сверь каждую цену и сумму с остальным разговором и со сделкой; сомнительное число не утверждай, а пометь как сомнительное («1,5 млн? в записи неразборчиво»).
 ${HEAD.ru}${TRANSCRIPT.ru}`,
     },
   },

@@ -3,7 +3,7 @@ import { findProgram } from "../background/schedules.js"
 import { type ServerSystem, TIMED_OUT } from "../background/system.js"
 
 /** The sources whose own CLI can turn a stored recording into text, with the prefix of their variables. */
-const TRANSCRIBERS: Record<string, string> = { beeline: "BEELINE", pbx: "PBX" }
+const TRANSCRIBERS: Record<string, string> = { beeline: "BEELINE", pbx: "PBX", b24: "B24" }
 
 export const canTranscribe = (tool: string) => tool in TRANSCRIBERS
 
