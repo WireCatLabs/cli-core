@@ -173,8 +173,8 @@ const globOf = (value: string) =>
  * relation for a meeting held outside SQL (an unstored read, the memory store).
  */
 export const managerMatches = (node: Predicate, ids: readonly (string | null | undefined)[]): boolean => {
-  const held = ids.filter((id): id is string => typeof id === "string" && id !== "")
   if (node.field !== "manager") throw new Error(`meetings: no relation "${node.field}"`)
+  const held = ids.filter((id): id is string => typeof id === "string" && id !== "")
   if (node.operator === "wildcard") return held.some((id) => globOf(node.value).test(id))
   return held.some((id) => id.toLowerCase() === node.value.toLowerCase())
 }

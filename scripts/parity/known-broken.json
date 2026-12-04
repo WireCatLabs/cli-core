@@ -1,1 +1,8 @@
-[]
+[
+  {
+    "repo": "wirecat",
+    "pr": 3705,
+    "until": "2026-12-11",
+    "reason": "On purpose (#3705): meetings list's query gains the relation field manager, so Core's meetings list contract has one more field. wcat's src/contract-overrides/meetings.ts declares the old contract as the before value of its query override, and start refuses with contract.unacknowledged-override. wcat's next cli-core bump adds the manager field (type kw, operators term phrase wildcard, example manager:10365, its relation text) to that before list."
+  }
+]
