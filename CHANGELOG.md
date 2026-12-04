@@ -5,6 +5,14 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.12.13 — 04.12.2026
+
+### Fixed
+
+- **`recordingsAgentHooks(app, env, most, open)` takes the host's store opener.** Without it the hooks opened the
+  store the generic way, without the host's client name and rules, which differs when an old store is upgraded or
+  the file is missing. A host passes its own opener, read-only where the file exists.
+
 ## 3.12.12 — 04.12.2026
 
 ### Added
