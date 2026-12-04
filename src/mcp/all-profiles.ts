@@ -46,7 +46,7 @@ export interface AllProfilesOptions {
 }
 
 interface Child {
-  request(method: string, params: object): Promise<Record<string, unknown>>
+  request(method: string, params: object, signal?: AbortSignal): Promise<Record<string, unknown>>
   close(): Promise<void>
 }
 
@@ -101,11 +101,28 @@ const startChild = (spec: ChildSpec, note: (line: string) => void, onExit: () =>
     }
   })
   const send = (message: object) => child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`)
-  const request = (method: string, params: object) =>
+  const request = (method: string, params: object, signal?: AbortSignal) =>
     new Promise<Record<string, unknown>>((resolve, reject) => {
       if (gone) return reject(gone)
+      if (signal?.aborted) return reject(new CliError("cancelled", `${method} was cancelled before it started`))
       const id = next++
-      pending.set(id, { resolve, reject })
+      // The child numbers its own requests, so a cancellation names the id this side gave it.
+      const onAbort = () => {
+        if (!pending.delete(id)) return
+        send({ method: "notifications/cancelled", params: { requestId: id, reason: "cancelled" } })
+        reject(new CliError("cancelled", `${method} was cancelled`))
+      }
+      signal?.addEventListener("abort", onAbort, { once: true })
+      pending.set(id, {
+        resolve: (value) => {
+          signal?.removeEventListener("abort", onAbort)
+          resolve(value)
+        },
+        reject: (error) => {
+          signal?.removeEventListener("abort", onAbort)
+          reject(error)
+        },
+      })
       send({ id, method, params })
     })
   const close = () =>
@@ -286,11 +303,15 @@ export const allProfilesServer = (options: AllProfilesOptions) => {
       try {
         return (await children.use(profile, (child) =>
           // Children are shared by every session, so each call names its own caller.
-          child.request("tools/call", {
-            name,
-            arguments: rest,
-            _meta: { ..._meta, [CALLER_META_KEY]: callerOf(ctx, name, callers) },
-          }),
+          child.request(
+            "tools/call",
+            {
+              name,
+              arguments: rest,
+              _meta: { ..._meta, [CALLER_META_KEY]: callerOf(ctx, name, callers) },
+            },
+            ctx?.mcpReq?.signal,
+          ),
         )) as CallToolResult
       } catch (error) {
         // The child may have stopped after the command ran: nothing tells whether a write happened.

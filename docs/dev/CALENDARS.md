@@ -77,21 +77,23 @@ is, every finished page already saved, and the report says `state: "partial"`, `
 continue"`. Each calendar has its own `state`. Without a budget the run goes until every calendar is done.
 `options.signal` is checked before each save: a cancelled run keeps what it saved and stops.
 
-**The three limits.** Every one-shot command has a hard deadline (WC-LIFE-5); `--timeout` or `<PREFIX>_TIMEOUT`
-sets it, higher or lower, and past it the command fails with `timeout`.
+**The three limits.** Every one-shot command run at a terminal has a hard deadline (WC-LIFE-5); `--timeout` or `<PREFIX>_TIMEOUT`
+sets it, higher or lower, and past it the command fails with `timeout`. A run for an MCP client has none unless that
+caller asks for one: a client stops a call it has given up on, and its silence is not a request.
 
 | Command | Default deadline | Why |
 |---|---|---|
 | one-shot | 30 s (`DEFAULT_COMMAND_MS`) | a command that hangs must fail |
 | `cooperative`, at a terminal or in a script | 5 min (`DEFAULT_COOPERATIVE_MS`) | it stops on its own before the deadline and keeps its work |
 | `cooperative` and `partial` (a resumable sync), at a terminal or in a script | 15 min (`DEFAULT_SYNC_MS`) | it spends a request budget, answers `partial` with `next` and loses nothing when it stops |
-| `cooperative`, run for an MCP agent | 45 s (`DEFAULT_AGENT_COOPERATIVE_MS`) | MCP clients cut a tool call at about 60 s: the MCP TypeScript SDK's `DEFAULT_REQUEST_TIMEOUT_MSEC` is 60000 |
+| any command run for an MCP agent | none, unless that caller sets one | the client stops the call itself when it gives up (`DEFAULT_AGENT_COOPERATIVE_MS`, 45 s, is the budget such a client tends to impose) |
 
 **The budget formula.** `requests = floor((deadline − margin) / requestMs)`, at least 1, where
 `margin = max(5 s, 15% of the deadline)` and `requestMs` is how long one request to the provider usually takes: one
-constant per CLI, `AppIdentity.requestMs` (2 s, `DEFAULT_REQUEST_MS`, when unset). So 12 requests in 30 s, 127 in
-5 minutes and 19 in 45 s at 2 s each. A lower `--timeout` means fewer requests; `--max-pages` can lower the count
-further, never raise it past what fits. The run stops at whichever comes first: the count spent, or the deadline
+constant per CLI, `AppIdentity.requestMs` (2 s, `DEFAULT_REQUEST_MS`, when unset). So 12 requests in 30 s and 127 in
+5 minutes at 2 s each, and whatever fits the deadline a caller sets (19 in 45 s). A lower `--timeout` means fewer
+requests; `--max-pages` can lower the count further, never raise it past what fits. The run stops at whichever comes
+first: the count spent, or the deadline
 closer than the margin plus the slowest request so far (one `occurrences()` may page inside the adapter).
 `runBudgetOf(command, maxPages?)` from `@wirecat/cli-core` builds it from the deadline `run()` started
 (`environment.deadline()`), the CLI's `requestMs` and the run's signal.

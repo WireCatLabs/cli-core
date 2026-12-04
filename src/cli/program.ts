@@ -49,15 +49,7 @@ import {
   storeChangeRefusal,
 } from "./effects.js"
 import { itemOf, renderAnswer, snakeKeys } from "./envelope.js"
-import {
-  byteCount,
-  DEFAULT_AGENT_COOPERATIVE_MS,
-  DEFAULT_COMMAND_MS,
-  DEFAULT_COOPERATIVE_MS,
-  DEFAULT_OUTPUT_BYTES,
-  DEFAULT_SYNC_MS,
-  execution,
-} from "./execution.js"
+import { byteCount, DEFAULT_OUTPUT_BYTES, deadlinesFor, execution } from "./execution.js"
 import { setupAtStart } from "./first-run.js"
 import { refuseOutsideGroup } from "./group-lock.js"
 import { type FirstScreen, installHelp } from "./help/first-screen.js"
@@ -254,12 +246,6 @@ class Relayed extends Error {
     super("relayed")
   }
 }
-
-/**
- * An interactive command run without a terminal — an agent's `session start qr` — waits on a person scanning a
- * code somewhere else, which 30 s does not cover.
- */
-export const HEADLESS_INTERACTIVE_MS = 5 * 60_000
 
 /** How much longer than the command's own deadline a client waits for serve to say how it ended. */
 const RELAY_MARGIN_MS = 10_000
@@ -545,22 +531,19 @@ const runOnce = async (typed: string[], definition: ProgramDefinition, options: 
     const timeout = flags.timeout ?? (commandEnv[envName(definition.app, "TIMEOUT")]?.trim() || undefined)
     // A background fetch was asked to outlive the shell; only an explicit --timeout bounds it.
     const job = commandEnv[envName(definition.app, "BACKFILL_JOB")] !== undefined
-    const deadline =
-      timeout === undefined
-        ? persistent || interactiveLogin || job
+    // A caller over MCP stops the call itself when it gives up, so its silence asks for no deadline of its own.
+    const bounded = deadlinesFor({
+      asked:
+        timeout === undefined || persistent
           ? undefined
-          : lifetime === "interactive"
-            ? HEADLESS_INTERACTIVE_MS
-            : stopsAtItsPace === true
-              ? options.agent
-                ? DEFAULT_AGENT_COOPERATIVE_MS
-                : answersPartial === true
-                  ? DEFAULT_SYNC_MS
-                  : DEFAULT_COOPERATIVE_MS
-              : DEFAULT_COMMAND_MS
-        : persistent
-          ? undefined
-          : parseDuration(timeout, flags.timeout === undefined ? envName(definition.app, "TIMEOUT") : "--timeout")
+          : parseDuration(timeout, flags.timeout === undefined ? envName(definition.app, "TIMEOUT") : "--timeout"),
+      interactiveLogin,
+      job,
+      lifetime,
+      cooperative: stopsAtItsPace === true,
+      partial: answersPartial === true,
+      agent: options.agent !== undefined,
+    })
     // serve's relay ends its runs by their signal; a handler each would also end serve's own work.
     if (!options.relayed) process.on("SIGINT", sigint).on("SIGTERM", sigterm)
     const target =
@@ -607,17 +590,17 @@ const runOnce = async (typed: string[], definition: ProgramDefinition, options: 
           stdout: options.stdout ?? process.stdout,
           signal: environment.signal as AbortSignal,
           listens: persistent,
-          ...(deadline === undefined ? {} : { deadlineMs: deadline + RELAY_MARGIN_MS }),
+          ...(bounded.run === undefined ? {} : { deadlineMs: bounded.run + RELAY_MARGIN_MS }),
           writes: metaOf(action).effects?.remote !== "read",
           holder: `${command} ${target.profile} serve (PID ${target.lock.pid})`,
         },
       )
       throw new Relayed(code)
     }
-    if (timeout !== undefined && deadline !== undefined) explicitEnd = Date.now() + deadline
-    startDeadline(deadline)
-    oneShot = deadline
-    afterPhase = timeout !== undefined || persistent || job || interactiveLogin ? deadline : DEFAULT_COMMAND_MS
+    if (timeout !== undefined && bounded.run !== undefined) explicitEnd = Date.now() + bounded.run
+    startDeadline(bounded.run)
+    oneShot = bounded.run
+    afterPhase = bounded.afterPhase
     // An agent's run shares this process's directory; a chat folder's name is not a path to resolve.
     if (options.relayed && !options.agent) absolutePaths(action, options.relayed.cwd)
     const cooperative = persistent || stopsAtItsPace === true

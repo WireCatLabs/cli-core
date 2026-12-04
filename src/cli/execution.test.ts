@@ -2,7 +2,7 @@ import { CliError, captureStreams } from "@wirecat/cli-base"
 import { describe, expect, it } from "vitest"
 import { guardedWrite, writesInFlight } from "../sends/guarded.js"
 import { withDeadline } from "./deadline.js"
-import { byteCount, execution } from "./execution.js"
+import { byteCount, type DeadlineInput, deadlinesFor, execution } from "./execution.js"
 
 describe("bounded command execution", () => {
   it("counts UTF-8 bytes and keeps an oversized JSON document off stdout", async () => {
@@ -116,4 +116,55 @@ it("sees writes inside an inner deadline and stops later writes across the whole
     ),
   ).rejects.toMatchObject({ code: "outcome_unknown", details: { operation_ids: ["op-nested"] } })
   await control.finish()
+})
+
+describe("the deadline WC-LIFE-5 gives a run", () => {
+  const base: DeadlineInput = {
+    asked: undefined,
+    interactiveLogin: false,
+    job: false,
+    lifetime: undefined,
+    cooperative: false,
+    partial: false,
+    agent: false,
+  }
+  const runOf = (given: Partial<DeadlineInput>) => deadlinesFor({ ...base, ...given })
+
+  it("gives a one-shot command 30 s, a cooperative one 5 minutes and a resumable sync 15", () => {
+    expect(runOf({}).run).toBe(30_000)
+    expect(runOf({ cooperative: true }).run).toBe(300_000)
+    expect(runOf({ cooperative: true, partial: true }).run).toBe(900_000)
+  })
+
+  it("gives a run for an MCP client none, unless that caller asked for one", () => {
+    expect(runOf({ agent: true }).run).toBeUndefined()
+    expect(runOf({ agent: true, cooperative: true }).run).toBeUndefined()
+    expect(runOf({ agent: true, cooperative: true, partial: true }).run).toBeUndefined()
+    expect(runOf({ agent: true, asked: 20_000 }).run).toBe(20_000)
+  })
+
+  it("gives a caller's own bound to every kind of run, and none to one that runs until stopped", () => {
+    expect(runOf({ asked: 5_000 }).run).toBe(5_000)
+    expect(runOf({ asked: 5_000, cooperative: true }).run).toBe(5_000)
+    expect(runOf({ asked: 5_000, lifetime: "persistent" }).run).toBeUndefined()
+  })
+
+  it("has no deadline for a persistent command, a background job, or a person at the terminal", () => {
+    expect(runOf({ lifetime: "persistent" }).run).toBeUndefined()
+    expect(runOf({ job: true }).run).toBeUndefined()
+    expect(runOf({ interactiveLogin: true }).run).toBeUndefined()
+  })
+
+  it("keeps 5 minutes for an interactive run nobody is sitting at, as an agent's login is", () => {
+    expect(runOf({ lifetime: "interactive" }).run).toBe(300_000)
+    expect(runOf({ lifetime: "interactive", agent: true }).run).toBe(300_000)
+  })
+
+  it("re-arms the run's own deadline for the steps after a phase, but a headless interactive run keeps 30 s", () => {
+    expect(runOf({ agent: true }).afterPhase).toBeUndefined()
+    expect(runOf({ agent: true, asked: 20_000 }).afterPhase).toBe(20_000)
+    expect(runOf({ agent: true, lifetime: "interactive" }).afterPhase).toBe(30_000)
+    expect(runOf({ lifetime: "interactive" }).afterPhase).toBe(30_000)
+    expect(runOf({}).afterPhase).toBe(30_000)
+  })
 })

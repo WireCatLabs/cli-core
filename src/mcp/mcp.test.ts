@@ -3254,6 +3254,82 @@ describe("sending over MCP", () => {
     expect(sent).toEqual(["first", "third"])
   })
 
+  it("stops a call the client cancels while it runs, and a later call still goes through", async () => {
+    let open: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      open = resolve
+    })
+    const sent: string[] = []
+    const telegram = scripted({
+      send: async (_chatId, text, options) => {
+        if (text === "first") await gate
+        sent.push(text)
+        return { message: { ...message, id: "99", text, outgoing: true }, sendId: options.sendId }
+      },
+    })
+    const { raw } = await connect(telegram, {})
+    const send = (text: string, signal?: AbortSignal) =>
+      raw.callTool(
+        { name: "chat_write", arguments: { command: "messages send", arguments: { chat: "Book club", text } } },
+        signal ? { signal } : {},
+      )
+    const cancel = new AbortController()
+    const first = send("first", cancel.signal).catch((error: unknown) => error)
+    // Until the server holds the call in flight: a few turns of the in-memory transport.
+    for (let turn = 0; turn < 10; turn++) await new Promise((resolve) => setImmediate(resolve))
+    cancel.abort()
+    // The run stops on the caller's word: the call settles while the adapter still waits below.
+    await first
+    // And the queue is free: a call behind a run the client gave up on no longer waits for the adapter.
+    const third = await send("third")
+
+    expect(JSON.stringify(third.content)).toContain("third")
+    expect(sent).toEqual(["third"])
+    open()
+  })
+
+  it("drops the connection a cancelled call was still opening, and the queue goes on", async () => {
+    let opened: () => void = () => {}
+    const opening = new Promise<void>((resolve) => {
+      opened = resolve
+    })
+    let reached: () => void = () => {}
+    const arrived = new Promise<void>((resolve) => {
+      reached = resolve
+    })
+    const telegram = scripted()
+    const open = telegram.connect
+    const { raw } = await connect(telegram, {
+      connect: async () => {
+        reached()
+        await opening
+        return open()
+      },
+    })
+    const write = (text: string, signal?: AbortSignal) =>
+      raw.callTool(
+        { name: "chat_write", arguments: { command: "messages send", arguments: { chat: "Book club", text } } },
+        signal ? { signal } : {},
+      )
+    const cancel = new AbortController()
+    const first = write("first", cancel.signal).catch((error: unknown) => error)
+    await arrived
+    vi.useFakeTimers()
+    try {
+      cancel.abort()
+      await first
+      // The cancellation's own cleanup runs on timers; let it finish before the connection is handed over.
+      await vi.advanceTimersByTimeAsync(1_000)
+    } finally {
+      vi.useRealTimers()
+    }
+    // The connection the cancelled call asked for opens now: the loan is dropped rather than left held.
+    opened()
+    const third = await write("third")
+
+    expect(JSON.stringify(third.content)).toContain("operation_id")
+  })
+
   it("writes the caller's trace from _meta.traceparent on the send journal's line", async () => {
     const { telegram } = sending()
     const { raw, env } = await connect(telegram, {})

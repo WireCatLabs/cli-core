@@ -31,7 +31,12 @@ const readBody = (incoming: IncomingMessage, limit: number): Promise<Buffer> =>
     incoming.once("error", reject)
   })
 
-const toRequest = async (incoming: IncomingMessage, origin: string, maxBody: number): Promise<Request> => {
+const toRequest = async (
+  incoming: IncomingMessage,
+  origin: string,
+  maxBody: number,
+  signal: AbortSignal,
+): Promise<Request> => {
   const headers = new Headers()
   for (const [name, value] of Object.entries(incoming.headers)) {
     if (Array.isArray(value)) for (const one of value) headers.append(name, one)
@@ -40,7 +45,13 @@ const toRequest = async (incoming: IncomingMessage, origin: string, maxBody: num
   const method = incoming.method ?? "GET"
   const body = method === "GET" || method === "HEAD" ? undefined : await readBody(incoming, maxBody)
   if (body) headers.set("content-length", String(body.length))
-  return new Request(new URL(incoming.url ?? "/", origin), { method, headers, ...(body ? { body } : {}) })
+  return new Request(new URL(incoming.url ?? "/", origin), {
+    method,
+    headers,
+    // A client that hangs up stops the call it was waiting for: the transport tears a run down on this signal.
+    signal,
+    ...(body ? { body } : {}),
+  })
 }
 
 const send = async (response: Response, outgoing: ServerResponse) => {
@@ -61,7 +72,13 @@ export const listen = (
 ): Promise<Listening> =>
   new Promise((resolve, reject) => {
     const server = createServer((incoming, outgoing) => {
-      toRequest(incoming, `http://${host}`, maxBody)
+      const gone = new AbortController()
+      // Closing before the answer is written is a client that went away; a finished answer is not.
+      outgoing.once("close", () => {
+        if (!outgoing.writableEnded) gone.abort()
+      })
+      incoming.once("aborted", () => gone.abort())
+      toRequest(incoming, `http://${host}`, maxBody, gone.signal)
         .then(handle)
         .then((response) => send(response, outgoing))
         .catch((error: unknown) => {

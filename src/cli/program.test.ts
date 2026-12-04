@@ -490,7 +490,7 @@ describe("the deadline a command sees", () => {
     expect(await explicitOf([])).toBeUndefined()
   })
 
-  it("is 30 s for a one-shot command, 5 minutes for a cooperative one, 15 minutes for a cooperative sync, 45 s for a cooperative one over MCP", async () => {
+  it("is 30 s for a one-shot command, 5 minutes for a cooperative one and 15 minutes for a cooperative sync, but nothing unasked for an agent", async () => {
     const deadlineOf = async (meta: CommandMeta, extra: Record<string, unknown> = {}, argv: string[] = []) => {
       let ms: number | undefined
       await run(
@@ -506,9 +506,36 @@ describe("the deadline a command sees", () => {
     expect(await deadlineOf({})).toBe(30_000)
     expect(await deadlineOf({ cooperative: true })).toBe(300_000)
     expect(await deadlineOf({ cooperative: true, partial: true })).toBe(900_000)
-    expect(await deadlineOf({ cooperative: true }, agent)).toBe(45_000)
-    expect(await deadlineOf({ cooperative: true, partial: true }, agent)).toBe(45_000)
+    expect(await deadlineOf({}, agent)).toBeUndefined()
+    expect(await deadlineOf({ cooperative: true }, agent)).toBeUndefined()
+    expect(await deadlineOf({ cooperative: true, partial: true }, agent)).toBeUndefined()
     expect(await deadlineOf({ cooperative: true }, agent, ["--timeout", "20s"])).toBe(20_000)
+  })
+
+  it("does not stop an agent's run that takes longer than a terminal would allow", async () => {
+    vi.useFakeTimers()
+    try {
+      const order: string[] = []
+      const done = run(
+        ["chats", "list"],
+        definition(async () => {
+          order.push("started")
+          await new Promise((resolve) => setTimeout(resolve, 40_000))
+          order.push("finished")
+        }),
+        {
+          streams: captureStreams(),
+          tty: false,
+          env: { ...process.env },
+          agent: { result: () => {}, failure: () => {} },
+        },
+      )
+      await vi.advanceTimersByTimeAsync(40_001)
+      expect(await done).toBe(0)
+      expect(order).toEqual(["started", "finished"])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 
@@ -551,6 +578,92 @@ describe("a phase that runs until stopped", () => {
 
     expect(await done).toBe(0)
     expect(streams.stdout).toEqual(["kept 3 batches"])
+  })
+
+  it("gives the steps after an agent's phase no deadline either", async () => {
+    vi.useFakeTimers()
+    try {
+      const order: string[] = []
+      const done = run(
+        ["chats", "list"],
+        definition(async (command) => {
+          const environment = environmentOf(command)
+          environment.untilStopped?.()
+          environment.endUntilStopped?.()
+          order.push("phase ended")
+          await new Promise((resolve) => setTimeout(resolve, 40_000))
+          order.push("work done")
+        }),
+        {
+          streams: captureStreams(),
+          tty: false,
+          env: { ...process.env },
+          agent: { result: () => {}, failure: () => {} },
+        },
+      )
+      await vi.advanceTimersByTimeAsync(40_001)
+      expect(await done).toBe(0)
+      expect(order).toEqual(["phase ended", "work done"])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("keeps an explicit deadline on those steps, and on a headless interactive run's", async () => {
+    vi.useFakeTimers()
+    try {
+      const order: string[] = []
+      const timed = run(
+        ["chats", "list", "--timeout", "3s"],
+        definition(async (command) => {
+          const environment = environmentOf(command)
+          environment.untilStopped?.()
+          environment.endUntilStopped?.()
+          order.push("phase ended")
+          await new Promise((resolve) => setTimeout(resolve, 4_000))
+          order.push("work done")
+        }),
+        {
+          streams: captureStreams(),
+          tty: false,
+          env: { ...process.env },
+          agent: { result: () => {}, failure: () => {} },
+        },
+      )
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(await timed).toBe(9)
+      // The action's own promise still resolves after the run is cut; the run's answer is the timeout above.
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("keeps a headless interactive run's steps after a phase at a terminal's 30 s", async () => {
+    vi.useFakeTimers()
+    try {
+      const done = run(
+        ["chats", "list"],
+        definition(
+          async (command) => {
+            const environment = environmentOf(command)
+            environment.untilStopped?.()
+            environment.endUntilStopped?.()
+            await new Promise((resolve) => setTimeout(resolve, 40_000))
+          },
+          { lifetime: "interactive" },
+        ),
+        {
+          streams: captureStreams(),
+          tty: false,
+          env: { ...process.env },
+          agent: { result: () => {}, failure: () => {} },
+        },
+      )
+      await vi.advanceTimersByTimeAsync(40_001)
+      expect(await done).toBe(9)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("ends as any signal does on a second Ctrl-C, when the command ignores its phase", async () => {

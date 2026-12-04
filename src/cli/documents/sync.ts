@@ -136,7 +136,7 @@ const addDocumentSyncCommandsDefinition = (program: Command, helpers: DocumentSy
   const { prefix, text } = wording
   const sync = examples(
     // Cooperative: it stops on its own at its budget, its deadline or a cancel and keeps its work, so it gets a sync's
-    // deadline (15 min in a terminal, 45 s over MCP) instead of a one-shot's 30 s.
+    // deadline at a terminal (15 min) instead of a one-shot's 30 s, and no deadline at all for an MCP caller.
     annotate(program.command("sync"), { effects: FETCH, cooperative: true, partial: true })
       .summary("import what changed in the chosen folders, and finish an unfinished sync")
       .description(

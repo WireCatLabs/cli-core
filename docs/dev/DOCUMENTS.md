@@ -170,10 +170,10 @@ A sync stops before its end and saves where it is; the next sync goes on from th
   the CLI's answer carries `embeddings` with enrichment stopped by `enrichment.deadline` before it sent anything, the
   shared `sync` adds the `sync.longer` step: `sync --embed --timeout 15m`, `safe_to_auto_execute: false`.
 - **The shared `sync` is cooperative and partial**, as the calendar and CRM syncs are. Without `--timeout` it gets a
-  sync's deadline, 15 min in a terminal and 45 s over MCP, instead of a one-shot's 30 s, so its budget fits as many
-  requests as that deadline allows (about 12 in 30 s with the 2 s default `requestMs`). A cancel is not cut from
-  outside: the walk stops at the next folder on the run's `signal`, budget or not, the batch stops before the next
-  file, and both keep their work.
+  sync's deadline at a terminal, 15 min, and none over MCP unless that caller asks, instead of a one-shot's 30 s, so
+  its budget fits as many requests as that deadline allows (about 12 in 30 s with the 2 s default `requestMs`). A
+  cancel is not cut from outside: the walk stops at the next folder on the run's `signal`, budget or not, the batch
+  stops before the next file, and both keep their work.
 - **The walk is saved through `saveWalk`** every 2 s and when the call stops: the folders still to list, the
   folders and files found. Only the fields of `SourceWalk` are used, so a CLI that validates the walk file with a
   strict schema keeps all of it, and accepts the optional `listing` and `deleted`. A round of changes is saved under the scope `<scope>:changes:<cursor>`, which names
@@ -220,8 +220,8 @@ A sync stops before its end and saves where it is; the next sync goes on from th
   through `errorOf` (Notion answers a bad `start_cursor` with 400 `validation_error`); any other error fails each
   later sync on that page until a `--rescan`. A CLI that validates its walk file must keep `listing`: without it a
   folder bigger than one call starts over each sync and never ends. A Notion database of 12 000 rows needs this to
-  get past its first page over MCP (45 s); `documentSourceContract` checks that the pages list what `children()`
-  does, each entry once.
+  get past its first page under a budget as short as the 45 s a client tends to allow; `documentSourceContract`
+  checks that the pages list what `children()` does, each entry once.
 <a id="a-source-without-a-change-feed"></a>
 - **A source without a change feed** (Yandex Disk, WebDAV, S3) is a `FeedlessDocumentSource`: no `startToken`, no
   `changes`. Every sync

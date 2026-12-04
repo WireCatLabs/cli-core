@@ -12,11 +12,64 @@ export const DEFAULT_COOPERATIVE_MS = 5 * 60_000
  */
 export const DEFAULT_SYNC_MS = 15 * 60_000
 /**
- * The same over MCP: clients cut a tool call at about 60 s (the MCP TypeScript SDK's `DEFAULT_REQUEST_TIMEOUT_MSEC`
- * is 60000), so the command answers well before that.
+ * A short budget a caller may impose on a run: about how long an MCP client waits before it stops a call (the
+ * TypeScript SDK's `DEFAULT_REQUEST_TIMEOUT_MSEC` is 60000). No run gets it unasked; the documents source contract
+ * runs a sync inside one to prove its paging survives a budget that small.
  */
 export const DEFAULT_AGENT_COOPERATIVE_MS = 45_000
 export const DEFAULT_OUTPUT_BYTES = 4 * 1024 * 1024
+
+/**
+ * An interactive command run without a terminal — an agent's `session start qr` — waits on a person scanning a
+ * code somewhere else, which 30 s does not cover.
+ */
+export const HEADLESS_INTERACTIVE_MS = 5 * 60_000
+
+/** What a command is, for the deadline it gets: WC-LIFE-5's table, as inputs. */
+export interface DeadlineInput {
+  /** The bound its caller asked for, already parsed, or `undefined`. */
+  asked: number | undefined
+  /** Interactive, with a person at the terminal. */
+  interactiveLogin: boolean
+  /** A background fetch that outlives the shell. */
+  job: boolean
+  /** `persistent`: runs until stopped. `interactive`: waits on a person. */
+  lifetime: "persistent" | "interactive" | undefined
+  /** Stops at its own pace and keeps its work (WC-LIFE-10). */
+  cooperative: boolean
+  /** Cooperative and resumable: it answers `partial` with `next`. */
+  partial: boolean
+  /** A run for an MCP client, which stops the call itself when it gives up. */
+  agent: boolean
+}
+
+/**
+ * The deadline a run gets, and the one its steps after a phase get (WC-LIFE-5). A caller's own bound beats every
+ * default; a command that runs until stopped has none; and a run for an MCP client has none unless its caller asked,
+ * because that client stops the call itself rather than waiting for a number the server guessed at start-up.
+ */
+export const deadlinesFor = (given: DeadlineInput): { run: number | undefined; afterPhase: number | undefined } => {
+  if (given.lifetime === "persistent") return { run: undefined, afterPhase: undefined }
+  const run = runDeadlineOf(given)
+  const afterPhase =
+    given.asked !== undefined ||
+    given.job ||
+    given.interactiveLogin ||
+    // A wait on a person is not work: the steps after it keep a terminal's answer.
+    (given.agent && given.lifetime !== "interactive")
+      ? run
+      : DEFAULT_COMMAND_MS
+  return { run, afterPhase }
+}
+
+const runDeadlineOf = ({ asked, interactiveLogin, job, lifetime, agent, cooperative, partial }: DeadlineInput) => {
+  if (asked !== undefined) return asked
+  if (interactiveLogin || job) return undefined
+  if (lifetime === "interactive") return HEADLESS_INTERACTIVE_MS
+  if (agent) return undefined
+  if (!cooperative) return DEFAULT_COMMAND_MS
+  return partial ? DEFAULT_SYNC_MS : DEFAULT_COOPERATIVE_MS
+}
 
 export const byteCount = (value: string, option: string, zero = false): number => {
   const result = Number(value)

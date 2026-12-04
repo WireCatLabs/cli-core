@@ -390,7 +390,7 @@ const faultCases = <M extends SourceFile>(
     },
   },
   {
-    name: "faults: under the MCP's 45 s deadline a slow provider's sync stops in time, and the next goes on",
+    name: "faults: under a 45 s budget a slow provider's sync stops in time, and the next goes on",
     async run() {
       const whole = await make()
       if (!whole.faults?.sync) return
