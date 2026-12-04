@@ -5,6 +5,30 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.12.5 — 04.12.2026
+
+### Added
+
+- **`AppIdentity.storeKey` keeps a renamed CLI's saved data.** It is the name the CLI's saved data is keyed by, and
+  `command` when unset, so every CLI that does not set it keeps its keys. A CLI whose typed word changes (linear-cli to
+  `lnr`) sets it to the old word: the profile-to-account link in the shared store (read and write, also under
+  `<PREFIX>_READ_ONLY`, `account rename` and `account remove`) and its systemd schedule units stay found. Its entry in
+  the store's client list moves to the new word, so an upgrade's lockout notice names `lnr upgrade` and never the old
+  word. Usage lines, hints, MCP server names, run records and events keep the typed word. `storeKeyOf(app)` gives the
+  key; `StoreOptions.storeKey` takes it, and a CLI that calls `documentIngestion` or `openStore` itself passes
+  `storeKeyOf(app)` there.
+
+### Fixed
+
+- **`notificationsCommand` is exported**, so a CLI can mount `notifications` as 3.12.0 said. It was defined and then
+  left out of the package's export list. A test now checks that every shared command reaches the package.
+- **The notifications owner commands take `--from-app`,** as the other owner commands do: `mark-read`, `retry` and
+  `rules create|update|delete`. WireCat Desktop passes it when the owner clicks. MCP tools never offer it, and it
+  does not get past the read-only lock.
+- **A failed notification says "could not be sent by email", not "reached no email channel".** "Channels" are the
+  sites and social accounts you publish on. The `notification.failed` description in `system-events types` says
+  "routes" the same way.
+
 ## 3.12.4 — 04.12.2026
 
 ### Added
