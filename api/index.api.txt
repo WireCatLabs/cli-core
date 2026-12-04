@@ -3078,6 +3078,7 @@ WaitingStep · interface · shape: string;
 WaitingStep · interface · system: string;
 WaitingStep · interface · prompt: string;
 WaitingStep · interface · update: string;
+WaitingStep · interface · show: string;
 WaitingStep · interface · }
 WarningEvent · interface · export interface WarningEvent {
 WarningEvent · interface · event: "warning";
