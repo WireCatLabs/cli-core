@@ -41,6 +41,8 @@ export interface TranscriptionEngineDeps {
   bundle?: boolean
   /** Called once, before the first audio leaves the computer. */
   notify: (line: string) => void
+  /** The command runs with `--offline`: a service chosen for transcription is refused before any audio is read. */
+  offline?: boolean
   signal?: AbortSignal | undefined
   /** A test's speech functions in place of the real ones, which need models hundreds of MB large. */
   speech?: Partial<TranscriptionSpeech> | undefined
@@ -262,6 +264,12 @@ export const transcriptionEngine = (deps: TranscriptionEngineDeps): Transcriptio
       },
     }
   }
+  if (deps.offline)
+    throw new CliError(
+      "permission_error",
+      `--offline keeps recordings on this computer, and ${engine.level === "shared" ? "the shared speech setting" : "the profile's config"} sends them to a transcription service (transcribe_engine ${name}); run it without --offline to send them, or transcribe on this computer: \`${toLocal}\``,
+      { reason: "offline.refused" },
+    )
   const model = pick(own.transcribe_model, shared?.model)
   const address = pick(own.transcribe_url, shared?.base_url)
   const fromShared = [engine, model, address].some(({ level }) => level === "shared")

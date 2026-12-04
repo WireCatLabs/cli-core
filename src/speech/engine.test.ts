@@ -211,6 +211,21 @@ describe("the engine a profile transcribes with", () => {
     )
   })
 
+  it("**under --offline refuses a service, shared or the profile's, before any audio**, and keeps local working", () => {
+    const { deps, notify } = setUp({})
+    writeSharedSpeech(deps.env, { engine: "openai" })
+    expect(() => transcriptionEngine({ ...deps, offline: true })).toThrow(
+      "--offline keeps recordings on this computer, and the shared speech setting sends them to a transcription " +
+        "service (transcribe_engine openai); run it without --offline to send them, or transcribe on this computer: " +
+        "`wcat models speech set local`",
+    )
+    const own = { ...deps, offline: true, configured: { transcribe_engine: "openai" } }
+    expect(() => transcriptionEngine(own)).toThrow("`beeline work config set transcribe_engine local`")
+    const local = { ...deps, offline: true, configured: { transcribe_engine: "local" } }
+    expect(transcriptionEngine({ ...local, speech: { isInstalled: () => true } }).name).toBe("local")
+    expect(notify).not.toHaveBeenCalled()
+  })
+
   it("**refuses an engine it does not know**, naming the command that sets it back", () => {
     const { deps } = setUp({ transcribe_engine: "whisper" })
     expect(() => transcriptionEngine(deps)).toThrow("`beeline work config set transcribe_engine local`")

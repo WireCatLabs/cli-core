@@ -305,6 +305,15 @@ export const AGENT_MODELS = Object.fromEntries(HARNESSES.map((id) => [id, AGENT_
 >
 
 export const harnessOf = (id: Harness): HarnessKind => AGENT_HARNESSES[id]
+
+const RUN_AGENT: Partial<Record<string, string>> = {
+  claude: "claude-code",
+  gemini: "gemini-cli",
+  hermes: "hermes-agent",
+}
+
+/** The agent `agentOf` reads in the commands a harness runs, which is not always the harness's own id. */
+export const runAgentOf = (harness: string): string => RUN_AGENT[harness] ?? harness
 export const COSTED = HARNESSES.filter((id) => harnessOf(id).reportsCost).join(", ")
 
 /** @experimental */

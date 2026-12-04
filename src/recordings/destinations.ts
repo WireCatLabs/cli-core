@@ -209,6 +209,7 @@ const argvOf = (write: Exclude<Write, { to: "folder" }>): string[] => {
       "-",
       "--json",
     ]
+  // The text goes on stdin: a command line is seen by every program on the computer and has a length limit.
   return [
     write.tool,
     write.profile,
@@ -217,7 +218,7 @@ const argvOf = (write: Exclude<Write, { to: "folder" }>): string[] => {
     write.kind,
     `--subject=${write.subject}`,
     ...(write.title ? [`--title=${write.title}`] : []),
-    ...(write.text ? [`--text=${write.text}`] : []),
+    ...(write.text ? ["--text-file", "-"] : []),
     ...(write.due ? [`--due=${write.due}`] : []),
     "--json",
   ]
@@ -225,15 +226,21 @@ const argvOf = (write: Exclude<Write, { to: "folder" }>): string[] => {
 
 const PROBE_TIMEOUT_MS = 20_000
 
+/** What the installed CLI's `activities create` takes: `comment`, `task` or both, and the text on stdin. */
+export interface ActivityCreate {
+  kinds: readonly string[]
+  textFile: boolean
+}
+
 /**
- * What the installed CLI's `activities create` takes, from its own command contract: `comment`, `task` or both.
- * `undefined` when it is not installed or does not answer, so the send says why later instead of a guess now.
+ * What the installed CLI's `activities create` takes, from its own command contract. `undefined` when it is not
+ * installed or does not answer, so the send says why later instead of a guess now.
  */
-export const activityKindsOf = async (
+export const activityCreateOf = async (
   system: ServerSystem,
   env: NodeJS.ProcessEnv,
   tool: string,
-): Promise<readonly string[] | undefined> => {
+): Promise<ActivityCreate | undefined> => {
   const program = findProgram(tool, env, system.platform)
   if (!program) return undefined
   const { [`${PREFIX[tool]}_PROFILE`]: _, ...childEnv } = env
@@ -242,12 +249,24 @@ export const activityKindsOf = async (
       timeoutMs: PROBE_TIMEOUT_MS,
     })
     // An older CLI without the command creates neither.
-    if (ran.code !== 0) return errorLineOf(ran.stderr)?.message.startsWith("unknown command path") ? [] : undefined
+    if (ran.code !== 0)
+      return errorLineOf(ran.stderr)?.message.startsWith("unknown command path")
+        ? { kinds: [], textFile: false }
+        : undefined
     const contract = JSON.parse(ran.stdout) as {
-      inputSchema?: { properties?: { arguments?: { properties?: { kind?: { enum?: unknown } } } } }
+      inputSchema?: {
+        properties?: {
+          arguments?: { properties?: { kind?: { enum?: unknown } } }
+          options?: { properties?: Record<string, unknown> }
+        }
+      }
     }
     const kinds = contract.inputSchema?.properties?.arguments?.properties?.kind?.enum
-    return Array.isArray(kinds) ? kinds.filter((one): one is string => typeof one === "string") : undefined
+    if (!Array.isArray(kinds)) return undefined
+    return {
+      kinds: kinds.filter((one): one is string => typeof one === "string"),
+      textFile: contract.inputSchema?.properties?.options?.properties?.["text-file"] !== undefined,
+    }
   } catch {
     return undefined
   }
@@ -278,10 +297,16 @@ export const send = async (system: ServerSystem, env: NodeJS.ProcessEnv, write: 
   const { [`${PREFIX[tool]}_PROFILE`]: _, ...childEnv } = env
   const ran = await system.run([program, ...args], childEnv, {
     timeoutMs: TIMEOUT_MS,
-    ...(write.to === "notion" ? { input: write.text } : {}),
+    ...(write.text ? { input: write.text } : {}),
   })
   if (ran.code === 0) return { status: "done", ref: refIn(ran.stdout) }
   const error = errorLineOf(ran.stderr)
+  if (error?.message.includes("unknown option '--text-file'"))
+    return {
+      status: "failed",
+      why: `the installed ${tool} is too old to read the text from stdin, and WireCat does not put it on the command line, where other programs see it`,
+      fix: `${tool} upgrade`,
+    }
   const look = `look in ${tool} ${write.profile} whether it is there`
   if (ran.code === TIMED_OUT)
     return { status: "outcome_unknown", why: `${tool} did not answer in 2 minutes`, fix: look }

@@ -100,7 +100,11 @@ const fixture = async ({
  * Installed CLIs that answer `commands info activities create`: the kinds each declares, or none for one without it.
  * The shapes are those b24 0.35.0 and hubspot 0.11.2 printed, and amo 0.7.0's refusal, on 2026-12-04.
  */
-const installed = (root: string, declared: Record<string, readonly string[] | null>): ServerSystem => {
+const installed = (
+  root: string,
+  declared: Record<string, readonly string[] | null>,
+  { argvOnly = [] }: { argvOnly?: string[] } = {},
+): ServerSystem => {
   mkdirSync(join(root, "bin"), { recursive: true })
   for (const tool of Object.keys(declared)) writeFileSync(join(root, "bin", tool), "")
   return {
@@ -110,12 +114,18 @@ const installed = (root: string, declared: Record<string, readonly string[] | nu
     spawn: () => 0,
     pause: async () => {},
     run: async ([program = ""]) => {
-      const kinds = declared[program.split("/").at(-1) ?? ""]
+      const tool = program.split("/").at(-1) ?? ""
+      const kinds = declared[tool]
       if (!kinds) {
         const error = { code: "validation_error", message: "unknown command path activities create" }
         return { code: 2, stdout: "", stderr: JSON.stringify({ error }) }
       }
-      const contract = { inputSchema: { properties: { arguments: { properties: { kind: { enum: kinds } } } } } }
+      const options = argvOnly.includes(tool) ? {} : { "text-file": { type: "string" } }
+      const contract = {
+        inputSchema: {
+          properties: { arguments: { properties: { kind: { enum: kinds } } }, options: { properties: options } },
+        },
+      }
       return { code: 0, stdout: JSON.stringify(contract), stderr: "" }
     },
   }
@@ -175,6 +185,28 @@ describe("recordings rules: what the CRM's CLI takes", () => {
       file("old.json", crm("attio", { comment: "summary" })),
     )
     expect(error.details.problems).toMatchObject([{ at: "deliver.0.comment", message: /takes nothing/ }])
+  })
+
+  it("refuses a comment to a CLI that takes its text only on the command line, and names the upgrade", async () => {
+    const root = mkdtempSync(join(tmpdir(), "recordings-rules-"))
+    const system = installed(root, { hubspot: ["comment", "task"] }, { argvOnly: ["hubspot"] })
+    const { run, file, failure } = await fixture({ root, system })
+    const error = await failure(
+      "recordings",
+      "rules",
+      "create",
+      "calls",
+      "--file",
+      file("rule.json", crm("hubspot", { comment: "summary" })),
+    )
+    expect(error.details.problems).toEqual([
+      expect.objectContaining({
+        at: "deliver.0.comment",
+        message: expect.stringContaining("cannot read a comment from stdin"),
+        fix: "hubspot upgrade",
+      }),
+    ])
+    await run("recordings", "rules", "create", "calls", "--file", file("tasks.json", crm("hubspot", { tasks: "todo" })))
   })
 
   it("leaves a CLI that is not installed to the send, which names it", async () => {
