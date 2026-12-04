@@ -1,8 +1,7 @@
 import { existsSync, readFileSync } from "node:fs"
 import { CliError, type KeyringStore } from "@wirecat/cli-base"
-import type { Command, Option } from "commander"
+import type { Command } from "commander"
 import { environmentOf } from "../cli/context.js"
-import { ownerOnlyOption } from "../cli/effects.js"
 import type { Body } from "../cli/envelope.js"
 import { acquireLock } from "../files/lock.js"
 import type { AppIdentity } from "../ports/app.js"
@@ -67,8 +66,7 @@ export const refuseAgent = (
     )
 }
 
-/** Kept out of MCP tools, so an agent there cannot pass it to get past `refuseAgent`. */
-export const fromAppOption = (): Option => ownerOnlyOption("--from-app", "you did this in WireCat Desktop")
+export { fromAppOption } from "../cli/effects.js"
 
 /** A file's text, or stdin's for `-`; one that cannot be read is the caller's mistake, named with the file. */
 export const readGiven = (file: string, param = "--file"): string => {

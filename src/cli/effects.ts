@@ -335,6 +335,9 @@ export const isOtherServiceCall = (command: Command): boolean => OTHER_SERVICE.h
 export const ownerOnlyOption = (flags: string, description: string): Option =>
   annotateOption(new Option(flags, description), { mcp: false })
 
+/** Desktop saying the owner clicked; kept out of MCP tools, so an agent there cannot pass it to get past a guard. */
+export const fromAppOption = (): Option => ownerOnlyOption("--from-app", "you did this in WireCat Desktop")
+
 /**
  * `sync --allow-deletions <count>`: the only way past a sync's mass-deletion guard, for as many as the held pass
  * named, and never offered to an MCP agent.

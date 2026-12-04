@@ -24,7 +24,7 @@ const TEXT: Record<
     "schedule.failed": (event, line) =>
       `A scheduled run failed${codeOf(event)}. What happened: \`${line(`schedule show ${scheduleOf(event)}`)}\``,
     "notification.failed": (event, line) =>
-      `Notification ${event.data.notification} reached no ${event.data.route ?? ""} channel after ` +
+      `Notification ${event.data.notification} could not be sent${event.data.route ? ` by ${event.data.route}` : ""} after ` +
       `${event.data.attempts ?? "its"} tries${codeOf(event)}. Send it again: ` +
       `\`${line(`notifications retry ${event.data.notification}`, false)}\``,
   },

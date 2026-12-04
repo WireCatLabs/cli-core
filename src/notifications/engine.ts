@@ -80,7 +80,7 @@ type Due = { delivery: StoredDelivery; notification: StoredNotification }
 /**
  * Sends what is due, at most `max` messages. Several due on one route go as one message, and so does what waited
  * for quiet hours or the hourly limit. A failed try is tried again after 1 minute, 10 minutes, 1 hour and 6 hours;
- * then it is failed, and a notification that reached no channel writes one `notification.failed` event.
+ * then it is failed, and a notification that reached no route writes one `notification.failed` event.
  */
 export const sendDue = async (
   store: Store,
@@ -158,7 +158,7 @@ export const sendDue = async (
   return report
 }
 
-/** One `notification.failed` when no channel of `notification` got it; never for such a notice itself. */
+/** One `notification.failed` when no route of `notification` got it; never for such a notice itself. */
 const reachedNone = async (
   store: Store,
   notification: StoredNotification,

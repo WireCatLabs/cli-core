@@ -2,10 +2,13 @@ import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { captureStreams } from "@wirecat/cli-base"
+import { describeProgram } from "@wirecat/cli-base/commands"
+import { Command } from "commander"
 import { describe, expect, it } from "vitest"
 import type { ServerSystem } from "../background/system.js"
 import { notificationsCommand } from "../cli/notifications-command.js"
 import { run } from "../cli/program.js"
+import { toolsFromCommands } from "../mcp/agent.js"
 import { openStore } from "../store/store.js"
 import { NOTIFICATIONS_OFF, notifyAfterCommand, sendersFor } from "./after-command.js"
 import { notifyEvents, RETRY_AFTER_MS, type Senders, sendDue } from "./engine.js"
@@ -260,6 +263,23 @@ describe("notifications command", () => {
     expect((await cli(["notifications", "list", "read:false"], env)).body.items).toEqual([])
     const missing = await cli(["notifications", "show", "99"], env)
     expect(missing.stderr).toContain("there is no notification 99")
+  })
+
+  it("lets WireCat Desktop past the owner guard with --from-app, never past the read-only lock or into MCP", async () => {
+    const { store, env } = await setUp()
+    await store.close()
+    const agent = { ...env, AI_AGENT: "claude-code" }
+    for (const words of ["mark-read 1", "retry 1", "rules create x --file -", "rules update x", "rules delete x"]) {
+      const argv = ["notifications", ...words.split(" ")]
+      expect((await cli(argv, agent)).stderr).toContain("only the owner")
+      // Past the guard each fails on what comes next: no such notification or rule, no rule on stdin.
+      expect((await cli([...argv, "--from-app"], agent)).stderr).not.toContain("only the owner")
+      expect((await cli([...argv, "--from-app"], { ...env, APP_READ_ONLY: "1" })).stderr).toContain("read-only")
+    }
+    const tools = toolsFromCommands(describeProgram(new Command("tg").addCommand(notificationsCommand(app))))
+    const owned = tools.filter((one) => /mark-read|retry|rules (create|update|delete)/.test(one.command))
+    expect(owned).toHaveLength(5)
+    for (const tool of owned) expect(Object.keys(tool.input.entries).join(" ")).not.toMatch(/from/i)
   })
 
   it("refuses a bad rule file with every problem, its fix and the command to run again", async () => {

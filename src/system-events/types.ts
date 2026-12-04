@@ -159,7 +159,8 @@ export const SYSTEM_EVENT_TYPES: readonly SystemEventType[] = [
     data: { notification: "count", route: "code", code: "code", attempts: "count" },
     collapse: 3600,
     notifiable: true,
-    description: "a notification reached none of its channels after its retries; `route` is the channel kind",
+    description:
+      "a notification could not be sent by any of its routes after its retries; `route` is the kind, such as email",
   },
 ]
 

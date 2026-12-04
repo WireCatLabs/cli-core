@@ -20,7 +20,7 @@ import { storePath } from "../store/path.js"
 import { openStore, type StoredNotification } from "../store/store.js"
 import { SYSTEM_EVENT_LEVELS, systemEventType } from "../system-events/types.js"
 import { environmentOf, outputFor } from "./context.js"
-import { grantsAuthority, LOCAL_READ, LOCAL_WRITE, ownerOnlyOption } from "./effects.js"
+import { fromAppOption, grantsAuthority, LOCAL_READ, LOCAL_WRITE } from "./effects.js"
 import { itemOf, listOf, renderAnswer } from "./envelope.js"
 import { LIST_QUERY_GUIDE, type QueryWords, typedQuery, withQuery } from "./list-query.js"
 import { positiveCount } from "./paging.js"
@@ -113,9 +113,6 @@ const refuseAgent = (command: Command, what: string) => {
       { reason: "notifications.owner-only" },
     )
 }
-
-/** Kept out of MCP tools, so an agent there cannot pass it to get past `refuseAgent`. */
-const fromAppOption = () => ownerOnlyOption("--from-app", "you did this in WireCat Desktop")
 
 const commandPath = (command: Command): string => {
   const words: string[] = []
