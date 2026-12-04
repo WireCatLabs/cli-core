@@ -345,11 +345,12 @@ describe("server with a systemd unit", () => {
     const plain = readFileSync(unitPath(env), "utf8")
     expect(plain).not.toContain("OnFailure=")
     expect(plain).toContain("Restart=on-failure\nRestartMode=direct\nRestartSec=30\n")
+    expect(plain).toMatch(/^\[Unit\]\nDescription=.*\nStartLimitIntervalSec=1800\nStartLimitBurst=20\n\n\[Service\]/)
 
     writeFileSync(join(env.XDG_CONFIG_HOME, "systemd", "user", "wirecat-alert@.service"), "[Service]\nType=oneshot\n")
     await call(["install"], env, system)
     expect(readFileSync(unitPath(env), "utf8")).toMatch(
-      /^\[Unit\]\nDescription=.*\nOnFailure=wirecat-alert@%n\.service\n\n\[Service\]/,
+      /^\[Unit\]\nDescription=.*\nOnFailure=wirecat-alert@%n\.service\nStartLimitIntervalSec=1800\nStartLimitBurst=20\n\n\[Service\]/,
     )
   })
 

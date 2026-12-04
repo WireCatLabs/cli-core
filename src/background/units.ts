@@ -109,13 +109,17 @@ export const systemd = (app: AppIdentity, system: ServerSystem, env: NodeJS.Proc
         "[Unit]",
         `Description=${app.command} serve — ${unit.purpose ?? "keep the local message archive current"} (profile ${unit.profile})`,
         ...alertOnFailure(folder),
+        // systemd's default (5 starts in 10 s) never trips with RestartSec=30, so a serve that crashed at once
+        // restarted forever in silence. Past 20 starts in 30 minutes it stops in the failed state.
+        "StartLimitIntervalSec=1800",
+        "StartLimitBurst=20",
         "",
         "[Service]",
         `ExecStart=${unit.command.map((word) => systemdQuote(word, { command: true })).join(" ")}`,
         ...Object.entries(unit.environment).map(([name, value]) => `Environment=${systemdQuote(`${name}=${value}`)}`),
         "Restart=on-failure",
-        // A restart skips the failed state, so OnFailure= fires when serve stops for good (a code in
-        // RestartPreventExitStatus), not on each crash it restarts from.
+        // A restart skips the failed state, so OnFailure= fires only when serve stops for good (a code in
+        // RestartPreventExitStatus, or the start limit), not on each crash it restarts from.
         "RestartMode=direct",
         "RestartSec=30",
         ...(unit.noRestartOn?.length ? [`RestartPreventExitStatus=${unit.noRestartOn.join(" ")}`] : []),
