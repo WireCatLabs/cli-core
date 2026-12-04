@@ -6,7 +6,7 @@ import type { Profiles } from "../search/account-list.js"
 /** The tools whose recordings a rule may take: calls (Beeline, Asterisk), meetings (Zoom, Meet) and Telemost by mail. */
 export const RECORDING_SOURCES = ["beeline", "pbx", "zm", "gcal", "mail"] as const
 
-/** The CRMs whose `activities create comment|task` exists. */
+/** The CRMs WireCat writes to with `activities create`; which kinds each takes, its installed CLI says. */
 export const COMMENTING_CRMS = ["hubspot", "attio", "b24", "amo"] as const
 
 /** @experimental */
@@ -216,6 +216,8 @@ export interface RuleContext {
   profiles: Profiles
   /** Whether a prompt by this name exists, built in or the owner's own. */
   hasPrompt: (name: string) => boolean
+  /** What the installed CLI's `activities create` takes, as `activityKindsOf` read it; `undefined` when unknown. */
+  activityKinds?: (tool: string) => readonly string[] | undefined
 }
 
 const profileProblem = (at: string, tool: string, name: string, profiles: Profiles): RuleProblem | undefined => {
@@ -344,6 +346,19 @@ export const ruleProblems = (body: RuleBody, context: RuleContext): RuleProblem[
         add(at, "recordings.rule-invalid", "the CRM gets neither a comment nor tasks", "set comment, tasks or both")
       known(`${at}.comment`, destination.comment, ["note", "text"])
       known(`${at}.tasks`, destination.tasks, ["tasks"])
+      const kinds = context.activityKinds?.(destination.tool)
+      for (const [field, kind] of [
+        ["comment", "comment"],
+        ["tasks", "task"],
+      ] as const)
+        if (kinds && destination[field] !== undefined && !kinds.includes(kind))
+          add(
+            `${at}.${field}`,
+            "recordings.destination-unsupported",
+            `the installed ${destination.tool} cannot create a ${kind}: its activities create takes ` +
+              `${kinds.join(" or ") || "nothing"}, so every ${kind} would fail when it is sent`,
+            `update ${destination.tool} to its newest version, or remove ${field} from this place`,
+          )
       return
     }
     for (const [place, id] of (destination.steps ?? []).entries()) known(`${at}.steps.${place}`, id)

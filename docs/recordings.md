@@ -5,8 +5,7 @@ steps that process each one (a prompt, a model, an output shape), where the resu
 Rules and prompts live in the shared store, so every WireCat tool and Desktop see the same ones.
 
 Processing is off until you run `wcat recordings start`. What a rule makes is kept on the recording in WireCat, where
-search finds it. Sending it to a CRM, Notion or a folder comes in the next release: until then the run log shows such a
-destination as skipped.
+search finds it, and is sent to each CRM, Notion page or folder the rule names ([Sending the outputs](#sending-the-outputs)).
 
 ## A rule
 
@@ -130,9 +129,13 @@ Once a recording's steps are done, the run sends the outputs to each place in `d
 profile the rule names.
 
 - A CRM gets a comment and one task per item on the client's contact. With `"on": "contact+deal"`, the comment also
-  goes on the contact's deal. The contact is the one CRM contact linked to the client's person. With none or two,
-  nothing is sent, and `show` says why and which command lists the contacts. Once the contact is linked,
-  `rules run "<rule>" --meeting <ref>` sends it with the outputs already made, so no model is called again.
+  goes on the contact's open deal, and the tasks go on that deal instead of the contact. The contact is the one CRM
+  contact linked to the client's person. With none or two, nothing is sent, and `show` says why and which command
+  lists the contacts. Once the contact is linked, `rules run "<rule>" --meeting <ref>` sends it with the outputs
+  already made, so no model is called again.
+- Which CRMs take tasks depends on the version of their CLI: saving a rule asks the installed CLI, and refuses
+  `tasks` (or `comment`) for one whose `activities create` does not take it, with the fix. HubSpot and Attio take
+  both; Bitrix24 and amoCRM take comments, and tasks from the versions whose `activities create --help` lists `task`.
 - Notion gets a new page under `parent`, or in the database `into`.
 - A folder gets one Markdown file per recording. `--replace` rewrites that file. It never posts a second CRM comment
   or Notion page.

@@ -223,6 +223,36 @@ const argvOf = (write: Exclude<Write, { to: "folder" }>): string[] => {
   ]
 }
 
+const PROBE_TIMEOUT_MS = 20_000
+
+/**
+ * What the installed CLI's `activities create` takes, from its own command contract: `comment`, `task` or both.
+ * `undefined` when it is not installed or does not answer, so the send says why later instead of a guess now.
+ */
+export const activityKindsOf = async (
+  system: ServerSystem,
+  env: NodeJS.ProcessEnv,
+  tool: string,
+): Promise<readonly string[] | undefined> => {
+  const program = findProgram(tool, env, system.platform)
+  if (!program) return undefined
+  const { [`${PREFIX[tool]}_PROFILE`]: _, ...childEnv } = env
+  try {
+    const ran = await system.run([program, "commands", "info", "activities", "create", "--json"], childEnv, {
+      timeoutMs: PROBE_TIMEOUT_MS,
+    })
+    // An older CLI without the command creates neither.
+    if (ran.code !== 0) return errorLineOf(ran.stderr)?.message.startsWith("unknown command path") ? [] : undefined
+    const contract = JSON.parse(ran.stdout) as {
+      inputSchema?: { properties?: { arguments?: { properties?: { kind?: { enum?: unknown } } } } }
+    }
+    const kinds = contract.inputSchema?.properties?.arguments?.properties?.kind?.enum
+    return Array.isArray(kinds) ? kinds.filter((one): one is string => typeof one === "string") : undefined
+  } catch {
+    return undefined
+  }
+}
+
 const refIn = (stdout: string): string | null => {
   try {
     const { item } = JSON.parse(stdout) as {

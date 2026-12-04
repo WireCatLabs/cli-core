@@ -128,6 +128,8 @@ const fixture = async ({ model = (prompt: string): Answer => noteOrTasks(prompt)
     uid: 501,
     entry: ["/usr/bin/node", "/opt/fixture.js"],
     run: async (argv) => {
+      // Saving a rule asks each CRM's CLI what it takes (rules-command.test.ts covers that); these tests count sends.
+      if (argv[1] === "commands") return { code: 1, stdout: "", stderr: "" }
       ran.push(argv)
       return machine.answer(argv)
     },

@@ -5,6 +5,8 @@ import { annotate } from "@wirecat/cli-base/commands"
 import { type QueryRegistry, queryFieldsOf } from "@wirecat/cli-base/query"
 import { Command, Option } from "commander"
 import * as v from "valibot"
+import { type ServerSystem, thisMachine } from "../background/system.js"
+import { type BaseEnvironment, environmentOf } from "../cli/context.js"
 import {
   grantsAuthority,
   LOCAL_READ,
@@ -20,6 +22,7 @@ import type { AppIdentity } from "../ports/app.js"
 import type { StoredRecordingRule } from "../store/sqlite/recording-rules.js"
 import type { MessageStore } from "../store/store.js"
 import { fromAppOption, type RecordingsOptions, readGiven, refuseAgent, ruleOf, withStore } from "./command-support.js"
+import { activityKindsOf } from "./destinations.js"
 import { refuseBadPrompt } from "./prompt-templates.js"
 import { builtInPrompt, isPromptName, PROMPT_CHANNEL, promptExists, promptKey } from "./prompts.js"
 import { isRuleName, parseRuleBody, type RuleBody, type RuleProblem, ruleArgument, ruleProblems } from "./rule.js"
@@ -77,18 +80,22 @@ const checked = async (
   input: unknown,
   retry: string,
   command: string,
+  kindsOf: (tool: string) => Promise<readonly string[] | undefined>,
   arriving: readonly string[] = [],
 ): Promise<RuleBody> => {
   const parsed = parseRuleBody(input, command)
   if ("problems" in parsed) refuseProblems(name, parsed.problems, retry)
   const body = (parsed as { body: RuleBody }).body
   const exists = promptExists(store.templates)
+  const tools = [...new Set(body.deliver.flatMap((one) => (one.to === "crm" ? [one.tool] : [])))]
+  const kinds = new Map(await Promise.all(tools.map(async (tool) => [tool, await kindsOf(tool)] as const)))
   refuseProblems(
     name,
     ruleProblems(body, {
       command,
       profiles: await store.accounts.profiles(),
       hasPrompt: (prompt) => exists(prompt) || arriving.includes(prompt),
+      activityKinds: (tool) => kinds.get(tool),
     }),
     retry,
   )
@@ -207,6 +214,12 @@ const importedPrompts = (input: unknown, rule: unknown, file: string, app: AppId
  * (`recordings rules`).
  */
 export const recordingsCommand = (app: AppIdentity, options: RecordingsOptions): Command => {
+  const kindsOf = (command: Command) => (tool: string) =>
+    activityKindsOf(
+      environmentOf<BaseEnvironment & { system?: ServerSystem }>(command).system ?? thisMachine(),
+      options.env(),
+      tool,
+    )
   const recordings = annotate(new Command("recordings"), { effects: LOCAL_READ })
     .summary("what WireCat makes of recorded calls and meetings: rules and prompts")
     .description(
@@ -288,7 +301,7 @@ export const recordingsCommand = (app: AppIdentity, options: RecordingsOptions):
             `rule ${quoted(name)} exists already; change it with: ${app.command} recordings rules update ${quoted(name)} --file ${given.file}`,
             { reason: "recordings.rule-exists", rule: name },
           )
-        const body = await checked(store, name, input, retry, app.command)
+        const body = await checked(store, name, input, retry, app.command, kindsOf(this))
         return store.recordingRules.create({ name, body, enabled: given.status !== "disabled" }, app.command)
       })
       options.diagnostic(
@@ -366,6 +379,7 @@ export const recordingsCommand = (app: AppIdentity, options: RecordingsOptions):
                 { ...base, limits, ...(askFirst === undefined ? {} : { ask_first: askFirst }) },
                 retry,
                 app.command,
+                kindsOf(this),
               )
         return store.recordingRules.update(
           old.id,
@@ -504,7 +518,7 @@ export const recordingsCommand = (app: AppIdentity, options: RecordingsOptions):
             `rule ${quoted(name)} was not imported: your prompt ${clashes.map((one) => one.key).join(", ")} has other text than the file's. Rename the prompt in ${file} (its "prompts" and the steps' "prompt"), or make yours the same with: ${app.command} templates edit ${clashes[0]?.key} --locale ${clashes[0]?.language} --file <file>`,
             { reason: "recordings.prompt-conflict", rule: name, prompts: clashes.map((one) => one.key) },
           )
-        const body = await checked(store, name, document.rule, retry, app.command, Object.keys(prompts))
+        const body = await checked(store, name, document.rule, retry, app.command, kindsOf(this), Object.keys(prompts))
         for (const [prompt, bodies] of Object.entries(prompts))
           for (const [language, body] of Object.entries(bodies))
             if (!store.templates.get({ key: promptKey(prompt), channel: PROMPT_CHANNEL, language }))

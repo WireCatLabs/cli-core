@@ -1,9 +1,10 @@
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describeProgram } from "@wirecat/cli-base/commands"
 import { Command } from "commander"
 import { describe, expect, it } from "vitest"
+import type { ServerSystem } from "../background/system.js"
 import { provide } from "../cli/context.js"
 import type { Body } from "../cli/envelope.js"
 import { templatesCommand } from "../cli/templates-command.js"
@@ -26,11 +27,20 @@ const RULE = {
   ],
 }
 
-const fixture = async ({ agent = false, root = mkdtempSync(join(tmpdir(), "recordings-rules-")) } = {}) => {
+const fixture = async ({
+  agent = false,
+  root = mkdtempSync(join(tmpdir(), "recordings-rules-")),
+  system,
+}: {
+  agent?: boolean
+  root?: string
+  system?: ServerSystem
+} = {}) => {
   const env: NodeJS.ProcessEnv = {
     WIRECAT_STATE_DIR: root,
     FIXTURE_STATE_DIR: join(root, "state"),
     MESSAGING_STORE: join(root, "store.db"),
+    ...(system ? { PATH: join(root, "bin") } : {}),
   }
   const store = await openStore({ env })
   await store.accounts.saveProfile("beeline", "work", { provider: "beeline", account: "acme-test-pbx" })
@@ -56,6 +66,7 @@ const fixture = async ({ agent = false, root = mkdtempSync(join(tmpdir(), "recor
     provide(root, {
       app,
       env,
+      ...(system ? { system } : {}),
       ...(agent ? { agent: { result: () => {}, failure: () => {}, authority: true } } : {}),
     })
     return root
@@ -84,6 +95,90 @@ const fixture = async ({ agent = false, root = mkdtempSync(join(tmpdir(), "recor
   }
   return { env, root, run, item, items, file, failure, lines, program }
 }
+
+/** Installed CLIs that answer `commands info activities create`: the kinds each declares, or none for one without it. */
+const installed = (root: string, declared: Record<string, readonly string[] | null>): ServerSystem => {
+  mkdirSync(join(root, "bin"), { recursive: true })
+  for (const tool of Object.keys(declared)) writeFileSync(join(root, "bin", tool), "")
+  return {
+    platform: "linux",
+    entry: [],
+    uid: 1000,
+    spawn: () => 0,
+    pause: async () => {},
+    run: async ([program = ""]) => {
+      const kinds = declared[program.split("/").at(-1) ?? ""]
+      if (!kinds) {
+        const error = { code: "validation_error", message: "unknown command path activities create" }
+        return { code: 2, stdout: "", stderr: JSON.stringify({ error }) }
+      }
+      const contract = { inputSchema: { properties: { arguments: { properties: { kind: { enum: kinds } } } } } }
+      return { code: 0, stdout: JSON.stringify(contract), stderr: "" }
+    },
+  }
+}
+
+describe("recordings rules: what the CRM's CLI takes", () => {
+  const crm = (tool: string, more: Record<string, string> = {}) => ({
+    ...RULE,
+    deliver: [{ to: "crm", tool, profile: "sales", on: "contact", ...more }],
+  })
+
+  it("refuses tasks for a CLI whose activities create takes comments only, and says why and what to do", async () => {
+    const root = mkdtempSync(join(tmpdir(), "recordings-rules-"))
+    const { run, file, failure } = await fixture({ root, system: installed(root, { hubspot: ["comment"] }) })
+    const error = await failure(
+      "recordings",
+      "rules",
+      "create",
+      "calls",
+      "--file",
+      file("rule.json", crm("hubspot", { comment: "summary", tasks: "todo" })),
+    )
+    expect(error.details.problems).toEqual([
+      {
+        at: "deliver.0.tasks",
+        reason: "recordings.destination-unsupported",
+        message:
+          "the installed hubspot cannot create a task: its activities create takes comment, so every task would " +
+          "fail when it is sent",
+        fix: "update hubspot to its newest version, or remove tasks from this place",
+      },
+    ])
+    await run(
+      "recordings",
+      "rules",
+      "create",
+      "calls",
+      "--file",
+      file("ok.json", crm("hubspot", { comment: "summary" })),
+    )
+  })
+
+  it("saves tasks for a CLI that declares them, and refuses a comment to one without activities create", async () => {
+    const root = mkdtempSync(join(tmpdir(), "recordings-rules-"))
+    const system = installed(root, { hubspot: ["comment", "task"], attio: null })
+    const { run, file, failure, env } = await fixture({ root, system })
+    await run("recordings", "rules", "create", "calls", "--file", file("rule.json", crm("hubspot", { tasks: "todo" })))
+    const store = await openStore({ env })
+    await store.accounts.saveProfile("attio", "sales", { provider: "attio", account: "acme-test-attio" })
+    await store.close()
+    const error = await failure(
+      "recordings",
+      "rules",
+      "create",
+      "old",
+      "--file",
+      file("old.json", crm("attio", { comment: "summary" })),
+    )
+    expect(error.details.problems).toMatchObject([{ at: "deliver.0.comment", message: /takes nothing/ }])
+  })
+
+  it("leaves a CLI that is not installed to the send, which names it", async () => {
+    const { run, file } = await fixture()
+    await run("recordings", "rules", "create", "calls", "--file", file("rule.json", crm("hubspot", { tasks: "todo" })))
+  })
+})
 
 describe("recordings rules", () => {
   it("saves a rule with the default limits, lists it, shows it in full and removes it", async () => {
