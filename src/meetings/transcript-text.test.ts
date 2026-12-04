@@ -52,6 +52,42 @@ describe("parseTranscriptText", () => {
   it("refuses a file with no header", () => {
     expect(() => parseTranscriptText("[00:00:01] Alice Example: Начнём")).toThrow(TranscriptTextError)
   })
+
+  it("reads an English header as it reads a Russian one", () => {
+    const english = transcript
+      .replace("Встреча: Планёрка по релизу", "Meeting: Release planning")
+      .replace("Говорят:", "Speakers:")
+      .replace("Дата:", "Date:")
+      .replace("Реплик:", "Lines:")
+    expect(parseTranscriptText(english).header).toEqual({
+      title: "Release planning",
+      date: "Mar 4, 2026 10:30 AM",
+      meetingId: "00000000000",
+      speakers: ["Alice Example", "Bob Sample"],
+    })
+  })
+
+  it("reads a header in a language it has no labels for by what each value looks like", () => {
+    const other = [
+      "Reunión: Revisión del muelle",
+      "Fecha: 2026-03-04 10:30",
+      "ID: 852 1234 5678",
+      "Hablan: Alice Example, Bob Sample",
+      "Frases: 2",
+      "",
+      "——————————————",
+      "",
+      "[00:00:01] Alice Example: Empezamos.",
+      "",
+      "[00:00:09] Bob Sample: Vale.",
+    ].join("\n")
+    expect(parseTranscriptText(other).header).toEqual({
+      title: "Revisión del muelle",
+      date: "2026-03-04 10:30",
+      meetingId: "852 1234 5678",
+      speakers: ["Alice Example", "Bob Sample"],
+    })
+  })
 })
 
 describe("importFiles with a text transcript", () => {

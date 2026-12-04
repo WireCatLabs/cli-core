@@ -332,6 +332,30 @@ const daysOf = (fields: Row) => {
   return { startDate: start, endDate: end, startsAt: Date.parse(start), endsAt: Date.parse(end) }
 }
 
+/** The series an imported occurrence belongs to, by its UID in its calendar: so search shows one hit per series. */
+const seriesOf = (
+  context: ProjectionTools["context"],
+  calendarId: number,
+  uid: string,
+  title: string | null,
+  now: number,
+) => {
+  const held = context.database
+    .prepare(
+      `SELECT e.event_series_id AS id FROM calendar_entries ce JOIN events e ON e.id = ce.event_id
+        WHERE ce.calendar_id = ? AND ce.ical_uid = ? AND e.event_series_id IS NOT NULL LIMIT 1`,
+    )
+    .get(calendarId, uid)?.id
+  if (held != null) return Number(held)
+  return Number(
+    context.database
+      .prepare(
+        "INSERT INTO event_series (title, recurrence, origin, created_at, updated_at) VALUES (?, NULL, 'calendar', ?, ?) RETURNING id",
+      )
+      .get(title, now, now)?.id,
+  )
+}
+
 /** A meeting or any other entry of a calendar the import names; its people are linked, never matched by name. */
 const saveEntry = (projection: Projection, tools: ProjectionTools): string => {
   const { context } = tools
@@ -343,19 +367,47 @@ const saveEntry = (projection: Projection, tools: ProjectionTools): string => {
   if (endsAt < startsAt) refusal("fields.ended_at is before started_at", "record.invalid", ["fields", "ended_at"])
   const allDay = given<boolean>(fields, "all_day") === true
   const calendarId = calendarOf(context, sourceAccount(projection), calendarNameOf(fields))
+  const status = given<string>(fields, "status")
+  const seriesUid = given<string>(fields, "recurrence_of")
   const entry: EntryInput = {
     externalId,
     kind: "single",
-    status: "confirmed",
+    // The store makes no event of an entry first seen cancelled, and keeps a past event's status when its copies
+    // cancel: both suit a sync that sees a meeting go, not an export that says it was cancelled.
+    status: status === "tentative" ? "tentative" : "confirmed",
     title: needed<string>(fields, "title"),
     description: given<string>(fields, "description") ?? null,
     location: given<string>(fields, "location") ?? null,
     url: given<string>(fields, "url") ?? null,
     ...(allDay ? { allDay: true, ...daysOf(fields) } : { allDay: false, startsAt, endsAt }),
+    // An occurrence another calendar shares, by UID and slot, is the same event.
+    ...(seriesUid === undefined ? {} : { icalUid: seriesUid, originalStartsAt: millis(fields, "original_start") }),
     participants: [],
   }
   const [saved] = calendarWritesOver(context).saveAll(calendarId, [entry], context.now())
   const eventId = Number(saved?.eventId)
+  const now = context.now()
+  if (status === "cancelled")
+    context.database
+      .prepare("UPDATE calendar_entries SET status = 'cancelled', updated_at = ? WHERE id = ?")
+      .run(now, Number(saved?.id))
+  if (status === "cancelled" || seriesUid !== undefined) {
+    context.database
+      .prepare(
+        `UPDATE events SET status = CASE WHEN NOT EXISTS (SELECT 1 FROM calendar_entries WHERE event_id = events.id
+           AND deleted_at IS NULL AND status <> 'cancelled') THEN 'cancelled' ELSE status END,
+           event_series_id = coalesce(event_series_id, ?), updated_at = ? WHERE id = ?`,
+      )
+      .run(
+        seriesUid === undefined ? null : seriesOf(context, calendarId, seriesUid, entry.title ?? null, now),
+        now,
+        eventId,
+      )
+    // Search reads the event's status and series, which no index trigger watches.
+    context.database
+      .prepare("INSERT OR IGNORE INTO event_index_pending (indexable_type, id) VALUES ('event', ?)")
+      .run(eventId)
+  }
   const organizer = personsOf(projection, tools, "organizer")
   relinkPeople(context, eventId, {
     organizer,

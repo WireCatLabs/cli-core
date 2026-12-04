@@ -244,14 +244,19 @@ export interface IngestIcsOptions extends IngestOptions, Omit<IcsEnvelopeOptions
 
 /**
  * `.ics` calendars (one or several files, or a zip of them) through `envelopeOfIcs`, then `ingest`: the receipt, and
- * what the converter left out or read differently (a cancelled event, a time with no zone read as UTC).
+ * what the converter left out or read differently (a rule it cannot expand, a time with no zone read as UTC).
  */
 export const ingestIcs = async (
   store: Pick<MessageStore, "records">,
   input: string | readonly ExportFile[],
-  { provider, batchId, ...options }: IngestIcsOptions,
+  { provider, batchId, now, ...options }: IngestIcsOptions,
 ): Promise<IngestReceipt & { export: ImportIssue[] }> => {
-  const { envelope, issues } = envelopeOfIcs(input, { provider, account: options.account, batchId })
+  const { envelope, issues } = envelopeOfIcs(input, {
+    provider,
+    account: options.account,
+    batchId,
+    ...(now === undefined ? {} : { now }),
+  })
   return { ...(await ingest(store, envelope, options)), export: issues }
 }
 

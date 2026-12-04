@@ -30,10 +30,9 @@ it("imports .ics calendars into an import account: events found by words, people
   const files = [fixture("harbour-work.ics"), fixture("planner-export.ics")]
   const options = { provider: "import", account: "calendar", batchId: "b-1" }
   const receipt = await ingestIcs(store, files, options)
-  expect(receipt).toMatchObject({ created: 11, refused: 0, waiting: [], unmatched: [], errors: [] })
+  expect(receipt).toMatchObject({ created: 28, refused: 0, waiting: [], unmatched: [], errors: [] })
   expect(receipt.export.map(({ file, line, message }) => [file, line, message.split(":")[0]])).toEqual([
     ["harbour-work.ics", 34, "quay-review-01@acme-test.org"],
-    ["harbour-work.ics", 76, "dredging-call@acme-test.org is cancelled"],
     [
       "planner-export.ics",
       42,
@@ -54,7 +53,54 @@ it("imports .ics calendars into an import account: events found by words, people
   expect(theirs.map(({ title }) => title)).toEqual(["Quay design review"])
 
   const again = await ingestIcs(store, files, { ...options, batchId: "b-2" })
-  expect(again).toMatchObject({ created: 0, updated: 0, unchanged: 11, errors: [] })
+  expect(again).toMatchObject({ created: 0, updated: 0, unchanged: 28, errors: [] })
+})
+
+it("imports a repeating event as one event per occurrence on its date, and keeps a cancelled one marked", async () => {
+  const { store } = await recordsFixture(handles)
+  await ingestIcs(store, [fixture("harbour-work.ics")], { provider: "import", account: "calendar", batchId: "b-1" })
+  const on = async (day: string) =>
+    (await store.calendar.events({ from: Date.parse(`${day}T00:00:00Z`), to: Date.parse(`${day}T23:59:59Z`) }))
+      .filter(({ allDay }) => !allDay)
+      .map(({ title, startsAt, status }) => [title, new Date(startsAt as number).toISOString(), status])
+  expect(await on("2026-12-16")).toEqual([["Pontoon crew standup", "2026-12-16T08:30:00.000Z", "confirmed"]])
+  expect(await on("2027-02-17")).toEqual([["Pontoon crew standup", "2027-02-17T08:30:00.000Z", "confirmed"]])
+  expect(await on("2026-12-09")).toEqual([])
+  expect(await on("2026-12-10")).toEqual([
+    ["Pontoon crew standup (moved to Thursday)", "2026-12-10T10:00:00.000Z", "confirmed"],
+  ])
+  expect(await on("2026-12-23")).toEqual([["Pontoon crew standup", "2026-12-23T08:30:00.000Z", "cancelled"]])
+  expect(await on("2027-01-13")).toEqual([["Pontoon crew standup", "2027-01-13T08:30:00.000Z", "cancelled"]])
+  expect(await on("2026-12-15")).toEqual([["Dredging contractor call", "2026-12-15T15:00:00.000Z", "cancelled"]])
+  // Search by words leaves a cancelled event out (EVENT_LIVE); the day's listing above is where it shows.
+  expect(await found(store, "dredging")).toEqual([])
+  expect(await found(store, "standup")).toEqual([["event", "import", "calendar"]])
+
+  const past = [
+    "BEGIN:VCALENDAR",
+    "BEGIN:VEVENT",
+    "UID:tuesday-sync@acme-test.org",
+    "DTSTART:20250107T150000Z",
+    "DTEND:20250107T153000Z",
+    "RRULE:FREQ=WEEKLY;BYDAY=TU",
+    "EXDATE:20250121T150000Z",
+    "SUMMARY:Tuesday sync",
+    "END:VEVENT",
+    "BEGIN:VEVENT",
+    "UID:tuesday-sync@acme-test.org",
+    "RECURRENCE-ID:20250128T150000Z",
+    "DTSTART:20250128T150000Z",
+    "DTEND:20250128T153000Z",
+    "STATUS:CANCELLED",
+    "SUMMARY:Tuesday sync",
+    "END:VEVENT",
+    "END:VCALENDAR",
+  ].join("\r\n")
+  await ingestIcs(store, [{ name: "past.ics", text: past }], { provider: "import", account: "past", batchId: "b-2" })
+  expect(await on("2025-01-14")).toEqual([["Tuesday sync", "2025-01-14T15:00:00.000Z", "confirmed"]])
+  expect(await on("2025-01-21")).toEqual([["Tuesday sync", "2025-01-21T15:00:00.000Z", "cancelled"]])
+  expect(await on("2025-01-28")).toEqual([["Tuesday sync", "2025-01-28T15:00:00.000Z", "cancelled"]])
+  expect(await on("2025-11-25")).toEqual([["Tuesday sync", "2025-11-25T15:00:00.000Z", "confirmed"]])
 })
 
 it("imports WhatsApp chats into an import account: messages found by their words, senders by name", async () => {

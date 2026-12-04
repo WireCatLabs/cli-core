@@ -379,7 +379,10 @@ is a tombstone.
 its first event, never synced. The entry's title is `title`, its time `started_at` to `ended_at`, or plus `duration`
 seconds; `all_day` reads the dates of `started_at` and `ended_at` (the end the first day after, as calendars write it;
 the next day when left out). `location`, `description` and `url` are the entry's. `rrule` stays in the record: the
-event is not repeated. Each attendee and the organizer get a `related-to` link from the event (role `attendee`,
+event is not repeated. `status` `tentative` or `cancelled` is the entry's and the event's; a cancelled event is kept,
+shown by `events list` with its status and left out of search by words, as a cancelled calendar event is. Events
+with the same `recurrence_of` in one calendar are one event series, so search shows the series once; an event with
+`recurrence_of` and `original_start` is the same event as another calendar's copy of that occurrence. Each attendee and the organizer get a `related-to` link from the event (role `attendee`,
 `organizer`; one who is both is the organizer), read by `events list person:` and by the person's context. A change of
 calendar, or of a call into a meeting, is refused (`record.moved`); a deleted record's entry is cancelled.
 
@@ -455,12 +458,14 @@ card; `file` names the file in the issues.
 
 ### iCalendar `.ics`
 
-`envelopeOfIcs(input, { provider, account, batchId })`. A file per calendar, as Google Takeout's calendar zip holds
-them, or one file. It reads the VEVENTs through the calendar commands' own reader (`readIcs`).
+`envelopeOfIcs(input, { provider, account, batchId, now? })`. A file per calendar, as Google Takeout's calendar zip
+holds them, or one file. It reads the VEVENTs through the calendar commands' own reader (`readIcs`).
 
-- One `event` of kind `calendar` per VEVENT. `external_id` is the `UID`; a changed occurrence of a repeating event
-  (`RECURRENCE-ID`) is its own event, `<UID>/<the occurrence's start, ISO>`, with `recurrence_of` and `original_start`.
-  A UID longer than 512 characters is hashed.
+- One `event` of kind `calendar` per VEVENT. `external_id` is the `UID`. A repeating event is one event per
+  occurrence, expanded as a feed's series is (`expandSeries`): `<UID>/<the slot's original start, ISO>`, with
+  `recurrence_of`, `original_start` and `rrule`. A changed occurrence (`RECURRENCE-ID`) takes the place of its slot. A
+  series with no end runs to a year past `now` (the import) or past the file's latest event, whichever is later. A UID
+  longer than 512 characters is hashed.
 - `SUMMARY` → `title` (`(no title)` when there is none), `DTSTART` and `DTEND` or `DURATION` → `started_at` and
   `ended_at`, `VALUE=DATE` → `all_day` with the end date exclusive, as calendars write it. `LOCATION`, `DESCRIPTION` and
   `URL` as they are, folded lines joined and `\,` `\;` `\n` undone. `X-WR-CALNAME` → `calendar` (one calendar per name
@@ -471,15 +476,17 @@ them, or one file. It reads the VEVENTs through the calendar commands' own reade
   evaluated: an event whose zone none of these names is left out, as an issue (Outlook's "Customized Time Zone" is one).
   A time with no zone (floating) is marked `floating: true` and read in the calendar's `X-WR-TIMEZONE`, else as UTC with
   an issue.
-- `RRULE` → `rrule`, the value only; the event is not repeated. With `RDATE` or `EXDATE` the lines are also kept in
-  `recurrence`.
+- **Cancelled.** `STATUS:CANCELLED` on an event, on a series (every occurrence) or on a changed occurrence, and an
+  `EXDATE` slot, give `status: cancelled`: the event is kept, so "was it cancelled?" has an answer. `TENTATIVE` gives
+  `status: tentative`.
+- A rule the expander does not take (`FREQ=HOURLY`, `EXRULE`, two `RRULE`s) is an issue, and the series stays one
+  event with `rrule`, the value only; with `RDATE` or `EXDATE` the lines are also kept in `recurrence`.
 - `ORGANIZER` and each `ATTENDEE` with an e-mail address (`mailto:` or bare) → one `person` per address in the file
   (`external_id` `email:<address>`, `CN` as the name), matched by the e-mail as § Matching says, and the event's
   `organizer` and `attendees`. One without an e-mail address (a room, `urn:`) is an issue. The first 99 attendees are
   kept.
-- **Lost:** a cancelled event (`STATUS:CANCELLED`) is left out as an issue, not sent as a `delete`: a delete of a record
-  the account never held is refused, and Google writes many. An event imported earlier and cancelled later stays; delete
-  its record to drop it. Reminders (`VALARM`), attendees' answers, `TRANSP` and attachments are not kept. A VTODO,
+- **Lost:** a store that imported a repeating event with an earlier version keeps that series' one record beside the new
+  occurrences; delete it to drop it. Reminders (`VALARM`), attendees' answers, `TRANSP` and attachments are not kept. A VTODO,
   VJOURNAL or other component, and an event the file cuts off, are issues. An event whose UID another file already gave
   is left out as an issue: two calendars of one Takeout share an event the owner was invited to, and an event never
   moves calendar (`record.moved`).
