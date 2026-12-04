@@ -133,9 +133,11 @@ profile the rule names.
   contact linked to the client's person. With none or two, nothing is sent, and `show` says why and which command
   lists the contacts. Once the contact is linked, `rules run "<rule>" --meeting <ref>` sends it with the outputs
   already made, so no model is called again.
-- Which CRMs take tasks depends on the version of their CLI: saving a rule asks the installed CLI, and refuses
-  `tasks` (or `comment`) for one whose `activities create` does not take it, with the fix. HubSpot and Attio take
-  both; Bitrix24 and amoCRM take comments, and tasks from the versions whose `activities create --help` lists `task`.
+- Whether a CRM takes tasks depends on the version of its CLI. Saving a rule (`rules create`, `update`, `import`)
+  asks the installed CLI with `<tool> commands info activities create --json`, and refuses `tasks` (or `comment`) for
+  one that does not take it, with the fix. A CLI that is not installed on this computer's PATH, or does not answer,
+  is not checked then; the send names the problem. The background run may see another PATH than the terminal or
+  Desktop that saved the rule.
 - Notion gets a new page under `parent`, or in the database `into`.
 - A folder gets one Markdown file per recording. `--replace` rewrites that file. It never posts a second CRM comment
   or Notion page.

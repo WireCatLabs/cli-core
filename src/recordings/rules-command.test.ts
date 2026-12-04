@@ -96,7 +96,10 @@ const fixture = async ({
   return { env, root, run, item, items, file, failure, lines, program }
 }
 
-/** Installed CLIs that answer `commands info activities create`: the kinds each declares, or none for one without it. */
+/**
+ * Installed CLIs that answer `commands info activities create`: the kinds each declares, or none for one without it.
+ * The shapes are those b24 0.35.0 and hubspot 0.11.2 printed, and amo 0.7.0's refusal, on 2026-12-04.
+ */
 const installed = (root: string, declared: Record<string, readonly string[] | null>): ServerSystem => {
   mkdirSync(join(root, "bin"), { recursive: true })
   for (const tool of Object.keys(declared)) writeFileSync(join(root, "bin", tool), "")
@@ -142,7 +145,7 @@ describe("recordings rules: what the CRM's CLI takes", () => {
         message:
           "the installed hubspot cannot create a task: its activities create takes comment, so every task would " +
           "fail when it is sent",
-        fix: "update hubspot to its newest version, or remove tasks from this place",
+        fix: "remove tasks from this place, or install a version of hubspot whose activities create --help lists task",
       },
     ])
     await run(

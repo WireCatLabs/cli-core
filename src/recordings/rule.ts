@@ -357,7 +357,8 @@ export const ruleProblems = (body: RuleBody, context: RuleContext): RuleProblem[
             "recordings.destination-unsupported",
             `the installed ${destination.tool} cannot create a ${kind}: its activities create takes ` +
               `${kinds.join(" or ") || "nothing"}, so every ${kind} would fail when it is sent`,
-            `update ${destination.tool} to its newest version, or remove ${field} from this place`,
+            `remove ${field} from this place, or install a version of ${destination.tool} whose ` +
+              `activities create --help lists ${kind}`,
           )
       return
     }
