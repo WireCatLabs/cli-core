@@ -7,6 +7,11 @@ shape of this file.
 
 ## 3.13.1 — 05.12.2026
 
+### Changed — experimental
+
+- **Linear's command is `lnr`** in the tool lists and in the commands WireCat suggests to open a Linear issue, as
+  linear-cli 0.10.0 names it. `linear` still runs it until linear-cli 0.11.0.
+
 ### Fixed
 
 - **`server install` names the package's pnpm link, not its versioned store folder.** pnpm 11's launcher runs the
