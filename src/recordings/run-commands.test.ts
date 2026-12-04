@@ -5,17 +5,17 @@ import { Readable } from "node:stream"
 import { CliError, memoryKeyring } from "@wirecat/cli-base"
 import { Command } from "commander"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { scheduleFile } from "../background/schedules.js"
+import { AGENT_INPUT_MAX_CHARS, scheduleFile } from "../background/schedules.js"
 import type { Ran, ServerSystem } from "../background/system.js"
-import { provide } from "../cli/context.js"
+import { outputFor, provide } from "../cli/context.js"
 import type { Body } from "../cli/envelope.js"
-import { scheduleState } from "../cli/schedule/schedule-command.js"
+import { scheduleCommandFor, scheduleState } from "../cli/schedule/schedule-command.js"
 import { acquireLock } from "../files/lock.js"
 import { sampleMeeting } from "../meetings/testing/index.js"
 import { aiSettingOf, aiSettingPath, writeAiSetting } from "../models/ai.js"
 import { writeChatSending } from "../models/chat-sending.js"
 import { openStore } from "../store/store.js"
-import { recordingsAgentInput, stepsWaitingFor } from "./agent-input.js"
+import { recordingsAgentHooks, recordingsAgentInput, stepsWaitingFor } from "./agent-input.js"
 import { recordingsCommand } from "./rules-command.js"
 
 const app = { command: "fixture", appName: "fixture", envPrefix: "FIXTURE", description: "synthetic", version: "1.0.0" }
@@ -145,8 +145,18 @@ const fixture = async ({ model = (prompt: string): Answer => noteOrTasks(prompt)
   const answers: Body[] = []
   const lines: string[] = []
   const stdin: { text?: string } = {}
+  // A host gives the recordings agent's gate by handing scheduleCommandFor the hooks; most hosts mount no schedule.
+  const host = { gated: false }
   const run = async (...words: string[]) => {
     const program = new Command("fixture").exitOverride()
+    if (host.gated)
+      program.addCommand(
+        scheduleCommandFor({
+          app,
+          context: (command) => ({ ...outputFor(command), env, profile: "" }),
+          ...recordingsAgentHooks(app, env),
+        }),
+      )
     program.addCommand(
       recordingsCommand(app, {
         env: () => env,
@@ -184,7 +194,7 @@ const fixture = async ({ model = (prompt: string): Answer => noteOrTasks(prompt)
     const rules = (await run("show", ref)).item?.rules as { log: Record<string, unknown>[] }[]
     return rules.flatMap((one) => one.log)
   }
-  return { root, env, call, run, rule, failure, logOf, asked, lines, ran, fed, machine, stdin }
+  return { root, env, call, run, rule, failure, logOf, asked, lines, ran, fed, machine, stdin, host }
 }
 
 describe("recordings rules run", () => {
@@ -443,7 +453,7 @@ describe("recordings rules run", () => {
   })
 
   it("lists what waits for which agent, as its schedule reads it, and says when no agent is scheduled", async () => {
-    const { root, env, call, run, rule, lines, logOf } = await fixture()
+    const { root, env, call, run, rule, lines, logOf, host } = await fixture()
     await rule({
       ...RULE,
       steps: [{ id: "summary", prompt: "call-summary", output: "text", model: "agent", agent: "codex" }],
@@ -454,9 +464,14 @@ describe("recordings rules run", () => {
       schedule: "recordings-agent",
       on: false,
       steps_waiting: 1,
-      problem: expect.stringContaining("schedule agent recordings-agent <agent>"),
+      problem: expect.stringContaining("cannot schedule one, so ask your agent to list them"),
     })
-    expect(lines.join("\n")).toContain("--on-pending-recordings")
+    expect(lines.join("\n")).not.toContain("--on-pending-recordings")
+    host.gated = true
+    expect((await run("status")).item?.agent).toMatchObject({
+      problem: expect.stringContaining("start one: fixture schedule agent recordings-agent <agent>"),
+    })
+    expect(lines.at(-1)).toContain("--on-pending-recordings")
 
     const saved = scheduleFile(scheduleState({ app, env }), "recordings-agent")
     mkdirSync(dirname(saved), { recursive: true })
@@ -481,6 +496,7 @@ describe("recordings rules run", () => {
         shape: "text",
         prompt: expect.stringContaining("I need a quote."),
         update: `fixture recordings update ${ref} "sales calls" summary --file -`,
+        show: `fixture recordings show ${ref} --json`,
       })
       const step = one as NonNullable<typeof one>
       const input = recordingsAgentInput([step, step], step.prompt.length + step.system.length + 1_000)
@@ -488,9 +504,28 @@ describe("recordings rules run", () => {
       expect(input.match(/### Prompt/g)).toHaveLength(1)
       expect(input).toMatch(/1 more wait; the next run gives them\.$/)
       expect(recordingsAgentInput([step])).toBe(recordingsAgentInput([step]))
+
+      const long = { ...step, prompt: "x".repeat(70_000) }
+      const cut = recordingsAgentInput([long, step])
+      expect(cut.length).toBeLessThanOrEqual(AGENT_INPUT_MAX_CHARS)
+      expect(cut).toContain(`Save: ${step.update}`)
+      expect(cut).toMatch(
+        new RegExp(
+          `\\[This step is cut at \\d+ of \\d+ characters\\. Before you answer, read it whole: fixture recordings show ${ref} --json`,
+        ),
+      )
+      expect(cut).toMatch(/1 more wait; the next run gives them\.$/)
     } finally {
       await store.close()
     }
+
+    const hooks = recordingsAgentHooks(app, env)
+    const gated = { name: "recordings-agent", onPendingRecordings: true } as Parameters<typeof hooks.agentInput>[0]
+    const by = (harness: string) => ({ ...gated, agent: { harness } }) as typeof gated
+    expect(await hooks.pendingRecordings(new Command(), by("codex"))).toBe(1)
+    expect(await hooks.pendingRecordings(new Command(), by("claude"))).toBe(0)
+    expect(await hooks.agentInput(by("codex"), async () => "")).toContain("1 recording step waits for you.")
+    expect(await hooks.agentInput({ ...by("codex"), onPendingRecordings: undefined }, async () => "")).toBeUndefined()
 
     // An agent allowed only this CLI answers on one line, so its text with lines in it is a JSON string.
     const answer = join(root, "answer.txt")
@@ -795,6 +830,71 @@ describe("deliveries", () => {
     const sends = ran.length
     await run("rules", "run", "sales calls", "--meeting", ref)
     expect(ran).toHaveLength(sends)
+  })
+
+  it("a Notion page and a note file show what their writes ended in: failed, then done on retry", async () => {
+    const { root, env, call, run, rule, machine, logOf } = await fixture()
+    await signedIn(root, env, "notion")
+    const locked = join(root, "locked")
+    mkdirSync(locked, { mode: 0o500 })
+    const folder = `folder:${join(locked, "Calls")}`
+    await rule({
+      ...RULE,
+      deliver: [
+        { to: "notion", profile: "work", parent: "calls-page" },
+        { to: "folder", path: join(locked, "Calls") },
+      ],
+    })
+    const ref = await call("a")
+    machine.answer = () => ({
+      code: 1,
+      stdout: "",
+      stderr: JSON.stringify({ error: { code: "rate_limited", message: "rate limited" } }),
+    })
+    await run("rules", "run")
+    const shown = async (what: string) => (await logOf(ref)).filter((one) => one.what === what).map((one) => one.status)
+    expect(await shown("notion/work:calls-page")).toEqual(["failed"])
+    expect(await shown(folder)).toEqual(["failed"])
+
+    machine.answer = () => ({ code: 0, stdout: '{"item":{"url":"https://notion.test/p1"}}', stderr: "" })
+    chmodSync(locked, 0o700)
+    await run("retry", ref)
+    expect(await shown("notion/work:calls-page")).toEqual(["failed", "done"])
+    expect(await shown(folder)).toEqual(["failed", "done"])
+  })
+
+  it("says a CRM CLI too old to read the comment on stdin needs an upgrade, and puts no text on its command line", async () => {
+    const { root, env, call, run, rule, ran, machine, logOf } = await fixture()
+    await signedIn(root, env, "hubspot")
+    await rule({ ...RULE, deliver: [{ to: "crm", tool: "hubspot", profile: "work", comment: "summary" }] })
+    const ref = await call("a")
+    await withContact(env)
+    // What hubspot 0.11.2 prints for the flag it does not know, before it reaches the CRM.
+    machine.answer = () => ({
+      code: 2,
+      stdout: "",
+      stderr: JSON.stringify({
+        error: {
+          code: "validation_error",
+          reason: "usage.unknown-option",
+          message: "unknown option '--text-file'",
+          retry: { safe: false },
+        },
+      }),
+    })
+
+    const [result] = (await run("rules", "run")).items as { failures: Record<string, unknown>[] }[]
+    expect(result?.failures).toEqual([
+      expect.objectContaining({
+        message: "hubspot/work:comment:contact did not take the outputs",
+        why: "the installed hubspot is too old to read the text from stdin, and WireCat does not put it on the command line, where other programs see it",
+        fix: "hubspot upgrade",
+      }),
+    ])
+    expect(ran.flat().join(" ")).not.toContain("asked for a quote")
+    expect((await logOf(ref)).find((one) => one.what === "hubspot/work:comment:contact")).toMatchObject({
+      status: "failed",
+    })
   })
 
   it("says what failed for a missing CLI, a folder it may not write to and a client with two contacts", async () => {

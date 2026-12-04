@@ -148,6 +148,18 @@ const takenBy = async (store: MessageStore, rule: StoredRecordingRule, ref: stri
   )
 }
 
+/** Whether this CLI's `schedule agent` takes `--on-pending-recordings`: only a host that gives `pendingRecordings`. */
+const gateOffered = (command: Command): boolean => {
+  let root = command
+  while (root.parent) root = root.parent
+  const offers = (one: Command): boolean =>
+    (one.name() === "agent" &&
+      one.parent?.name() === "schedule" &&
+      one.options.some((option) => option.long === "--on-pending-recordings")) ||
+    one.commands.some(offers)
+  return offers(root)
+}
+
 /** `recordings list|show|start|stop|status` and `recordings rules test|run`. */
 export const addRunCommands = (
   recordings: Command,
@@ -282,7 +294,9 @@ export const addRunCommands = (
     // Steps that name another agent wait for nobody under this schedule, so they count as unscheduled.
     const waiting = stepsWaitingFor(store, app).length
     const unwritten = on && harness !== null ? waiting - stepsWaitingFor(store, app, harness).length : waiting
-    const start = `${app.command} schedule agent ${AGENT_JOB} <agent> ${JSON.stringify(recordingsAgentPrompt(app.command))} --every 15m --on-pending-recordings`
+    const start = gateOffered(command)
+      ? `start one: ${app.command} schedule agent ${AGENT_JOB} <agent> ${JSON.stringify(recordingsAgentPrompt(app.command))} --every 15m --on-pending-recordings`
+      : `${app.command} cannot schedule one, so ask your agent to list them with ${app.command} recordings list status:pending, read each with ${app.command} recordings show <ref>, and save each with ${app.command} recordings update <ref> <rule> <step> --file -`
     return {
       schedule: AGENT_JOB,
       on,
@@ -293,7 +307,7 @@ export const addRunCommands = (
         unwritten > 0
           ? on
             ? `${unwritten === 1 ? "1 step names" : `${unwritten} steps name`} another agent than ${harness}, so ${AGENT_JOB} never writes ${unwritten === 1 ? "it" : "them"}; schedule that agent under another name with --on-pending-recordings, or change the rule's step`
-            : `${unwritten === 1 ? "1 step waits" : `${unwritten} steps wait`} for your agent, and no agent is scheduled to write them; start one: ${start}`
+            : `${unwritten === 1 ? "1 step waits" : `${unwritten} steps wait`} for your agent, and no agent is scheduled to write them; ${start}`
           : null,
     }
   }
