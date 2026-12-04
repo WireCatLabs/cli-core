@@ -254,7 +254,9 @@ describe("notifications command", () => {
     expect(agent.code).not.toBe(0)
     expect(agent.stderr).toContain("only the owner marks notifications read")
 
-    expect((await cli(["notifications", "mark-read", "all"], env)).item).toMatchObject({ marked: 1 })
+    const desktop = await cli(["notifications", "mark-read", String(id), "--from-app"], { ...env, AI_AGENT: "x" })
+    expect(desktop.item).toMatchObject({ marked: 1 })
+    expect((await cli(["notifications", "mark-read", "all"], env)).item).toMatchObject({ marked: 0 })
     expect((await cli(["notifications", "list", "read:false"], env)).body.items).toEqual([])
     const missing = await cli(["notifications", "show", "99"], env)
     expect(missing.stderr).toContain("there is no notification 99")

@@ -20,7 +20,7 @@ import { storePath } from "../store/path.js"
 import { openStore, type StoredNotification } from "../store/store.js"
 import { SYSTEM_EVENT_LEVELS, systemEventType } from "../system-events/types.js"
 import { environmentOf, outputFor } from "./context.js"
-import { grantsAuthority, LOCAL_READ, LOCAL_WRITE } from "./effects.js"
+import { grantsAuthority, LOCAL_READ, LOCAL_WRITE, ownerOnlyOption } from "./effects.js"
 import { itemOf, listOf, renderAnswer } from "./envelope.js"
 import { LIST_QUERY_GUIDE, type QueryWords, typedQuery, withQuery } from "./list-query.js"
 import { positiveCount } from "./paging.js"
@@ -104,13 +104,18 @@ const withStore = async <T>(command: Command, work: (store: MessageStore) => T |
 
 /** What the owner is told and where it goes are the owner's; an agent reads them and changes none of it. */
 const refuseAgent = (command: Command, what: string) => {
-  if (environmentOf(command).agent || agentOf(envOf(command)))
+  // --from-app is Desktop saying the owner clicked; like the other owner-only guards, it stops mistakes, not attacks.
+  if ((environmentOf(command).agent || agentOf(envOf(command))) && !command.opts<{ fromApp?: boolean }>().fromApp)
     throw new CliError(
       "permission_error",
-      `only the owner ${what}, not an agent; ask the owner to run \`${lineOf(command, commandPath(command))}\` in a terminal`,
+      `only the owner ${what}, not an agent; ask the owner to run \`${lineOf(command, commandPath(command))}\` in a ` +
+        "terminal or in WireCat Desktop",
       { reason: "notifications.owner-only" },
     )
 }
+
+/** Kept out of MCP tools, so an agent there cannot pass it to get past `refuseAgent`. */
+const fromAppOption = () => ownerOnlyOption("--from-app", "you did this in WireCat Desktop")
 
 const commandPath = (command: Command): string => {
   const words: string[] = []
@@ -324,6 +329,7 @@ export const notificationsCommand = upkeepCommand((app: AppIdentity): Command =>
   )
     .description("mark notifications read, here and in WireCat Desktop; nobody else sees it. Owner only")
     .argument("<ids...>", "notification ids, or all")
+    .addOption(fromAppOption())
     .action(async function (this: Command, given: string[]) {
       refuseAgent(this, "marks notifications read")
       const ids = given.includes("all") ? ("all" as const) : given.map((one) => idOf(one, this))
@@ -346,6 +352,7 @@ export const notificationsCommand = upkeepCommand((app: AppIdentity): Command =>
         "in its record. Owner only",
     )
     .argument("<id>", "the notification's id, from notifications list")
+    .addOption(fromAppOption())
     .action(async function (this: Command, given: string) {
       refuseAgent(this, "sends a notification again")
       const id = idOf(given, this)
@@ -432,6 +439,7 @@ export const notificationsCommand = upkeepCommand((app: AppIdentity): Command =>
     )
     .argument("<name>", "the rule's name: lower-case letters, digits and dashes")
     .requiredOption("--file <file>", "the rule as JSON; - reads stdin")
+    .addOption(fromAppOption())
     .addOption(new Option("--status <state>", "enabled (the default) or disabled").choices(STATUSES))
     .action(async function (this: Command, name: string, given: { file: string; status?: (typeof STATUSES)[number] }) {
       refuseAgent(this, "creates a notification rule")
@@ -472,6 +480,7 @@ export const notificationsCommand = upkeepCommand((app: AppIdentity): Command =>
     .addOption(
       new Option("--status <state>", "enabled or disabled; a disabled rule is kept and does nothing").choices(STATUSES),
     )
+    .addOption(fromAppOption())
     .action(async function (this: Command, name: string, given: { file?: string; status?: (typeof STATUSES)[number] }) {
       refuseAgent(this, "changes a notification rule")
       if (given.file === undefined && given.status === undefined)
@@ -512,6 +521,7 @@ export const notificationsCommand = upkeepCommand((app: AppIdentity): Command =>
       "remove your rule; for a shipped rule, undo your changes to it. Notifications it made stay. Owner only",
     )
     .argument("<rule>", "the rule's name")
+    .addOption(fromAppOption())
     .action(async function (this: Command, name: string) {
       refuseAgent(this, "deletes a notification rule")
       const result = await withStore(

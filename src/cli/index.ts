@@ -797,6 +797,7 @@ export {
   metadataCommand,
   modelCatalogueCommand,
   modelsCommand,
+  notificationsCommand,
   oauthSessionCommand,
   pinCommand,
   pollsCommand,

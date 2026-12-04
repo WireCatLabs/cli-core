@@ -36,3 +36,10 @@ describe.each(facades)("the %s entry", (facade) => {
     expect(clashes).toEqual([])
   })
 })
+
+// cli/index.ts lists the shared commands by name, so a new one can be defined and never reach a CLI.
+it("the main entry offers every shared command", async () => {
+  const shared = await import("../cli/shared-command-exports.js")
+  const main = await import("./main.js")
+  expect(Object.keys(shared).filter((name) => !(name in main))).toEqual([])
+})
