@@ -4,5 +4,11 @@
     "pr": 3705,
     "until": "2026-12-11",
     "reason": "On purpose (#3705): meetings list's query gains the relation field manager, so Core's meetings list contract has one more field. wcat's src/contract-overrides/meetings.ts declares the old contract as the before value of its query override, and start refuses with contract.unacknowledged-override. wcat's next cli-core bump adds the manager field (type kw, operators term phrase wildcard, example manager:10365, its relation text) to that before list."
+  },
+  {
+    "repo": "beeline-cli",
+    "pr": 3705,
+    "until": "2026-12-11",
+    "reason": "On purpose (#3705): manager: is now a meetings list field (the employee on a call). beeline-cli's src/transcribe-command.test.ts 'refuses an unknown model and a field the query does not know' uses manager:Тестов as its unknown field, so transcribe no longer refuses it. Its next cli-core bump picks another unknown field, such as nosuchfield:x."
   }
 ]
