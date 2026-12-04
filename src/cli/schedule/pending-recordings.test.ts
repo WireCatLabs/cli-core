@@ -13,14 +13,16 @@ import { scheduleCommandFor } from "./schedule-command.js"
 
 const app = { command: "chat", appName: "chat-cli", envPrefix: "CHAT", description: "A test", version: "1.0.0" }
 
-const gated = (pending: () => number) => {
+const gated = (pending: () => number, { fails = false } = {}) => {
   const root = mkdtempSync(join(tmpdir(), "schedule-recordings-"))
   const bin = join(root, "bin")
   mkdirSync(bin)
   // Answers with what it read on stdin: the host's input for the run.
   writeFileSync(
     join(bin, "claude"),
-    `#!/bin/sh\ninput=$(/bin/cat)\nprintf '{"type":"result","result":"%s","total_cost_usd":0}' "$input"\n`,
+    fails
+      ? "#!/bin/sh\n/bin/cat >/dev/null\nexit 1\n"
+      : `#!/bin/sh\ninput=$(/bin/cat)\nprintf '{"type":"result","result":"%s","total_cost_usd":0}' "$input"\n`,
   )
   chmodSync(join(bin, "claude"), 0o755)
   const env = {
@@ -96,5 +98,17 @@ describe.runIf(process.platform !== "win32")("an agent gated on pending recordin
     expect(readFileSync(join(file, "..", "latest.md"), "utf8")).toBe("2 steps wait")
     await call(["schedule", "exec", file])
     expect(last().skipped).toMatchObject({ reason: "recordings.same-input" })
+  })
+
+  it("stops paying for the same waiting steps after three failed runs, and says how to run it by hand", async () => {
+    const { call, add, file, last } = gated(() => 1, { fails: true })
+    expect((await add("--on-pending-recordings")).code).toBe(0)
+    for (const _ of [1, 2, 3]) await call(["schedule", "exec", file])
+    expect(last()).toMatchObject({ failures: 3 })
+    await call(["schedule", "exec", file])
+    expect(last()).toMatchObject({
+      failures: 3,
+      skipped: { reason: "recordings.same-input", why: expect.stringContaining("schedule run recordings-agent") },
+    })
   })
 })

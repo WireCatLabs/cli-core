@@ -627,7 +627,8 @@ export const scheduleCommandFor = upkeepCommand(
       const { mailWaitMinutes, mailBatch, maxCostPerDay } = limitsOf(self, schedule)
       const capped = dayCapReached(file, schedule, maxCostPerDay)
       if (capped) return capped
-      if (schedule.onPendingRecordings && pendingRecordings && (await pendingRecordings(self, schedule)) === 0) {
+      // A host that cannot count the steps never starts the run: ungated, it would be paid for every few minutes.
+      if (schedule.onPendingRecordings && (!pendingRecordings || (await pendingRecordings(self, schedule)) === 0)) {
         const why = "no recording step waits for this agent"
         recordSkip(file, why, SKIP_REASONS.recordingsNone)
         return { why, reason: SKIP_REASONS.recordingsNone }

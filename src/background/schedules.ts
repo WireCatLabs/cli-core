@@ -221,6 +221,8 @@ export interface LastRun {
 }
 
 /** Why a timer left a run out, as an id a translation can key on; `why` stays the English sentence. */
+const FAILED_INPUT_TRIES = 3
+
 export const SKIP_REASONS = {
   costDayCap: "cost.day-cap",
   mailNone: "mail.none-new",
@@ -603,7 +605,10 @@ export const runSchedule = async (
     if (schedule.onPendingRecordings)
       recordSkip(
         file,
-        "the same recording steps wait as after the last run, which ended well; it runs again once another waits",
+        first.repeated.exitCode === 0
+          ? "the same recording steps wait as after the last run, which ended well; it runs again once another waits"
+          : `the same recording steps wait as after ${FAILED_INPUT_TRIES} failed runs; it runs again once another ` +
+              `waits, or now with: ${app.command} schedule run ${schedule.name}`,
         SKIP_REASONS.recordingsSameInput,
         now(),
       )
@@ -916,7 +921,11 @@ export const attemptSchedule = async (
       ? undefined
       : createHash("sha256").update(input).digest("hex")
   const before = skipRepeatedInput && inputHash !== undefined ? readRun(join(folder, "last.json")) : undefined
-  if (before?.exitCode === 0 && before.inputHash === inputHash) {
+  // A recordings agent that keeps failing on the same steps would be paid for every few minutes, and most harnesses
+  // report no cost for the day cap to stop it: after three failures it waits for another step.
+  const settled =
+    before?.exitCode === 0 || (schedule.onPendingRecordings === true && (before?.failures ?? 0) >= FAILED_INPUT_TRIES)
+  if (before && settled && before.inputHash === inputHash) {
     // A skip every few minutes would otherwise push the kept runs' files out of runs/.
     rmSync(join(runs, `${stamp}.jsonl`), { force: true })
     if (agent) rmSync(work, { recursive: true, force: true })

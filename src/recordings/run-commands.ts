@@ -276,19 +276,24 @@ export const addRunCommands = (
 
   const agentOf = (command: Command, store: MessageStore) => {
     const file = scheduleFile(scheduleState(siteOf(command)), AGENT_JOB)
-    const on = existsSync(file)
-    const harness = on ? (readSchedule(file).agent?.harness ?? null) : null
+    const saved = existsSync(file) ? readSchedule(file) : undefined
+    const on = saved !== undefined && !saved.paused && saved.onPendingRecordings === true
+    const harness = saved?.agent?.harness ?? null
+    // Steps that name another agent wait for nobody under this schedule, so they count as unscheduled.
     const waiting = stepsWaitingFor(store, app).length
+    const unwritten = on && harness !== null ? waiting - stepsWaitingFor(store, app, harness).length : waiting
     const start = `${app.command} schedule agent ${AGENT_JOB} <agent> ${JSON.stringify(recordingsAgentPrompt(app.command))} --every 15m --on-pending-recordings`
     return {
       schedule: AGENT_JOB,
       on,
       harness,
       steps_waiting: waiting,
-      last_run_at: on ? (lastRun(file)?.at ?? null) : null,
+      last_run_at: saved ? (lastRun(file)?.at ?? null) : null,
       problem:
-        waiting > 0 && !on
-          ? `${waiting === 1 ? "1 step waits" : `${waiting} steps wait`} for your agent, and no agent is scheduled to write them; start one: ${start}`
+        unwritten > 0
+          ? on
+            ? `${unwritten === 1 ? "1 step names" : `${unwritten} steps name`} another agent than ${harness}, so ${AGENT_JOB} never writes ${unwritten === 1 ? "it" : "them"}; schedule that agent under another name with --on-pending-recordings, or change the rule's step`
+            : `${unwritten === 1 ? "1 step waits" : `${unwritten} steps wait`} for your agent, and no agent is scheduled to write them; start one: ${start}`
           : null,
     }
   }

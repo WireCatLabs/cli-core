@@ -172,6 +172,7 @@ export const addCrmChangeCommands = (program: Command, options: CrmChangeCommand
   if (options.activities || options.writes?.activities?.length)
     addCrmActivityCommands(program, {
       within,
+      app: options.app,
       example,
       now,
       ownerOf,

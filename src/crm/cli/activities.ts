@@ -6,7 +6,7 @@ import { Argument, type Command } from "commander"
 import * as v from "valibot"
 import { answerEntity } from "../../cli/answer-entity.js"
 import { environmentOf } from "../../cli/context.js"
-import { LOCAL_READ, NO_EFFECTS, REMOTE_WRITE } from "../../cli/effects.js"
+import { LOCAL_READ, NO_EFFECTS, ownerOnlyOption, REMOTE_WRITE } from "../../cli/effects.js"
 import { type Body, itemOf, listOf } from "../../cli/envelope.js"
 import {
   listQuery,
@@ -23,6 +23,8 @@ import { readAll } from "../../cli/messenger/stdin.js"
 import { CRM_ACTIVITY_KINDS, CRM_KINDS, type CrmActivity, type CrmActivityKind } from "../../domain/crm.js"
 import { aheadOf } from "../../domain/moment.js"
 import { text, time } from "../../entities/fields.js"
+import type { AppIdentity } from "../../ports/app.js"
+import { refusedPlace } from "../../sends/upload.js"
 import type { ListedActivity } from "../../store/sqlite/crm-activities.js"
 import { crmIdentityId } from "../../store/sqlite/crm-rows.js"
 import { crmSettingKey } from "../../store/sqlite/crm-settings.js"
@@ -98,6 +100,7 @@ const listedOf = (one: ListedActivity) => ({
 
 export interface CrmActivityCommandOptions {
   within: CrmWithin
+  app: AppIdentity
   example: (command: Command, ...lines: string[]) => Command
   now: () => number
   /** `owner:` as the identity an activity's assignee is stored as; `null` is none. */
@@ -282,11 +285,8 @@ const addActivityWrites = (group: Command, options: CrmActivityCommandOptions) =
         task ? "a task's title, needed for a task; a comment's title where the CRM keeps one" : "its title",
       )
       .option("--text <text>", comment ? "a comment's text, needed for a comment; a task's description" : "its text")
-      .option(
-        "--text-file <path>",
-        "read the text from this file; - reads stdin. A long text, or one other programs on this computer must not " +
-          "see in the process list",
-      )
+      // Kept from MCP tools: an agent there has no stdin, and a path would let one post any file it can read.
+      .addOption(ownerOnlyOption("--text-file <path>", "read the text from this file; - reads stdin").conflicts("text"))
       .option(
         "--due <time>",
         "a task's deadline: an ISO 8601 time, a date (its end), today, or 2h, 3d from now; in your time zone",
@@ -298,7 +298,7 @@ const addActivityWrites = (group: Command, options: CrmActivityCommandOptions) =
     ...(comment ? ['activities create comment --subject deal:12 --text "Example: asked for a discount"'] : []),
     ...(task ? ['activities create task --subject deal:12 --title "Example: call back" --due 2026-12-01T10:00'] : []),
   ).action(async (kind: CrmActivityWrite, opts: Typed, command: Command) => {
-    const body = await textOf(opts, command)
+    const body = await textOf(opts, command, options.app)
     await within(command, async (run) => {
       const done = await createCrmActivity(
         contextOf(run, command),
@@ -332,21 +332,28 @@ const addActivityWrites = (group: Command, options: CrmActivityCommandOptions) =
 const textOf = async (
   { text, textFile }: { text?: string; textFile?: string },
   command: Command,
+  app: AppIdentity,
 ): Promise<string | undefined> => {
   if (textFile === undefined) return text
-  if (text !== undefined)
-    throw new CliError("validation_error", "give the text once: --text or --text-file, not both", {
+  if (textFile === "-") {
+    const read = await readAll(environmentOf(command).stdin ?? process.stdin)
+    if (read.trim() === "")
+      throw new CliError("validation_error", "--text-file - read no text from stdin; pipe the text in", {
+        param: "--text-file",
+      })
+    return read
+  }
+  if (refusedPlace(textFile, app, environmentOf(command).env ?? process.env))
+    throw new CliError("validation_error", `--text-file may not read ${textFile}: it holds sign-ins or state`, {
       param: "--text-file",
     })
-  if (textFile === "-") return readAll(environmentOf(command).stdin ?? process.stdin)
   try {
     return await readFile(textFile, "utf8")
   } catch (error) {
-    throw new CliError(
-      "validation_error",
-      `cannot read ${textFile}: ${(error as NodeJS.ErrnoException).code ?? "unreadable"}; check the path`,
-      { param: "--text-file" },
-    )
+    const code = error instanceof Error && "code" in error ? String(error.code) : "unreadable"
+    throw new CliError("validation_error", `cannot read ${textFile}: ${code}; check the path`, {
+      param: "--text-file",
+    })
   }
 }
 

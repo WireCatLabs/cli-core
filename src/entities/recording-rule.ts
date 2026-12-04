@@ -66,6 +66,14 @@ export const recordingsStatus = v.strictObject({
       problem: v.nullable(text),
     }),
   ),
+  agent: v.strictObject({
+    schedule: text,
+    on: v.boolean(),
+    harness: v.nullable(text),
+    steps_waiting: count,
+    last_run_at: v.nullable(time),
+    problem: v.nullable(text),
+  }),
 })
 
 /** Why a rule's run, or one of its recordings, ended: what happened, why, and the command that fixes it. */

@@ -283,8 +283,8 @@ export const recordingOutcomesOver = ({ database, now }: StoreContext): Recordin
            AND o.attempt = (SELECT max(attempt) FROM recording_outcomes i WHERE i.rule_id = o.rule_id
              AND i.recording_key = o.recording_key AND i.kind = o.kind AND i.what = o.what)
            AND (EXISTS (SELECT 1 FROM meetings m WHERE m.id = o.meeting_id AND m.deleted_at IS NULL)
-             OR EXISTS (SELECT 1 FROM meetings m JOIN accounts a ON a.id = m.account_id
-               WHERE m.deleted_at IS NULL AND ${KEY} = o.recording_key))
+             OR (o.meeting_id IS NULL AND EXISTS (SELECT 1 FROM meetings m JOIN accounts a ON a.id = m.account_id
+               WHERE m.deleted_at IS NULL AND ${KEY} = o.recording_key)))
          ORDER BY o.id`,
       )
       .all()

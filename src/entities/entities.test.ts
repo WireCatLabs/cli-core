@@ -1722,6 +1722,14 @@ const samples: Record<EntityName, unknown> = {
     last_run_at: at,
     last_exit_code: 0,
     rules: [{ rule: "sales calls", waiting: 1, tokens_today: 1200, tokens_per_day: 1_000_000, problem: null }],
+    agent: {
+      schedule: "recordings-agent",
+      on: true,
+      harness: "claude",
+      steps_waiting: 1,
+      last_run_at: at,
+      problem: null,
+    },
   },
   recording_rule_run: {
     rule: "sales calls",

@@ -1,13 +1,15 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { Readable } from "node:stream"
 import { CliError, memoryKeyring } from "@wirecat/cli-base"
 import { Command } from "commander"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { scheduleFile } from "../background/schedules.js"
 import type { Ran, ServerSystem } from "../background/system.js"
 import { provide } from "../cli/context.js"
 import type { Body } from "../cli/envelope.js"
+import { scheduleState } from "../cli/schedule/schedule-command.js"
 import { acquireLock } from "../files/lock.js"
 import { sampleMeeting } from "../meetings/testing/index.js"
 import { aiSettingOf, aiSettingPath, writeAiSetting } from "../models/ai.js"
@@ -455,6 +457,18 @@ describe("recordings rules run", () => {
       problem: expect.stringContaining("schedule agent recordings-agent <agent>"),
     })
     expect(lines.join("\n")).toContain("--on-pending-recordings")
+
+    const saved = scheduleFile(scheduleState({ app, env }), "recordings-agent")
+    mkdirSync(dirname(saved), { recursive: true })
+    const schedule = { name: "recordings-agent", kind: "agent", when: { every: 15 }, onPendingRecordings: true }
+    writeFileSync(saved, JSON.stringify({ ...schedule, agent: { harness: "claude" } }))
+    expect((await run("status")).item?.agent).toMatchObject({
+      on: true,
+      harness: "claude",
+      problem: expect.stringContaining("1 step names another agent than claude"),
+    })
+    writeFileSync(saved, JSON.stringify({ ...schedule, agent: { harness: "codex" } }))
+    expect((await run("status")).item?.agent).toMatchObject({ on: true, steps_waiting: 1, problem: null })
 
     const store = await openStore({ env })
     try {

@@ -1306,7 +1306,10 @@ describe("CRM activity writes", () => {
     expect(filed.item).toMatchObject({ activity: { body: "Example: from a file" } })
     await expect(
       cli("activities", "create", "comment", "--subject", ref, "--text", "x", "--text-file", file),
-    ).rejects.toMatchObject({ code: "validation_error" })
+    ).rejects.toThrow(/cannot be used with/)
+    await expect(
+      cli("activities", "create", "comment", "--subject", ref, "--text-file", "/proc/self/environ"),
+    ).rejects.toMatchObject({ code: "validation_error", message: expect.stringContaining("holds sign-ins or state") })
   })
 
   it("a task takes its due time and the sign-in's own user, and close marks it done in the CRM and the copy", async () => {
