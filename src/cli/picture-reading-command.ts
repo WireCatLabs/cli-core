@@ -15,7 +15,7 @@ import {
 import type { AppIdentity } from "../ports/app.js"
 import { agentOf } from "../runs/run-context.js"
 import { environmentOf } from "./context.js"
-import { grantsAuthority, LOCAL_READ, LOCAL_WRITE } from "./effects.js"
+import { fromAppOption, grantsAuthority, LOCAL_READ, LOCAL_WRITE } from "./effects.js"
 import { type Body, itemOf } from "./envelope.js"
 
 export interface PictureReadingCommandOptions {
@@ -69,7 +69,7 @@ export const pictureReadingCommand = (app: AppIdentity, options: PictureReadingC
     .argument("<mode>", "never or request")
     .addOption(new Option("--agent <agent>", "the coding agent that reads: claude or codex").choices(PICTURE_AGENTS))
     .option("--model <model>", "the agent's model; its own default if not given")
-    .option("--from-app", "you did this in WireCat Desktop")
+    .addOption(fromAppOption())
     .action(function (this: Command, given: string) {
       if (!(PICTURE_READING_MODES as readonly string[]).includes(given))
         throw new CliError("validation_error", "say never or request")

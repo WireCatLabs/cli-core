@@ -15,7 +15,7 @@ import {
 } from "../speech/shared-setting.js"
 import { readSharedSection } from "../store/shared-config.js"
 import { type AiModelCommandOptions, ownerOnly } from "./ai-model-command.js"
-import { grantsAuthority, LOCAL_READ, LOCAL_WRITE, NO_EFFECTS } from "./effects.js"
+import { fromAppOption, grantsAuthority, LOCAL_READ, LOCAL_WRITE, NO_EFFECTS } from "./effects.js"
 import { itemOf } from "./envelope.js"
 
 const GROUP = "models speech"
@@ -119,7 +119,7 @@ export const speechSettingCommand = (app: AppIdentity, options: AiModelCommandOp
       "the service's address, usually ending in /v1; https, or http only on this computer. The shared AI model's " +
         "address, else OpenAI's, when absent",
     )
-    .option("--from-app", "you did this in WireCat Desktop")
+    .addOption(fromAppOption())
     .action(function (this: Command, engine: string, given: { model?: string; baseUrl?: string }) {
       const env = options.env()
       ownerOnly(this, env, "set", GROUP)
@@ -151,7 +151,7 @@ export const speechSettingCommand = (app: AppIdentity, options: AiModelCommandOp
   )
     .summary("go back to transcribing on this computer")
     .description("go back to transcribing on this computer; a stored key stays until models ai keys remove")
-    .option("--from-app", "you did this in WireCat Desktop")
+    .addOption(fromAppOption())
     .action(function (this: Command) {
       const env = options.env()
       ownerOnly(this, env, "unset", GROUP)

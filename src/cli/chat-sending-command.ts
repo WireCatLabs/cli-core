@@ -12,7 +12,7 @@ import {
 import type { AppIdentity } from "../ports/app.js"
 import { agentOf } from "../runs/run-context.js"
 import { environmentOf } from "./context.js"
-import { grantsAuthority, LOCAL_READ, LOCAL_WRITE } from "./effects.js"
+import { fromAppOption, grantsAuthority, LOCAL_READ, LOCAL_WRITE } from "./effects.js"
 import { type Body, itemOf } from "./envelope.js"
 
 export interface ChatSendingCommandOptions {
@@ -69,7 +69,7 @@ export const chatSendingCommand = (app: AppIdentity, options: ChatSendingCommand
         "Only you make it less strict",
     )
     .argument("<mode>", "allowed, ask or denied")
-    .option("--from-app", "you did this in WireCat Desktop")
+    .addOption(fromAppOption())
     .action(function (this: Command, given: string) {
       if (!(CHAT_SENDING_MODES as readonly string[]).includes(given))
         throw new CliError("validation_error", "say allowed, ask or denied")

@@ -12,7 +12,7 @@ import { enrichmentEndpoint, readEnrichmentSetting } from "../services/enrichmen
 import { readHarderSetting } from "../services/search-harder.js"
 import { fallbackSpeechAddressOf, readSharedSpeech } from "../speech/shared-setting.js"
 import { environmentOf } from "./context.js"
-import { grantsAuthority, LOCAL_READ, LOCAL_WRITE } from "./effects.js"
+import { fromAppOption, grantsAuthority, LOCAL_READ, LOCAL_WRITE } from "./effects.js"
 import { type Body, itemOf } from "./envelope.js"
 
 export interface LocalOnlyCommandOptions {
@@ -171,7 +171,7 @@ export const localOnlyCommand = (app: AppIdentity, options: LocalOnlyCommandOpti
   )
     .description("turn local only on or off; only you turn it off")
     .argument("<state>", "on or off")
-    .option("--from-app", "you did this in WireCat Desktop")
+    .addOption(fromAppOption())
     .action(function (this: Command, given: string) {
       if (given !== "on" && given !== "off") throw new CliError("validation_error", "say on or off")
       const env = options.env()

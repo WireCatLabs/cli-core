@@ -335,8 +335,12 @@ export const isOtherServiceCall = (command: Command): boolean => OTHER_SERVICE.h
 export const ownerOnlyOption = (flags: string, description: string): Option =>
   annotateOption(new Option(flags, description), { mcp: false })
 
-/** Desktop saying the owner clicked; kept out of MCP tools, so an agent there cannot pass it to get past a guard. */
-export const fromAppOption = (): Option => ownerOnlyOption("--from-app", "you did this in WireCat Desktop")
+/**
+ * Desktop saying the owner clicked. Terminal agents run with the owner's rights by the owner's choice (owner,
+ * 2026-12-04); MCP is the boundary, so MCP tools never take it. Hidden from help, `commands --json`, the generated
+ * pages and the skill, where agents would learn it; it still works in a terminal.
+ */
+export const fromAppOption = (): Option => ownerOnlyOption("--from-app", "you did this in WireCat Desktop").hideHelp()
 
 /**
  * `sync --allow-deletions <count>`: the only way past a sync's mass-deletion guard, for as many as the held pass

@@ -22,7 +22,15 @@ import type { AppIdentity } from "../ports/app.js"
 import { agentOf } from "../runs/run-context.js"
 import { readSecret } from "../terminal/prompt.js"
 import { environmentOf } from "./context.js"
-import { FETCH, grantsAuthority, LOCAL_READ, LOCAL_WRITE, NO_EFFECTS, reachesOtherService } from "./effects.js"
+import {
+  FETCH,
+  fromAppOption,
+  grantsAuthority,
+  LOCAL_READ,
+  LOCAL_WRITE,
+  NO_EFFECTS,
+  reachesOtherService,
+} from "./effects.js"
 import { type Body, itemOf } from "./envelope.js"
 
 export interface AiModelCommandOptions {
@@ -63,7 +71,7 @@ const view = (app: AppIdentity, options: AiModelCommandOptions, setting: AiSetti
 }
 
 // An agent that pointed the model elsewhere, or spent the owner's credit, would act for the owner; only they may.
-// --from-app is Desktop saying the owner clicked; like the other owner-only guards, it stops mistakes, not attacks.
+// Terminal agents run with the owner's rights by the owner's choice; MCP is the boundary (fromAppOption).
 export const ownerOnly = (command: Command, env: NodeJS.ProcessEnv, what: string, group = "models ai") => {
   if ((environmentOf(command).agent || agentOf(env)) && !command.opts<{ fromApp?: boolean }>().fromApp)
     throw new CliError(
@@ -158,7 +166,7 @@ const aiKeysCommand = (app: AppIdentity, options: AiModelCommandOptions): Comman
         "chosen AI model stays as it is. One key per host: it replaces the one kept for the same host",
     )
     .argument("<address>", "the service's address, for example https://api.openai.com or https://speech.example.com")
-    .option("--from-app", "you did this in WireCat Desktop")
+    .addOption(fromAppOption())
     .action(async function (this: Command, given: string) {
       const env = options.env()
       ownerOnly(this, env, "keys set")
@@ -184,7 +192,7 @@ const aiKeysCommand = (app: AppIdentity, options: AiModelCommandOptions): Comman
   )
     .description("remove the key stored for an address; the chosen AI model stays as it is")
     .argument("<address>", "the service's address, for example https://api.openai.com")
-    .option("--from-app", "you did this in WireCat Desktop")
+    .addOption(fromAppOption())
     .action(function (this: Command, given: string) {
       ownerOnly(this, options.env(), "keys remove")
       options.output(removeKey(app, options, originOf(given)), this)
@@ -232,7 +240,7 @@ export const aiModelCommand = (app: AppIdentity, options: AiModelCommandOptions)
       "let images you add to memory go to this model to be read; they leave this computer. Without it, a set " +
         "takes back an earlier yes",
     )
-    .option("--from-app", "you did this in WireCat Desktop")
+    .addOption(fromAppOption())
     .action(async function (
       this: Command,
       provider: string,
@@ -273,7 +281,7 @@ export const aiModelCommand = (app: AppIdentity, options: AiModelCommandOptions)
     }),
   )
     .description("stop using a model; its key stays until models ai remove")
-    .option("--from-app", "you did this in WireCat Desktop")
+    .addOption(fromAppOption())
     .action(function (this: Command) {
       const env = options.env()
       ownerOnly(this, env, "unset")
@@ -292,7 +300,7 @@ export const aiModelCommand = (app: AppIdentity, options: AiModelCommandOptions)
   )
     .description("remove the key stored for an address")
     .argument("[origin]", "the address, for example https://openrouter.ai; the chosen model's when absent")
-    .option("--from-app", "you did this in WireCat Desktop")
+    .addOption(fromAppOption())
     .action(function (this: Command, given?: string) {
       const env = options.env()
       ownerOnly(this, env, "remove")
@@ -310,7 +318,7 @@ export const aiModelCommand = (app: AppIdentity, options: AiModelCommandOptions)
     }),
   )
     .description("stop sending images to the AI model; the model itself stays chosen")
-    .option("--from-app", "you did this in WireCat Desktop")
+    .addOption(fromAppOption())
     .action(function (this: Command) {
       const env = options.env()
       ownerOnly(this, env, "revoke")
@@ -332,7 +340,7 @@ export const aiModelCommand = (app: AppIdentity, options: AiModelCommandOptions)
   )
     .summary("send one short paid request and say what is wrong")
     .description("send one short request (billed by the provider, usually under a cent) and say what is wrong")
-    .option("--from-app", "you did this in WireCat Desktop")
+    .addOption(fromAppOption())
     .action(async function (this: Command) {
       const env = options.env()
       ownerOnly(this, env, "check")
