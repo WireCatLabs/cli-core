@@ -77,7 +77,9 @@ review; it never selects a synonym, changes a tag or loads a model.
 Every native new-label path checks tags, topics and their aliases before insertion, including implicit
 knowledge labels, note-file imports and automatic chat tagging. A lexical score of at least 0.65
 refuses creation with `tag_review_required` and up to ten candidates. The whole enclosing write rolls
-back. Existing exact names and explicit aliases still reuse their canonical label.
+back, except in a note-file import: `notes.replaceFileTags` holds such a tag (not created, not put on),
+stores the file's other tags and answers `{ tags, held: [{ tag, similar }] }`, so an import never fails on a
+tag the owner wrote. Existing exact names and explicit aliases still reuse their canonical label.
 
 Reuse an existing label or add an owner-reviewed alias when the names mean the same thing. For a
 purposefully distinct label, call `createTag(name, { kind?, expectedCreationFingerprint })` with the

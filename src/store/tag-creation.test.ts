@@ -63,6 +63,20 @@ describe("native label creation review", () => {
       store.knowledge.createTag("on-boarding", { expectedCreationFingerprint: "bad" }),
     ).rejects.toMatchObject({ code: "validation_error" })
   })
+  it("holds a file tag that needs review and stores the file's other tags", async () => {
+    const { store } = await fixture()
+    const folder = await store.notes.addFolder({ name: "Vault" })
+    const { note } = await store.notes.saveFileNote({ folderId: folder.id, path: "a.md", title: "a", text: "a" })
+
+    expect(await store.notes.replaceFileTags(note.id, ["garden", "On-Boarding", "onboardings"])).toMatchObject({
+      tags: [{ tag: "garden" }],
+      held: [
+        { tag: "on-boarding", similar: ["onboarding"] },
+        { tag: "onboardings", similar: ["onboarding"] },
+      ],
+    })
+    expect((await store.knowledge.resolveVocabulary("onboardings")).matches).toEqual([])
+  })
   it("checks both kinds and explicit aliases without choosing a similar canonical target", async () => {
     const { store, project, tag } = await fixture()
     await store.knowledge.addVocabularyAlias({ kind: "tag", id: String(tag.id) }, "arrival")

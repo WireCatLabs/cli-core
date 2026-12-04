@@ -433,6 +433,7 @@ export {
 } from "./sqlite/note-search.js"
 export type {
   FileNoteInput,
+  HeldFileTag,
   Link,
   LinkInput,
   LinkListFilter,

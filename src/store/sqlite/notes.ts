@@ -150,6 +150,12 @@ export interface FileNoteInput {
 
 export type NoteTag = Label
 
+/** A file tag too close to an existing label: the owner reviews it before it is created, so it was not put on. */
+export interface HeldFileTag {
+  tag: string
+  similar: string[]
+}
+
 /** A stored document and the Google file id its links carry. */
 export interface MessageDocument {
   /** `document:<id>`, as `drive documents show` takes it. */
@@ -216,9 +222,11 @@ export interface NotesStore extends NoteSearch, ImportedDocuments, AddedSources,
   linkMessages(input: { documents: MessageDocument[]; since?: string }): Promise<number>
   /**
    * The tags a file states, replacing what its last import stated. A tag the owner added stays, even when
-   * the file stops stating it; a file tag the owner also added becomes the owner's.
+   * the file stops stating it; a file tag the owner also added becomes the owner's. A new tag that needs the owner's
+   * review (`tag-review.required`) is held, not created, and the file's other tags are still stored: an import
+   * never fails on it.
    */
-  replaceFileTags(documentId: string, tags: string[]): Promise<NoteTag[]>
+  replaceFileTags(documentId: string, tags: string[]): Promise<{ tags: NoteTag[]; held: HeldFileTag[] }>
   noteTags(reference: string): Promise<NoteTag[]>
   /** Tries every unresolved link against the people known now; answers how many it resolved. */
   resolveLinks(): Promise<number>
@@ -1040,8 +1048,21 @@ export const notesStoreOver = (context: StoreContext): Omit<NotesStore, keyof No
     replaceFileTags: async (documentId, tags) =>
       write(database, () => {
         const id = Number(documentRow(documentId).id)
-        const stated = [...new Set(tags.map(normalizeTag))]
-        const selected = [...new Set(stated.map((name) => ensureTag(context, name).id))]
+        const held: HeldFileTag[] = []
+        const kept = new Map<string, number>()
+        for (const name of new Set(tags.map(normalizeTag)))
+          try {
+            kept.set(name, ensureTag(context, name).id)
+          } catch (error) {
+            const details =
+              error instanceof CliError
+                ? (error.details as { reason?: string; candidates?: { name: string }[] } | undefined)
+                : undefined
+            if (details?.reason !== "tag-review.required") throw error
+            held.push({ tag: name, similar: (details?.candidates ?? []).map(({ name }) => name) })
+          }
+        const stated = [...kept.keys()]
+        const selected = [...new Set(kept.values())]
         database
           .prepare(
             "DELETE FROM taggings WHERE taggable_type = 'document' AND taggable_id = ? AND source = 'file' " +
@@ -1049,7 +1070,7 @@ export const notesStoreOver = (context: StoreContext): Omit<NotesStore, keyof No
           )
           .run(id, JSON.stringify(selected))
         addTags(context, { type: "document", id }, stated, "file")
-        return documentTags(id)
+        return { tags: documentTags(id), held }
       }),
     noteTags: async (reference) => {
       const note = anyNote(reference)
