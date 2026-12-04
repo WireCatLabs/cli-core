@@ -2,9 +2,9 @@ import type { ChildProcess } from "node:child_process"
 import { EventEmitter } from "node:events"
 import { PassThrough } from "node:stream"
 import { Command, CommanderError } from "commander"
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import type { AppIdentity } from "../ports/app.js"
-import { type CliEntry, type EntryContext, type EntryIo, startCli } from "./entry.js"
+import { CANCEL_GRACE_MS, type CliEntry, type EntryContext, type EntryIo, startCli } from "./entry.js"
 
 const APP: AppIdentity = {
   command: "demo",
@@ -19,6 +19,7 @@ const tty = <T extends object>(stream: T, isTTY: boolean) => Object.assign(strea
 const fakeIo = (given: { tty?: boolean; env?: NodeJS.ProcessEnv; argv?: string[] } = {}) => {
   const signals = new EventEmitter()
   const exits: number[] = []
+  const ended: number[] = []
   const spawned: { command: string; args: readonly string[]; child: EventEmitter & { unref: () => void } }[] = []
   const io: Partial<EntryIo> = {
     argv: ["node", "demo", ...(given.argv ?? [])],
@@ -29,17 +30,93 @@ const fakeIo = (given: { tty?: boolean; env?: NodeJS.ProcessEnv; argv?: string[]
     stderr: tty(new PassThrough(), given.tty ?? false),
     signals: signals as unknown as EntryIo["signals"],
     setExitCode: (code) => exits.push(code),
+    exit: (code) => {
+      ended.push(code)
+    },
     spawn: (command, args) => {
       const child = Object.assign(new EventEmitter(), { unref: vi.fn() })
       spawned.push({ command, args, child })
       return child as unknown as ChildProcess
     },
   }
-  return { io, signals, exits, spawned }
+  return { io, signals, exits, ended, spawned }
 }
 
 const start = (io: Partial<EntryIo>, run: CliEntry["run"], fail: CliEntry["fail"] = () => 1) =>
   startCli({ app: APP, io, run, fail })
+
+const neverEnds = () => new Promise<undefined>(() => {})
+
+describe("startCli with a command that ignores its cancellation", () => {
+  afterEach(() => vi.useRealTimers())
+
+  it("**ends the process with 143 after the grace period on SIGTERM**, and reports the cancellation", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const { io, signals, ended } = fakeIo({ argv: ["search", "all", "pallets"] })
+    const fail = vi.fn((_error: unknown, _entry: EntryContext) => 1)
+    void start(io, neverEnds, fail)
+    await vi.advanceTimersByTimeAsync(0)
+    signals.emit("SIGTERM")
+    await vi.advanceTimersByTimeAsync(CANCEL_GRACE_MS - 1)
+    expect(ended).toEqual([])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(ended).toEqual([143])
+    expect(fail.mock.calls[0]?.[0]).toMatchObject({ code: "cancelled", message: "command interrupted by SIGTERM" })
+  })
+
+  it("ends at once on a second signal, with 130 for SIGINT", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const { io, signals, ended } = fakeIo({ argv: ["search", "all", "pallets"] })
+    void start(io, neverEnds)
+    await vi.advanceTimersByTimeAsync(0)
+    signals.emit("SIGINT")
+    signals.emit("SIGINT")
+    expect(ended).toEqual([130])
+    await vi.advanceTimersByTimeAsync(CANCEL_GRACE_MS)
+    expect(ended).toEqual([130])
+  })
+
+  it("lets a sync reach its safe point after one signal", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const { io, signals, ended } = fakeIo({ argv: ["tg", "sync"] })
+    void start(io, neverEnds)
+    await vi.advanceTimersByTimeAsync(0)
+    signals.emit("SIGTERM")
+    await vi.advanceTimersByTimeAsync(CANCEL_GRACE_MS * 10)
+    expect(ended).toEqual([])
+  })
+
+  it("**ends a command past its deadline** with the CLI's code for the timeout", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const { io, ended } = fakeIo({ argv: ["search", "all", "pallets"] })
+    const fail = vi.fn((_error: unknown, _entry: EntryContext) => 9)
+    let signal: AbortSignal | undefined
+    void startCli({
+      app: APP,
+      io,
+      fail,
+      deadlineMs: (args) => (args[0] === "search" ? 60_000 : undefined),
+      run: (entry) => {
+        signal = entry.signal
+        return neverEnds()
+      },
+    })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(signal?.aborted).toBe(true)
+    expect(ended).toEqual([])
+    await vi.advanceTimersByTimeAsync(CANCEL_GRACE_MS)
+    expect(ended).toEqual([9])
+    expect(fail.mock.calls[0]?.[0]).toMatchObject({ code: "timeout" })
+  })
+
+  it("clears its timers when the command ends in time", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const { io, ended } = fakeIo({ argv: ["search", "all", "pallets"] })
+    await startCli({ app: APP, io, fail: () => 1, deadlineMs: () => 1000, run: async () => 0 })
+    await vi.advanceTimersByTimeAsync(CANCEL_GRACE_MS * 2)
+    expect(ended).toEqual([])
+  })
+})
 
 describe("startCli", () => {
   it("**sets the code the program returns** and takes its signal listeners away after", async () => {

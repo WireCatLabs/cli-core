@@ -44,8 +44,13 @@ export interface EntryIo {
   stderr: NodeJS.WritableStream & { isTTY?: boolean }
   signals: Pick<NodeJS.Process, "on" | "off">
   setExitCode: (code: number) => void
+  /** Ends the process now: a command that ignored its cancellation past the grace period. */
+  exit: (code: number) => void
   spawn: (command: string, args: readonly string[], options: SpawnOptions) => ChildProcess
 }
+
+/** How long a cancelled command may take to stop on its own before the process ends anyway. */
+export const CANCEL_GRACE_MS = 5000
 
 export interface CliEntry {
   app: AppIdentity
@@ -63,6 +68,11 @@ export interface CliEntry {
   notifications?: boolean
   /** Swap a system SQLite that cannot hold the store before anything runs (`ensureSqlite`). */
   sqlite?: boolean
+  /**
+   * The longest the command on these arguments may run, or undefined for no bound. Past it the command is cancelled
+   * with a `timeout` error, and ended after the grace period if it does not stop.
+   */
+  deadlineMs?: (args: readonly string[]) => number | undefined
   io?: Partial<EntryIo>
 }
 
@@ -77,6 +87,7 @@ const processIo = (): EntryIo => ({
   setExitCode: (code) => {
     process.exitCode = code
   },
+  exit: (code) => process.exit(code),
   spawn,
 })
 
@@ -103,10 +114,46 @@ export const startCli = async (entry: CliEntry): Promise<void> => {
   const controller = new AbortController()
   let closed = false
   let unwritable = false
+  let settled = false
+  let forced: ReturnType<typeof setTimeout> | undefined
+  // Cancelling is cooperative: work that never reads its signal ran on after SIGTERM, a `search all` for 11 hours.
+  // A sync stops at its next safe point however long its page takes, so only a second signal ends it early.
+  const waitsForSafePoint = args.includes("sync")
+  const reported = (reason: CliError): number | undefined => {
+    try {
+      return entry.fail(reason, context)
+    } catch {
+      return undefined
+    }
+  }
+  const forceEnd = (reason: CliError, code?: number) => {
+    if (settled) return
+    settled = true
+    const failed = reported(reason)
+    io.exit(code ?? failed ?? 1)
+  }
+  const cancel = (reason: CliError, code?: number) => {
+    if (controller.signal.aborted) return forceEnd(reason, code)
+    controller.abort(reason)
+    if (waitsForSafePoint) return
+    forced = setTimeout(() => forceEnd(reason, code), CANCEL_GRACE_MS)
+    forced.unref?.()
+  }
   const interrupted = (signal: "SIGINT" | "SIGTERM") => () =>
-    controller.abort(
+    cancel(
       new CliError("cancelled", `command interrupted by ${signal}`, { reason: signal, retryable: false }),
+      signal === "SIGINT" ? 130 : 143,
     )
+  let deadline: ReturnType<typeof setTimeout> | undefined
+  const startDeadline = (limit: number | undefined) => {
+    if (limit === undefined) return
+    const reason = new CliError("timeout", `the command did not finish in ${Math.round(limit / 1000)} s`, {
+      reason: "command.timed-out",
+      retryable: false,
+    })
+    deadline = setTimeout(() => cancel(reason), limit)
+    deadline.unref?.()
+  }
   const sigint = interrupted("SIGINT")
   const sigterm = interrupted("SIGTERM")
   const outputFailed = (error: NodeJS.ErrnoException) => {
@@ -148,6 +195,8 @@ export const startCli = async (entry: CliEntry): Promise<void> => {
   let code: number | undefined
   try {
     if (entry.sqlite) await ensureSqlite()
+    // After the SQLite swap: a parent that relays to its restarted child must not end it early.
+    startDeadline(entry.deadlineMs?.(args))
     io.signals.on("SIGINT", sigint).on("SIGTERM", sigterm)
     io.stdout.on("error", outputFailed)
     io.stderr.on("error", outputFailed)
@@ -164,6 +213,9 @@ export const startCli = async (entry: CliEntry): Promise<void> => {
   } catch (error) {
     code = commanderExit(error) ?? entry.fail(error, context)
   } finally {
+    settled = true
+    clearTimeout(forced)
+    clearTimeout(deadline)
     io.signals.off("SIGINT", sigint).off("SIGTERM", sigterm)
     release()
   }

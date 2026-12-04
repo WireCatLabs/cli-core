@@ -13,6 +13,7 @@ AppIdentity · interface · sends?: true;
 AppIdentity · interface · requestMs?: number;
 AppIdentity · interface · errors?: AppErrors;
 AppIdentity · interface · }
+CANCEL_GRACE_MS · const · export declare const CANCEL_GRACE_MS = 5000;
 CliEntry · interface · export interface CliEntry {
 CliEntry · interface · app: AppIdentity;
 CliEntry · interface · run: (entry: EntryContext) => Promise<number | undefined>;
@@ -21,6 +22,7 @@ CliEntry · interface · interactive?: (args: readonly string[], tty: boolean) =
 CliEntry · interface · reasons?: readonly ErrorReason[];
 CliEntry · interface · notifications?: boolean;
 CliEntry · interface · sqlite?: boolean;
+CliEntry · interface · deadlineMs?: (args: readonly string[]) => number | undefined;
 CliEntry · interface · io?: Partial<EntryIo>;
 CliEntry · interface · }
 EntryContext · interface · export interface EntryContext {
@@ -49,6 +51,7 @@ EntryIo · interface · isTTY?: boolean;
 EntryIo · interface · };
 EntryIo · interface · signals: Pick<NodeJS.Process, "on" | "off">;
 EntryIo · interface · setExitCode: (code: number) => void;
+EntryIo · interface · exit: (code: number) => void;
 EntryIo · interface · spawn: (command: string, args: readonly string[], options: SpawnOptions) => ChildProcess;
 EntryIo · interface · }
 SqliteRuntime · interface · export interface SqliteRuntime {

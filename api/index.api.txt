@@ -660,6 +660,7 @@ CliEntry · interface · interactive?: (args: readonly string[], tty: boolean) =
 CliEntry · interface · reasons?: readonly ErrorReason[];
 CliEntry · interface · notifications?: boolean;
 CliEntry · interface · sqlite?: boolean;
+CliEntry · interface · deadlineMs?: (args: readonly string[]) => number | undefined;
 CliEntry · interface · io?: Partial<EntryIo>;
 CliEntry · interface · }
 Closeable · interface · export interface Closeable {
@@ -988,6 +989,7 @@ EntryIo · interface · isTTY?: boolean;
 EntryIo · interface · };
 EntryIo · interface · signals: Pick<NodeJS.Process, "on" | "off">;
 EntryIo · interface · setExitCode: (code: number) => void;
+EntryIo · interface · exit: (code: number) => void;
 EntryIo · interface · spawn: (command: string, args: readonly string[], options: SpawnOptions) => ChildProcess;
 EntryIo · interface · }
 EventSink · type · export type EventSink = (event: DiagnosticEvent) => void;
