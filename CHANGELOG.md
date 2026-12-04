@@ -5,6 +5,16 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.13.1 — 05.12.2026
+
+### Fixed
+
+- **`server install` names the package's pnpm link, not its versioned store folder.** pnpm 11's launcher runs the
+  script inside `<global>/.pnpm/<package>@<version>_…/`, so the systemd unit and the launchd job named that folder,
+  and the service failed once an upgrade or `pnpm store prune` removed it. The unit now names
+  `<global>/node_modules/<package>/…`, the link pnpm repoints on every upgrade, when that link leads to the same
+  script. Installs with npm, nvm or from a checkout are unchanged.
+
 ## 3.13.0 — 04.12.2026
 
 ### Added
