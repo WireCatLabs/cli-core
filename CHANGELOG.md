@@ -5,6 +5,17 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.12.6 — 04.12.2026
+
+### Fixed
+
+- **`meetings sync --meeting` keeps the meeting's files, and its refusal names a real option.** It now reads the
+  source's `files` as `meetings sync` does, so a call's recording is stored with the call; a file that cannot be read
+  is a warning and the meeting is still kept. A plain `meetings show` still downloads nothing. A source that cannot
+  read one meeting by its id (or, for `--query`, find meetings) was refused with "use --backend archive or both", an
+  option `meetings sync` does not have; the refusal now says `meetings sync` without `--meeting` (or `--query`) brings
+  new meetings. Zoom and Google Meet return no files, so their `sync --meeting` is unchanged.
+
 ## 3.12.5 — 04.12.2026
 
 ### Added
