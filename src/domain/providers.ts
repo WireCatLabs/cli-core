@@ -47,6 +47,8 @@ export const PROVIDERS: readonly ProviderEntry[] = [
   { name: "max-bot", kind: "messages", aliases: [] },
   { name: "whatsapp", kind: "messages", aliases: ["wa"], command: "wa", opens: MESSENGER_OPENS },
   { name: "whatsapp-bot", kind: "messages", aliases: ["wa-bot"] },
+  // Seeded: slk writes its entry only when it signs in, so a store filled from a Slack export alone would skip it.
+  { name: "slack", kind: "messages", aliases: ["slk"], command: "slk", opens: MESSENGER_OPENS },
   { name: "email", kind: "mail", aliases: [] },
   { name: "notes", kind: "notes", aliases: [] },
   { name: "local", kind: "notes", aliases: [] },
@@ -95,6 +97,7 @@ const LABELS: Readonly<Record<string, string>> = {
   "max-bot": "MAX bot",
   whatsapp: "WhatsApp",
   "whatsapp-bot": "WhatsApp bot",
+  slack: "Slack",
   "google-drive": "Google Drive",
   "google-meet": "Google Meet",
   added: "added by hand",

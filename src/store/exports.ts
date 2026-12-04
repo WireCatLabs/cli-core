@@ -32,6 +32,7 @@ export {
   type BusinessSearch,
   type BusinessSearchStore,
   type BusinessSource,
+  businessHitTime,
 } from "./sqlite/business-search.js"
 export type { ChatActivityCount } from "./sqlite/chat-activity-counts.js"
 export type { ChatRekey, ChatRekeys } from "./sqlite/chat-rekey.js"

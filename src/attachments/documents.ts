@@ -83,9 +83,10 @@ const rootIs = (node: Node, name: string, namespaces: string[]) => {
 
 const target = (owner: string, reference: string) => {
   const decoded = decodeURIComponent(reference.split(/[?#]/)[0] ?? "")
-  if (/^[a-z][a-z0-9+.-]*:|^[\\/]|\\/i.test(decoded) || [...decoded].some((character) => character.charCodeAt(0) < 32))
+  if (/^[a-z][a-z0-9+.-]*:|^\/\/|\\/i.test(decoded) || [...decoded].some((character) => character.charCodeAt(0) < 32))
     throw new Error("external_part")
-  const path = posix.normalize(posix.join(posix.dirname(owner), decoded))
+  // A target starting with `/` names a part from the package root (OPC); openpyxl writes its worksheets so.
+  const path = posix.normalize(decoded.startsWith("/") ? decoded.slice(1) : posix.join(posix.dirname(owner), decoded))
   if (path.startsWith("../") || !path || path === ".") throw new Error("external_part")
   return path
 }

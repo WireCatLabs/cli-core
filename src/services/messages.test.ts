@@ -321,6 +321,21 @@ describe("searchStore", () => {
     expect(everything.skipped).toEqual([unknown("test-bot:1"), unknown("test-bot:2")])
   })
 
+  it("**searches a Slack account slk never registered**, as a store filled from a Slack export holds", async () => {
+    const store = await keptStore()
+    const slack = { provider: "slack", account: "U07HD0001" }
+    await store.chats.saveChats(slack, [chat])
+    await store.messages.saveMessages(slack, "7", [said("41", "8", "harbour budget")], { via: "history" })
+
+    const everything = await searchAll(store, account, { text: "harbour", limit: 10, only: ["messages"] })
+    expect(everything.items.map(({ ref }) => ref)).toContain("msg:slack/U07HD0001/7/41")
+    expect(everything.skipped ?? []).toEqual([])
+    for (const source of ["slack", "slk", "slk:U07HD0001"])
+      expect(locators(await searchStore(store, account, { text: "harbour", source, limit: 10 }))).toEqual([
+        "msg:slack/U07HD0001/7/41",
+      ])
+  })
+
   it("**--source takes a registered alias**, bare or with an account", async () => {
     const store = await shared({ registered: false })
     await registerProvider(store, { name: "test-bot", kind: "messages", aliases: ["tb"], command: "test" })

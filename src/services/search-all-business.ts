@@ -1,5 +1,11 @@
 import { INTERNAL_NOTES } from "../domain/providers.js"
-import { type AccountKey, BUSINESS_FIND_MAX, type BusinessHit, type MessageStore } from "../store/store.js"
+import {
+  type AccountKey,
+  BUSINESS_FIND_MAX,
+  type BusinessHit,
+  businessHitTime,
+  type MessageStore,
+} from "../store/store.js"
 import type { SearchAllItem } from "./search-all.js"
 
 /** The account a hit of the owner's own invoice, product or wallet names: no import made it. */
@@ -49,7 +55,7 @@ export const searchBusiness = async (
       ref: hit.ref,
       ...placeOf(hit),
       title: titles.get(hit.ref)?.title ?? null,
-      timestamp: new Date(hit.updatedAt).toISOString(),
+      timestamp: new Date(businessHitTime(hit)).toISOString(),
       text: hit.text,
       review: hit.review,
       ...(hit.source === undefined ? {} : { sourceRecord: hit.source }),

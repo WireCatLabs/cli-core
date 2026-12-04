@@ -170,6 +170,14 @@ describe("search all, business lane", () => {
     expect(found.items.map((hit) => hit.kind)).toEqual([kind])
   })
 
+  it("dates a statement line and a payment by the day they happened, not by the import", async () => {
+    const store = await fixture()
+    const timeOf = async (text: string) => (await business(store, text, [ALPHA])).items[0]?.timestamp
+    expect(await timeOf('"REF-5521"')).toBe("2026-11-01T12:00:00.000Z")
+    expect(await timeOf('"wire 4410"')).toBe("2026-11-01T12:00:00.000Z")
+    expect(Date.parse((await timeOf('"main card"')) ?? "")).toBeGreaterThan(Date.parse("2026-11-02"))
+  })
+
   it("finds an invoice and a payment by the name of the other side", async () => {
     const store = await fixture()
     const found = await business(store, '"nimbus labs"')

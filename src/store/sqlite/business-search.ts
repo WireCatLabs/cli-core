@@ -42,6 +42,8 @@ export interface BusinessHit {
   text: string
   /** Epoch ms. */
   updatedAt: number
+  /** The day it happened (`YYYY-MM-DD`): a statement line's, an invoice's issue, a payment's, an order's, a signing. */
+  date?: string
 }
 
 /**
@@ -66,19 +68,20 @@ const DECIDED = `${LIVE} AND x.review <> 'rejected'`
 /** Each kind's searched text as columns `f1…`; a `NULL` column is left out. */
 const SEARCHED: Record<BusinessKind, string> = {
   invoice:
-    `SELECT x.id, x.review, x.source, x.updated_at, x.number AS f1, ${partyName("c")} AS f2, ` +
+    `SELECT x.id, x.review, x.source, x.updated_at, x.issue_date AS dated, x.number AS f1, ${partyName("c")} AS f2, ` +
     "(SELECT group_concat(description, char(10)) FROM invoice_lines WHERE invoice_id = x.id) AS f3 FROM invoices x " +
     `${party("x.counterparty_type", "x.counterparty_id", "c")} WHERE ${DECIDED}`,
   payment:
-    "SELECT x.id, x.review, x.source, x.updated_at, x.reference AS f1, " +
+    "SELECT x.id, x.review, x.source, x.updated_at, x.payment_date AS dated, x.reference AS f1, " +
     `${partyName("r")} AS f2, ${partyName("e")} AS f3 FROM payments x ` +
     `${party("x.payer_type", "x.payer_id", "r")} ${party("x.payee_type", "x.payee_id", "e")} WHERE ${DECIDED}`,
   order:
-    "SELECT x.id, x.review, x.source, x.updated_at, x.number AS f1, x.supplier_name AS f2, " +
+    "SELECT x.id, x.review, x.source, x.updated_at, x.order_date AS dated, x.number AS f1, x.supplier_name AS f2, " +
     "(SELECT group_concat(description, char(10)) FROM order_lines WHERE order_id = x.id) AS f3 " +
     `FROM orders x WHERE ${DECIDED}`,
   contract:
-    "SELECT x.id, x.review, x.source, x.updated_at, x.name AS f1, x.number AS f2 FROM contracts x " +
+    "SELECT x.id, x.review, x.source, x.updated_at, x.signed_date AS dated, x.name AS f1, x.number AS f2 " +
+    "FROM contracts x " +
     `WHERE ${DECIDED}`,
   subscription: `SELECT x.id, x.review, x.source, x.updated_at, x.name AS f1 FROM subscriptions x WHERE ${DECIDED}`,
   product:
@@ -89,8 +92,8 @@ const SEARCHED: Record<BusinessKind, string> = {
     `FROM financial_accounts x WHERE ${LIVE}`,
   // About 220 ms for 100,000 statement lines on a laptop (measured 2026-12-02): cheaper than an index kept in step.
   transaction:
-    "SELECT x.id, x.review, x.source, x.updated_at, x.description AS f1, x.counterparty_name AS f2, " +
-    `x.reference AS f3 FROM financial_transactions x WHERE ${DECIDED}`,
+    "SELECT x.id, x.review, x.source, x.updated_at, x.statement_date AS dated, x.description AS f1, " +
+    `x.counterparty_name AS f2, x.reference AS f3 FROM financial_transactions x WHERE ${DECIDED}`,
 }
 
 const FIELDS = ["f1", "f2", "f3"] as const
@@ -121,7 +124,17 @@ interface Matched {
   parts: string[]
   score: number
   updatedAt: number
+  date: string | undefined
 }
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/
+
+/**
+ * When a hit happened, epoch ms: its day at noon UTC, the same day in every time zone, else its last change. An
+ * import's rows are all changed at the import, so only the day tells March's payments from April's.
+ */
+export const businessHitTime = ({ date, updatedAt }: { date?: string | undefined; updatedAt: number }): number =>
+  date === undefined ? updatedAt : Date.parse(`${date}T12:00:00.000Z`)
 
 export const businessSearchOver = ({ database }: StoreContext): BusinessSearchStore => {
   const matchedOf = (kind: BusinessKind, wanted: string[], anyWord: boolean, unwanted: string[]): Matched[] =>
@@ -150,6 +163,7 @@ export const businessSearchOver = ({ database }: StoreContext): BusinessSearchSt
             parts,
             score,
             updatedAt: Number(row.updated_at),
+            date: typeof row.dated === "string" && DAY.test(row.dated) ? row.dated : undefined,
           },
         ]
       })
@@ -193,7 +207,8 @@ export const businessSearchOver = ({ database }: StoreContext): BusinessSearchSt
     const within = accounts === undefined ? undefined : new Set(accounts.map(keyOf))
     // Numbers and names are short; folding them here is cheaper than an index the store would keep in step.
     const matched = BUSINESS_KINDS.flatMap((kind) => matchedOf(kind, wanted, anyWord, unwanted)).sort(
-      (a, b) => b.score - a.score || b.updatedAt - a.updatedAt || a.kind.localeCompare(b.kind) || b.id - a.id,
+      (a, b) =>
+        b.score - a.score || businessHitTime(b) - businessHitTime(a) || a.kind.localeCompare(b.kind) || b.id - a.id,
     )
     // Without a scope only the page needs its records; with one, every match is checked against it first.
     const candidates = within === undefined ? matched.slice(0, most + 1) : matched.filter((one) => one.imported)
@@ -218,6 +233,7 @@ export const businessSearchOver = ({ database }: StoreContext): BusinessSearchSt
         ...(source === undefined ? {} : { source }),
         text: lineOf(one.parts),
         updatedAt: one.updatedAt,
+        ...(one.date === undefined ? {} : { date: one.date }),
       }
     })
     return pageOfRows(hits, most)

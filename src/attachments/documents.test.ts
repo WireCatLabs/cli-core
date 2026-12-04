@@ -52,6 +52,19 @@ describe("digital document text", () => {
     const text = await textOf("xlsx", sheetEntries())
     expect(text).toBe("# First\nRow 2: C: 12; D: =1+1\n\n# Second\nRow 7: B: sharedneedle")
   })
+  it("reads a workbook whose relationships name parts from the package root, as openpyxl writes them", async () => {
+    const rooted = sheetEntries()
+    rooted["xl/_rels/workbook.xml.rels"] =
+      rooted["xl/_rels/workbook.xml.rels"]?.replace('Target="worksheets/one.xml"', 'Target="/xl/worksheets/one.xml"') ??
+      ""
+    expect(await textOf("xlsx", rooted)).toBe("# First\nRow 2: C: 12; D: =1+1\n\n# Second\nRow 7: B: sharedneedle")
+    for (const outside of ["/../escape.xml", "//example.test/sheet.xml"]) {
+      const escaping = sheetEntries()
+      escaping["xl/_rels/workbook.xml.rels"] =
+        escaping["xl/_rels/workbook.xml.rels"]?.replace('Target="worksheets/one.xml"', `Target="${outside}"`) ?? ""
+      expect(await read("xlsx", escaping)).toMatchObject({ status: "unreadable" })
+    }
+  })
   it("returns an XLSX workbook's cells per worksheet", async () => {
     const sheets = await readSpreadsheet(zip(sheetEntries()), "xlsx")
     expect(sheets.map((sheet) => sheet.name)).toEqual(["First", "Second"])
