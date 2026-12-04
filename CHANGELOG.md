@@ -5,6 +5,32 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.12.14 — 04.12.2026
+
+### Added
+
+- **Bitrix24 calls are a recording rule source (`b24`).** A rule takes the calls `b24 <profile> meetings sync` stored,
+  with their direction, outcome, client and transcript, as it takes Beeline's and Asterisk's. A call with no
+  transcript yet is sent to `b24 <profile> meetings transcribe`, as for the other phone sources.
+- **`meetings list manager:<id>` finds the phone calls one employee took or made**, stored or only on the service:
+  the phone system's own id of the participant a phone-line source marked `manager`. A source's `find` may declare
+  `manager` in `finds.fields` to send it to the service; a meeting without such a participant (Zoom, Meet) never
+  matches. `managerMatches(node, ids)` is the evaluator's relation for a host that holds meetings outside SQL.
+
+### Fixed
+
+- **The shipped `crm-note` prompt no longer states a misheard number as fact.** Speech recognition gets prices and
+  sums wrong, so the prompt asks the model to check each one against the conversation and the deal and to mark a
+  doubtful one as doubtful. Every shipped prompt now shows the open deal's amount, which it loaded and left out.
+- **A `serve` unit that keeps crashing now stops and alerts the owner.** The systemd unit carries
+  `StartLimitIntervalSec=1800` and `StartLimitBurst=20`: past 20 starts in 30 minutes systemd stops it in the failed
+  state, which runs `OnFailure=` (the owner's `wirecat-alert@` unit, where installed). Before, systemd's default limit
+  (5 starts in 10 seconds) never tripped with `RestartSec=30`, so a serve that crashed at once restarted forever and
+  nobody heard. With `RestartSec=30`, a serve that crashes on start stops after about 10 minutes; one that runs over
+  a minute before each crash still never reaches the limit. `server start` and `server restart` clear the counter
+  (`systemctl --user reset-failed`), so a start by hand after the fix is not refused for the rest of the 30 minutes.
+  `server install` rewrites the unit.
+
 ## 3.12.13 — 04.12.2026
 
 ### Fixed
