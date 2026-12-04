@@ -5,7 +5,7 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
-## 3.12.14 — 04.12.2026
+## 3.13.0 — 04.12.2026
 
 ### Added
 
@@ -16,6 +16,15 @@ shape of this file.
   the phone system's own id of the participant a phone-line source marked `manager`. A source's `find` may declare
   `manager` in `finds.fields` to send it to the service; a meeting without such a participant (Zoom, Meet) never
   matches. `managerMatches(node, ids)` is the evaluator's relation for a host that holds meetings outside SQL.
+
+### Changed — may break callers
+
+- **`notes.replaceFileTags` holds a tag that needs review instead of failing the import.** A file tag too close to
+  an existing label (`budgets` beside `budget`, score 0.65 or more) used to throw `tag-review.required` and fail the
+  whole import, on every sync, with no way for the owner to clear it. Now that tag is held: not created, not put on
+  the note. The file's other tags are stored, and the method answers `{ tags, held: [{ tag, similar }] }` instead of
+  the bare tag list, so the importer can report it. Tags that differ only by case were never affected: they are one
+  tag.
 
 ### Fixed
 
@@ -30,6 +39,11 @@ shape of this file.
   a minute before each crash still never reaches the limit. `server start` and `server restart` clear the counter
   (`systemctl --user reset-failed`), so a start by hand after the fix is not refused for the rest of the 30 minutes.
   `server install` rewrites the unit.
+
+### Security
+
+- **cli-base 3.2.8, with cross-spawn 7.1.1** (GHSA-w3gc-668g-rf8f, high). cli-base 3.2.7 pinned cross-spawn 7.1.0, so
+  `npm audit` failed and the release gate stopped every cli-core release. The peer range is now `^3.2.8`.
 
 ## 3.12.13 — 04.12.2026
 
