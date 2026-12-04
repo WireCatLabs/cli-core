@@ -12,7 +12,7 @@ export const openAppStore = async (
     app,
     provider,
     readOnly = false,
-  }: { app: Pick<AppIdentity, "command" | "storeKey" | "version">; provider: ProviderEntry; readOnly?: boolean },
+  }: { app: Pick<AppIdentity, "command" | "version">; provider: ProviderEntry; readOnly?: boolean },
 ): Promise<MessageStore> => {
   const { ensureSqlite } = await import("../sqlite-runtime.js")
   await ensureSqlite()

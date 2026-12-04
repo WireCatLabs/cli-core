@@ -4493,7 +4493,7 @@ notIndexedGap · const · }[];
 notIndexedGap · const · };
 observedCounters · const · export declare const observedCounters: (message: Message, observedAt: string, fields: readonly CounterField[], source?: CounterObservation["source"]) => Message;
 openAppStore · const · export declare const openAppStore: (env: NodeJS.ProcessEnv, { app, provider, readOnly, }: {
-openAppStore · const · app: Pick<AppIdentity, "command" | "storeKey" | "version">;
+openAppStore · const · app: Pick<AppIdentity, "command" | "version">;
 openAppStore · const · provider: ProviderEntry;
 openAppStore · const · readOnly?: boolean;
 openAppStore · const · }) => Promise<MessageStore>;
