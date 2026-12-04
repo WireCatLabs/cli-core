@@ -6,6 +6,11 @@ import type { AppErrors } from "../errors/reasons.js"
 export interface AppIdentity {
   /** `tg`, `max` — in usage lines and in every message that tells somebody what to type. */
   command: string
+  /**
+   * The name its saved data is keyed by: profiles in the shared store, its entry in the store's client list, its
+   * timers. `command` when unset; a CLI whose typed word changed keeps the old one here, so its data stays found.
+   */
+  storeKey?: string
   /** `tg-cli` — the directory name under the OS conventions, and the keyring service. */
   appName: string
   /** `TG` gives `TG_PROFILE`, `TG_TIMEOUT`, `TG_CONFIG_DIR`… */
@@ -40,6 +45,9 @@ export interface AppIdentity {
 
 /** @experimental */
 export const envName = (app: AppIdentity, name: string): string => `${app.envPrefix}_${name}`
+
+/** The name the CLI's saved data is keyed by: `storeKey`, else `command`. */
+export const storeKeyOf = (app: Pick<AppIdentity, "command" | "storeKey">): string => app.storeKey ?? app.command
 
 const locking = (value: string | undefined) => value !== undefined && value.trim() !== "" && value !== "0"
 

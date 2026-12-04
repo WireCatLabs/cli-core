@@ -1,7 +1,7 @@
 import { rmSync } from "node:fs"
 import { join } from "node:path"
 import { CliError, writeSecurely } from "@wirecat/cli-base"
-import type { AppIdentity } from "../ports/app.js"
+import { type AppIdentity, storeKeyOf } from "../ports/app.js"
 import type { Schedule } from "./schedules.js"
 import type { ServerSystem } from "./system.js"
 import { describeWhen, localStamp, onCalendar, type Slot, slotsOf, WEEKDAYS, type When, WINDOWS_DAYS } from "./when.js"
@@ -29,7 +29,7 @@ const checked = async (system: ServerSystem, env: NodeJS.ProcessEnv, argv: strin
 
 export const systemdTimer = (app: AppIdentity, system: ServerSystem, env: NodeJS.ProcessEnv, home: string): Timer => {
   const folder = join(env.XDG_CONFIG_HOME ?? join(home, ".config"), "systemd", "user")
-  const unit = (name: string) => `${app.command}-schedule-${name}`
+  const unit = (name: string) => `${storeKeyOf(app)}-schedule-${name}`
   return {
     where: (name) => join(folder, `${unit(name)}.timer`),
     install: async (schedule, argv) => {

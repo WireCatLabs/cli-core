@@ -4,6 +4,7 @@ import { annotate } from "@wirecat/cli-base/commands"
 import { Command } from "commander"
 import * as v from "valibot"
 import type { Chat, Message } from "../../domain/models.js"
+import { storeKeyOf } from "../../ports/app.js"
 import { accountHome, inOwnerFolder, storePath } from "../../store/path.js"
 import { type AccountKey, type MessageStore, openStore } from "../../store/store.js"
 import { changesStore, LOCAL_WRITE } from "../effects.js"
@@ -179,9 +180,14 @@ export const storeImportCommand = (messenger: Messenger): Command =>
           return
         }
         const answer = await context.run(async () => {
-          const store = await openStore({ env, command, version: messenger.app.version })
+          const store = await openStore({
+            env,
+            command,
+            storeKey: storeKeyOf(messenger.app),
+            version: messenger.app.version,
+          })
           try {
-            const mapped = (await store.accounts.profiles())[command]?.[profile]
+            const mapped = (await store.accounts.profiles())[storeKeyOf(messenger.app)]?.[profile]
             if (mapped && (mapped.provider !== key.provider || mapped.account !== key.account))
               throw new CliError(
                 "validation_error",
@@ -190,7 +196,7 @@ export const storeImportCommand = (messenger: Messenger): Command =>
               )
             const before = await heldCounts(store, key)
             await store.accounts.saveAccount(key, { name: file.account.name })
-            await store.accounts.saveProfile(command, profile, key)
+            await store.accounts.saveProfile(storeKeyOf(messenger.app), profile, key)
             rememberAccount(messenger.app, profile, key.account, env)
             await store.people.savePeople(key, [file.account, ...people])
             await fill(store, key, { chats, messages })

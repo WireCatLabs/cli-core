@@ -1,6 +1,7 @@
 # @wirecat/cli-core "./start": the stable API, written by cli-dev api-report. Do not edit.
 AppIdentity · interface · export interface AppIdentity {
 AppIdentity · interface · command: string;
+AppIdentity · interface · storeKey?: string;
 AppIdentity · interface · appName: string;
 AppIdentity · interface · envPrefix: string;
 AppIdentity · interface · description: string;

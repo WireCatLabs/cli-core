@@ -1,5 +1,5 @@
 import type { ProviderEntry } from "../domain/providers.js"
-import type { AppIdentity } from "../ports/app.js"
+import { type AppIdentity, storeKeyOf } from "../ports/app.js"
 import type { MessageStore } from "../store/store.js"
 
 /**
@@ -12,7 +12,7 @@ export const openAppStore = async (
     app,
     provider,
     readOnly = false,
-  }: { app: Pick<AppIdentity, "command" | "version">; provider: ProviderEntry; readOnly?: boolean },
+  }: { app: Pick<AppIdentity, "command" | "storeKey" | "version">; provider: ProviderEntry; readOnly?: boolean },
 ): Promise<MessageStore> => {
   const { ensureSqlite } = await import("../sqlite-runtime.js")
   await ensureSqlite()
@@ -21,6 +21,7 @@ export const openAppStore = async (
     path: storePath(env),
     env,
     command: app.command,
+    storeKey: storeKeyOf(app),
     version: app.version,
     ...(readOnly ? { readOnly } : {}),
   })

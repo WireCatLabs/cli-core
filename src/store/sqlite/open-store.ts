@@ -40,6 +40,8 @@ export interface StoreOptions {
   now?: () => number
   /** The CLI's own name, for the advice a failed migration gives. */
   command?: string
+  /** The name its saved data is keyed by (`AppIdentity.storeKey`), when it is not `command`. */
+  storeKey?: string
   /** The CLI's own version: with `command`, recorded in the store so an upgrade can name the CLIs it locks out. */
   version?: string
   /** Where the notice of an upgrade that locks other CLIs out goes; stderr, since stdout may carry JSON or MCP. */
@@ -115,6 +117,7 @@ export const openStoreContext = async (
     env,
     now = Date.now,
     command,
+    storeKey,
     version,
     warn = (line) => process.stderr.write(`${line}\n`),
     readOnly = false,
@@ -146,6 +149,7 @@ export const openStoreContext = async (
         migrations,
         now,
         command,
+        ...(storeKey ? { storeKey } : {}),
         ...(version && whole ? { version } : {}),
         rollback: { store: file, warn },
       })

@@ -20,7 +20,7 @@ import { type ServerSystem, thisMachine } from "../background/system.js"
 import { locationVariables, platformFor, type Unit } from "../background/units.js"
 import type { Provider } from "../domain/models.js"
 import { httpLockFile } from "../mcp/http/state.js"
-import type { AppIdentity } from "../ports/app.js"
+import { type AppIdentity, storeKeyOf } from "../ports/app.js"
 import { sendsPathFor } from "../sends/journal.js"
 import { accountHome, inOwnerFolder, settled, storePath } from "../store/path.js"
 import { openStore } from "../store/store.js"
@@ -470,7 +470,7 @@ const accountRemoveCommandDefinition = (
           const store = await openStore({ env, command: app.command })
           try {
             await store.accounts.purge(account)
-            await store.accounts.forgetProfile(app.command, profile)
+            await store.accounts.forgetProfile(storeKeyOf(app), profile)
           } finally {
             await store.close()
           }

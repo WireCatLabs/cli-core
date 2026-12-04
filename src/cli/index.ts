@@ -69,7 +69,7 @@ export { callMeetingSeriesInventoryTool, meetingSeriesInventoryTool } from "../m
 export { registerLinkConversationsPrompt } from "../mcp/prompts.js"
 export { agentBody, agentJson, agentResult, UNTRUSTED, UNTRUSTED_INSTRUCTION, UNTRUSTED_NEUTRAL } from "../mcp/text.js"
 export { MEETING_RESULT_ENTITIES } from "../meetings/index.js"
-export { type AppIdentity, envName, readOnlyLockOf, readOnlyRefusal } from "../ports/app.js"
+export { type AppIdentity, envName, readOnlyLockOf, readOnlyRefusal, storeKeyOf } from "../ports/app.js"
 export type {
   AccountEditing,
   AccountHealth,

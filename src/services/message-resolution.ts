@@ -2,6 +2,7 @@ import { CliError, singleLine } from "@wirecat/cli-base"
 import type { Chat, Id, Page, Provider } from "../domain/models.js"
 import { chatReferenceOf, ensureAccount, type ProfilesOn } from "../domain/ref-arguments.js"
 import { profilesOn } from "../domain/ref-summaries.js"
+import { storeKeyOf } from "../ports/app.js"
 import type { MessengerTraits } from "../ports/traits.js"
 import { chatsMatching, isId, nearest, peopleMatching, pickChat, pickPerson } from "../resolve.js"
 import { codeOf } from "../sends/guarded.js"
@@ -51,7 +52,7 @@ export const storedChatId = (
   { includeLeft = false }: { includeLeft?: boolean } = {},
 ): Promise<string> => {
   const renamed = (id: Id) => store.chats.renamedChatId(account, id)
-  const profilesOn = profilesOnAccount(store, messenger.app?.command, account.provider)
+  const profilesOn = profilesOnAccount(store, messenger.app && storeKeyOf(messenger.app), account.provider)
   const among = chatIdAmong(messenger, reference, account, {
     held: () => store.chats.chats(account, {}),
     renamed,

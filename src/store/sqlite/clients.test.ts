@@ -37,3 +37,24 @@ it("says every other CLI needs upgrading when none has recorded itself, and noth
     /every other WireCat CLI that uses it needs a version that speaks it/,
   )
 })
+
+it("a CLI whose typed word changed replaces the entry recorded under its storeKey, and names only the new word", async () => {
+  const database = await store()
+  migrate(database, { command: "linear", version: "1.0.0", now: () => 1 })
+  migrate(database, { command: "tg", version: "0.9.0", now: () => 1 })
+  migrate(database, { command: "lnr", storeKey: "linear", version: "1.1.0", now: () => 2 })
+  expect(storeClients(database).map(({ command, version }) => `${command} ${version}`)).toEqual([
+    "tg 0.9.0",
+    "lnr 1.1.0",
+  ])
+  expect(migrate(database, { migrations: breaking, command: "lnr", storeKey: "linear", version: "1.2.0" })).toBe(
+    `the store moved to schema ${ours + 1}; tg 0.9.0 can no longer open it until upgraded — run \`tg upgrade\``,
+  )
+})
+
+it("without storeKey, a new word is recorded beside the old one", async () => {
+  const database = await store()
+  migrate(database, { command: "linear", version: "1.0.0", now: () => 1 })
+  migrate(database, { command: "lnr", version: "1.1.0", now: () => 2 })
+  expect(storeClients(database).map(({ command }) => command)).toEqual(["linear", "lnr"])
+})

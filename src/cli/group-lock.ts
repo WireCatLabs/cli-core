@@ -2,7 +2,7 @@ import { CliError } from "@wirecat/cli-base"
 import type { Command } from "commander"
 import { INTERNAL_NOTES } from "../domain/providers.js"
 import { looksLikeReference, SIMPLE_REFERENCES, type SimpleReference } from "../domain/references.js"
-import { type AppIdentity, envName } from "../ports/app.js"
+import { type AppIdentity, envName, storeKeyOf } from "../ports/app.js"
 import { inGroupOf } from "../search/groups.js"
 import { groupLockOf, listContextOf } from "../services/search-kind.js"
 import { type MessageStore, openStore } from "../store/store.js"
@@ -138,7 +138,8 @@ export const refuseOutsideGroup = async (
       { group: lock },
     )
   if (references.length === 0) return
-  const opened = store ?? (await openStore({ env, command: app.command, version: app.version }))
+  const opened =
+    store ?? (await openStore({ env, command: app.command, storeKey: storeKeyOf(app), version: app.version }))
   try {
     const context = await listContextOf(opened, { provider: "notes", account: INTERNAL_NOTES }, app, undefined, env)
     const inGroup = inGroupOf(context, lock)

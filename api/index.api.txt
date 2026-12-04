@@ -190,6 +190,7 @@ AppErrors · interface · details?: readonly string[];
 AppErrors · interface · }
 AppIdentity · interface · export interface AppIdentity {
 AppIdentity · interface · command: string;
+AppIdentity · interface · storeKey?: string;
 AppIdentity · interface · appName: string;
 AppIdentity · interface · envPrefix: string;
 AppIdentity · interface · description: string;
@@ -2925,6 +2926,7 @@ StoreOptions · interface · path?: string;
 StoreOptions · interface · env?: NodeJS.ProcessEnv;
 StoreOptions · interface · now?: () => number;
 StoreOptions · interface · command?: string;
+StoreOptions · interface · storeKey?: string;
 StoreOptions · interface · version?: string;
 StoreOptions · interface · warn?: (line: string) => void;
 StoreOptions · interface · decisions?: DecisionPolicy;
@@ -4491,7 +4493,7 @@ notIndexedGap · const · }[];
 notIndexedGap · const · };
 observedCounters · const · export declare const observedCounters: (message: Message, observedAt: string, fields: readonly CounterField[], source?: CounterObservation["source"]) => Message;
 openAppStore · const · export declare const openAppStore: (env: NodeJS.ProcessEnv, { app, provider, readOnly, }: {
-openAppStore · const · app: Pick<AppIdentity, "command" | "version">;
+openAppStore · const · app: Pick<AppIdentity, "command" | "storeKey" | "version">;
 openAppStore · const · provider: ProviderEntry;
 openAppStore · const · readOnly?: boolean;
 openAppStore · const · }) => Promise<MessageStore>;
@@ -4868,6 +4870,7 @@ statsCommand · const · export declare const statsCommand: (messenger: import("
 storageOf · const · export declare const storageOf: (raw: string) => TokenStorage;
 storeCommand · const · export declare const storeCommand: (messenger: import("./index.js").Messenger) => import("commander").Command;
 storeInfo · const · export declare const storeInfo: (env: NodeJS.ProcessEnv) => Promise<StoreInfo>;
+storeKeyOf · const · export declare const storeKeyOf: (app: Pick<AppIdentity, "command" | "storeKey">) => string;
 storeMigrateCommand · const · export declare const migrateCommand: (owner: StoreOwner) => Command;
 storePath · const · export declare const storePath: (env?: NodeJS.ProcessEnv) => string;
 storeSummary · const · export declare const storeSummary: (env: NodeJS.ProcessEnv, { deep, command, version }?: {

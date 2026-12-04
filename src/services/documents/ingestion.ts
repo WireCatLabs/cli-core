@@ -8,7 +8,10 @@ export interface IngestionOptions<M extends SourceFile> {
    * `{ provider, account: principal }`. Without it they live in a notes folder named `collectionName(principal)`.
    */
   provider?: string
-  /** The CLI's command (`notion`), which names its profiles: with `provider`, a sync records which account each is. */
+  /**
+   * The CLI's `storeKeyOf(app)` (`notion`), which names its profiles: with `provider`, a sync records which account
+   * each is.
+   */
   command?: string
   collectionName?(principal: string): string
   externalId(id: string): string

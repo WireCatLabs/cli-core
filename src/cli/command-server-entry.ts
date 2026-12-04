@@ -1,6 +1,7 @@
 import { accessSync, constants, existsSync } from "node:fs"
 import { PassThrough } from "node:stream"
 import { CliError, catchCrashes } from "@wirecat/cli-base"
+import { storeKeyOf } from "../ports/app.js"
 import { asOwnProcess } from "../runs/scope.js"
 import { ensureSqlite } from "../sqlite-runtime.js"
 import { COMMAND_SERVER_CONCURRENT, type CommandAnswer, enterCommandServer, serveCommands } from "./command-server.js"
@@ -41,7 +42,13 @@ const indexWhileIdle = async (entry: CliEntry, env: NodeJS.ProcessEnv, busy: () 
     peek.database.close()
   }
   if (reason !== "current" && reason !== "newer") return
-  const store = await openStore({ env, command: entry.app.command, version: entry.app.version, warn: () => {} })
+  const store = await openStore({
+    env,
+    command: entry.app.command,
+    storeKey: storeKeyOf(entry.app),
+    version: entry.app.version,
+    warn: () => {},
+  })
   try {
     for (;;) {
       if (busy()) return

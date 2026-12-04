@@ -118,7 +118,7 @@ const refuseForeignOrNewer = (
 const current = (
   database: CacheDatabase,
   ours: number,
-  client: { command: string; version: string } | undefined,
+  client: { command: string; storeKey?: string | undefined; version: string } | undefined,
   now: () => number,
 ): { version: number; minCompatible: number } | undefined => {
   if (!hasTable(database, "schema_migrations")) return undefined
@@ -190,6 +190,7 @@ export const migrate = (
     migrations = MIGRATIONS,
     now = Date.now,
     command,
+    storeKey,
     version,
     ownTable = OWN_TABLE,
     rollback,
@@ -197,6 +198,8 @@ export const migrate = (
     migrations?: Migration[]
     now?: () => number
     command?: string
+    /** The name an earlier version recorded this CLI under (`AppIdentity.storeKey`): its client entry is replaced. */
+    storeKey?: string
     /** The CLI's own version: with `command`, it is recorded so a later upgrade can name who it locks out. */
     version?: string
     ownTable?: string | null
@@ -205,7 +208,7 @@ export const migrate = (
   } = {},
 ): string | undefined => {
   const ours = latest(migrations)
-  const settled = current(database, ours, command && version ? { command, version } : undefined, now)
+  const settled = current(database, ours, command && version ? { command, storeKey, version } : undefined, now)
   if (settled) {
     refuseForeignOrNewer(database, settled, { ours, ownTable, command })
     return undefined
@@ -213,7 +216,7 @@ export const migrate = (
   const copy = rollback ? copyBeforeBreaking(database, migrations, { ownTable, now }, rollback) : undefined
   const resume = pendingRebuild(database, migrations) ? pauseForeignKeys(database) : undefined
   try {
-    return migrateLocked(database, { migrations, now, command, version, ownTable, ours, copy })
+    return migrateLocked(database, { migrations, now, command, storeKey, version, ownTable, ours, copy })
   } finally {
     resume?.()
   }
@@ -225,6 +228,7 @@ const migrateLocked = (
     migrations,
     now,
     command,
+    storeKey,
     version,
     ownTable,
     ours,
@@ -233,6 +237,7 @@ const migrateLocked = (
     migrations: Migration[]
     now: () => number
     command: string | undefined
+    storeKey: string | undefined
     version: string | undefined
     ownTable: string | null
     ours: number
@@ -286,11 +291,12 @@ const migrateLocked = (
       file.version > 0 && raisedTo > file.minCompatible
         ? lockedOutNotice(storeClients(database), {
             ...(command ? { command } : {}),
+            ...(storeKey ? { storeKey } : {}),
             schema: ours,
             minCompatible: raisedTo,
           })
         : undefined
-    if (command && version) recordClient(database, { command, version, speaks: ours }, now())
+    if (command && version) recordClient(database, { command, storeKey, version, speaks: ours }, now())
     if (copy) recordRollbackCopy(database, copy, now())
     if (file.version > 0 && file.version < ours)
       recordMigrated(database, { from: file.version, to: ours, tool: command, at: now() })

@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { describe, expect, it, vi } from "vitest"
 import { openContentStore } from "../content/index.js"
 import { openCrmStore } from "../crm/cli/index.js"
+import { storeKeyOf } from "../ports/app.js"
 import { openStore } from "../store/store.js"
 import { openProfileStore } from "./profile-store.js"
 
@@ -140,4 +141,87 @@ describe("the store a phone system's command opens, whose account is the profile
 it("is the store a CRM command and a content command open", () => {
   expect(openCrmStore).toBe(openProfileStore)
   expect(openContentStore).toBe(openProfileStore)
+})
+
+describe("a CLI whose typed word changed, with storeKey set to the old one", () => {
+  const ACCOUNT = { provider: "linear", account: "acct-1" }
+  const linear = { command: "linear", appName: "linear-cli", envPrefix: "LNR", description: "x", version: "1.0.0" }
+  const renamed = (path: string) => {
+    const opener =
+      (identity: typeof linear & { storeKey?: string }) => (at: NodeJS.ProcessEnv, options?: { readOnly?: boolean }) =>
+        openStore({
+          env: at,
+          command: identity.command,
+          storeKey: storeKeyOf(identity),
+          version: identity.version,
+          ...(options?.readOnly ? { readOnly: true } : {}),
+        })
+    const openAs = async (
+      identity: typeof linear & { storeKey?: string },
+      readOnly: boolean,
+      extra: NodeJS.ProcessEnv = {},
+    ) =>
+      openProfileStore({
+        app: identity,
+        env: { MESSAGING_STORE: path, ...extra },
+        profile: "work",
+        readOnly,
+        provider: ACCOUNT.provider,
+        open: opener(identity),
+        account: () => {
+          throw new Error("the sign-in is not asked when a run saved the profile")
+        },
+      })
+    return { openAs }
+  }
+  const savedEarlier = async () => {
+    const path = join(mkdtempSync(join(tmpdir(), "renamed-store-")), "wirecat.db")
+    const first = await openProfileStore({
+      app: linear,
+      env: { MESSAGING_STORE: path },
+      profile: "work",
+      readOnly: false,
+      provider: ACCOUNT.provider,
+      open: (at) => openStore({ env: at, command: "linear", version: "1.0.0" }),
+      account: () => ACCOUNT,
+    })
+    await first.store.close()
+    return { path, accountId: first.accountId, ...renamed(path) }
+  }
+  const lnr = { ...linear, command: "lnr", version: "1.1.0", storeKey: "linear" }
+
+  it("reads the profile's account saved under the old word, and saves nothing under the new one", async () => {
+    const { accountId, openAs } = await savedEarlier()
+    const { store, account, accountId: found } = await openAs(lnr, true)
+    try {
+      expect(account).toEqual(ACCOUNT)
+      expect(found).toBe(accountId)
+      expect((await store.accounts.profiles()).lnr).toBeUndefined()
+      expect((await store.accounts.profiles()).linear?.work).toEqual(ACCOUNT)
+    } finally {
+      await store.close()
+    }
+  })
+
+  it("reads the same account under the read-only lock, from the real store", async () => {
+    const { accountId, openAs } = await savedEarlier()
+    const { store, account, accountId: found } = await openAs(lnr, true, { LNR_READ_ONLY: "1" })
+    try {
+      expect(account).toEqual(ACCOUNT)
+      expect(found).toBe(accountId)
+    } finally {
+      await store.close()
+    }
+  })
+
+  it("without storeKey, the new word finds nothing saved under the old one", async () => {
+    const { openAs } = await savedEarlier()
+    const { command, version } = lnr
+    const { store, account } = await openAs({ ...linear, command, version }, true, { LNR_READ_ONLY: "1" })
+    try {
+      expect(account).toEqual({ provider: ACCOUNT.provider, account: "work" })
+    } finally {
+      await store.close()
+    }
+  })
 })

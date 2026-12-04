@@ -50,12 +50,24 @@ export const storeClients = (database: CacheDatabase): StoreClient[] => {
   }
 }
 
-type Client = { command: string; version: string; speaks: number }
+/** `storeKey`: the name an earlier version recorded this CLI under, when its typed word changed; its entry is replaced. */
+type Client = { command: string; storeKey?: string | undefined; version: string; speaks: number }
+
+const isSelf = (
+  one: StoreClient,
+  { command, storeKey }: { command?: string | undefined; storeKey?: string | undefined },
+) => one.command === command || (storeKey !== undefined && one.command === storeKey)
 
 /** Whether `recordClient` would write nothing: the CLI's version, cli-core and schema are unchanged within a day. */
-export const clientRecorded = (database: CacheDatabase, { command, version, speaks }: Client, now: number): boolean => {
+export const clientRecorded = (
+  database: CacheDatabase,
+  { command, storeKey, version, speaks }: Client,
+  now: number,
+): boolean => {
   if (!hasSettings(database)) return true
-  const same = storeClients(database).find((one) => one.command === command)
+  const clients = storeClients(database)
+  if (storeKey !== undefined && storeKey !== command && clients.some((one) => one.command === storeKey)) return false
+  const same = clients.find((one) => one.command === command)
   return (
     same !== undefined &&
     same.version === version &&
@@ -66,13 +78,14 @@ export const clientRecorded = (database: CacheDatabase, { command, version, spea
 }
 
 /** Writes only when the CLI's version, cli-core or schema changed, or a day passed: every run calls it. */
-export const recordClient = (database: CacheDatabase, { command, version, speaks }: Client, now: number): void => {
-  if (clientRecorded(database, { command, version, speaks }, now)) return
+export const recordClient = (database: CacheDatabase, client: Client, now: number): void => {
+  if (clientRecorded(database, client, now)) return
+  const { command, version, speaks } = client
   const stored = storeClients(database)
   const entry: StoreClient = { command, version, core: coreVersion, speaks, seenAt: now }
   database
     .prepare("INSERT OR REPLACE INTO store_settings (key, value, at) VALUES (?, ?, ?)")
-    .run(CLIENTS_SETTING, JSON.stringify([...stored.filter((one) => one.command !== command), entry]), now)
+    .run(CLIENTS_SETTING, JSON.stringify([...stored.filter((one) => !isSelf(one, client)), entry]), now)
 }
 
 const upgradeOf = (clients: readonly StoreClient[]) => clients.map(({ command }) => `\`${command} upgrade\``).join(", ")
@@ -80,24 +93,43 @@ const upgradeOf = (clients: readonly StoreClient[]) => clients.map(({ command })
 /** The sentence an upgrade that raised the store's minimum prints: who can no longer open it, and what to run. */
 export const lockedOutNotice = (
   clients: readonly StoreClient[],
-  { command, schema, minCompatible }: { command?: string; schema: number; minCompatible: number },
+  {
+    command,
+    storeKey,
+    schema,
+    minCompatible,
+  }: { command?: string; storeKey?: string; schema: number; minCompatible: number },
 ): string | undefined =>
-  lockout(clients, { command, minCompatible }, `the store moved to schema ${schema}`, "can no longer")
+  lockout(clients, { command, storeKey, minCompatible }, `the store moved to schema ${schema}`, "can no longer")
 
 /** The same sentence before the migration, from a check that does not migrate. */
 export const lockoutAhead = (
   clients: readonly StoreClient[],
-  { command, schema, minCompatible }: { command?: string; schema: number; minCompatible: number },
+  {
+    command,
+    storeKey,
+    schema,
+    minCompatible,
+  }: { command?: string; storeKey?: string; schema: number; minCompatible: number },
 ): string | undefined =>
-  lockout(clients, { command, minCompatible }, `migrating the store to schema ${schema} raises its minimum`, "will not")
+  lockout(
+    clients,
+    { command, storeKey, minCompatible },
+    `migrating the store to schema ${schema} raises its minimum`,
+    "will not",
+  )
 
 const lockout = (
   clients: readonly StoreClient[],
-  { command, minCompatible }: { command?: string | undefined; minCompatible: number },
+  {
+    command,
+    storeKey,
+    minCompatible,
+  }: { command?: string | undefined; storeKey?: string | undefined; minCompatible: number },
   lead: string,
   cannot: string,
 ): string | undefined => {
-  const others = clients.filter((one) => one.command !== command)
+  const others = clients.filter((one) => !isSelf(one, { command, storeKey }))
   const behind = others.filter(({ speaks }) => speaks < minCompatible)
   const named = behind.map(({ command, version }) => `${command} ${version}`).join(", ")
   if (behind.length) return `${lead}; ${named} ${cannot} open it until upgraded — run ${upgradeOf(behind)}`

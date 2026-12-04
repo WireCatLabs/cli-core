@@ -15,6 +15,7 @@ import type {
   Reactor,
 } from "../../domain/models.js"
 import type { WarmEmbedders } from "../../embeddings/embed.js"
+import { storeKeyOf } from "../../ports/app.js"
 import type { MessengerAdapter } from "../../ports/messenger.js"
 import type { EventSink, Warn, WarningEvent } from "../../runs/events.js"
 import { FloodMemory, floodPathFor } from "../../sends/flood.js"
@@ -574,7 +575,7 @@ export const connected = (
       ? adapter
       : stored(adapter, {
           account: { provider, account: self },
-          profile: { app: app.command, name: settings.profile },
+          profile: { app: storeKeyOf(app), name: settings.profile },
           store: store.open,
           warn: renderer.warn,
           events,

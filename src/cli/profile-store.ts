@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { isCliError } from "@wirecat/cli-base"
-import { type AppIdentity, readOnlyLockOf } from "../ports/app.js"
+import { type AppIdentity, readOnlyLockOf, storeKeyOf } from "../ports/app.js"
 import type { MessageStore } from "../store/store.js"
 import type { AccountKey, StoredAccount } from "../store/types.js"
 
@@ -76,7 +76,7 @@ const known = async (store: MessageStore, options: ProfileStoreOptions): Promise
 }
 
 const savedAccount = async (store: MessageStore, options: ProfileStoreOptions): Promise<StoredAccount | undefined> => {
-  const profile = (await store.accounts.profiles())[options.app.command]?.[options.profile]
+  const profile = (await store.accounts.profiles())[storeKeyOf(options.app)]?.[options.profile]
   if (profile) return store.accounts.storedAccount({ provider: profile.provider, account: profile.account })
   return options.account ? undefined : store.accounts.storedAccount(profileKey(options))
 }
@@ -111,7 +111,7 @@ const withProfile = async (
   try {
     // An account already stored keeps the scope the owner gave it.
     const accountId = await store.accounts.saveAccount(account, { name: name ?? null, scope: "work" })
-    await store.accounts.saveProfile(app.command, profile, account)
+    await store.accounts.saveProfile(storeKeyOf(app), profile, account)
     return { store, account, accountId }
   } catch (error) {
     await store.close()

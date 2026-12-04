@@ -8,7 +8,7 @@ import { alive } from "../background/processes.js"
 import { listSchedules } from "../background/schedules.js"
 import { type ServerSystem, thisMachine } from "../background/system.js"
 import { httpLockFile } from "../mcp/http/state.js"
-import type { AppIdentity } from "../ports/app.js"
+import { type AppIdentity, storeKeyOf } from "../ports/app.js"
 import { sendsPathFor } from "../sends/journal.js"
 import { storePath } from "../store/path.js"
 import { openStore } from "../store/store.js"
@@ -278,7 +278,7 @@ const recordedOf = async (app: AppIdentity, env: NodeJS.ProcessEnv, profile: str
   try {
     const member = `${app.command}:${profile}`
     return {
-      key: (await store.accounts.profiles())[app.command]?.[profile],
+      key: (await store.accounts.profiles())[storeKeyOf(app)]?.[profile],
       groups: Object.entries(await store.accounts.accountGroups())
         .filter(([, members]) => members.includes(member))
         .map(([group]) => group),
@@ -291,10 +291,10 @@ const recordedOf = async (app: AppIdentity, env: NodeJS.ProcessEnv, profile: str
 const moveRecords = async (app: AppIdentity, env: NodeJS.ProcessEnv, profile: string, next: string) => {
   const store = await openStore({ env, command: app.command })
   try {
-    const key = (await store.accounts.profiles())[app.command]?.[profile]
+    const key = (await store.accounts.profiles())[storeKeyOf(app)]?.[profile]
     if (key) {
-      await store.accounts.saveProfile(app.command, next, key)
-      await store.accounts.forgetProfile(app.command, profile)
+      await store.accounts.saveProfile(storeKeyOf(app), next, key)
+      await store.accounts.forgetProfile(storeKeyOf(app), profile)
     }
     const member = `${app.command}:${profile}`
     for (const [group, members] of Object.entries(await store.accounts.accountGroups()))
