@@ -81,15 +81,17 @@ export const recordingsAgentInput = (steps: readonly WaitingStep[], most = AGENT
       `### System\n${one.system}`,
       `### Prompt\n${one.prompt}`,
     ].join("\n\n")
+    // The 1 is the line break that joins each part; the 200 above leaves room for the closing line.
+    const over = length + 1 + part.length > room
     // A cut prompt would be answered wrong, so a step that does not fit waits for the next run whole.
-    if (shown > 0 && length + part.length > room) break
+    if (shown > 0 && over) break
     // One step alone too long would come back the same each run, so it is cut here, saying so, never silently.
     const note = (kept: number) =>
       `\n\n[This step is cut at ${kept} of ${part.length} characters. Before you answer, read it whole: ${one.show}, the log row of step ${one.step} in rule ${ruleArgument(one.rule)}, its output's system and prompt.]`
-    const kept = Math.max(0, room - length - note(part.length).length)
-    const fitted = length + part.length > room ? `${part.slice(0, kept)}${note(kept)}` : part
+    const kept = Math.max(0, room - length - 1 - note(part.length).length)
+    const fitted = over ? `${part.slice(0, kept)}${note(kept)}` : part
     parts.push(fitted)
-    length += fitted.length
+    length += 1 + fitted.length
     shown += 1
   }
   if (shown < steps.length) parts.push(`\n${steps.length - shown} more wait; the next run gives them.`)

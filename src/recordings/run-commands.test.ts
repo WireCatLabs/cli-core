@@ -145,18 +145,18 @@ const fixture = async ({ model = (prompt: string): Answer => noteOrTasks(prompt)
   const answers: Body[] = []
   const lines: string[] = []
   const stdin: { text?: string } = {}
-  // A host gives the recordings agent's gate by handing scheduleCommandFor the hooks; most hosts mount no schedule.
+  // A host gives the recordings agent's gate by handing scheduleCommandFor the hooks; without them its schedule agent
+  // has no --on-pending-recordings.
   const host = { gated: false }
   const run = async (...words: string[]) => {
     const program = new Command("fixture").exitOverride()
-    if (host.gated)
-      program.addCommand(
-        scheduleCommandFor({
-          app,
-          context: (command) => ({ ...outputFor(command), env, profile: "" }),
-          ...recordingsAgentHooks(app, env),
-        }),
-      )
+    program.addCommand(
+      scheduleCommandFor({
+        app,
+        context: (command) => ({ ...outputFor(command), env, profile: "" }),
+        ...(host.gated ? recordingsAgentHooks(app, env) : {}),
+      }),
+    )
     program.addCommand(
       recordingsCommand(app, {
         env: () => env,
@@ -515,6 +515,8 @@ describe("recordings rules run", () => {
         ),
       )
       expect(cut).toMatch(/1 more wait; the next run gives them\.$/)
+      const short = { ...step, system: "", prompt: "y".repeat(100) }
+      expect(recordingsAgentInput(Array(1_000).fill(short)).length).toBeLessThanOrEqual(AGENT_INPUT_MAX_CHARS)
     } finally {
       await store.close()
     }
