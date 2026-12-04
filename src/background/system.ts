@@ -93,12 +93,14 @@ export const stableSearchPath = (path: string, home: string | undefined, execPat
 /**
  * Moves a script inside pnpm's store (`<root>/.pnpm/<pkg>@<version>_…/node_modules/<pkg>/…`) to the package's link in
  * `<root>/node_modules`. pnpm 11's shim runs the store path itself, and the next upgrade or `pnpm store prune` removes
- * that versioned folder, while the link keeps its name. Anything that is not such a link to the same file stays as is.
+ * that versioned folder, while the link keeps its name. A link that leads elsewhere would start another version's code,
+ * so then the path stays.
  */
 export const stablePackagePath = (path: string): string => {
   const store = `${sep}.pnpm${sep}`
   const modules = `${sep}node_modules${sep}`
-  const at = path.indexOf(store)
+  // The last one: pnpm's own home may be named `.pnpm` too.
+  const at = path.lastIndexOf(store)
   if (at < 0) return path
   const inside = path.slice(at + store.length)
   const after = inside.indexOf(modules)
@@ -116,8 +118,8 @@ export const stablePackagePath = (path: string): string => {
 }
 
 export const thisMachine = (home = process.env.HOME): ServerSystem => {
-  // The path as the package manager's shim gave it, not resolved: pnpm's global link keeps its name across upgrades
-  // while the folder it points at is versioned and removed by the next upgrade, which would leave the unit dead.
+  // Not resolved: pnpm's package link and nvm's bin link keep their names across upgrades, while the folders they
+  // point at are versioned and removed by the next upgrade, which would leave the unit dead.
   const stable = stablePaths(home)
   const entry = [stable(process.execPath), stable(stablePackagePath(resolve(process.argv[1] ?? "")))]
   return {

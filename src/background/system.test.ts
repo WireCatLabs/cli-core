@@ -118,7 +118,7 @@ describe("thisMachine", () => {
     }
   })
 
-  it("keeps the store path when no package link leads to it", () => {
+  it("moves a store path to the package link only when the link leads to the same file", () => {
     const store = mkdtempSync(join(tmpdir(), "pnpm-store-"))
     const linked = join(store, "node_modules", "@wirecat", "tg-cli", "dist", "bin", "tg.js")
     const stored = join(store, "node_modules", ".pnpm", "@wirecat+tg-cli@2.0.0", "node_modules", "@wirecat", "tg-cli")
