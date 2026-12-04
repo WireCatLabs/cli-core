@@ -26,6 +26,7 @@ import {
 import { listSchedules } from "../background/schedules.js"
 import { template } from "../entities/index.js"
 import type { AppIdentity } from "../ports/app.js"
+import { readGiven } from "../recordings/command-support.js"
 import {
   checkPromptKey,
   previewPrompt,
@@ -37,7 +38,6 @@ import {
   rulesUsing,
 } from "../recordings/prompt-templates.js"
 import { builtInPrompt, isPromptKey, PROMPT_CHANNEL, PROMPT_PREFIX } from "../recordings/prompts.js"
-import { readGiven } from "../recordings/rules-command.js"
 import { agentOf } from "../runs/run-context.js"
 import { storePath } from "../store/path.js"
 import { type MessageStore, openStore, type TemplateAddress } from "../store/store.js"

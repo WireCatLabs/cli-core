@@ -38,6 +38,7 @@ export const RECORDINGS: Entry[] = [
   ["recordings.agent-pending", "conflict", "a step waits for the owner's agent to write it"],
   ["recordings.delivery-failed", "provider_error", "a place the rule sends to did not take the outputs"],
   ["recordings.outcome-not-found", "not_found", "there is no proposal or delivery with that id"],
+  validation("recordings.text-empty", "the edited text of a proposal is empty; nothing was sent"),
   ["recordings.step-not-pending", "conflict", "the step does not wait for an agent on that recording"],
   ["recordings.agent-other", "permission_error", "the step is written by another agent than the one calling"],
   validation("recordings.agent-answer-invalid", "the agent's answer does not fit the step's output; nothing was saved"),

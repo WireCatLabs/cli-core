@@ -1,18 +1,25 @@
-import { readFileSync, writeFileSync } from "node:fs"
+import { writeFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { CliError } from "@wirecat/cli-base"
 import { annotate } from "@wirecat/cli-base/commands"
 import { type QueryRegistry, queryFieldsOf } from "@wirecat/cli-base/query"
 import { Command, Option } from "commander"
 import * as v from "valibot"
-import { grantsAuthority, LOCAL_READ, LOCAL_WRITE, ownerOnlyOption, writesNewFileOnlyWith } from "../cli/effects.js"
+import {
+  grantsAuthority,
+  LOCAL_READ,
+  LOCAL_WRITE,
+  ownerOnlyOption,
+  refuseUnderReadOnly,
+  writesFileOnlyWith,
+} from "../cli/effects.js"
 import { itemOf, listOf } from "../cli/envelope.js"
 import { type QueryWords, queryTerms, withQuery } from "../cli/list-query.js"
 import { recordingRule } from "../entities/index.js"
 import type { AppIdentity } from "../ports/app.js"
 import type { StoredRecordingRule } from "../store/sqlite/recording-rules.js"
 import type { MessageStore } from "../store/store.js"
-import { type RecordingsOptions, refuseAgent, ruleOf, withStore } from "./command-support.js"
+import { fromAppOption, type RecordingsOptions, readGiven, refuseAgent, ruleOf, withStore } from "./command-support.js"
 import { refuseBadPrompt } from "./prompt-templates.js"
 import { builtInPrompt, isPromptName, PROMPT_CHANNEL, promptExists, promptKey } from "./prompts.js"
 import { isRuleName, parseRuleBody, type RuleBody, type RuleProblem, ruleArgument, ruleProblems } from "./rule.js"
@@ -23,19 +30,6 @@ export type { RecordingsOptions } from "./command-support.js"
 const EXPORT_FORMAT = "wirecat-recording-rule/1"
 
 const quoted = ruleArgument
-
-/** A file's text; one that cannot be read is the caller's mistake, named with the file, never a crash. */
-export const readGiven = (file: string, param = "--file"): string => {
-  try {
-    return readFileSync(file === "-" ? 0 : file, "utf8")
-  } catch (error) {
-    throw new CliError(
-      "validation_error",
-      `cannot read ${file}: ${(error as NodeJS.ErrnoException).code ?? "unreadable"}; check the path and run the command again`,
-      { reason: "recordings.file-unreadable", param },
-    )
-  }
-}
 
 const readJson = (file: string, param = "--file"): unknown => {
   const text = readGiven(file, param)
@@ -280,6 +274,7 @@ export const recordingsCommand = (app: AppIdentity, options: RecordingsOptions):
     .addOption(
       new Option("--status <state>", "enabled (the default) or disabled, to save it switched off").choices(STATUSES),
     )
+    .addOption(fromAppOption())
     .action(async function (this: Command, name: string, given: { file: string; status?: (typeof STATUSES)[number] }) {
       const env = options.env()
       refuseAgent(this, env)
@@ -328,6 +323,7 @@ export const recordingsCommand = (app: AppIdentity, options: RecordingsOptions):
     .addOption(
       new Option("--status <state>", "enabled or disabled; a disabled rule is kept and not run").choices(STATUSES),
     )
+    .addOption(fromAppOption())
     .action(async function (
       this: Command,
       ref: string,
@@ -396,6 +392,7 @@ export const recordingsCommand = (app: AppIdentity, options: RecordingsOptions):
       "remove a rule and its run log. Notes, comments and files it already wrote stay where they are. Owner only",
     )
     .argument("<rule>", "the rule's name or id")
+    .addOption(fromAppOption())
     .action(async function (this: Command, ref: string) {
       const env = options.env()
       refuseAgent(this, env)
@@ -419,11 +416,13 @@ export const recordingsCommand = (app: AppIdentity, options: RecordingsOptions):
     )
     .argument("<rule>", "the rule's name or id")
     .addOption(ownerOnlyOption("--output <file>", "write it to this new file instead of printing it"))
-  writesNewFileOnlyWith(exporting, "output").action(async function (
+  // A locked agent has no need to copy the owner's rule and prompts into a file it names (cli-core #3670).
+  writesFileOnlyWith(exporting, "output").action(async function (
     this: Command,
     ref: string,
     given: { output?: string },
   ) {
+    if (given.output !== undefined) refuseUnderReadOnly(this, "write a rule to a file")
     const document = await withStore(
       options.env(),
       (store) => {
@@ -468,6 +467,7 @@ export const recordingsCommand = (app: AppIdentity, options: RecordingsOptions):
     )
     .argument("<file>", "the exported rule; - reads stdin")
     .option("--name <name>", "save it under this name; needed when the name is taken")
+    .addOption(fromAppOption())
     .action(async function (this: Command, file: string, given: { name?: string }) {
       const env = options.env()
       refuseAgent(this, env)

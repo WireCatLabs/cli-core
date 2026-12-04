@@ -16,7 +16,7 @@ import {
   refuseUnderReadOnly,
 } from "../cli/effects.js"
 import { itemOf, listOf } from "../cli/envelope.js"
-import { type QueryWords, queryTerms, withQuery } from "../cli/list-query.js"
+import { type QueryWords, queryTerms, typedQuery, withQuery } from "../cli/list-query.js"
 import { positiveCount } from "../cli/paging.js"
 import {
   commandSchedule,
@@ -33,7 +33,14 @@ import type { RecordingOutcome, StoredRecording } from "../store/sqlite/recordin
 import type { StoredRecordingRule } from "../store/sqlite/recording-rules.js"
 import type { MessageStore } from "../store/store.js"
 import { addAgentCommands } from "./agent-commands.js"
-import { type RecordingsOptions, refuseAgent, ruleOf, withRunLock, withStore } from "./command-support.js"
+import {
+  fromAppOption,
+  type RecordingsOptions,
+  refuseAgent,
+  ruleOf,
+  withRunLock,
+  withStore,
+} from "./command-support.js"
 import { addDeliveryCommands, REJECTED_KEPT_MS } from "./delivery-commands.js"
 import { failureError, failureText, lastMidnight, recordingRef } from "./failures.js"
 import { providerSummaryOf, sourcesOf, subjectOf, transcriptOf } from "./recording-view.js"
@@ -152,9 +159,11 @@ export const addRunCommands = (
   )
     .summary("the recordings your rules worked on, with what each rule did")
     .description(`the recordings your rules worked on, newest first. The status is ${STATUS_HELP}`)
-    .option("--limit <n>", "how many to return", positiveCount("--limit"), 50)
-    .action(async function (this: Command, words: QueryWords, given: { limit: number }) {
+    .option("--limit <n>", "how many per page", positiveCount("--limit"), 50)
+    .option("--page <n>", "which page, starting at 1", positiveCount("--page"), 1)
+    .action(async function (this: Command, words: QueryWords, given: { limit: number; page: number }) {
       const terms = [...queryTerms(words, RUNS_QUERY, "recordings list")]
+      const offset = (given.page - 1) * given.limit
       const found = await withStore(
         options.env(),
         (store) => {
@@ -162,7 +171,7 @@ export const addRunCommands = (
           const names = new Map(store.recordingRules.list().map((one) => [one.id, one.name]))
           const items: ReturnType<typeof runItem>[] = []
           for (const { ruleId, recordingKey, meetingId } of outcomes.taken()) {
-            if (items.length > given.limit) break
+            if (items.length > offset + given.limit) break
             const known = meetingId === null ? undefined : outcomes.recording({ meetingId })
             // A recording synced again has a new id, and the key finds it.
             const recording = known?.key === recordingKey ? known : outcomes.recording({ key: recordingKey })
@@ -178,9 +187,11 @@ export const addRunCommands = (
       )
       options.output(
         listOf("recordings list", {
-          items: found.slice(0, given.limit),
+          items: found.slice(offset, offset + given.limit),
           limit: given.limit,
-          has_more: found.length > given.limit,
+          page: given.page,
+          has_more: found.length > offset + given.limit,
+          ...(terms.length > 0 ? { args: { query: typedQuery(words) } } : {}),
         }),
         this,
       )
@@ -278,6 +289,7 @@ export const addRunCommands = (
     .description(
       `process recordings in the background: every ${EVERY_MINUTES} minutes each enabled rule takes the recordings that arrived since it was made. It is off until you start it, and then asks nothing unless a rule says so. Owner only`,
     )
+    .addOption(fromAppOption())
     .action(async function (this: Command) {
       const env = options.env()
       refuseAgent(this, env, "starts or stops processing recordings")
@@ -298,6 +310,7 @@ export const addRunCommands = (
   )
     .summary("stop processing recordings in the background; owner only")
     .description("stop processing recordings in the background; rules, prompts and what was made stay. Owner only")
+    .addOption(fromAppOption())
     .action(async function (this: Command) {
       const env = options.env()
       refuseAgent(this, env, "starts or stops processing recordings")
@@ -343,6 +356,7 @@ export const addRunCommands = (
       ownerOnlyOption("--draft", "with --meeting: also ask the model, which costs tokens, and show what it writes"),
     )
     .option("--yes", "send the transcript to a model outside this computer when `models chats` is ask")
+    .addOption(fromAppOption())
     .action(async function (
       this: Command,
       ref: string,
@@ -461,6 +475,7 @@ export const addRunCommands = (
     .option("--since <time>", "older recordings too, from this time on: 30d ago, or a date")
     .option("--replace", "make the outputs again where there are some, after a prompt changed; nothing is posted twice")
     .option("--yes", "send transcripts to a model outside this computer when `models chats` is ask")
+    .addOption(fromAppOption())
     .action(async function (
       this: Command,
       ref: string | undefined,

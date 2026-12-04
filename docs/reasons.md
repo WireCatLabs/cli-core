@@ -550,6 +550,7 @@ headings.
 | `recordings.source-unavailable` | `configuration_error` | WireCat no longer knows a source's profile | `rule`, `recording`, `step`, `why`, `fix`, `next`, `desktop`, `limit` |
 | `recordings.source-unknown` | `validation_error` | a source or profile the rule names is not known to WireCat | `rule`, `problems`, `fix` |
 | `recordings.step-not-pending` | `conflict` | the step does not wait for an agent on that recording | `rule`, `step` |
+| `recordings.text-empty` | `validation_error` | the edited text of a proposal is empty; nothing was sent |  |
 | `recordings.transcription-failed` | `invalid_response` | the source's own CLI could not transcribe the recording | `rule`, `recording`, `step`, `why`, `fix`, `next`, `desktop`, `limit` |
 | `ref.malformed` | `validation_error` | the reference has a known kind but not its shape |  |
 | `ref.unknown-kind` | `validation_error` | the text names no kind of reference |  |

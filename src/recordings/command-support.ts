@@ -1,7 +1,8 @@
-import { existsSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { CliError, type KeyringStore } from "@wirecat/cli-base"
-import type { Command } from "commander"
+import type { Command, Option } from "commander"
 import { environmentOf } from "../cli/context.js"
+import { ownerOnlyOption } from "../cli/effects.js"
 import type { Body } from "../cli/envelope.js"
 import { acquireLock } from "../files/lock.js"
 import type { AppIdentity } from "../ports/app.js"
@@ -57,12 +58,29 @@ export const refuseAgent = (
   what = "creates, changes, imports or deletes a recording rule",
 ) => {
   // A rule decides where the owner's calls go and what is spent on them; an agent may read rules, never change them.
-  if (environmentOf(command).agent || agentOf(env))
+  // --from-app is Desktop saying the owner clicked; like the other owner-only guards, it stops mistakes, not attacks.
+  if ((environmentOf(command).agent || agentOf(env)) && !command.opts<{ fromApp?: boolean }>().fromApp)
     throw new CliError(
       "permission_error",
       `only the owner ${what}, not an agent; ask the owner to run this command in a terminal or in WireCat Desktop`,
       { reason: "recordings.owner-only" },
     )
+}
+
+/** Kept out of MCP tools, so an agent there cannot pass it to get past `refuseAgent`. */
+export const fromAppOption = (): Option => ownerOnlyOption("--from-app", "you did this in WireCat Desktop")
+
+/** A file's text, or stdin's for `-`; one that cannot be read is the caller's mistake, named with the file. */
+export const readGiven = (file: string, param = "--file"): string => {
+  try {
+    return readFileSync(file === "-" ? 0 : file, "utf8")
+  } catch (error) {
+    throw new CliError(
+      "validation_error",
+      `cannot read ${file}: ${(error as NodeJS.ErrnoException).code ?? "unreadable"}; check the path and run the command again`,
+      { reason: "recordings.file-unreadable", param },
+    )
+  }
 }
 
 export const ruleOf = (store: MessageStore, ref: string, app: AppIdentity): StoredRecordingRule => {

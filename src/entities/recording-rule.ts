@@ -104,6 +104,8 @@ export const recordingDelivery = v.strictObject({
   attempt: count,
   status: v.picklist(["done", "failed", "outcome_unknown", "proposed", "rejected"]),
   result: v.nullable(text),
+  /** The owner changed the proposed text before confirming it. */
+  edited: v.boolean(),
   problem: v.nullable(text),
   fix: v.nullable(text),
 })

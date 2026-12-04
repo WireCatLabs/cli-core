@@ -1,4 +1,4 @@
-import { CliError, type KeyringStore } from "@wirecat/cli-base"
+import { CliError, type CredentialSource, type KeyringStore } from "@wirecat/cli-base"
 import { annotate } from "@wirecat/cli-base/commands"
 import { Command } from "commander"
 import {
@@ -106,11 +106,33 @@ const keyOriginOf = (app: AppIdentity, given: string): string => {
 
 const removeKey = (app: AppIdentity, options: AiModelCommandOptions, origin: string): Body => {
   const keys = aiKeys(app, options.env(), options.keyring)
+  // With the keyring unreachable, the removal still clears the file store and only warns.
   const removed = keys.remove(origin)
-  // An older per-tool key or OPENAI_API_KEY/ANTHROPIC_API_KEY still answers for the official addresses.
-  const still = keys.read(origin)?.source ?? null
+  let still: CredentialSource | null = null
+  let keyringAnswered = true
+  try {
+    // An older per-tool key or OPENAI_API_KEY/ANTHROPIC_API_KEY still answers for the official addresses.
+    still = keys.read(origin)?.source ?? null
+  } catch (error) {
+    if (!(error instanceof CliError) || error.details?.reason !== "keyring.unreachable") throw error
+    keyringAnswered = false
+  }
+  if (removed.length > 0) options.diagnostic(`removed the key for ${origin} from ${removed.join(" and ")}`)
+  else if (!keyringAnswered) options.diagnostic(`no key for ${origin} was in the file store`)
+  else if (!still) options.diagnostic(`no key was stored for ${origin}; nothing was removed`)
+  if (!keyringAnswered)
+    options.diagnostic(
+      `the OS keyring did not answer, so a key kept there for ${origin}, or an older key for it, was not checked ` +
+        "and may still answer; run the command again once the keyring is unlocked",
+    )
   if (still) options.diagnostic(`a key for ${origin} is still found in ${still}; remove it there too`)
-  return itemOf({ origin, removed: removed.length > 0, still_found: still })
+  return itemOf({
+    origin,
+    removed: removed.length > 0,
+    removed_from: removed,
+    still_found: still,
+    keyring_answered: keyringAnswered,
+  })
 }
 
 /**

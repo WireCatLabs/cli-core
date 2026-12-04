@@ -1434,7 +1434,13 @@ const samples: Record<EntityName, unknown> = {
     changed: false,
   },
   "ai_key.stored": { origin: "https://speech.example.com", stored: true, source: "keyring" },
-  "ai_key.removed": { origin: "https://speech.example.com", removed: true, still_found: null },
+  "ai_key.removed": {
+    origin: "https://speech.example.com",
+    removed: true,
+    removed_from: ["file"],
+    still_found: null,
+    keyring_answered: false,
+  },
   model: {
     id: "e5-small",
     kind: "text",
@@ -1747,6 +1753,7 @@ const samples: Record<EntityName, unknown> = {
     attempt: 2,
     status: "failed",
     result: null,
+    edited: true,
     problem: "hubspot/work:comment:contact did not take the outputs: hubspot asks before activities.create",
     fix: "hubspot work config set permissions.activities.create allow",
   },

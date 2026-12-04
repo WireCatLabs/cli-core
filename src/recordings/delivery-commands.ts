@@ -1,14 +1,22 @@
-import { readFileSync } from "node:fs"
 import { CliError } from "@wirecat/cli-base"
 import { annotate } from "@wirecat/cli-base/commands"
 import type { Command } from "commander"
 import type { ServerSystem } from "../background/system.js"
+import { environmentOf } from "../cli/context.js"
 import { FETCH, grantsAuthority, LOCAL_WRITE, reachesOtherService, refuseUnderReadOnly } from "../cli/effects.js"
 import { itemOf, listOf } from "../cli/envelope.js"
+import { readAll } from "../cli/messenger/stdin.js"
 import type { AppIdentity } from "../ports/app.js"
 import type { RecordingOutcome } from "../store/sqlite/recording-outcomes.js"
 import type { MessageStore } from "../store/store.js"
-import { type RecordingsOptions, refuseAgent, withRunLock, withStore } from "./command-support.js"
+import {
+  fromAppOption,
+  type RecordingsOptions,
+  readGiven,
+  refuseAgent,
+  withRunLock,
+  withStore,
+} from "./command-support.js"
 import { deliveryFailure, sendRow, type Write, type Written } from "./destinations.js"
 import { failureError, failureText, type RecordingFailure, recordingName, recordingRef } from "./failures.js"
 
@@ -27,6 +35,7 @@ const deliveryItem = (store: MessageStore, row: RecordingOutcome) => {
     attempt: row.attempt,
     status: row.status as "done" | "failed" | "outcome_unknown" | "proposed" | "rejected",
     result: row.ref,
+    edited: (row.output as Write | null)?.edited === true,
     problem: error ? [error.message, error.why].filter(Boolean).join(": ") : null,
     fix: error?.fix ?? null,
   }
@@ -92,6 +101,7 @@ export const addDeliveryCommands = (
     )
     .argument("<ref>", "the recording's meeting ref, as recordings list prints it")
     .argument("[place]", "only this place, as recordings show names it; an outcome_unknown write too")
+    .addOption(fromAppOption())
     .action(async function (this: Command, ref: string, place: string | undefined) {
       const env = options.env()
       refuseAgent(this, env, "sends a recording's outputs again")
@@ -150,25 +160,34 @@ export const addDeliveryCommands = (
     reachesOtherService(
       annotate(recordings.command("confirm"), {
         effects: FETCH,
-        examples: [`${app.command} recordings confirm 7`, `${app.command} recordings confirm 7 --file edited.md`],
+        examples: [
+          `${app.command} recordings confirm 7`,
+          `${app.command} recordings confirm 7 --file edited.md`,
+          `${app.command} recordings confirm 7 --file -`,
+        ],
       }),
     ),
   )
-    .summary("send a proposal of a rule that asks first; owner only")
+    .summary("send a proposal of a rule that asks first, as proposed or edited; owner only")
     .description(
-      "send what a rule with ask_first proposed for one place, as it is or with the text of --file. recordings show lists the proposals with their ids. Owner only",
+      "send what a rule with ask_first proposed for one place, as it is or with the text of --file (- reads stdin); an edited text is marked edited. recordings show lists the proposals with their ids. Owner only",
     )
     .argument("<id>", "the proposal's id, as recordings show prints it")
-    .option("--file <file>", "send this text instead of the proposed one")
+    .option("--file <file>", "send this text instead of the proposed one; - reads stdin")
+    .addOption(fromAppOption())
     .action(async function (this: Command, id: string, given: { file?: string }) {
       const env = options.env()
       refuseAgent(this, env, "confirms a recording's proposal")
       refuseUnderReadOnly(this, "confirm a recording proposal")
+      const changed = given.file === undefined ? undefined : await editedText(this, given.file)
       const { item, failure } = await withRunLock(env, () =>
         withStore(env, async (store) => {
           const row = proposalOf(store, id)
-          const text = given.file === undefined ? row.output.text : readText(given.file)
-          const result = await sendRow(store, systemOf(this), env, row, { ...row.output, text })
+          const write: Write =
+            changed === undefined || changed === row.output.text
+              ? row.output
+              : { ...row.output, text: changed, edited: true }
+          const result = await sendRow(store, systemOf(this), env, row, write)
           return { item: deliveryItem(store, result.row), failure: failureOf(store, result.row, result.written) }
         }),
       )
@@ -185,6 +204,7 @@ export const addDeliveryCommands = (
       "drop what a rule with ask_first proposed for one place: it is not sent, and not proposed again. Its text is kept 30 days. Owner only",
     )
     .argument("<id>", "the proposal's id, as recordings show prints it")
+    .addOption(fromAppOption())
     .action(async function (this: Command, id: string) {
       const env = options.env()
       refuseAgent(this, env, "rejects a recording's proposal")
@@ -199,13 +219,15 @@ export const addDeliveryCommands = (
     })
 }
 
-const readText = (path: string): string => {
-  try {
-    return readFileSync(path, "utf8")
-  } catch (error) {
-    throw new CliError("validation_error", `${path} cannot be read: ${(error as Error).message}`, {
-      reason: "recordings.file-unreadable",
-      param: "--file",
-    })
-  }
+/** The owner's text for a proposal; an empty one would post an empty comment or note, so it is refused. */
+const editedText = async (command: Command, file: string): Promise<string> => {
+  const { stdin } = environmentOf(command)
+  const text = file === "-" && stdin ? await readAll(stdin) : readGiven(file)
+  if (text.trim() === "")
+    throw new CliError(
+      "validation_error",
+      `${file === "-" ? "stdin" : file} holds no text; nothing was sent. Give the text to send, or confirm without --file`,
+      { reason: "recordings.text-empty", param: "--file" },
+    )
+  return text
 }

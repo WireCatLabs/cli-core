@@ -71,6 +71,7 @@ wcat recordings rules test "sales calls" --meeting meeting:1/42 --draft
 wcat recordings rules run "sales calls" --since 30d
 wcat recordings rules run "sales calls" --meeting meeting:1/42 --replace
 wcat recordings list status:failed
+wcat recordings list --limit 20 --page 2
 wcat recordings show meeting:1/42
 ```
 
@@ -152,11 +153,14 @@ With `"ask_first": true`, each write waits for you instead. `show` lists it as `
 wcat recordings retry meeting:1/42
 wcat recordings retry meeting:1/42 hubspot/work:comment:contact
 wcat recordings confirm 7 --file edited.md
+wcat recordings confirm 7 --file - < edited.md
 wcat recordings reject 8
 ```
 
-`confirm` sends a proposal as it is, or with the text of `--file`. `reject` drops it, and it is not proposed again;
-its text is deleted after 30 days. These three commands are the owner's alone.
+`confirm` sends a proposal as it is, or with the text of `--file` (`-` reads stdin). A changed text is marked
+`edited: true` on the delivery, and `retry` sends the edited text. `reject` drops it, and it is not proposed again;
+its text is deleted after 30 days. These three commands are the owner's alone. WireCat Desktop runs them, and the
+other owner commands here, with `--from-app`.
 
 ## Prompts
 

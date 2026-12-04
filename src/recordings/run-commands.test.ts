@@ -1,7 +1,8 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { memoryKeyring } from "@wirecat/cli-base"
+import { Readable } from "node:stream"
+import { CliError, memoryKeyring } from "@wirecat/cli-base"
 import { Command } from "commander"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Ran, ServerSystem } from "../background/system.js"
@@ -136,6 +137,7 @@ const fixture = async ({ model = (prompt: string): Answer => noteOrTasks(prompt)
   const keyring = memoryKeyring()
   const answers: Body[] = []
   const lines: string[] = []
+  const stdin: { text?: string } = {}
   const run = async (...words: string[]) => {
     const program = new Command("fixture").exitOverride()
     program.addCommand(
@@ -147,9 +149,15 @@ const fixture = async ({ model = (prompt: string): Answer => noteOrTasks(prompt)
         keyring,
       }).exitOverride(),
     )
-    provide(program, { app, env, system } as Parameters<typeof provide>[1])
+    const input = stdin.text === undefined ? {} : { stdin: Readable.from([stdin.text]) }
+    provide(program, { app, env, system, ...input } as unknown as Parameters<typeof provide>[1])
     await program.parseAsync(["recordings", ...words], { from: "user" })
-    const last = answers.at(-1) as { item?: Record<string, unknown>; items?: Record<string, unknown>[] }
+    const last = answers.at(-1) as {
+      item?: Record<string, unknown>
+      items?: Record<string, unknown>[]
+      page?: Record<string, unknown>
+      next?: { args?: Record<string, unknown> }[]
+    }
     return last
   }
   const failure = async (...words: string[]) => {
@@ -169,7 +177,7 @@ const fixture = async ({ model = (prompt: string): Answer => noteOrTasks(prompt)
     const rules = (await run("show", ref)).item?.rules as { log: Record<string, unknown>[] }[]
     return rules.flatMap((one) => one.log)
   }
-  return { root, env, call, run, rule, failure, logOf, asked, lines, ran, machine }
+  return { root, env, call, run, rule, failure, logOf, asked, lines, ran, machine, stdin }
 }
 
 describe("recordings rules run", () => {
@@ -454,7 +462,7 @@ describe("recordings rules run", () => {
   })
 
   it("is the owner's alone, and one run works at a time", async () => {
-    const { env, rule, failure } = await fixture()
+    const { env, rule, failure, run } = await fixture()
     await rule()
     const lock = await acquireLock(`${env.MESSAGING_STORE}.recordings`)
     expect((await failure("rules", "run")).details.reason).toBe("recordings.busy")
@@ -469,8 +477,26 @@ describe("recordings rules run", () => {
       "retry meeting:1/1",
       "confirm 1",
       "reject 1",
-    ])
+    ]) {
       expect((await failure(...words.split(" "))).details.reason).toBe("recordings.owner-only")
+      // Desktop gets past the guard to the next check: no such rule, recording or proposal here.
+      const desktop = await run(...words.split(" "), "--from-app").catch((error: unknown) => error)
+      if (desktop instanceof Error) {
+        expect(desktop).toBeInstanceOf(CliError)
+        expect((desktop as CliError).details?.reason).not.toBe("recordings.owner-only")
+      }
+    }
+  })
+
+  it("lets Desktop start and stop processing with --from-app, and not past the read-only lock", async () => {
+    const { env, rule, run, failure } = await fixture()
+    await rule()
+    env.CLAUDECODE = "1"
+    expect((await run("start", "--from-app")).item).toMatchObject({ on: true })
+    expect((await run("stop", "--from-app")).item).toMatchObject({ on: false })
+    env.FIXTURE_READ_ONLY = "1"
+    expect((await failure("rules", "run", "--from-app")).message).toContain("read-only (FIXTURE_READ_ONLY)")
+    expect((await failure("confirm", "1", "--from-app")).message).toContain("read-only (FIXTURE_READ_ONLY)")
   })
 
   it("refuses an unknown recording, and a recording without the rule's name", async () => {
@@ -480,6 +506,29 @@ describe("recordings rules run", () => {
       "recordings.recording-not-found",
     )
     expect((await failure("rules", "run", "--since", "7d")).message).toContain("need the rule's name")
+  })
+})
+
+describe("recordings list", () => {
+  it("pages with --limit and --page, and its next step runs as given", async () => {
+    const { call, run, rule } = await fixture()
+    await rule()
+    for (const id of ["a", "b", "c"]) await call(id)
+    await run("rules", "run")
+
+    const first = await run("list", "status:done", "--limit", "2")
+    expect(first.items).toHaveLength(2)
+    expect(first.page).toMatchObject({ mode: "page", limit: 2, has_more: true, next_page: 2 })
+    const args = first.next?.[0]?.args as { query: string; page: number; limit: number }
+    expect(args).toEqual({ query: "status:done", page: 2, limit: 2 })
+
+    const second = await run("list", args.query, "--limit", String(args.limit), "--page", String(args.page))
+    expect(second.items).toHaveLength(1)
+    expect(second.page).toMatchObject({ has_more: false })
+    expect(second.next ?? []).toEqual([])
+    const refs = [...(first.items ?? []), ...(second.items ?? [])].map((one) => one.ref)
+    expect(new Set(refs).size).toBe(3)
+    expect((await run("list", "--page", "3", "--limit", "2")).items).toEqual([])
   })
 })
 
@@ -775,7 +824,10 @@ describe("deliveries", () => {
 
     const edited = join(root, "edited.md")
     writeFileSync(edited, "Quote sent on Friday.")
-    expect((await run("confirm", String(comment?.id), "--file", edited)).item).toMatchObject({ status: "done" })
+    expect((await run("confirm", String(comment?.id), "--file", edited)).item).toMatchObject({
+      status: "done",
+      edited: true,
+    })
     expect(ran[0]).toContain("--text=Quote sent on Friday.")
     expect((await run("reject", String(page?.id))).item).toMatchObject({ status: "rejected" })
     expect((await failure("confirm", String(page?.id))).message).toContain("is rejected, not waiting for you")
@@ -785,6 +837,48 @@ describe("deliveries", () => {
     vi.setSystemTime(START + 31 * 24 * HOUR)
     await run("rules", "run")
     expect((await logOf(ref)).find((one) => one.id === page?.id)).toMatchObject({ status: "rejected", output: null })
+  })
+
+  it("sends a proposal edited on stdin, marks it edited, and sends the edited text again on retry", async () => {
+    const { root, env, call, run, rule, ran, logOf, failure, machine, stdin } = await fixture()
+    await signedIn(root, env, "hubspot")
+    await rule({
+      ...RULE,
+      ask_first: true,
+      deliver: [{ to: "crm", tool: "hubspot", profile: "work", comment: "summary" }],
+    })
+    const ref = await call("a")
+    await withContact(env)
+    await run("rules", "run")
+    const [proposal] = (await logOf(ref)).filter((one) => one.kind === "delivery")
+    const id = String(proposal?.id)
+
+    stdin.text = "  \n"
+    expect((await failure("confirm", id, "--file", "-")).details.reason).toBe("recordings.text-empty")
+    expect(ran).toEqual([])
+
+    stdin.text = "Quote sent on Friday."
+    machine.answer = () => ({
+      code: 1,
+      stdout: "",
+      stderr: JSON.stringify({ error: { code: "rate_limited", message: "rate limited" } }),
+    })
+    const failed = await failure("confirm", id, "--file", "-")
+    expect(failed.details.reason).toBe("recordings.delivery-failed")
+    expect((await logOf(ref)).find((one) => one.id === proposal?.id)).toMatchObject({
+      status: "failed",
+      output: expect.objectContaining({ text: "Quote sent on Friday.", edited: true }),
+    })
+
+    delete stdin.text
+    machine.answer = () => ({
+      code: 0,
+      stdout: JSON.stringify({ item: { activity: { external_id: "a-9" } } }),
+      stderr: "",
+    })
+    const [retried] = (await run("retry", ref)).items ?? []
+    expect(retried).toMatchObject({ status: "done", edited: true })
+    expect(ran.at(-1)).toContain("--text=Quote sent on Friday.")
   })
 
   it("names an unknown proposal and sends nothing for it", async () => {

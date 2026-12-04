@@ -12,8 +12,11 @@ import type { Subject } from "./recording-view.js"
 import { destinationName, type RuleBody, type RuleDestination } from "./rule.js"
 import type { StepOutput } from "./steps.js"
 
-/** One write to one place, as plain data: the run log keeps it, so the owner reads what is sent before it goes. */
-export type Write = { what: string; text: string } & (
+/**
+ * One write to one place, as plain data: the run log keeps it, so the owner reads what is sent before it goes.
+ * `edited`: the owner changed the proposed text before confirming it.
+ */
+export type Write = { what: string; text: string; edited?: true } & (
   | {
       to: "crm"
       tool: string

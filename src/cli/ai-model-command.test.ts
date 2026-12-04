@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { Readable } from "node:stream"
-import { captureStreams, memoryKeyring } from "@wirecat/cli-base"
+import { captureStreams, type KeyringStore, memoryKeyring } from "@wirecat/cli-base"
 import { Command } from "commander"
 import { PNG } from "pngjs"
 import { describe, expect, it, vi } from "vitest"
@@ -22,7 +22,11 @@ const answer = (status: number, body: unknown) =>
 const chat = (text: string) =>
   answer(200, { choices: [{ message: { content: text }, finish_reason: "stop" }], usage: { total_tokens: 7 } })
 
-const fixture = (extra: NodeJS.ProcessEnv = {}, fetch?: typeof globalThis.fetch) => {
+const fixture = (
+  extra: NodeJS.ProcessEnv = {},
+  fetch?: typeof globalThis.fetch,
+  keyring: KeyringStore = memoryKeyring(),
+) => {
   const root = mkdtempSync(join(tmpdir(), "ai-model-"))
   const env: NodeJS.ProcessEnv = {
     WIRECAT_STATE_DIR: root,
@@ -32,7 +36,6 @@ const fixture = (extra: NodeJS.ProcessEnv = {}, fetch?: typeof globalThis.fetch)
   }
   const answers: Body[] = []
   const lines: string[] = []
-  const keyring = memoryKeyring()
   let piped: string | undefined
   const run = (stdin: string | undefined, ...words: string[]) => {
     piped = stdin
@@ -162,6 +165,57 @@ describe("models ai", () => {
 
     expect(last()).toMatchObject({ origin: "https://speech.example.test", removed: true, still_found: null })
     expect(readFileSync(aiSettingPath(env), "utf8")).toBe(before)
+  })
+
+  it("keys remove takes a key from the file store when the keyring does not answer, and says what it could not check", async () => {
+    const locked = {
+      get: () => {
+        throw new Error("synthetic keyring is locked")
+      },
+      set: () => {
+        throw new Error("synthetic keyring is locked")
+      },
+      delete: () => {
+        throw new Error("synthetic keyring is locked")
+      },
+    }
+    const { run, last, lines } = fixture({}, undefined, locked)
+    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true)
+    try {
+      await run(KEY, "keys", "set", "https://speech.example.test")
+      expect(last()).toMatchObject({ source: "file" })
+
+      await run(undefined, "keys", "remove", "https://speech.example.test")
+      expect(last()).toEqual({
+        origin: "https://speech.example.test",
+        removed: true,
+        removed_from: ["file"],
+        still_found: null,
+        keyring_answered: false,
+      })
+      expect(lines.join("\n")).toContain("removed the key for https://speech.example.test from file")
+      expect(lines.join("\n")).toContain("the OS keyring did not answer")
+
+      lines.length = 0
+      await run(undefined, "keys", "remove", "https://speech.example.test")
+      expect(last()).toMatchObject({ removed: false, removed_from: [], keyring_answered: false })
+      expect(lines.join("\n")).toContain("no key for https://speech.example.test was in the file store")
+    } finally {
+      stderr.mockRestore()
+    }
+  })
+
+  it("keys remove says so when no key was stored", async () => {
+    const { run, last, lines } = fixture()
+    await run(undefined, "keys", "remove", "https://speech.example.test")
+    expect(last()).toEqual({
+      origin: "https://speech.example.test",
+      removed: false,
+      removed_from: [],
+      still_found: null,
+      keyring_answered: true,
+    })
+    expect(lines).toContain("no key was stored for https://speech.example.test; nothing was removed")
   })
 
   it("keys set keeps a key for a service on this computer too", async () => {

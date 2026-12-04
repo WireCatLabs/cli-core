@@ -53,7 +53,11 @@ const fixture = async ({ agent = false, root = mkdtempSync(join(tmpdir(), "recor
       }),
     ])
       root.addCommand(command.exitOverride())
-    if (agent) provide(root, { agent: { result: () => {}, failure: () => {}, authority: true } })
+    provide(root, {
+      app,
+      env,
+      ...(agent ? { agent: { result: () => {}, failure: () => {}, authority: true } } : {}),
+    })
     return root
   }
   const run = (...words: string[]) => program().parseAsync(words, { from: "user" })
@@ -262,6 +266,38 @@ describe("recordings rules", () => {
     expect(
       Object.keys(tools.find((tool) => tool.command === "recordings rules export")?.input.entries ?? {}),
     ).not.toContain("output")
+  })
+
+  it("takes the owner's change from Desktop with --from-app, which no MCP tool offers", async () => {
+    const owner = await fixture()
+    const desktop = await fixture({ agent: true, root: owner.root })
+    const path = owner.file("rule.json", RULE)
+    await desktop.run("recordings", "rules", "create", "sales", "--file", path, "--from-app")
+    await desktop.run("recordings", "rules", "update", "sales", "--field", "tokens_per_day=5", "--from-app")
+    expect(desktop.item().limits).toMatchObject({ tokens_per_day: 5 })
+    const exported = join(owner.root, "sales.wirecat.json")
+    await owner.run("recordings", "rules", "export", "sales", "--output", exported)
+    await desktop.run("recordings", "rules", "import", exported, "--name", "copy", "--from-app")
+    await desktop.run("recordings", "rules", "delete", "copy", "--from-app")
+    expect(desktop.item()).toMatchObject({ name: "copy", deleted: true })
+
+    const tools = toolsFromCommands(describeProgram(owner.program()))
+    for (const command of ["recordings rules create", "recordings rules delete", "recordings confirm"]) {
+      const tool = tools.find((one) => one.command === command)
+      expect(tool).toBeDefined()
+      expect(Object.keys(tool?.input.entries ?? {}).join(" ")).not.toMatch(/from/i)
+    }
+  })
+
+  it("refuses to export a rule to a file in a read-only run, and still prints it", async () => {
+    const { run, file, failure, env, root, item } = await fixture()
+    await run("recordings", "rules", "create", "sales", "--file", file("rule.json", RULE))
+    env.FIXTURE_READ_ONLY = "1"
+    const refused = await failure("recordings", "rules", "export", "sales", "--output", join(root, "sales.json"))
+    expect(refused.message).toContain("read-only (FIXTURE_READ_ONLY)")
+    expect(() => readFileSync(join(root, "sales.json"))).toThrow()
+    await run("recordings", "rules", "export", "sales")
+    expect(item()).toMatchObject({ name: "sales" })
   })
 
   it("exports a rule with the owner's own prompts and imports it switched off on another store", async () => {
