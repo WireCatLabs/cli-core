@@ -10,7 +10,7 @@ import {
   windowOf,
 } from "../search/service-query.js"
 import { DETAILS_UNTRUSTED, type MeetingDetailsItem } from "./answers.js"
-import { MEETING_QUERY, type MeetingItem, type MeetingOwner, meetingItem } from "./item.js"
+import { MEETING_QUERY, type MeetingItem, type MeetingOwner, managerMatches, meetingItem } from "./item.js"
 import type { Meeting } from "./model.js"
 import { saveSourceMeeting, sourceMeetingInput } from "./pull.js"
 import { listPage, MeetingError, type MeetingList, meetingDetailsBody, meetingsList } from "./reads.js"
@@ -432,6 +432,9 @@ const unstoredItem = (found: FoundMeeting, owner: MeetingOwner, now: number): Me
   return { ...meetingItem(row, owner), ref: null, id: null, found_in: "server" }
 }
 
+const managersOf = ({ participants }: FoundMeeting) =>
+  (participants ?? []).filter(({ role }) => role === "manager").map(({ externalId }) => externalId)
+
 const startOf = ({ started_at }: MeetingItem) => (started_at === null ? -Infinity : Date.parse(started_at))
 
 const listThrough = async (
@@ -455,11 +458,16 @@ const listThrough = async (
   const unstored =
     owner && !namesStore
       ? step.unstored
-          .map((found) => unstoredItem(found, owner, now))
           .filter(
-            (item) =>
-              !filter.query || evaluate(filter.query, MEETING_QUERY.fields, item, { zone: zoned.timezone, now }),
+            (found) =>
+              !filter.query ||
+              evaluate(filter.query, MEETING_QUERY.fields, unstoredItem(found, owner, now), {
+                zone: zoned.timezone,
+                now,
+                relation: (node) => managerMatches(node, managersOf(found)),
+              }),
           )
+          .map((found) => unstoredItem(found, owner, now))
           .sort((a, b) => startOf(b) - startOf(a))
       : []
   const extras = {

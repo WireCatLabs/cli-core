@@ -165,6 +165,24 @@ describe("meetings list reads the service and the store at once", () => {
     expect((await run("--offline", "list", "started_at>2d", "--json")).meta).toBeUndefined()
   })
 
+  it("finds a call by the employee who took it, stored or only on the service", async () => {
+    const byManager = (one: FoundMeeting, id: string): FoundMeeting => {
+      const [guest] = one.participants ?? []
+      const manager = { ...(guest as SourceParticipant), identityExternalId: `user:${id}`, externalId: id }
+      return { ...one, participants: [{ ...manager, email: null, displayName: "Bo Example", role: "manager" }] }
+    }
+    const { source } = serviceOf([byManager(ROADMAP, "10365"), byManager(WEEKLY, "7")])
+    const { run, keep } = await fixture(source)
+    await keep(byManager(LOCAL, "10365"))
+    await keep(byManager(WEEKLY, "7"))
+    expect(titles(await run("list", "manager:10365", "--json"))).toEqual([
+      ["Example retro", "archive"],
+      ["Example roadmap review", "server"],
+    ])
+    expect(titles(await run("--offline", "list", "manager:1036*", "--json"))).toEqual([["Example retro", "archive"]])
+    expect(titles(await run("list", "-manager:10365", "--json"))).toEqual([["Example weekly sync", "both"]])
+  })
+
   it("answers one list: service-only, store-only and shared meetings, each once, storing none of them", async () => {
     const { source } = serviceOf([ROADMAP, WEEKLY])
     const { store, accountId, keep, run } = await fixture(source)

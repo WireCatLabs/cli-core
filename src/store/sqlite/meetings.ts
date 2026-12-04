@@ -72,7 +72,7 @@ import { invalidateMeetingStems } from "./meeting-stem-state.js"
 import { meetingOf, transcriptOf, transcriptRowOf } from "./meeting-values.js"
 import type { StoreContext } from "./open.js"
 import { linkPhones } from "./person-match-scan.js"
-import { type ColumnMap, queryFilter } from "./query-filter.js"
+import { type ColumnMap, like, queryFilter } from "./query-filter.js"
 import { read, write } from "./transaction.js"
 
 type Row = Record<string, unknown>
@@ -644,6 +644,15 @@ const MEETING_COLUMNS = {
   provider_id: { type: "kw", sql: "external_id" },
   created_at: { type: "time", sql: "created_at" },
   updated_at: { type: "time", sql: "updated_at" },
+  manager: {
+    where: (node) => ({
+      sql:
+        "EXISTS (SELECT 1 FROM meeting_participants mp WHERE mp.meeting_id = meetings.id AND mp.role = 'manager' " +
+        `AND ${node.operator === "wildcard" ? "lower(mp.external_id) LIKE ? ESCAPE '\\'" : "lower(mp.external_id) = ?"})`,
+      params: [node.operator === "wildcard" ? like(node.value) : node.value.toLowerCase()],
+      known: true,
+    }),
+  },
 } as const satisfies ColumnMap
 
 const filtered = (filter: MeetingFilter = {}) => {

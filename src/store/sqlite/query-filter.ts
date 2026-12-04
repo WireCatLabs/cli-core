@@ -60,7 +60,7 @@ export const foldedWords = (column: string): { where: (node: Predicate) => Where
   },
 })
 
-const like = (value: string) =>
+export const like = (value: string) =>
   value
     .toLowerCase()
     .replace(/[\\%_]/gu, "\\$&")

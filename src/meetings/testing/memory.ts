@@ -1,6 +1,6 @@
 import { evaluate } from "@wirecat/cli-base/query"
 import { EVENT_QUERY } from "../event-query.js"
-import { MEETING_QUERY, meetingItem } from "../item.js"
+import { MEETING_QUERY, managerMatches, meetingItem } from "../item.js"
 import type { Event, EventSeries, MeetingSeries } from "../model.js"
 import { eventItem } from "../read-answers.js"
 import { MeetingError, positiveInteger } from "../reads.js"
@@ -29,7 +29,7 @@ const filterMeetings = (rows: MeetingDetails[], filter: MeetingFilter = {}) => {
     throw new Error("Invalid offset")
   return rows
     .filter(
-      ({ meeting: m }) =>
+      ({ meeting: m, participants }) =>
         (filter.includeDeleted || m.deletedAt === null) &&
         (filter.accountId === undefined || m.accountId === filter.accountId) &&
         (filter.eventId === undefined || m.eventId === filter.eventId) &&
@@ -41,6 +41,11 @@ const filterMeetings = (rows: MeetingDetails[], filter: MeetingFilter = {}) => {
           evaluate(filter.query, MEETING_QUERY.fields, meetingItem(m, MEMORY_OWNER(m.accountId)), {
             zone: filter.timezone ?? "UTC",
             ...(filter.now === undefined ? {} : { now: filter.now }),
+            relation: (node) =>
+              managerMatches(
+                node,
+                participants.filter(({ role }) => role === "manager").map(({ externalId }) => externalId),
+              ),
           })),
     )
     .sort((a, b) => (b.meeting.startedAt ?? 0) - (a.meeting.startedAt ?? 0) || a.meeting.id - b.meeting.id)

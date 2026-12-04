@@ -142,6 +142,7 @@ export {
   type MeetingIssue,
   type MeetingItem,
   type MeetingOwner,
+  managerMatches,
   meeting,
   meetingCall,
   meetingCallItem,

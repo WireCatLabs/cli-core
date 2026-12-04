@@ -1,4 +1,4 @@
-import { type QueryRegistry, queryFieldsOf } from "@wirecat/cli-base/query"
+import { type Predicate, type QueryRegistry, queryFieldsOf } from "@wirecat/cli-base/query"
 import { isoTime, reference } from "@wirecat/cli-base/standards"
 import * as v from "valibot"
 import { MEETING_CALL_DIRECTIONS, type Meeting, type MeetingCallDirection } from "./model.js"
@@ -148,5 +148,33 @@ export const MEETING_QUERY = {
       duration_ms: "duration_ms>=3600000",
       participants_count: "participants_count>5",
     },
+    relations: {
+      manager: {
+        type: "kw",
+        example: "manager:10365",
+        relation:
+          "a phone call taken or made by this employee: the phone system's own id of them, which the participant marked manager keeps",
+      },
+    },
   }),
 } as const satisfies QueryRegistry
+
+const globOf = (value: string) =>
+  new RegExp(
+    `^${value
+      .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+      .replaceAll("*", ".*")
+      .replaceAll("?", ".")}$`,
+    "i",
+  )
+
+/**
+ * Whether a `manager:` term matches a call whose `manager` participants have these external ids; the evaluator's
+ * relation for a meeting held outside SQL (an unstored read, the memory store).
+ */
+export const managerMatches = (node: Predicate, ids: readonly (string | null | undefined)[]): boolean => {
+  const held = ids.filter((id): id is string => typeof id === "string" && id !== "")
+  if (node.field !== "manager") throw new Error(`meetings: no relation "${node.field}"`)
+  if (node.operator === "wildcard") return held.some((id) => globOf(node.value).test(id))
+  return held.some((id) => id.toLowerCase() === node.value.toLowerCase())
+}
