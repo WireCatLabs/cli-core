@@ -74,38 +74,40 @@ land() {
   git push -q origin "$branch"
   git switch -q main
   pr=$(gh pr create --base main --head "$branch" --title "$title" --body "$body")
-  # Checks register after the pull request, a minute or more when Actions is busy; --watch with none exits at once.
-  for _ in $(seq 150); do
-    [ "$(gh pr checks "$pr" --required --json name --jq length 2>/dev/null || echo 0)" -gt 0 ] && break
-    sleep 2
-  done
-  # `--watch --required` ends once the required checks registered so far are done, but some register only after
-  # others finish (`validation / ci / coverage` after the test shards), and the ruleset then refuses the merge.
+  # wait-checks polls once a minute (every WireCat session shares one GitHub API limit), exits 2 while checks run,
+  # and keeps waiting while none has registered, which takes a minute or more when Actions is busy. It ends once the
+  # checks registered so far are done, but some register only after others finish (`validation / ci / coverage`
+  # after the test shards), and the ruleset then refuses the merge.
+  path=${pr#https://github.com/}
   required=$(gh api "repos/{owner}/{repo}/rules/branches/main" \
     --jq '.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context')
   missing=$required
-  for _ in $(seq 60); do
-    gh pr checks "$pr" --watch --required --fail-fast >/dev/null ||
-      { echo "checks failed on $pr — nothing is published" >&2; exit 1; }
+  for _ in $(seq 20); do
+    while :; do
+      rc=0
+      "$HOME/.claude/bin/wait-checks" "${path%%/pull/*}#${pr##*/}" || rc=$?
+      [ "$rc" -eq 0 ] && break
+      [ "$rc" -eq 2 ] || { echo "checks failed on $pr — nothing is published" >&2; exit 1; }
+    done
     passed=$(gh pr checks "$pr" --required --json name,bucket \
       --jq '.[] | select(.bucket == "pass" or .bucket == "skipping") | .name') || true
     missing=$(printf '%s\n' "$required" | grep -vxF "${passed:-//none//}" || true)
     [ -n "$missing" ] || break
-    sleep 10
+    sleep 30
   done
   [ -z "$missing" ] || { printf 'required checks never passed on %s — nothing is published:\n%s\n' "$pr" "$missing" >&2; exit 1; }
-  for _ in $(seq 180); do
+  for _ in $(seq 60); do
     state=$(gh pr view "$pr" --json mergeStateStatus -q .mergeStateStatus)
     case "$state" in CLEAN|HAS_HOOKS|UNSTABLE) break ;; esac
     [ "$(gh pr view "$pr" --json state -q .state)" = CLOSED ] && { echo "$pr was closed without merging" >&2; exit 1; }
-    sleep 10
+    sleep 30
   done
   case "$state" in CLEAN|HAS_HOOKS|UNSTABLE) ;; *) echo "$pr is $state after 30 minutes" >&2; exit 1 ;; esac
   # main takes it through the merge queue, which checks it again on the main it lands on: wait until it lands.
   gh pr merge "$pr" --squash --auto
   # A failed queue run takes the pull request out of the queue and leaves it open: waiting the hour held the lock.
   queued=""
-  for _ in $(seq 360); do
+  for _ in $(seq 120); do
     case "$(gh pr view "$pr" --json state -q .state)" in
       MERGED) break ;;
       CLOSED) echo "$pr was closed without merging" >&2; exit 1 ;;
@@ -118,7 +120,7 @@ land() {
       echo "$pr left the merge queue without merging: see its failed checks (gh pr checks $pr), fix them, run bin/release again" >&2
       exit 1
     fi
-    sleep 10
+    sleep 30
   done
   [ "$(gh pr view "$pr" --json state -q .state)" = MERGED ] ||
     { echo "$pr did not leave the merge queue within an hour: gh pr view $pr" >&2; exit 1; }
@@ -198,14 +200,15 @@ if [ "$mode" = ci ]; then
   echo "== starting the release workflow for $version =="
   gh workflow run release.yml --ref main -f app_ref="$app_ref" -f commit="$(git rev-parse HEAD)"
   run=""
-  for _ in $(seq 30); do
+  # Every WireCat session shares one GitHub API limit: ask at most every 30 s.
+  for _ in $(seq 3); do
     run=$(last_run)
     [ -n "$run" ] && [ "$run" != "$previous" ] && break
     run=""
-    sleep 2
+    sleep 30
   done
   [ -n "$run" ] || { echo "the release workflow did not start within a minute — see gh run list --workflow release.yml" >&2; exit 1; }
-  gh run watch "$run" --exit-status
+  gh run watch "$run" --interval 60 --exit-status
   # A green run is not proof: on 2026-10-25 a run passed with publish skipped and nothing reached npm.
   seen=""
   # Both packages, so "main free" means a CLI can adopt it: `cli-dev adopt` installs the -dev one.
