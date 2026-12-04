@@ -614,6 +614,73 @@ describe("meetings show reads the meeting again from the service", () => {
     expect(got).toEqual(["svc-9", "svc-9", "svc-9"])
   })
 
+  it("keeps the meeting's files on sync --meeting, and a show reads none", async () => {
+    const asked: string[] = []
+    const { source } = serviceOf([], {
+      async files(id) {
+        asked.push(id)
+        return [
+          {
+            position: 0,
+            kind: "recording",
+            mime: "audio/mpeg",
+            name: "svc-9.mp3",
+            title: null,
+            url: null,
+            size: 3,
+            width: null,
+            height: null,
+            duration: null,
+            providerRef: { callId: id },
+            localPath: "/recordings/svc-9.mp3",
+            text: null,
+            normalizedText: null,
+            extraction: null,
+            extractor: null,
+            extractionError: null,
+            contentSha256: null,
+            extractedAt: null,
+          },
+        ]
+      },
+    })
+    const { store, accountId, run } = await fixture(source)
+    await run("show", "svc-9")
+    expect(asked).toEqual([])
+    expect(await run("sync", "--meeting", "svc-9", "--json")).toMatchObject({ meetings: 1, participants: 1 })
+    expect(asked).toEqual(["svc-9"])
+    const kept = await store.meetings.meetingByExternalId?.(accountId, "svc-9")
+    expect(kept?.attachments).toMatchObject([{ kind: "recording", localPath: "/recordings/svc-9.mp3" }])
+  })
+
+  it("keeps the meeting when its files cannot be read, and says so", async () => {
+    const { source } = serviceOf([], {
+      async files() {
+        throw new CliError("network_error", "the recording could not be downloaded")
+      },
+    })
+    const { store, accountId, run } = await fixture(source)
+    expect(await run("sync", "--meeting", "svc-9", "--json")).toMatchObject({
+      meetings: 1,
+      warnings: [{ externalId: "svc-9", message: "files: the recording could not be downloaded" }],
+    })
+    expect((await store.meetings.meetingByExternalId?.(accountId, "svc-9"))?.attachments).toEqual([])
+  })
+
+  it("names what sync can do instead when the service cannot read one meeting or a query", async () => {
+    const { run } = await fixture(fakeMeetingSource({ name: "Example Phone" }))
+    const one = run("sync", "--meeting", "call-1")
+    await expect(one).rejects.toMatchObject({
+      code: "validation_error",
+      message:
+        "meetings sync --meeting: Example Phone cannot read one meeting by its id; " +
+        "meetings sync without --meeting brings new meetings",
+    })
+    await expect(run("sync", "--query", "provider_id:call-1")).rejects.toMatchObject({
+      message: expect.stringMatching(/^meetings sync --query: Example Phone cannot find meetings by a query;/),
+    })
+  })
+
   it("shows a stored meeting from the store and names the sync when the service's read is newer", async () => {
     const { source } = serviceOf([ROADMAP])
     const { store, keep, run } = await fixture(source)

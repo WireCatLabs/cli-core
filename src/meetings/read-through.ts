@@ -109,11 +109,27 @@ const reasonOf = (error: unknown): MeetingServerSkip => {
   return "failed"
 }
 
-const refusal = (reason: MeetingServerSkip, provider: string, error?: unknown): unknown =>
+/** `meetings sync` has no `--backend`: its refusal names what that command can do instead. */
+type SyncFlag = "--query" | "--meeting"
+
+const SYNC_UNSUPPORTED: Record<SyncFlag, string> = {
+  "--query": "cannot find meetings by a query",
+  "--meeting": "cannot read one meeting by its id",
+}
+
+const syncRefusal = (reason: MeetingServerSkip, provider: string, flag: SyncFlag) => {
+  if (reason === "unsupported")
+    return `meetings sync ${flag}: ${provider} ${SYNC_UNSUPPORTED[flag]}; meetings sync without ${flag} brings new meetings`
+  return `meetings sync ${flag}: ${WHY[reason](provider).replace(/ — .*$/, "")}`
+}
+
+const refusal = (reason: MeetingServerSkip, provider: string, error?: unknown, sync?: SyncFlag): unknown =>
   error ??
   new CliError(
     "validation_error",
-    `--backend server: ${WHY[reason](provider).replace(/ — .*$/, "")}; use --backend archive or both`,
+    sync
+      ? syncRefusal(reason, provider, sync)
+      : `--backend server: ${WHY[reason](provider).replace(/ — .*$/, "")}; use --backend archive or both`,
     { reason },
   )
 
@@ -280,7 +296,7 @@ export const askServerForList = async (
   const step = stepFor(backend)
   const provider = source?.name ?? "the service"
   const skip = (reason: MeetingServerSkip, error?: unknown): ServerStep => {
-    if (backend === "server") throw refusal(reason, provider, error)
+    if (backend === "server") throw refusal(reason, provider, error, keeping ? "--query" : undefined)
     step.report.skipped = reason
     step.report.complete = false
     step.missing.push({ field: "server", why: WHY[reason](provider) })
@@ -639,7 +655,7 @@ const showThrough = async (
   const step = stepFor(backend)
   const provider = source?.name ?? "the service"
   const fromStore = (reason: MeetingServerSkip, error?: unknown): MeetingShowThrough => {
-    if (backend === "server") throw refusal(reason, provider, error)
+    if (backend === "server") throw refusal(reason, provider, error, keeping ? "--meeting" : undefined)
     if (!stored) throw error instanceof CliError && reason !== "failed" ? error : notFound()
     step.report.skipped = reason
     step.report.complete = false
@@ -700,6 +716,16 @@ const showThrough = async (
         : {}),
     }
   }
+  // Read only to keep, as `pull` reads it: a call's recording is a file, and a plain `meetings show` downloads nothing.
+  const occurrence = full.meeting.occurrence.id
+  let files: Awaited<ReturnType<MeetingSource["files"]>> | undefined
+  try {
+    files = await source.files(occurrence)
+  } catch (error) {
+    access.signal?.throwIfAborted()
+    const message = error instanceof Error ? error.message : "could not be read"
+    step.kept.warnings.push({ externalId: occurrence, message: `files: ${message}` })
+  }
   const details = await keep(
     source,
     store,
@@ -707,7 +733,7 @@ const showThrough = async (
     now,
     step,
     full,
-    { participants: full.participants, transcript: full.transcript, documents: full.documents },
+    { participants: full.participants, transcript: full.transcript, documents: full.documents, files },
     true,
   )
   const fresh = (await store.meeting(details.meeting.id)) ?? details
@@ -756,7 +782,7 @@ export const meetingShowAnswer = async (
             meetingsSyncStep(
               { meeting: shown.newer },
               shown.item
-                ? "this meeting is on the service, not stored; this stores it with its people, transcript and documents"
+                ? "this meeting is on the service, not stored; this stores it with its people, transcript, documents and files"
                 : "the service has a newer read of this meeting than the store; this stores it",
             ),
           ],

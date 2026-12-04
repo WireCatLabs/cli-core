@@ -41,7 +41,7 @@ at once, so a meeting a sync has not kept yet still shows. A source declares wha
 | Capability | For | Zoom | Meet | Telemost | Phone calls |
 | --- | --- | --- | --- | --- | --- |
 | `finds` + `find(window, terms, cursor)` | the meetings that may match, for `list` | ✅ | ✅ | — (mail) | — |
-| `get(id)` | one meeting with its people, transcript and documents, for `show` | ✅ | ✅ | — | — |
+| `get(id)` | one meeting with its people, transcript and documents, for `show` and `sync --meeting` | ✅ | ✅ | — | ✅ (Bitrix24) |
 | `meetings(since)` and the parts | `sync` | ✅ | ✅ | via mail | ✅ |
 | `documents(id)` | a meeting's Drive files | — | ✅ | — | — |
 | `MeetingManagementPorts` | `meetings create`, `update`, `cancel`, `invitation` | ✅ | later | — | — |

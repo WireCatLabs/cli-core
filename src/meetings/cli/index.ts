@@ -286,8 +286,8 @@ const addMeetingCommandsDefinition = (program: Command, deps: MeetingCommandDeps
     )
     .option(
       "--meeting <id>",
-      "store one meeting as `meetings show` reads it, with its people, transcript and documents: its number, ref or " +
-        "the service's id",
+      "store one meeting as `meetings show` reads it, with its people, transcript, documents and files: its number, " +
+        "ref or the service's id",
     )
     .action(
       async (
