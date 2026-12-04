@@ -24,9 +24,9 @@ export interface RecordingsOptions {
 export const withStore = async <T>(
   env: NodeJS.ProcessEnv,
   work: (store: MessageStore) => T | Promise<T>,
-  { readOnly = false } = {},
+  { readOnly = false, open }: { readOnly?: boolean; open?: () => Promise<MessageStore> } = {},
 ) => {
-  const store = await openStore({ env, ...(readOnly && existsSync(storePath(env)) ? { readOnly } : {}) })
+  const store = await (open?.() ?? openStore({ env, ...(readOnly && existsSync(storePath(env)) ? { readOnly } : {}) }))
   try {
     return await work(store)
   } finally {

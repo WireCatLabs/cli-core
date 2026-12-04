@@ -102,11 +102,18 @@ export const recordingsAgentInput = (steps: readonly WaitingStep[], most = AGENT
  * A host's `pendingRecordings` and `agentInput` for `scheduleCommandFor`. Both read the steps the schedule's agent may
  * write, so the gate never starts a run whose input then lists none. `agentInput` gives nothing to a schedule without
  * `--on-pending-recordings`, for the host's own inputs to follow: `(await recordings.agentInput(...)) ?? mine(...)`.
+ * `open` is the host's own store opener, so the store sees its client name and rules on an upgrade or a first
+ * open; the hooks only read, so it should open read-only where the file exists.
  * @experimental
  */
-export const recordingsAgentHooks = (app: AppIdentity, env: NodeJS.ProcessEnv, most = AGENT_INPUT_MAX_CHARS) => {
+export const recordingsAgentHooks = (
+  app: AppIdentity,
+  env: NodeJS.ProcessEnv,
+  most = AGENT_INPUT_MAX_CHARS,
+  open?: () => Promise<MessageStore>,
+) => {
   const waiting = (schedule: Schedule) =>
-    withStore(env, (store) => stepsWaitingFor(store, app, schedule.agent?.harness), { readOnly: true })
+    withStore(env, (store) => stepsWaitingFor(store, app, schedule.agent?.harness), { readOnly: true, open })
   const agentInput: AgentInput = async (schedule) =>
     schedule.onPendingRecordings ? recordingsAgentInput(await waiting(schedule), most) : undefined
   return {

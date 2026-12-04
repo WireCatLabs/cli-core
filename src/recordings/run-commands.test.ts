@@ -528,6 +528,11 @@ describe("recordings rules run", () => {
     expect(await hooks.pendingRecordings(new Command(), by("claude"))).toBe(0)
     expect(await hooks.agentInput(by("codex"), async () => "")).toContain("1 recording step waits for you.")
     expect(await hooks.agentInput({ ...by("codex"), onPendingRecordings: undefined }, async () => "")).toBeUndefined()
+    const open = vi.fn(() => openStore({ env, readOnly: true }))
+    const hosted = recordingsAgentHooks(app, env, AGENT_INPUT_MAX_CHARS, open)
+    expect(await hosted.pendingRecordings(new Command(), by("codex"))).toBe(1)
+    expect(await hosted.agentInput(by("codex"), async () => "")).toContain("1 recording step waits for you.")
+    expect(open).toHaveBeenCalledTimes(2)
 
     // An agent allowed only this CLI answers on one line, so its text with lines in it is a JSON string.
     const answer = join(root, "answer.txt")
