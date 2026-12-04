@@ -104,7 +104,7 @@ const withStore = async <T>(command: Command, work: (store: MessageStore) => T |
 
 /** What the owner is told and where it goes are the owner's; an agent reads them and changes none of it. */
 const refuseAgent = (command: Command, what: string) => {
-  // Terminal agents run with the owner's rights by the owner's choice; MCP is the boundary (fromAppOption).
+  // --from-app is taken on trust: a terminal agent has the owner's rights by his choice; MCP never takes it.
   if ((environmentOf(command).agent || agentOf(envOf(command))) && !command.opts<{ fromApp?: boolean }>().fromApp)
     throw new CliError(
       "permission_error",

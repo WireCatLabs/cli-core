@@ -445,9 +445,6 @@
       "value": "<person>",
       "meaning": "a person: the one an identity leaves in `contacts unlink`, the sender in `bot search messages`"
     },
-    "--from-app": {
-      "meaning": "you did this in WireCat Desktop"
-    },
     "--from-dir": {
       "value": "<dir>",
       "meaning": "read nonrecursive files from this directory for one explicit chat"
@@ -3757,10 +3754,7 @@
       "in": "all"
     },
     "models chats set": {
-      "in": "all",
-      "options": {
-        "--from-app": "all"
-      }
+      "in": "all"
     },
     "models chats show": {
       "in": "all"

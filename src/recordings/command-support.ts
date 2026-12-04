@@ -57,7 +57,7 @@ export const refuseAgent = (
   what = "creates, changes, imports or deletes a recording rule",
 ) => {
   // A rule decides where the owner's calls go and what is spent on them; an agent may read rules, never change them.
-  // Terminal agents run with the owner's rights by the owner's choice; MCP is the boundary (fromAppOption).
+  // --from-app is taken on trust: a terminal agent has the owner's rights by his choice; MCP never takes it.
   if ((environmentOf(command).agent || agentOf(env)) && !command.opts<{ fromApp?: boolean }>().fromApp)
     throw new CliError(
       "permission_error",

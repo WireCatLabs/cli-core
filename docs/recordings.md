@@ -164,8 +164,8 @@ wcat recordings reject 8
 
 `confirm` sends a proposal as it is, or with the text of `--file` (`-` reads stdin). A changed text is marked
 `edited: true` on the delivery, and `retry` sends the edited text. `reject` drops it, and it is not proposed again;
-its text is deleted after 30 days. These three commands are the owner's alone. WireCat Desktop runs them, and the
-other owner commands here, with `--from-app`.
+its text is deleted after 30 days. These three commands are the owner's alone: in a terminal, or from WireCat
+Desktop, never over MCP.
 
 ## Prompts
 

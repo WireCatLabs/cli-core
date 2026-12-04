@@ -71,7 +71,7 @@ const view = (app: AppIdentity, options: AiModelCommandOptions, setting: AiSetti
 }
 
 // An agent that pointed the model elsewhere, or spent the owner's credit, would act for the owner; only they may.
-// Terminal agents run with the owner's rights by the owner's choice; MCP is the boundary (fromAppOption).
+// --from-app is taken on trust: a terminal agent has the owner's rights by his choice; MCP never takes it.
 export const ownerOnly = (command: Command, env: NodeJS.ProcessEnv, what: string, group = "models ai") => {
   if ((environmentOf(command).agent || agentOf(env)) && !command.opts<{ fromApp?: boolean }>().fromApp)
     throw new CliError(

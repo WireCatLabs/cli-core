@@ -80,7 +80,7 @@ Custom endpoints never inherit the public OpenAI/Anthropic key. URLs must be HTT
 | `ask` (default) | ask in a terminal; elsewhere need `--yes`, which an agent may pass over MCP |
 | `denied` | refuse, even with `--yes` and a remembered consent; the error names the owner's command |
 
-Only the owner makes it less strict: `set` is no MCP tool, and an agent's run is refused unless it comes from WireCat Desktop (`--from-app`). An agent may make it stricter.
+Only the owner makes it less strict: `set` is no MCP tool, and an agent's run is refused unless it comes from WireCat Desktop. An agent may make it stricter.
 
 ```sh
 max models chats show
@@ -270,5 +270,5 @@ with an optional `--model`) lets `images read <ref> --attachment <n>` give that 
 keep the text it read as the attachment's text, with the extractor `agent:claude` or `agent:codex/<model>`. The picture
 goes to that agent's provider, unless the agent runs a model on this computer; local only does not stop it. The
 default is `never`, kept as `picture_reading` in the shared settings file; a section that cannot be read counts as
-never. Only the owner turns it on (an agent may with the owner's `--from-app`); anyone may turn it off. Nothing reads
+never. Only the owner turns it on, in a terminal or from WireCat Desktop; anyone may turn it off. Nothing reads
 pictures at sync, and no picture is kept: the saved copy is read when there is one, else the messenger's download.
