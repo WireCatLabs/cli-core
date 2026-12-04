@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process"
 import { closeSync, mkdirSync, openSync, realpathSync } from "node:fs"
-import { delimiter, dirname, join, resolve, sep } from "node:path"
+import { basename, delimiter, dirname, join, resolve, sep } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { CliError } from "@wirecat/cli-base"
 
@@ -90,11 +90,36 @@ export const stableSearchPath = (path: string, home: string | undefined, execPat
   return [...new Set(path.split(delimiter).map(stable))].join(delimiter)
 }
 
+/**
+ * Moves a script inside pnpm's store (`<root>/.pnpm/<pkg>@<version>_…/node_modules/<pkg>/…`) to the package's link in
+ * `<root>/node_modules`. pnpm 11's shim runs the store path itself, and the next upgrade or `pnpm store prune` removes
+ * that versioned folder, while the link keeps its name. Anything that is not such a link to the same file stays as is.
+ */
+export const stablePackagePath = (path: string): string => {
+  const store = `${sep}.pnpm${sep}`
+  const modules = `${sep}node_modules${sep}`
+  const at = path.indexOf(store)
+  if (at < 0) return path
+  const inside = path.slice(at + store.length)
+  const after = inside.indexOf(modules)
+  if (after < 0) return path
+  const root = path.slice(0, at)
+  const linked = join(
+    basename(root) === "node_modules" ? root : join(root, "node_modules"),
+    inside.slice(after + modules.length),
+  )
+  try {
+    return realpathSync(linked) === realpathSync(path) ? linked : path
+  } catch {
+    return path
+  }
+}
+
 export const thisMachine = (home = process.env.HOME): ServerSystem => {
   // The path as the package manager's shim gave it, not resolved: pnpm's global link keeps its name across upgrades
   // while the folder it points at is versioned and removed by the next upgrade, which would leave the unit dead.
   const stable = stablePaths(home)
-  const entry = [stable(process.execPath), stable(resolve(process.argv[1] ?? ""))]
+  const entry = [stable(process.execPath), stable(stablePackagePath(resolve(process.argv[1] ?? "")))]
   return {
     platform: process.platform,
     run: runProgram,

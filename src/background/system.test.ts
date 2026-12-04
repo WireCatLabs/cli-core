@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { CliError } from "@wirecat/cli-base"
 import { describe, expect, it } from "vitest"
-import { runProgram, stableNodeLink, stablePaths, stableSearchPath, thisMachine } from "./system.js"
+import { runProgram, stableNodeLink, stablePackagePath, stablePaths, stableSearchPath, thisMachine } from "./system.js"
 
 describe("runProgram", () => {
   it("answers the exit code and both streams", async () => {
@@ -98,6 +98,44 @@ describe("thisMachine", () => {
     } finally {
       process.argv[1] = before as string
     }
+  })
+
+  it("names pnpm's package link, not the versioned store folder pnpm 11's shim runs", () => {
+    const global = mkdtempSync(join(tmpdir(), "pnpm-global-"))
+    const stored = join(global, ".pnpm", "@wirecat+tg-cli@0.144.4_abc", "node_modules", "@wirecat", "tg-cli")
+    mkdirSync(join(stored, "dist", "bin"), { recursive: true })
+    writeFileSync(join(stored, "dist", "bin", "tg.js"), "")
+    mkdirSync(join(global, "node_modules", "@wirecat"), { recursive: true })
+    symlinkSync(stored, join(global, "node_modules", "@wirecat", "tg-cli"))
+    const before = process.argv[1]
+    process.argv[1] = join(stored, "dist", "bin", "tg.js")
+    try {
+      expect(thisMachine(mkdtempSync(join(tmpdir(), "home-"))).entry[1]).toBe(
+        join(global, "node_modules", "@wirecat", "tg-cli", "dist", "bin", "tg.js"),
+      )
+    } finally {
+      process.argv[1] = before as string
+    }
+  })
+
+  it("keeps the store path when no package link leads to it", () => {
+    const store = mkdtempSync(join(tmpdir(), "pnpm-store-"))
+    const linked = join(store, "node_modules", "@wirecat", "tg-cli", "dist", "bin", "tg.js")
+    const stored = join(store, "node_modules", ".pnpm", "@wirecat+tg-cli@2.0.0", "node_modules", "@wirecat", "tg-cli")
+    const old = join(store, "node_modules", ".pnpm", "@wirecat+tg-cli@1.0.0", "node_modules", "@wirecat", "tg-cli")
+    for (const folder of [stored, old]) {
+      mkdirSync(join(folder, "dist", "bin"), { recursive: true })
+      writeFileSync(join(folder, "dist", "bin", "tg.js"), "")
+    }
+    mkdirSync(join(store, "node_modules", "@wirecat"), { recursive: true })
+    symlinkSync(stored, join(store, "node_modules", "@wirecat", "tg-cli"))
+
+    expect(stablePackagePath(join(stored, "dist", "bin", "tg.js"))).toBe(linked)
+    expect(stablePackagePath(join(old, "dist", "bin", "tg.js"))).toBe(join(old, "dist", "bin", "tg.js"))
+    expect(stablePackagePath(join(store, "lib", ".pnpm", "x", "tg.js"))).toBe(join(store, "lib", ".pnpm", "x", "tg.js"))
+    expect(stablePackagePath("/usr/lib/node_modules/@wirecat/tg-cli/dist/bin/tg.js")).toBe(
+      "/usr/lib/node_modules/@wirecat/tg-cli/dist/bin/tg.js",
+    )
   })
 
   it("starts this node through the stable link when the owner keeps one to it", () => {
