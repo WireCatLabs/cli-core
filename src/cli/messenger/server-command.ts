@@ -186,6 +186,7 @@ export const serverCommand = upkeepCommand((messenger: Messenger, options: Serve
     let by: By
     let spawned: number | undefined
     if (existsSync(unit.path)) {
+      for (const argv of platform.clear?.(unit) ?? []) await system.run(argv, prepared.context.env)
       await each(platform.start(unit))
       by = "unit"
     } else {

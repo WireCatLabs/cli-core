@@ -385,7 +385,14 @@ describe("server with a systemd unit", () => {
     }
 
     expect((await call(["start", "--json"], env, system)).answer).toMatchObject({ started: true, by: "unit" })
-    expect(ran).toContainEqual(["systemctl", "--user", "daemon-reload"])
+    const unitName = `chat-serve-${unitScope(app, "default", env)}.service`
+    const lines = ran.map((argv) => argv.join(" "))
+    const cleared = lines.lastIndexOf(`systemctl --user reset-failed ${unitName}`)
+    expect(cleared).toBeGreaterThanOrEqual(0)
+    expect(lines.slice(cleared + 1, cleared + 3)).toEqual([
+      "systemctl --user daemon-reload",
+      `systemctl --user start ${unitName}`,
+    ])
     expect((await call(["status", "--json"], env, system)).answer).toMatchObject({
       running: true,
       by: "unit",
@@ -398,10 +405,13 @@ describe("server with a systemd unit", () => {
     expect(ran.at(-1)).toEqual(["systemctl", "--user", "stop", `chat-serve-${unitScope(app, "default", env)}.service`])
   })
 
-  it("a failing systemctl is reported with what it said", async () => {
+  it("a failing systemctl is reported with what it said, and a failed reset-failed does not stop the start", async () => {
     const { env } = setup()
     const { system } = machine("linux", {
-      answers: { "systemctl --user start": { code: 1, stderr: "Unit not found." } },
+      answers: {
+        "systemctl --user reset-failed": { code: 1, stderr: "Unit not loaded." },
+        "systemctl --user start": { code: 1, stderr: "Unit not found." },
+      },
     })
     await call(["install"], env, system)
 

@@ -58,6 +58,8 @@ export interface Platform {
   logs: (unit: Unit, lines: number) => Promise<string>
   /** What must exist before the unit first runs. */
   prepare?: (unit: Unit) => void
+  /** Run before `start`, each allowed to fail: a unit that is not loaded has nothing to clear. */
+  clear?: (unit: Unit) => string[][]
   /** Run once the file is written: the unit starts with every login from then on, and nothing starts now. */
   install: (unit: Unit) => string[][]
   /** Run before the file is removed: it no longer starts at login. */
@@ -110,7 +112,7 @@ export const systemd = (app: AppIdentity, system: ServerSystem, env: NodeJS.Proc
         `Description=${app.command} serve — ${unit.purpose ?? "keep the local message archive current"} (profile ${unit.profile})`,
         ...alertOnFailure(folder),
         // systemd's default (5 starts in 10 s) never trips with RestartSec=30, so a serve that crashed at once
-        // restarted forever in silence. Past 20 starts in 30 minutes it stops in the failed state.
+        // restarted forever in silence. A crash cycle over 90 s still never trips this one.
         "StartLimitIntervalSec=1800",
         "StartLimitBurst=20",
         "",
@@ -135,6 +137,8 @@ export const systemd = (app: AppIdentity, system: ServerSystem, env: NodeJS.Proc
       ["systemctl", "--user", "enable", unit.name],
     ],
     uninstall: (unit) => [["systemctl", "--user", "disable", unit.name]],
+    // A unit stopped by its start limit refuses a start by hand until the 30 minutes pass.
+    clear: (unit) => [["systemctl", "--user", "reset-failed", unit.name]],
     start: (unit) => [
       ["systemctl", "--user", "daemon-reload"],
       ["systemctl", "--user", "start", unit.name],
