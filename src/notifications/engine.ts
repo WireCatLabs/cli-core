@@ -16,8 +16,8 @@ export type Store = Pick<MessageStore, "notifications" | "notificationRules" | "
 
 /**
  * Turns `events` into notifications by the rules in force. A rule's repeat of one type and subject within its dedupe
- * window is not told again. `desktop` is kept for WireCat Desktop at once; every other route waits for `sendDue`,
- * held to the end of the rule's quiet hours when they are on.
+ * window is not told again. Every route is held to the end of the rule's quiet hours when they are on. Outside them
+ * `desktop` is kept for WireCat Desktop at once, and every other route waits for `sendDue`.
  */
 export const notifyEvents = (
   store: Store,
@@ -46,10 +46,10 @@ export const notifyEvents = (
           subject,
           ...text,
           deliveries: [...new Set(rule.body.to)].map((route) =>
-            route === "desktop"
-              ? { route, status: "sent", sentAt: now }
-              : quiet
-                ? { route, status: "held", nextAt: quiet }
+            quiet
+              ? { route, status: "held", nextAt: quiet }
+              : route === "desktop"
+                ? { route, status: "sent", sentAt: now }
                 : { route, status: "pending", nextAt: now },
           ),
         }),
@@ -63,6 +63,11 @@ export interface Senders {
   /** This computer's own notice; false when no notification service runs. */
   os: (title: string, body: string) => Promise<boolean>
   /**
+   * The run is WireCat Desktop's, and Desktop shows its own notice for a notification that has a `desktop` route:
+   * this computer's notice of such a one is suppressed here, so it comes once.
+   */
+  desktopShowsOs?: boolean
+  /**
    * A route that leaves the computer, by the owner's own CLI. Absent in an agent's call or a read-only run, which
    * never send: their deliveries stay pending for the owner's next command.
    */
@@ -70,6 +75,7 @@ export interface Senders {
 }
 
 export interface SendReport {
+  /** Deliveries shown or sent; a `desktop` one only marked sent is not counted. */
   sent: number
   failed: number
   waiting: number
@@ -88,12 +94,33 @@ export const sendDue = async (
   { now, language, max = 20, deadline }: { now: number; language: string; max?: number; deadline?: () => boolean },
 ): Promise<SendReport> => {
   const report: SendReport = { sent: 0, failed: 0, waiting: 0 }
-  // Without an outbound sender only this computer's notices are read; the rest stay due for the owner's command.
-  const due = store.notifications.due(now, 200, senders.outbound ? undefined : ["os"])
+  // Without an outbound sender only what stays on this computer is read; the rest stay due for the owner's command.
+  const due = store.notifications.due(now, 200, senders.outbound ? undefined : LOCAL_ROUTES)
   const byRoute = new Map<string, Due[]>()
   for (const one of due) byRoute.set(one.delivery.route, [...(byRoute.get(one.delivery.route) ?? []), one])
+  // Desktop reads its route from the store, so a held one whose quiet hours ended is only marked sent.
+  const settled = (group: Due[], status: "sent" | "suppressed") => {
+    for (const id of store.notifications.claim(
+      group.map(({ delivery }) => delivery.id),
+      now,
+    )) {
+      store.notifications.settle(id, status === "sent" ? { status, sentAt: now } : { status })
+    }
+  }
+  settled(byRoute.get("desktop") ?? [], "sent")
+  byRoute.delete("desktop")
+  if (senders.desktopShowsOs) {
+    const hasDesktop = ({ notification }: Due) => notification.deliveries.some((one) => one.route === "desktop")
+    const os = byRoute.get("os") ?? []
+    settled(os.filter(hasDesktop), "suppressed")
+    byRoute.set(
+      "os",
+      os.filter((one) => !hasDesktop(one)),
+    )
+  }
   let messages = 0
   for (const [route, all] of byRoute) {
+    if (all.length === 0) continue
     if (messages >= max || deadline?.()) break
     const leaves = !(LOCAL_ROUTES as readonly string[]).includes(route)
     if (leaves && store.notifications.sentOn(route, now - HOUR) >= RATE_PER_HOUR) {
@@ -168,9 +195,10 @@ const reachedNone = async (
 ) => {
   if (notification.key === "event/notification.failed") return
   const now = store.notifications.get(notification.id)
-  // `desktop` is marked sent when made, whether WireCat Desktop runs or not, so it proves nothing reached the owner.
+  // `desktop` is marked sent whether WireCat Desktop runs or not, so it proves nothing reached the owner. A suppressed
+  // `os` does: only a run of Desktop suppresses it, and Desktop shows that notice itself.
   const reached = (one: StoredDelivery) =>
-    one.route !== "desktop" && (one.status === "sent" || one.status === "pending" || one.status === "held")
+    one.route !== "desktop" && ["sent", "pending", "held", "suppressed"].includes(one.status)
   if (!now || now.deliveries.some(reached)) return
   await store.systemEvents
     .emit({

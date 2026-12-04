@@ -143,6 +143,117 @@ describe("quiet hours", () => {
     expect(quietUntil("22:00-08:00", at(7, 59))).toBe(at(8))
     expect(quietUntil("22:00-08:00", at(12))).toBeUndefined()
   })
+
+  const quietRule = (store: Awaited<ReturnType<typeof openStore>>, bypass = false) =>
+    store.notificationRules.save(
+      {
+        name: "sign-in",
+        body: {
+          match: "type:auth.expired",
+          filter: { types: ["auth.expired"] },
+          to: ["os", "desktop"],
+          quiet_hours: "22:00-08:00",
+          ...(bypass ? { bypass_quiet: true } : {}),
+        },
+        enabled: true,
+      },
+      "tg",
+    )
+  const routes = (store: Awaited<ReturnType<typeof openStore>>) =>
+    store.notifications.list({ limit: 10, offset: 0 }).items[0]?.deliveries.map((one) => [one.route, one.status])
+
+  it("hold the desktop route too, and mark it sent when they end, by any run and with nothing sent", async () => {
+    const { store } = await setUp()
+    quietRule(store)
+    const night = new Date(2026, 11, 3, 23, 30).getTime()
+    const morning = new Date(2026, 11, 4, 8).getTime()
+    notifyEvents(store, await expired(store), { now: night, language: "en" })
+    expect(routes(store)).toEqual([
+      ["os", "held"],
+      ["desktop", "held"],
+    ])
+
+    const { sent, senders } = recording()
+    await sendDue(store, senders, { now: night + 60_000, language: "en" })
+    expect(sent).toEqual([])
+    expect(routes(store)).toEqual([
+      ["os", "held"],
+      ["desktop", "held"],
+    ])
+
+    const os: string[] = []
+    const agentRun: Senders = { os: async (title) => Boolean(os.push(title)) }
+    expect(await sendDue(store, agentRun, { now: morning, language: "en" })).toEqual({ sent: 1, failed: 0, waiting: 0 })
+    expect(os).toHaveLength(1)
+    expect(routes(store)).toEqual([
+      ["os", "sent"],
+      ["desktop", "sent"],
+    ])
+    const types = (await store.systemEvents.list({ since: 0, limit: 10 })).items.map((event) => event.type)
+    expect(types).not.toContain("notification.failed")
+    await store.close()
+  })
+
+  it("let the desktop route through at once when the rule bypasses them", async () => {
+    const { store } = await setUp()
+    quietRule(store, true)
+    notifyEvents(store, await expired(store), { now: new Date(2026, 11, 3, 23, 30).getTime(), language: "en" })
+    expect(routes(store)).toEqual([
+      ["os", "pending"],
+      ["desktop", "sent"],
+    ])
+    await store.close()
+  })
+
+  it("release a held os notice in a Desktop run as suppressed, for Desktop to show", async () => {
+    const { store } = await setUp()
+    quietRule(store)
+    notifyEvents(store, await expired(store), { now: new Date(2026, 11, 3, 23, 30).getTime(), language: "en" })
+    const { sent, senders } = recording()
+    await sendDue(
+      store,
+      { ...senders, desktopShowsOs: true },
+      {
+        now: new Date(2026, 11, 4, 8).getTime(),
+        language: "en",
+      },
+    )
+    expect(sent).toEqual([])
+    expect(routes(store)).toEqual([
+      ["os", "suppressed"],
+      ["desktop", "sent"],
+    ])
+    await store.close()
+  })
+
+  it("show an os-only rule's notice in a Desktop run, and count a suppressed one as reaching the owner", async () => {
+    const { store } = await setUp()
+    const rule = (name: string, to: string[]) =>
+      store.notificationRules.save(
+        { name, body: { match: "type:auth.expired", filter: { types: ["auth.expired"] }, to }, enabled: true },
+        "tg",
+      )
+    rule("sign-in", ["os", "desktop", "telegram-bot:work/1"])
+    rule("own", ["os"])
+    let now = Date.UTC(2026, 11, 3, 12)
+    notifyEvents(store, await expired(store), { now, language: "en" })
+    const { sent, senders } = recording(() => ({ ok: false, error: "telegram.refused" }))
+    for (const wait of [...RETRY_AFTER_MS, 0]) {
+      await sendDue(store, { ...senders, desktopShowsOs: true }, { now, language: "en" })
+      now += wait
+    }
+    expect(sent.filter((one) => one.route === "os")).toHaveLength(1)
+    const statuses = store.notifications
+      .list({ limit: 10, offset: 0 })
+      .items.map((one) => [one.rule, one.deliveries.map((delivery) => `${delivery.route}:${delivery.status}`)])
+    expect(statuses).toEqual([
+      ["own", ["os:sent"]],
+      ["sign-in", ["os:suppressed", "desktop:sent", "telegram-bot:work/1:failed"]],
+    ])
+    const types = (await store.systemEvents.list({ since: 0, limit: 10 })).items.map((event) => event.type)
+    expect(types).not.toContain("notification.failed")
+    await store.close()
+  })
 })
 
 describe("after a command", () => {
@@ -171,15 +282,29 @@ describe("after a command", () => {
     expect(sendersFor({ app, env: { ...env, APP_READ_ONLY: "1" }, system }).outbound).toBeUndefined()
   })
 
-  it("leaves this computer's notice to WireCat Desktop for what it runs", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "notifications-desktop-"))
-    const env = { ...ownerEnv(dir, join(dir, "wirecat.db")), WIRECAT_CALLER: "desktop" }
+  it("suppresses this computer's notice in a run of WireCat Desktop, which shows its own", async () => {
+    const { store, path, env: owner } = await setUp()
+    await store.close()
+    const env = { ...owner, WIRECAT_CALLER: "desktop" }
     const system = {
+      platform: "linux",
       run: () => {
         throw new Error("no notice may be shown")
       },
     } as unknown as ServerSystem
-    expect(await sendersFor({ app, env, system }).os("title", "body")).toBe(true)
+    await notifyAfterCommand({ app, env, system })
+    const again = await openStore({ path })
+    await expired(again)
+    await again.close()
+    expect(await notifyAfterCommand({ app, env, system })).toEqual({ sent: 0, failed: 0, waiting: 0 })
+
+    const after = await openStore({ path })
+    const [made] = after.notifications.list({ limit: 10, offset: 0 }).items
+    expect(made?.deliveries.map((one) => [one.route, one.status])).toEqual([
+      ["os", "suppressed"],
+      ["desktop", "sent"],
+    ])
+    await after.close()
   })
 
   it("does nothing in the sending CLI a notice started", async () => {

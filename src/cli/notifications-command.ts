@@ -252,7 +252,7 @@ export const notificationsCommand = upkeepCommand((app: AppIdentity): Command =>
     }),
     NOTIFICATIONS_QUERY,
   )
-    .description("notifications, newest first, with each route's state: sent, pending, held, failed")
+    .description("notifications, newest first, with each route's state: sent, pending, held, failed, suppressed")
     .option("--cursor <cursor>", "go on after the previous page: its page.next_cursor")
     .option("--limit <n>", "notifications at most, 1–200; 50 if not given", positiveCount("--limit"))
     .action(async function (this: Command, words: QueryWords) {

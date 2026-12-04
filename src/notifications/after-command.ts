@@ -68,14 +68,17 @@ export interface AfterCommandOptions {
   senders?: Senders
 }
 
-/** Who may send what: this computer's notice always; a route that leaves it only from the owner's own command. */
+/**
+ * Who may send what: this computer's notice, unless WireCat Desktop ran the command and shows its own; a route that
+ * leaves it only from the owner's own command.
+ */
 export const sendersFor = ({ app, env, system = thisMachine() }: AfterCommandOptions): Senders => {
   const leaves = !agentOf(env) && !readOnlyLockOf(app, env)
   // The sending CLI is a whole command too; without this its own end would send what is due again.
   const childEnv = { ...env, [NOTIFICATIONS_OFF]: "1" }
   return {
-    // WireCat Desktop shows its own notice for what it runs, so a notice here would come twice.
-    os: async (title, body) => (viaOf(env) === "desktop" ? true : notify(system, env, title, body)),
+    os: (title, body) => notify(system, env, title, body),
+    ...(viaOf(env) === "desktop" ? { desktopShowsOs: true } : {}),
     ...(leaves
       ? {
           outbound: async (route, title, body) => {

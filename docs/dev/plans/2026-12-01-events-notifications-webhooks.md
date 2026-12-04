@@ -416,8 +416,11 @@ Each slice ships on its own and is useful alone.
 - **`schedule.failed` is not a shipped rule:** a schedule already tells the owner by its own `--notify-on` and
   `--deliver-to`, and a second notice of one failure is noise.
 - **Who sends (NEED-11 A):** `startCli` runs the notices after every command. The first look at a store starts at
-  its newest event, so the history is not told. `os` is shown unless the command came from WireCat Desktop, which
-  shows its own; `desktop` is marked sent at once, for the bell to read. Other routes are sent only when the caller
+  its newest event, so the history is not told. `os` is shown, except in a command WireCat Desktop ran
+  (`WIRECAT_CALLER=desktop`) for a notification that also has a `desktop` route: there it is marked `suppressed`, and
+  Desktop shows its own notice. `desktop` is marked sent at once, for the bell to read; in the rule's quiet hours
+  (unless `bypass_quiet`) it is held like every route, and the first command after they end marks it sent. The bell
+  lists a held one all the same; only Desktop's notice waits. Other routes are sent only when the caller
   is neither an agent nor read-only; deliveries are claimed for 5 minutes, so two commands at once do not send one
   twice. Under `commands --serve` the notices wait for the next command.
 - **Not in slice 2 yet:** owner-editable `event/<type>` templates (the text is built in code in English and Russian,
