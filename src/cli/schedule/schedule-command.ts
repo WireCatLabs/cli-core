@@ -11,7 +11,6 @@ import {
   type AgentCli,
   type AgentInput,
   type AgentSpec,
-  calendarOf,
   describeWhen,
   isCalendar,
   type LastRun,
@@ -27,7 +26,6 @@ import {
   type Schedule,
   SKIP_REASONS,
   type SkipReason,
-  type Slot,
   scheduleFile,
   scheduleName,
   schedulesDir,
@@ -35,7 +33,6 @@ import {
   spentToday,
   timerFor,
   WEEKDAYS,
-  type Weekday,
   type When,
 } from "../../background/schedules.js"
 import { type ServerSystem, stableSearchPath, thisMachine } from "../../background/system.js"
@@ -45,7 +42,6 @@ import { shownTime } from "../../domain/moment.js"
 import { HOLDER, type MailWaiting } from "../../mail/marks.js"
 import { type AppIdentity, readOnlyLockOf } from "../../ports/app.js"
 import { inside, realPathOf } from "../../sends/upload.js"
-import { aheadOf } from "../../services/moment.js"
 import { openCache } from "../../store/open.js"
 import { storePath } from "../../store/path.js"
 import { ownerLanguages, storedTemplateBodies } from "../../store/store.js"
@@ -69,6 +65,9 @@ import {
   isHarness,
   reportsCost,
 } from "./harnesses.js"
+import { CLOCK, type WhenOptions, whenOf } from "./when-options.js"
+
+export { slotsOfAt } from "./when-options.js"
 
 /** Each run of an agent is a paid model call that reads chats; keeping the store current is `serve`'s job. */
 const AGENT_MINIMUM_MINUTES = 60
@@ -77,68 +76,6 @@ const GATED_AGENT_MINIMUM_MINUTES = 5
 const COMMAND_MINIMUM_MINUTES = 1
 /** An alias or a model id; a leading dash would read as the harness's next flag. */
 const isModel = (model: string) => /^([A-Za-z0-9][\w.:/@[\]-]*)?$/.test(model)
-interface WhenOptions {
-  every?: string
-  at?: string[]
-  atTime?: string
-  notifyOn?: Notify
-  deliverTo?: string[]
-}
-
-const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/
-
-/** One `--at`: `HH:MM` every day, or weekdays and a time, `mon 09:00` or `mon,fri 09:00`. @experimental */
-export const slotsOfAt = (at: string): Slot[] => {
-  const [, words, clock = ""] = /^\s*(?:([a-z,]+)\s+)?(\S+)\s*$/i.exec(at) ?? []
-  if (!CLOCK.test(clock))
-    throw new CliError(
-      "validation_error",
-      `--at takes HH:MM, or a weekday and HH:MM such as 'mon 09:00' or 'mon,fri 09:00'; not "${at}"`,
-    )
-  if (words === undefined) return [{ at: clock }]
-  return words.split(",").map((word) => {
-    const day = word.toLowerCase().slice(0, 3)
-    if (!(WEEKDAYS as readonly string[]).includes(day))
-      throw new CliError("validation_error", `--at takes a weekday, ${WEEKDAYS.join(", ")}; not "${word}"`)
-    return { at: clock, on: day as Weekday }
-  })
-}
-
-const whenOf = ({ every, at = [], atTime }: WhenOptions, minimum: number): When => {
-  if ([every ?? at[0], atTime].filter(Boolean).length !== 1 || (atTime && at.length > 0)) {
-    throw new CliError(
-      "validation_error",
-      "say when: --every <30m|2h|1d>, --at HH:MM (daily) or --at 'mon HH:MM' (weekly), repeated for more times, or --at-time <30m|2d|ISO time>",
-    )
-  }
-  if (atTime) {
-    // As messages send --at-time: a date alone would be its midnight, which nobody means by "send on the 20th".
-    const time = aheadOf(atTime, "--at-time", Date.now(), { refuseDate: true, soonest: 0 })
-    return { once: new Date(time).toISOString() }
-  }
-  if (at.length > 0) {
-    const when = calendarOf(at.flatMap(slotsOfAt))
-    if (every && ("calendar" in when || "weekly" in when || parseDuration(every, "--every") !== 86_400_000)) {
-      throw new CliError(
-        "validation_error",
-        "daily" in when
-          ? "--at runs once a day; leave out --every, or use --every 1d"
-          : "weekly" in when
-            ? "a weekday in --at runs once a week; leave out --every"
-            : "--at sets the times; leave out --every",
-      )
-    }
-    return when
-  }
-  const minutes = parseDuration(every ?? "", "--every") / 60_000
-  if (!Number.isInteger(minutes) || minutes < minimum) {
-    throw new CliError(
-      "validation_error",
-      `--every is at least ${minimum} minute${minimum === 1 ? "" : "s"} here, in whole minutes`,
-    )
-  }
-  return { every: minutes }
-}
 
 /** A schedule as answered: snake_case, but its environment keeps the variables' own names. */
 /**
@@ -211,6 +148,11 @@ export interface ScheduleHost {
    * then runs only once enough of it waits, or the oldest has waited long enough.
    */
   newMail?: (command: Command, holder: string) => Promise<MailWaiting>
+  /**
+   * How many recording steps wait for this schedule's agent. Given, `schedule agent` takes `--on-pending-recordings`:
+   * the agent then runs only when one waits, so a check every few minutes costs no model call.
+   */
+  pendingRecordings?: (command: Command, schedule: Schedule) => Promise<number>
   /** What an agent is given on its stdin before its first turn; see `AgentInput`. */
   agentInput?: AgentInput
   /** The config file's settings for agent schedules; a schedule's own flags win, the defaults fill the rest. */
@@ -433,6 +375,7 @@ export interface AgentScheduleSpec {
   /** The owner accepts an agent its own limits cannot hold to the CLIs' commands, where its sandbox allows that. */
   allowDangerous?: boolean
   onNewMail?: string
+  onPendingRecordings?: boolean
   mailWaitMinutes?: number
   mailBatch?: number
   notify?: Notify
@@ -447,7 +390,7 @@ export interface AgentScheduleSpec {
 export const agentSchedule = (site: ScheduleSite, spec: AgentScheduleSpec): Schedule => {
   const { app, system, env, agentRuns = [], limits = {} } = site
   const { harness, prompt, when } = spec
-  const minimum = spec.onNewMail ? GATED_AGENT_MINIMUM_MINUTES : AGENT_MINIMUM_MINUTES
+  const minimum = spec.onNewMail || spec.onPendingRecordings ? GATED_AGENT_MINIMUM_MINUTES : AGENT_MINIMUM_MINUTES
   if ("every" in when && !(Number.isInteger(when.every) && when.every >= minimum))
     throw new CliError("validation_error", `an agent repeats at least every ${minimum} minutes, in whole minutes`)
   if (isCalendar(when)) {
@@ -482,6 +425,7 @@ export const agentSchedule = (site: ScheduleSite, spec: AgentScheduleSpec): Sche
     ...(start.files ? { files: start.files } : {}),
     createdAt: new Date().toISOString(),
     ...(spec.onNewMail ? { onNewMail: spec.onNewMail } : {}),
+    ...(spec.onPendingRecordings ? { onPendingRecordings: true as const } : {}),
     ...(spec.mailWaitMinutes === undefined ? {} : { mailWaitMinutes: spec.mailWaitMinutes }),
     ...(spec.mailBatch === undefined ? {} : { mailBatch: spec.mailBatch }),
     ...(spec.maxCostPerDay === undefined || !kind.reportsCost ? {} : { maxCostPerDay: spec.maxCostPerDay }),
@@ -604,7 +548,15 @@ export const runScheduleNow = async (
  * the rest, so what runs and with which variables is the same on all three.
  */
 export const scheduleCommandFor = upkeepCommand(
-  ({ app, context: contextOf, newMail, agentInput, limits: configured, agentRuns = [] }: ScheduleHost): Command => {
+  ({
+    app,
+    context: contextOf,
+    newMail,
+    pendingRecordings,
+    agentInput,
+    limits: configured,
+    agentRuns = [],
+  }: ScheduleHost): Command => {
     const agentClis = [app, ...agentRuns]
     const messenger = app.messenger !== false
     const commandExample = messenger ? "messages list <chat> --limit 50" : "doctor"
@@ -675,6 +627,12 @@ export const scheduleCommandFor = upkeepCommand(
       const { mailWaitMinutes, mailBatch, maxCostPerDay } = limitsOf(self, schedule)
       const capped = dayCapReached(file, schedule, maxCostPerDay)
       if (capped) return capped
+      // A host that cannot count the steps never starts the run: ungated, it would be paid for every few minutes.
+      if (schedule.onPendingRecordings && (!pendingRecordings || (await pendingRecordings(self, schedule)) === 0)) {
+        const why = "no recording step waits for this agent"
+        recordSkip(file, why, SKIP_REASONS.recordingsNone)
+        return { why, reason: SKIP_REASONS.recordingsNone }
+      }
       const holder = schedule.onNewMail
       if (holder === undefined || !newMail) return undefined
       const waiting = await newMail(self, holder)
@@ -767,11 +725,13 @@ export const scheduleCommandFor = upkeepCommand(
           maxCost?: number
           maxCostPerDay?: number
           onNewMail?: string
+          onPendingRecordings?: boolean
           mailWait?: string
           mailBatch?: string
           allowDangerous?: boolean
         }
       >()
+      const gated = options.onNewMail !== undefined || options.onPendingRecordings === true
       if (options.onNewMail !== undefined && !HOLDER.test(options.onNewMail))
         throw new CliError("validation_error", `--on-new-mail takes a holder: lower-case letters, digits and dashes`)
       if ((options.mailWait !== undefined || options.mailBatch !== undefined) && options.onNewMail === undefined)
@@ -797,12 +757,13 @@ export const scheduleCommandFor = upkeepCommand(
           name,
           harness,
           prompt,
-          when: whenOf(options, options.onNewMail ? GATED_AGENT_MINIMUM_MINUTES : AGENT_MINIMUM_MINUTES),
+          when: whenOf(options, gated ? GATED_AGENT_MINIMUM_MINUTES : AGENT_MINIMUM_MINUTES),
           ...(options.model === undefined ? {} : { model: options.model }),
           ...(options.maxCost ? { maxCost: options.maxCost } : {}),
           ...(options.maxCostPerDay === undefined ? {} : { maxCostPerDay: options.maxCostPerDay }),
           ...(options.allowDangerous ? { allowDangerous: true } : {}),
           ...(options.onNewMail ? { onNewMail: options.onNewMail } : {}),
+          ...(options.onPendingRecordings ? { onPendingRecordings: true } : {}),
           ...(mailWaitMinutes === undefined ? {} : { mailWaitMinutes }),
           ...(mailBatch === undefined ? {} : { mailBatch }),
           ...deliveryOf(options),
@@ -823,6 +784,13 @@ export const scheduleCommandFor = upkeepCommand(
         .option(
           "--mail-batch <n>",
           `with --on-new-mail: or once this many emails wait (default ${SCHEDULE_DEFAULTS.mailBatch}, or the config file's)`,
+        )
+    if (pendingRecordings)
+      command.commands
+        .find((one) => one.name() === "agent")
+        ?.option(
+          "--on-pending-recordings",
+          `run only when a recording rule's step waits for this agent to write it; may check every ${GATED_AGENT_MINIMUM_MINUTES}m`,
         )
 
     withQuery(

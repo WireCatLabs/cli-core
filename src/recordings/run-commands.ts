@@ -3,7 +3,7 @@ import { CliError } from "@wirecat/cli-base"
 import { annotate } from "@wirecat/cli-base/commands"
 import { type QueryRegistry, queryFieldsOf } from "@wirecat/cli-base/query"
 import type { Command } from "commander"
-import { lastRun, scheduleFile } from "../background/schedules.js"
+import { lastRun, readSchedule, scheduleFile } from "../background/schedules.js"
 import { type ServerSystem, thisMachine } from "../background/system.js"
 import { type BaseEnvironment, environmentOf } from "../cli/context.js"
 import {
@@ -33,6 +33,7 @@ import type { RecordingOutcome, StoredRecording } from "../store/sqlite/recordin
 import type { StoredRecordingRule } from "../store/sqlite/recording-rules.js"
 import type { MessageStore } from "../store/store.js"
 import { addAgentCommands } from "./agent-commands.js"
+import { stepsWaitingFor } from "./agent-input.js"
 import {
   fromAppOption,
   type RecordingsOptions,
@@ -50,6 +51,15 @@ import { modelName, type StepOutput } from "./steps.js"
 
 const JOB = "recordings"
 const EVERY_MINUTES = 15
+/** The schedule that runs the owner's agent for the steps a rule leaves to it; Desktop makes it under this name. */
+const AGENT_JOB = "recordings-agent"
+/**
+ * The prompt of that schedule. Its input lists the waiting steps (`recordingsAgentInput`); the prompt still names
+ * the commands, for a run whose input could not be read.
+ * @experimental
+ */
+export const recordingsAgentPrompt = (command: string) =>
+  `Write the recording steps that wait for you, as your input says. Without one, list them with: ${command} recordings list status:pending; read each with: ${command} recordings show <ref>; save each with the recordings update command it names.`
 
 const STATUS_HELP = "done, failed, skipped, pending (your agent writes it) or waiting (the next run goes on)"
 
@@ -70,6 +80,23 @@ const stateOf = (rows: RecordingOutcome[]): string => {
   const marker = rows.find((one) => one.kind === "recording")
   if (marker && marker.status !== "pending") return marker.status
   return rows.some((one) => one.kind === "step" && one.status === "pending") ? "pending" : "waiting"
+}
+
+/** The first of these a place's writes are in is the place's state: one failed write is what the owner must see. */
+const WORST_FIRST = ["failed", "outcome_unknown", "proposed", "pending", "done", "rejected"] as const
+
+/**
+ * A CRM place skipped at first keeps its row, with no write of its own, and its writes get rows once it is fixed. That
+ * row says what the newest attempt of each write is in now, not that they were sent.
+ */
+const shownStatus = (row: RecordingOutcome, rows: RecordingOutcome[]): string => {
+  if (row.kind !== "delivery" || row.output !== null || row.status === "skipped") return row.status
+  const newest = new Map<string, RecordingOutcome>()
+  for (const one of rows)
+    if (one.kind === "delivery" && one.ruleId === row.ruleId && one.what.startsWith(`${row.what}:`))
+      newest.set(one.what, one)
+  const statuses = [...newest.values()].map((one) => one.status)
+  return WORST_FIRST.find((status) => statuses.includes(status)) ?? row.status
 }
 
 const problemOf = (row: RecordingOutcome | undefined) => {
@@ -228,7 +255,7 @@ export const addRunCommands = (
                   kind: one.kind,
                   what: one.what,
                   attempt: one.attempt,
-                  status: one.status,
+                  status: shownStatus(one, rows),
                   output: one.output,
                   result: one.ref,
                   error: one.error,
@@ -247,6 +274,30 @@ export const addRunCommands = (
       options.output(itemOf(item), this)
     })
 
+  const agentOf = (command: Command, store: MessageStore) => {
+    const file = scheduleFile(scheduleState(siteOf(command)), AGENT_JOB)
+    const saved = existsSync(file) ? readSchedule(file) : undefined
+    const on = saved !== undefined && !saved.paused && saved.onPendingRecordings === true
+    const harness = saved?.agent?.harness ?? null
+    // Steps that name another agent wait for nobody under this schedule, so they count as unscheduled.
+    const waiting = stepsWaitingFor(store, app).length
+    const unwritten = on && harness !== null ? waiting - stepsWaitingFor(store, app, harness).length : waiting
+    const start = `${app.command} schedule agent ${AGENT_JOB} <agent> ${JSON.stringify(recordingsAgentPrompt(app.command))} --every 15m --on-pending-recordings`
+    return {
+      schedule: AGENT_JOB,
+      on,
+      harness,
+      steps_waiting: waiting,
+      last_run_at: saved ? (lastRun(file)?.at ?? null) : null,
+      problem:
+        unwritten > 0
+          ? on
+            ? `${unwritten === 1 ? "1 step names" : `${unwritten} steps name`} another agent than ${harness}, so ${AGENT_JOB} never writes ${unwritten === 1 ? "it" : "them"}; schedule that agent under another name with --on-pending-recordings, or change the rule's step`
+            : `${unwritten === 1 ? "1 step waits" : `${unwritten} steps wait`} for your agent, and no agent is scheduled to write them; start one: ${start}`
+          : null,
+    }
+  }
+
   const statusOf = async (command: Command, store: MessageStore) => {
     const file = scheduleFile(scheduleState(siteOf(command)), JOB)
     const deps = depsOf(command, store)
@@ -256,6 +307,7 @@ export const addRunCommands = (
       every_minutes: EVERY_MINUTES,
       last_run_at: last?.at ?? null,
       last_exit_code: last?.exitCode ?? null,
+      agent: agentOf(command, store),
       rules: await Promise.all(
         store.recordingRules
           .list()
@@ -278,6 +330,7 @@ export const addRunCommands = (
     }
   }
   const report = (status: Awaited<ReturnType<typeof statusOf>>) => {
+    if (status.agent.problem) options.diagnostic(status.agent.problem)
     for (const rule of status.rules)
       if (rule.problem) options.diagnostic(`rule ${ruleArgument(rule.rule)}: ${rule.problem}`)
   }

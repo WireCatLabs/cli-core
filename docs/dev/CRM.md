@@ -66,6 +66,9 @@ Activity writes are opt-in: `capabilities.activities` names `comment`, `task` or
 gives it and `show` reads it: `deal:<id>`, `lead:<id>`, `person:<id>`, `organization:<id>`. A contact or company by the
 CRM's id, as `people list` prints it, is `person:crm:<id>`; an id that cannot be a reference (Attio's UUIDs) needs no
 `crm:`. A reference that stands for more than one CRM record is refused (`crm.record-ambiguous`).
+`--text-file <path>` reads the text from a file, or stdin with `-`, in place of `--text`; it is kept out of MCP tools
+and refuses the places that hold sign-ins or state (`refusedPlace`). Recording rules send a comment this way, so a
+rule's CRM place needs a CLI whose contract has `--text-file`; saving the rule refuses an older one.
 The keys are `activities.create` and `activities.close`, allowed by default, and `crm.assign-others` for a task's
 `--owner` other than the sign-in's user; `CrmWrites.alsoChecks` is not asked, since an activity is no `CrmKind`. The
 answer is stored by `saveActivities`, as a sync would, only with the account's `activities` setting on and on a record

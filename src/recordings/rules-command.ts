@@ -22,7 +22,7 @@ import type { AppIdentity } from "../ports/app.js"
 import type { StoredRecordingRule } from "../store/sqlite/recording-rules.js"
 import type { MessageStore } from "../store/store.js"
 import { fromAppOption, type RecordingsOptions, readGiven, refuseAgent, ruleOf, withStore } from "./command-support.js"
-import { activityKindsOf } from "./destinations.js"
+import { type ActivityCreate, activityCreateOf } from "./destinations.js"
 import { refuseBadPrompt } from "./prompt-templates.js"
 import { builtInPrompt, isPromptName, PROMPT_CHANNEL, promptExists, promptKey } from "./prompts.js"
 import { isRuleName, parseRuleBody, type RuleBody, type RuleProblem, ruleArgument, ruleProblems } from "./rule.js"
@@ -80,7 +80,7 @@ const checked = async (
   input: unknown,
   retry: string,
   command: string,
-  kindsOf: (tool: string) => Promise<readonly string[] | undefined>,
+  kindsOf: (tool: string) => Promise<ActivityCreate | undefined>,
   arriving: readonly string[] = [],
 ): Promise<RuleBody> => {
   const parsed = parseRuleBody(input, command)
@@ -95,7 +95,7 @@ const checked = async (
       command,
       profiles: await store.accounts.profiles(),
       hasPrompt: (prompt) => exists(prompt) || arriving.includes(prompt),
-      activityKinds: (tool) => kinds.get(tool),
+      activityCreate: (tool) => kinds.get(tool),
     }),
     retry,
   )
@@ -215,7 +215,7 @@ const importedPrompts = (input: unknown, rule: unknown, file: string, app: AppId
  */
 export const recordingsCommand = (app: AppIdentity, options: RecordingsOptions): Command => {
   const kindsOf = (command: Command) => (tool: string) =>
-    activityKindsOf(
+    activityCreateOf(
       environmentOf<BaseEnvironment & { system?: ServerSystem }>(command).system ?? thisMachine(),
       options.env(),
       tool,

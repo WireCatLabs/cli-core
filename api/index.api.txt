@@ -2446,6 +2446,7 @@ Schedule · interface · when: When;
 Schedule · interface · environment: Record<string, string>;
 Schedule · interface · createdAt: string;
 Schedule · interface · onNewMail?: string;
+Schedule · interface · onPendingRecordings?: true;
 Schedule · interface · mailWaitMinutes?: number;
 Schedule · interface · mailBatch?: number;
 Schedule · interface · maxCostPerDay?: number;
@@ -2464,6 +2465,7 @@ ScheduleHost · interface · env: NodeJS.ProcessEnv;
 ScheduleHost · interface · profile: string;
 ScheduleHost · interface · };
 ScheduleHost · interface · newMail?: (command: Command, holder: string) => Promise<MailWaiting>;
+ScheduleHost · interface · pendingRecordings?: (command: Command, schedule: Schedule) => Promise<number>;
 ScheduleHost · interface · agentInput?: AgentInput;
 ScheduleHost · interface · limits?: (command: Command) => ScheduleLimits;
 ScheduleHost · interface · agentRuns?: readonly AgentCli[];
@@ -3068,6 +3070,15 @@ WCAT_SCENARIOS · const · readonly name: "decision-trail";
 WCAT_SCENARIOS · const · readonly title: "What did we decide about X, across every source";
 WCAT_SCENARIOS · const · };
 WCAT_SCENARIOS · const · };
+WaitingStep · interface · export interface WaitingStep {
+WaitingStep · interface · ref: string;
+WaitingStep · interface · rule: string;
+WaitingStep · interface · step: string;
+WaitingStep · interface · shape: string;
+WaitingStep · interface · system: string;
+WaitingStep · interface · prompt: string;
+WaitingStep · interface · update: string;
+WaitingStep · interface · }
 WarningEvent · interface · export interface WarningEvent {
 WarningEvent · interface · event: "warning";
 WarningEvent · interface · code: string;

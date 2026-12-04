@@ -2,6 +2,7 @@ import { isAbsolute } from "node:path"
 import * as v from "valibot"
 import { aiSettingOf } from "../models/ai.js"
 import type { Profiles } from "../search/account-list.js"
+import type { ActivityCreate } from "./destinations.js"
 
 /** The tools whose recordings a rule may take: calls (Beeline, Asterisk), meetings (Zoom, Meet) and Telemost by mail. */
 export const RECORDING_SOURCES = ["beeline", "pbx", "zm", "gcal", "mail"] as const
@@ -216,8 +217,8 @@ export interface RuleContext {
   profiles: Profiles
   /** Whether a prompt by this name exists, built in or the owner's own. */
   hasPrompt: (name: string) => boolean
-  /** What the installed CLI's `activities create` takes, as `activityKindsOf` read it; `undefined` when unknown. */
-  activityKinds?: (tool: string) => readonly string[] | undefined
+  /** What the installed CLI's `activities create` takes, as `activityCreateOf` read it; `undefined` when unknown. */
+  activityCreate?: (tool: string) => ActivityCreate | undefined
 }
 
 const profileProblem = (at: string, tool: string, name: string, profiles: Profiles): RuleProblem | undefined => {
@@ -346,20 +347,28 @@ export const ruleProblems = (body: RuleBody, context: RuleContext): RuleProblem[
         add(at, "recordings.rule-invalid", "the CRM gets neither a comment nor tasks", "set comment, tasks or both")
       known(`${at}.comment`, destination.comment, ["note", "text"])
       known(`${at}.tasks`, destination.tasks, ["tasks"])
-      const kinds = context.activityKinds?.(destination.tool)
+      const takes = context.activityCreate?.(destination.tool)
       for (const [field, kind] of [
         ["comment", "comment"],
         ["tasks", "task"],
       ] as const)
-        if (kinds && destination[field] !== undefined && !kinds.includes(kind))
+        if (takes && destination[field] !== undefined && !takes.kinds.includes(kind))
           add(
             `${at}.${field}`,
             "recordings.destination-unsupported",
             `the installed ${destination.tool} cannot create a ${kind}: its activities create takes ` +
-              `${kinds.join(" or ") || "nothing"}, so every ${kind} would fail when it is sent`,
+              `${takes.kinds.join(" or ") || "nothing"}, so every ${kind} would fail when it is sent`,
             `remove ${field} from this place, or install a version of ${destination.tool} whose ` +
               `activities create --help lists ${kind}`,
           )
+      if (takes?.kinds.includes("comment") && destination.comment !== undefined && !takes.textFile)
+        add(
+          `${at}.comment`,
+          "recordings.destination-unsupported",
+          `the installed ${destination.tool} cannot read a comment from stdin, and WireCat does not put the text on ` +
+            "the command line, where other programs on this computer see it; every comment would fail when it is sent",
+          `${destination.tool} upgrade`,
+        )
       return
     }
     for (const [place, id] of (destination.steps ?? []).entries()) known(`${at}.steps.${place}`, id)

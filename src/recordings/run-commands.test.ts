@@ -1,18 +1,21 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { Readable } from "node:stream"
 import { CliError, memoryKeyring } from "@wirecat/cli-base"
 import { Command } from "commander"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { scheduleFile } from "../background/schedules.js"
 import type { Ran, ServerSystem } from "../background/system.js"
 import { provide } from "../cli/context.js"
 import type { Body } from "../cli/envelope.js"
+import { scheduleState } from "../cli/schedule/schedule-command.js"
 import { acquireLock } from "../files/lock.js"
 import { sampleMeeting } from "../meetings/testing/index.js"
 import { aiSettingOf, aiSettingPath, writeAiSetting } from "../models/ai.js"
 import { writeChatSending } from "../models/chat-sending.js"
 import { openStore } from "../store/store.js"
+import { recordingsAgentInput, stepsWaitingFor } from "./agent-input.js"
 import { recordingsCommand } from "./rules-command.js"
 
 const app = { command: "fixture", appName: "fixture", envPrefix: "FIXTURE", description: "synthetic", version: "1.0.0" }
@@ -120,6 +123,7 @@ const fixture = async ({ model = (prompt: string): Answer => noteOrTasks(prompt)
     })
   }) as typeof globalThis.fetch
   const ran: string[][] = []
+  const fed: (string | undefined)[] = []
   const machine: { answer: (argv: string[]) => Ran | Promise<Ran> } = {
     answer: () => ({ code: 0, stdout: "", stderr: "" }),
   }
@@ -127,10 +131,11 @@ const fixture = async ({ model = (prompt: string): Answer => noteOrTasks(prompt)
     platform: "linux",
     uid: 501,
     entry: ["/usr/bin/node", "/opt/fixture.js"],
-    run: async (argv) => {
+    run: async (argv, _env, options) => {
       // Saving a rule asks each CRM's CLI what it takes (rules-command.test.ts covers that); these tests count sends.
       if (argv[1] === "commands") return { code: 1, stdout: "", stderr: "" }
       ran.push(argv)
+      fed.push(options?.input)
       return machine.answer(argv)
     },
     spawn: () => 0,
@@ -179,7 +184,7 @@ const fixture = async ({ model = (prompt: string): Answer => noteOrTasks(prompt)
     const rules = (await run("show", ref)).item?.rules as { log: Record<string, unknown>[] }[]
     return rules.flatMap((one) => one.log)
   }
-  return { root, env, call, run, rule, failure, logOf, asked, lines, ran, machine, stdin }
+  return { root, env, call, run, rule, failure, logOf, asked, lines, ran, fed, machine, stdin }
 }
 
 describe("recordings rules run", () => {
@@ -437,6 +442,68 @@ describe("recordings rules run", () => {
     })
   })
 
+  it("lists what waits for which agent, as its schedule reads it, and says when no agent is scheduled", async () => {
+    const { root, env, call, run, rule, lines, logOf } = await fixture()
+    await rule({
+      ...RULE,
+      steps: [{ id: "summary", prompt: "call-summary", output: "text", model: "agent", agent: "codex" }],
+    })
+    const ref = await call("a")
+    await run("rules", "run")
+    expect((await run("status")).item?.agent).toMatchObject({
+      schedule: "recordings-agent",
+      on: false,
+      steps_waiting: 1,
+      problem: expect.stringContaining("schedule agent recordings-agent <agent>"),
+    })
+    expect(lines.join("\n")).toContain("--on-pending-recordings")
+
+    const saved = scheduleFile(scheduleState({ app, env }), "recordings-agent")
+    mkdirSync(dirname(saved), { recursive: true })
+    const schedule = { name: "recordings-agent", kind: "agent", when: { every: 15 }, onPendingRecordings: true }
+    writeFileSync(saved, JSON.stringify({ ...schedule, agent: { harness: "claude" } }))
+    expect((await run("status")).item?.agent).toMatchObject({
+      on: true,
+      harness: "claude",
+      problem: expect.stringContaining("1 step names another agent than claude"),
+    })
+    writeFileSync(saved, JSON.stringify({ ...schedule, agent: { harness: "codex" } }))
+    expect((await run("status")).item?.agent).toMatchObject({ on: true, steps_waiting: 1, problem: null })
+
+    const store = await openStore({ env })
+    try {
+      expect(stepsWaitingFor(store, app, "claude")).toEqual([])
+      const [one] = stepsWaitingFor(store, app, "codex")
+      expect(one).toMatchObject({
+        ref,
+        rule: "sales calls",
+        step: "summary",
+        shape: "text",
+        prompt: expect.stringContaining("I need a quote."),
+        update: `fixture recordings update ${ref} "sales calls" summary --file -`,
+      })
+      const step = one as NonNullable<typeof one>
+      const input = recordingsAgentInput([step, step], step.prompt.length + step.system.length + 1_000)
+      expect(input).toContain(`Save: ${step.update}`)
+      expect(input.match(/### Prompt/g)).toHaveLength(1)
+      expect(input).toMatch(/1 more wait; the next run gives them\.$/)
+      expect(recordingsAgentInput([step])).toBe(recordingsAgentInput([step]))
+    } finally {
+      await store.close()
+    }
+
+    // An agent allowed only this CLI answers on one line, so its text with lines in it is a JSON string.
+    const answer = join(root, "answer.txt")
+    writeFileSync(answer, '"Asked for a quote.\\nSend it on Friday."')
+    env.CODEX_THREAD_ID = "t-1"
+    await run("update", ref, "sales calls", "summary", "--file", answer)
+    delete env.CODEX_THREAD_ID
+    expect((await logOf(ref)).find((row) => row.what === "summary")?.output).toMatchObject({
+      text: "Asked for a quote.\nSend it on Friday.",
+    })
+    expect((await run("status")).item?.agent).toMatchObject({ steps_waiting: 0, problem: null })
+  })
+
   it("leaves what arrives after a scheduled rule's hour for the next day, and misses no day", async () => {
     const { call, run, rule } = await fixture()
     await rule({ ...RULE, trigger: { on: "schedule", at: "21:00" } })
@@ -607,7 +674,7 @@ describe("deliveries", () => {
 
   it("sends a comment and tasks to the client's CRM contact, a Notion page and a note file, each once", async () => {
     let asked = "a quote"
-    const { root, env, call, run, rule, ran, machine, logOf } = await fixture({
+    const { root, env, call, run, rule, ran, fed, machine, logOf } = await fixture({
       model: (prompt) => noteOrTasks(prompt).replace("a quote", asked),
     })
     await signedIn(root, env, "hubspot", "notion")
@@ -624,15 +691,21 @@ describe("deliveries", () => {
 
     expect((await run("rules", "run")).items?.[0]).toMatchObject({ done: [ref], failures: [] })
     const sent = ran.map((argv) => argv.slice(1))
-    expect(sent).toContainEqual([
+    const comment = [
       "work",
       "activities",
       "create",
       "comment",
       "--subject=person:crm:501",
-      "--text=The client asked for a quote.\n\n- Send the quote\n\nWireCat, sales calls",
+      "--text-file",
+      "-",
       "--json",
-    ])
+    ]
+    expect(sent).toContainEqual(comment)
+    expect(fed[sent.findIndex((argv) => argv.join(" ") === comment.join(" "))]).toBe(
+      "The client asked for a quote.\n\n- Send the quote\n\nWireCat, sales calls",
+    )
+    expect(ran.flat().join(" ")).not.toContain("asked for a quote")
     expect(sent).toContainEqual(
       expect.arrayContaining(["task", "--subject=person:crm:501", "--title=Send the quote", "--due=2026-12-04"]),
     )
@@ -692,6 +765,36 @@ describe("deliveries", () => {
     expect((await logOf(ref)).filter((one) => one.kind === "delivery").map((one) => one.status)).not.toContain(
       "skipped",
     )
+  })
+
+  it("a skipped CRM place shows what its writes ended in once fixed: failed, then done on retry", async () => {
+    const { root, env, call, run, rule, ran, machine, logOf } = await fixture()
+    await signedIn(root, env, "hubspot")
+    await rule({ ...RULE, deliver: [{ to: "crm", tool: "hubspot", profile: "work", comment: "summary" }] })
+    const ref = await call("a")
+    await run("rules", "run")
+    const place = async () => (await logOf(ref)).find((one) => one.what === "hubspot/work")
+    expect(await place()).toMatchObject({ status: "skipped" })
+
+    await withContact(env)
+    machine.answer = () => ({
+      code: 1,
+      stdout: "",
+      stderr: JSON.stringify({ error: { code: "rate_limited", message: "rate limited" } }),
+    })
+    await run("rules", "run", "sales calls", "--meeting", ref).catch(() => undefined)
+    expect(await place()).toMatchObject({ status: "failed" })
+
+    machine.answer = () => ({
+      code: 0,
+      stdout: JSON.stringify({ item: { activity: { external_id: "a-9" } } }),
+      stderr: "",
+    })
+    await run("retry", ref)
+    expect(await place()).toMatchObject({ status: "done" })
+    const sends = ran.length
+    await run("rules", "run", "sales calls", "--meeting", ref)
+    expect(ran).toHaveLength(sends)
   })
 
   it("says what failed for a missing CLI, a folder it may not write to and a client with two contacts", async () => {
@@ -807,7 +910,7 @@ describe("deliveries", () => {
   })
 
   it("asks first: proposes each write, sends one as the owner edited it, drops another, and forgets its text in 30 days", async () => {
-    const { root, env, call, run, rule, ran, logOf, failure } = await fixture()
+    const { root, env, call, run, rule, ran, fed, logOf, failure } = await fixture()
     await signedIn(root, env, "hubspot", "notion")
     await rule({
       ...RULE,
@@ -830,7 +933,7 @@ describe("deliveries", () => {
       status: "done",
       edited: true,
     })
-    expect(ran[0]).toContain("--text=Quote sent on Friday.")
+    expect(fed[0]).toBe("Quote sent on Friday.")
     expect((await run("reject", String(page?.id))).item).toMatchObject({ status: "rejected" })
     expect((await failure("confirm", String(page?.id))).message).toContain("is rejected, not waiting for you")
     await run("rules", "run")
@@ -842,7 +945,7 @@ describe("deliveries", () => {
   })
 
   it("sends a proposal edited on stdin, marks it edited, and sends the edited text again on retry", async () => {
-    const { root, env, call, run, rule, ran, logOf, failure, machine, stdin } = await fixture()
+    const { root, env, call, run, rule, ran, fed, logOf, failure, machine, stdin } = await fixture()
     await signedIn(root, env, "hubspot")
     await rule({
       ...RULE,
@@ -880,7 +983,7 @@ describe("deliveries", () => {
     })
     const [retried] = (await run("retry", ref)).items ?? []
     expect(retried).toMatchObject({ status: "done", edited: true })
-    expect(ran.at(-1)).toContain("--text=Quote sent on Friday.")
+    expect(fed.at(-1)).toBe("Quote sent on Friday.")
   })
 
   it("names an unknown proposal and sends nothing for it", async () => {

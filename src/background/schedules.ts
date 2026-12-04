@@ -61,6 +61,8 @@ export interface Schedule {
   createdAt: string
   /** A holder whose mark gates the run: it starts only when mail is stored past that mark. */
   onNewMail?: string
+  /** Gates an agent's run: it starts only when a recording rule's step waits for this agent (`recordings update`). */
+  onPendingRecordings?: true
   /** Gated on mail: start once the oldest waiting email has waited this many minutes, or `mailBatch` emails wait. */
   mailWaitMinutes?: number
   mailBatch?: number
@@ -219,11 +221,15 @@ export interface LastRun {
 }
 
 /** Why a timer left a run out, as an id a translation can key on; `why` stays the English sentence. */
+const FAILED_INPUT_TRIES = 3
+
 export const SKIP_REASONS = {
   costDayCap: "cost.day-cap",
   mailNone: "mail.none-new",
   mailBelowThreshold: "mail.below-threshold",
   mailSameInput: "mail.same-input",
+  recordingsNone: "recordings.none-pending",
+  recordingsSameInput: "recordings.same-input",
   agentRefused: "agent.refused",
 } as const
 export type SkipReason = (typeof SKIP_REASONS)[keyof typeof SKIP_REASONS]
@@ -596,12 +602,23 @@ export const runSchedule = async (
     skipRepeatedInput,
   })
   if ("repeated" in first) {
-    recordSkip(
-      file,
-      "the input is the same as the last run's, which moved no mark; it runs again once new mail comes",
-      SKIP_REASONS.mailSameInput,
-      now(),
-    )
+    if (schedule.onPendingRecordings)
+      recordSkip(
+        file,
+        first.repeated.exitCode === 0
+          ? "the same recording steps wait as after the last run, which ended well; it runs again once another waits"
+          : `the same recording steps wait as after ${FAILED_INPUT_TRIES} failed runs; it runs again once another ` +
+              `waits, or now with: ${app.command} schedule run ${schedule.name}`,
+        SKIP_REASONS.recordingsSameInput,
+        now(),
+      )
+    else
+      recordSkip(
+        file,
+        "the input is the same as the last run's, which moved no mark; it runs again once new mail comes",
+        SKIP_REASONS.mailSameInput,
+        now(),
+      )
     return lastRun(file) ?? first.repeated
   }
   let last = first
@@ -900,9 +917,15 @@ export const attemptSchedule = async (
   log.info({ event: "schedule.start", ...facts })
   const input = agent && agentInput ? await inputOf(agentInput, system, childEnv, schedule, log) : undefined
   const inputHash =
-    input === undefined || !schedule.onNewMail ? undefined : createHash("sha256").update(input).digest("hex")
+    input === undefined || !(schedule.onNewMail || schedule.onPendingRecordings)
+      ? undefined
+      : createHash("sha256").update(input).digest("hex")
   const before = skipRepeatedInput && inputHash !== undefined ? readRun(join(folder, "last.json")) : undefined
-  if (before?.exitCode === 0 && before.inputHash === inputHash) {
+  // A recordings agent that keeps failing on the same steps would be paid for every few minutes, and most harnesses
+  // report no cost for the day cap to stop it: after three failures it waits for another step.
+  const settled =
+    before?.exitCode === 0 || (schedule.onPendingRecordings === true && (before?.failures ?? 0) >= FAILED_INPUT_TRIES)
+  if (before && settled && before.inputHash === inputHash) {
     // A skip every few minutes would otherwise push the kept runs' files out of runs/.
     rmSync(join(runs, `${stamp}.jsonl`), { force: true })
     if (agent) rmSync(work, { recursive: true, force: true })

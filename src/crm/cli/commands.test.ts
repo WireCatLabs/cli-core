@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process"
 import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { Readable } from "node:stream"
 import { captureStreams } from "@wirecat/cli-base"
 import { describeProgram } from "@wirecat/cli-base/commands"
 import { timezoneOf } from "@wirecat/cli-base/query"
@@ -129,6 +130,7 @@ const setup = async (
   const runOf: CrmRun = { profile: "work", account: PORTAL, user: null, store, source: () => source, writes, ...extra }
   let data = ""
   let root = new Command("crm")
+  let stdin: string | undefined
   const printed = async (args: string[], tty = false) => {
     root = new Command("crm")
       .exitOverride()
@@ -145,6 +147,7 @@ const setup = async (
     provide(root, {
       streams: { data: (text: string) => (data += text), diagnostic: () => undefined },
       tty,
+      ...(stdin === undefined ? {} : { stdin: Readable.from([stdin]) }),
     } as never)
     data = ""
     await root.parseAsync(args, { from: "user" })
@@ -165,7 +168,15 @@ const setup = async (
     }
     return envelope as Record<string, unknown> & { item: Record<string, unknown>; items: Record<string, unknown>[] }
   }
-  return { path, store, source, cli, printed, journal, alsoChecks, run: runOf }
+  const withStdin = async (text: string, ...args: string[]) => {
+    stdin = text
+    try {
+      return await cli(...args)
+    } finally {
+      stdin = undefined
+    }
+  }
+  return { path, store, source, cli, withStdin, printed, journal, alsoChecks, run: runOf }
 }
 
 describe("CRM commands", () => {
@@ -1276,6 +1287,29 @@ describe("CRM activity writes", () => {
     ])
     const listed = await cli("activities", "list", ref, "status:done", "--offline")
     expect(listed.items).toEqual([expect.objectContaining({ kind: "comment", body: "Example: asked for a discount" })])
+  })
+
+  it("a comment's text comes from stdin or a file with --text-file, never both with --text", async () => {
+    const { cli, withStdin, ref } = await synced()
+    const piped = await withStdin(
+      "Example: from stdin\nsecond line",
+      ...["activities", "create", "comment"],
+      "--subject",
+      ref,
+      "--text-file",
+      "-",
+    )
+    expect(piped.item).toMatchObject({ activity: { body: "Example: from stdin\nsecond line" } })
+    const file = join(mkdtempSync(join(tmpdir(), "crm-text-")), "note.md")
+    writeFileSync(file, "Example: from a file")
+    const filed = await cli("activities", "create", "comment", "--subject", ref, "--text-file", file)
+    expect(filed.item).toMatchObject({ activity: { body: "Example: from a file" } })
+    await expect(
+      cli("activities", "create", "comment", "--subject", ref, "--text", "x", "--text-file", file),
+    ).rejects.toThrow(/cannot be used with/)
+    await expect(
+      cli("activities", "create", "comment", "--subject", ref, "--text-file", "/proc/self/environ"),
+    ).rejects.toMatchObject({ code: "validation_error", message: expect.stringContaining("holds sign-ins or state") })
   })
 
   it("a task takes its due time and the sign-in's own user, and close marks it done in the CRM and the copy", async () => {

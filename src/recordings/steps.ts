@@ -34,10 +34,24 @@ export const stepSystem = (step: Pick<RuleStep, "output">, language: string): st
     language === "call" ? "Write in the language of the conversation." : `Write in this language: ${language}.`
   } ${FORMAT[step.output]}`
 
+const jsonString = (text: string): string | undefined => {
+  try {
+    const value: unknown = JSON.parse(text)
+    return typeof value === "string" ? value : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** The step's output, or why the model's answer does not fit its shape. */
 export const parseOutput = (shape: RuleStep["output"], answer: string): StepOutput | { problem: string } => {
   const text = answer.trim()
-  if (shape === "text") return text ? { shape, text } : { problem: "the answer was empty" }
+  if (shape === "text") {
+    // An agent allowed only this CLI hands its answer in on one line, so a text with lines in it comes as a JSON string.
+    const unquoted = text.startsWith('"') && text.endsWith('"') ? jsonString(text) : undefined
+    const given = (unquoted ?? text).trim()
+    return given ? { shape, text: given } : { problem: "the answer was empty" }
+  }
   const start = text.indexOf("{")
   const end = text.lastIndexOf("}")
   let value: unknown

@@ -61,7 +61,7 @@ export const scheduledJob = v.strictObject({
           at: time,
           why: text,
           /** A dotted id for `why`, so a client can translate it: `cost.day-cap`, `mail.none-new`, `mail.below-threshold`,
-           * `mail.same-input`. */
+           * `mail.same-input`, `recordings.none-pending`, `recordings.same-input`. */
           reason: v.optional(v.pipe(text, v.regex(/^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$/))),
         }),
       ),
