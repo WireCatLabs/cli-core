@@ -338,6 +338,21 @@ describe("server with a systemd unit", () => {
     expect(unitPath(env)).not.toBe(real)
   })
 
+  it("**alerts the owner once restarts give up**, and only when the owner's alert unit is installed", async () => {
+    const { env } = setup()
+    const { system } = machine("linux")
+    await call(["install"], env, system)
+    const plain = readFileSync(unitPath(env), "utf8")
+    expect(plain).not.toContain("OnFailure=")
+    expect(plain).toContain("Restart=on-failure\nRestartMode=direct\nRestartSec=30\n")
+
+    writeFileSync(join(env.XDG_CONFIG_HOME, "systemd", "user", "wirecat-alert@.service"), "[Service]\nType=oneshot\n")
+    await call(["install"], env, system)
+    expect(readFileSync(unitPath(env), "utf8")).toMatch(
+      /^\[Unit\]\nDescription=.*\nOnFailure=wirecat-alert@%n\.service\n\n\[Service\]/,
+    )
+  })
+
   it("one unit per profile, and a path's % and $ reach the program unexpanded", async () => {
     const { env } = setup()
     const system = { ...machine("linux").system, entry: ["/opt/node", "/opt/$HOME/100%/chat.js"] }

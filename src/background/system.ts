@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process"
-import { closeSync, mkdirSync, openSync } from "node:fs"
-import { dirname, resolve } from "node:path"
+import { closeSync, mkdirSync, openSync, realpathSync } from "node:fs"
+import { delimiter, dirname, join, resolve, sep } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { CliError } from "@wirecat/cli-base"
 
@@ -59,10 +59,42 @@ export const runProgram = (
     if (input !== undefined) child.stdin?.end(input)
   })
 
-export const thisMachine = (): ServerSystem => {
+/**
+ * `~/.local/share/wirecat/node`: a link to nvm's default Node that the owner's setup keeps current, so a unit names
+ * one path across `nvm install` and `nvm uninstall`: a unit naming a versioned folder died when that version went.
+ */
+export const stableNodeLink = (home: string): string => join(home, ".local", "share", "wirecat", "node")
+
+/**
+ * Rewrites paths inside the Node that runs now to the stable link, when the link leads to this very binary. A link to
+ * another version leaves them as they are: a native module built for this Node would not load under that one.
+ */
+export const stablePaths = (home: string | undefined, execPath = process.execPath): ((path: string) => string) => {
+  if (!home) return (path) => path
+  const link = stableNodeLink(home)
+  let target: string
+  try {
+    if (realpathSync(join(link, "bin", "node")) !== realpathSync(execPath)) return (path) => path
+    target = realpathSync(link)
+  } catch {
+    return (path) => path
+  }
+  return (path) => {
+    if (path === execPath) return join(link, "bin", "node")
+    return path === target || path.startsWith(`${target}${sep}`) ? link + path.slice(target.length) : path
+  }
+}
+
+export const stableSearchPath = (path: string, home: string | undefined, execPath = process.execPath): string => {
+  const stable = stablePaths(home, execPath)
+  return [...new Set(path.split(delimiter).map(stable))].join(delimiter)
+}
+
+export const thisMachine = (home = process.env.HOME): ServerSystem => {
   // The path as the package manager's shim gave it, not resolved: pnpm's global link keeps its name across upgrades
   // while the folder it points at is versioned and removed by the next upgrade, which would leave the unit dead.
-  const entry = [process.execPath, resolve(process.argv[1] ?? "")]
+  const stable = stablePaths(home)
+  const entry = [stable(process.execPath), stable(resolve(process.argv[1] ?? ""))]
   return {
     platform: process.platform,
     run: runProgram,

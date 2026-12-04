@@ -5,12 +5,13 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { delimiter, join, relative } from "node:path"
+import { delimiter, dirname, join, relative } from "node:path"
 import { captureStreams, errorObjectOf, NOT_ALLOWED, renderError } from "@wirecat/cli-base"
 import { logRecordSchema } from "@wirecat/cli-base/standards"
 import { Command } from "commander"
@@ -24,7 +25,7 @@ import {
   type Schedule,
   scheduleFile,
 } from "../../background/schedules.js"
-import type { Ran, ServerSystem } from "../../background/system.js"
+import { type Ran, type ServerSystem, thisMachine } from "../../background/system.js"
 import type { Chat } from "../../domain/models.js"
 import { scheduledJob } from "../../entities/index.js"
 import { withLocalTimes } from "../../entities/local-times.js"
@@ -449,6 +450,46 @@ describe.runIf(posix)("schedule on Linux", () => {
     expect((await call(["remove", "sync"], env, system)).code).toBe(0)
     expect(existsSync(join(units, "chat-schedule-sync.timer"))).toBe(false)
     expect(existsSync(file)).toBe(false)
+  })
+
+  it("**names Node by the owner's stable link, not nvm's versioned folder**, and alerts on failure when the owner set that up", async () => {
+    const { env } = setup()
+    const nodeHome = dirname(dirname(realpathSync(process.execPath)))
+    const link = join(env.HOME, ".local", "share", "wirecat", "node")
+    mkdirSync(dirname(link), { recursive: true })
+    symlinkSync(nodeHome, link)
+    const units = join(env.XDG_CONFIG_HOME, "systemd", "user")
+    mkdirSync(units, { recursive: true })
+    writeFileSync(join(units, "wirecat-alert@.service"), "[Service]\nType=oneshot\n")
+    const system = { ...thisMachine(env.HOME), run: machine("linux").system.run }
+    const path = [env.PATH, join(nodeHome, "bin")].join(delimiter)
+
+    const added = await call(
+      ["command", "sync", "--every", "15m", "--", "messages", "list", "42"],
+      { ...env, PATH: path },
+      system,
+    )
+
+    expect(added.code).toBe(0)
+    const service = readFileSync(join(units, "chat-schedule-sync.service"), "utf8")
+    expect(service).toContain(`ExecStart="${join(link, "bin", "node")}" `)
+    expect(service).not.toContain(nodeHome)
+    expect(service).toContain("OnFailure=wirecat-alert@%n.service")
+    const saved = JSON.parse(readFileSync(scheduleFile(env.CHAT_STATE_DIR, "sync"), "utf8")) as Schedule
+    expect(saved.environment.PATH).toBe([env.PATH, join(link, "bin")].join(delimiter))
+  })
+
+  it("keeps Node's own path and names no alert when the owner has neither the link nor the alert unit", async () => {
+    const { env } = setup()
+    const system = { ...thisMachine(env.HOME), run: machine("linux").system.run }
+
+    expect((await call(["command", "sync", "--every", "15m", "--", "messages", "list", "42"], env, system)).code).toBe(
+      0,
+    )
+
+    const service = readFileSync(join(env.XDG_CONFIG_HOME, "systemd", "user", "chat-schedule-sync.service"), "utf8")
+    expect(service).toContain(`ExecStart="${process.execPath}" `)
+    expect(service).not.toContain("OnFailure=")
   })
 
   it("saves PATH without its relative folders, which `schedule exec` refuses (pnpm puts ./node_modules/.bin there)", async () => {

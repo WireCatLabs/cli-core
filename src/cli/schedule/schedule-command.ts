@@ -38,7 +38,7 @@ import {
   type Weekday,
   type When,
 } from "../../background/schedules.js"
-import { type ServerSystem, thisMachine } from "../../background/system.js"
+import { type ServerSystem, stableSearchPath, thisMachine } from "../../background/system.js"
 import { locationVariables } from "../../background/units.js"
 import { parseDuration } from "../../domain/duration.js"
 import { shownTime } from "../../domain/moment.js"
@@ -354,7 +354,7 @@ export const backfillScheduleRun = (
   file: string,
   { at, input, agentRuns = [] }: { at: Date; input?: string; agentRuns?: readonly AgentCli[] },
 ) => {
-  const system = environmentOf<BaseEnvironment & { system?: ServerSystem }>(command).system ?? thisMachine()
+  const system = environmentOf<BaseEnvironment & { system?: ServerSystem }>(command).system ?? thisMachine(env.HOME)
   const checked = guardSchedule(file, { app, env, platform: system.platform, agentRuns }, { byHand: true })
   return untilChildEnds(command, (signal) =>
     backfillSchedule(app, system, env, file, {
@@ -398,7 +398,7 @@ const absolutePath = (path: string | undefined) =>
 const scheduleEnvironment = ({ app, env, profile }: ScheduleSite): Record<string, string> => {
   // The command line refuses a schedule under the lock; a caller that gets here still passes the lock on.
   const readOnly = readOnlyLockOf(app, env)
-  const path = absolutePath(env.PATH)
+  const path = stableSearchPath(absolutePath(env.PATH), env.HOME)
   return {
     [`${app.envPrefix}_PROFILE`]: profile,
     ...locationVariables(app, env),
@@ -614,7 +614,8 @@ export const scheduleCommandFor = upkeepCommand(
 
     const prepare = (self: Command, resolving: { needsProfile?: boolean } = {}) => {
       const context = contextOf(self, resolving)
-      const system = environmentOf<BaseEnvironment & { system?: ServerSystem }>(self).system ?? thisMachine()
+      const system =
+        environmentOf<BaseEnvironment & { system?: ServerSystem }>(self).system ?? thisMachine(context.env.HOME)
       const site: ScheduleSite = {
         app,
         system,

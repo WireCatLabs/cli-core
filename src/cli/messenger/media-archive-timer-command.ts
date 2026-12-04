@@ -54,7 +54,7 @@ export const addMediaArchiveTimers = (attachments: Command, messenger: Messenger
       const environment = environmentOf<BaseEnvironment & { system?: ServerSystem }>(this)
       const signal = environment.commandSignal ?? environment.signal
       const system = environment.system ?? {
-        ...thisMachine(),
+        ...thisMachine(context.env.HOME),
         run: (args: string[], env: NodeJS.ProcessEnv) => runArchiveTimerCommand(args, env, signal),
       }
       const options = this.opts<{ at?: string; timezone?: string; chat?: string[]; sinceTime?: string }>()

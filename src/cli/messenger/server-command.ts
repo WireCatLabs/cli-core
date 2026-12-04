@@ -125,7 +125,8 @@ export const serverCommand = upkeepCommand((messenger: Messenger, options: Serve
 
   const prepare = (self: Command) => {
     const context = messengerContext(self, messenger)
-    const system = environmentOf<BaseEnvironment & { system?: ServerSystem }>(self).system ?? thisMachine()
+    const system =
+      environmentOf<BaseEnvironment & { system?: ServerSystem }>(self).system ?? thisMachine(context.env.HOME)
     const platform = platformFor(app, system, context.env)
     const state = resolvePaths({ appName: app.appName, prefix: app.envPrefix, env: context.env }).state
     const logPath = options.logPath?.(context) ?? join(state, "serve", `${context.profile}.log`)

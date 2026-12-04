@@ -33,8 +33,18 @@ export {
   relayPath,
 } from "./relay.js"
 export { failingNotice, type LastRun, reasonOf, recordRun, scheduledRuns } from "./schedules.js"
-export { type Ran, runProgram, type ServerSystem, thisMachine } from "./system.js"
 export {
+  type Ran,
+  runProgram,
+  type ServerSystem,
+  stableNodeLink,
+  stablePaths,
+  stableSearchPath,
+  thisMachine,
+} from "./system.js"
+export {
+  ALERT_UNIT,
+  alertOnFailure,
   launchd,
   locationVariables,
   noUnits,

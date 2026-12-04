@@ -4,6 +4,7 @@ import { CliError, writeSecurely } from "@wirecat/cli-base"
 import { type AppIdentity, storeKeyOf } from "../ports/app.js"
 import type { Schedule } from "./schedules.js"
 import type { ServerSystem } from "./system.js"
+import { alertOnFailure } from "./units.js"
 import { describeWhen, localStamp, onCalendar, type Slot, slotsOf, WEEKDAYS, type When, WINDOWS_DAYS } from "./when.js"
 
 /** How one operating system starts `argv` at the schedule's times. Every timer runs the same thing: `<cli> schedule exec <file>`. */
@@ -39,6 +40,7 @@ export const systemdTimer = (app: AppIdentity, system: ServerSystem, env: NodeJS
         [
           "[Unit]",
           `Description=${app.command} schedule ${schedule.name}`,
+          ...alertOnFailure(folder),
           "",
           "[Service]",
           "Type=oneshot",

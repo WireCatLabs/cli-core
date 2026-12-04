@@ -85,6 +85,13 @@ const systemdQuote = (value: string, { command = false } = {}) => {
   return `"${command ? quoted.replaceAll("$", "$$$$") : quoted}"`
 }
 
+/** The template unit that tells the owner a unit failed; only the owner's own setup installs it. */
+export const ALERT_UNIT = "wirecat-alert@.service"
+
+/** A unit naming a missing OnFailure= template logs an error on every failure, so only an installed one is named. */
+export const alertOnFailure = (folder: string): string[] =>
+  existsSync(join(folder, ALERT_UNIT)) ? ["OnFailure=wirecat-alert@%n.service"] : []
+
 export const systemd = (app: AppIdentity, system: ServerSystem, env: NodeJS.ProcessEnv): Platform => {
   const folder = join(env.XDG_CONFIG_HOME ?? join(home(env), ".config"), "systemd", "user")
   const checked = async (argv: string[]) => {
@@ -101,11 +108,15 @@ export const systemd = (app: AppIdentity, system: ServerSystem, env: NodeJS.Proc
       [
         "[Unit]",
         `Description=${app.command} serve — ${unit.purpose ?? "keep the local message archive current"} (profile ${unit.profile})`,
+        ...alertOnFailure(folder),
         "",
         "[Service]",
         `ExecStart=${unit.command.map((word) => systemdQuote(word, { command: true })).join(" ")}`,
         ...Object.entries(unit.environment).map(([name, value]) => `Environment=${systemdQuote(`${name}=${value}`)}`),
         "Restart=on-failure",
+        // A restart skips the failed state, so OnFailure= fires when serve stops for good (a code in
+        // RestartPreventExitStatus), not on each crash it restarts from.
+        "RestartMode=direct",
         "RestartSec=30",
         ...(unit.noRestartOn?.length ? [`RestartPreventExitStatus=${unit.noRestartOn.join(" ")}`] : []),
         "",
