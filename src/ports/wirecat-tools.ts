@@ -128,7 +128,7 @@ export const WIRECAT_TOOLS: readonly WireCatTool[] = [
     does: "WordPress posts and pages, searchable with your other WireCat data",
   },
   {
-    command: "linear",
+    command: "lnr",
     appName: "linear-cli",
     envPrefix: "WCLINEAR",
     package: "@wirecat/linear-cli",

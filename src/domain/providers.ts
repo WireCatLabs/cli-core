@@ -65,7 +65,7 @@ export const PROVIDERS: readonly ProviderEntry[] = [
     kind: "tracker",
     kinds: ["tracker", "documents"],
     aliases: [],
-    command: "linear",
+    command: "lnr",
     opens: TRACKER_OPENS,
     globalItemIds: true,
   },
