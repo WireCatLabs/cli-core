@@ -153,11 +153,11 @@ importers:
         specifier: ^5.0.5
         version: 5.0.5(vitest@5.0.5)
       '@wirecat/cli-base':
-        specifier: 3.2.5
-        version: 3.2.5(commander@15.0.0)(esbuild@0.28.2)(rolldown@1.2.15)(typescript@7.0.2)(vitest@5.0.5)
+        specifier: 3.2.8
+        version: 3.2.8(commander@15.0.0)(esbuild@0.28.2)(rolldown@1.2.15)(typescript@7.0.2)(vitest@5.0.5)
       '@wirecat/cli-core-legacy-tags':
         specifier: npm:@wirecat/cli-core@0.414.0
-        version: '@wirecat/cli-core@0.414.0(@napi-rs/canvas@1.0.13)(@wirecat/cli-base@3.2.5(commander@15.0.0)(esbuild@0.28.2)(rolldown@1.2.15)(typescript@7.0.2)(vitest@5.0.5))(commander@15.0.0)(typescript@7.0.2)(zod@4.6.7)'
+        version: '@wirecat/cli-core@0.414.0(@napi-rs/canvas@1.0.13)(@wirecat/cli-base@3.2.8(commander@15.0.0)(esbuild@0.28.2)(rolldown@1.2.15)(typescript@7.0.2)(vitest@5.0.5))(commander@15.0.0)(typescript@7.0.2)(zod@4.6.7)'
       '@wirecat/cli-core-onnx':
         specifier: 1.2.0
         version: 1.2.0
@@ -1385,8 +1385,8 @@ packages:
   '@wasm-audio-decoders/opus-ml@0.0.3':
     resolution: {integrity: sha512-SEeTmk0eb3q5etJA/NHCRWW6BivTx9tqvNTmG0kg2ynuATEQRUZnwQE6Ibvl1BBvqIGHqI57+qyJMWmJBwb5XQ==}
 
-  '@wirecat/cli-base@3.2.5':
-    resolution: {integrity: sha512-RQWYL5ucWEla5XgYGNFMOAerYccJqcDKexPeQYSAHyurSlp2xVK3xwPQAkMWZbaxg6mEVfWN1egUczYddpesqw==}
+  '@wirecat/cli-base@3.2.8':
+    resolution: {integrity: sha512-Y8q2C1jvUM6QbXka/RMvmhn+g9od+HDkszIgM6i5CE9bHs07yQGHSSOxCaDJtHxbcOayvLTldhbpL0xSuDxt4Q==}
     engines: {node: ^22.16.0 || >=24}
     hasBin: true
     peerDependencies:
@@ -1607,8 +1607,8 @@ packages:
     resolution: {integrity: sha512-9IkYqtX3YHPCzoVg1Py+o9057a3i0fp7S530UWokCSaFVTc7CwXPRiOjRjBQQ18ZCNafx78YfnG+HALxtVmOGA==}
     engines: {node: '>=10.0.0'}
 
-  cross-spawn@7.1.0:
-    resolution: {integrity: sha512-/PHUIV1x/hZLpJN8KmyV2aYkT8pll4RjQ59TmhwkL/9B4HdOtlBQ2pos6iB2cfVRzpGHk3HXlRa8sdVYrPjIYw==}
+  cross-spawn@7.1.1:
+    resolution: {integrity: sha512-5C1f5EJPk6MZcJQRmWrfv8T5Vo+9H/OIZTOJdrTAZlmQDeMdmZxMQD6IHJMkvmF253SajbDvJ8UHJy3xjj9tyA==}
     engines: {node: '>= 8'}
 
   cross-spawn@7.1.2:
@@ -3913,12 +3913,12 @@ snapshots:
     dependencies:
       '@wasm-audio-decoders/common': 9.0.7
 
-  '@wirecat/cli-base@3.2.5(commander@15.0.0)(esbuild@0.28.2)(rolldown@1.2.15)(typescript@7.0.2)(vitest@5.0.5)':
+  '@wirecat/cli-base@3.2.8(commander@15.0.0)(esbuild@0.28.2)(rolldown@1.2.15)(typescript@7.0.2)(vitest@5.0.5)':
     dependencies:
       '@valibot/to-json-schema': 1.8.0(valibot@1.5.0(typescript@7.0.2))
       cli-table3: 0.6.5
       commander: 15.0.0
-      cross-spawn: 7.1.0
+      cross-spawn: 7.1.1
       valibot: 1.5.0(typescript@7.0.2)
       yaml: 2.9.1
     optionalDependencies:
@@ -3966,7 +3966,7 @@ snapshots:
       '@wirecat/cli-core-sqlite-linux-x64-musl': 1.2.0
       '@wirecat/cli-core-sqlite-win32-x64': 1.2.0
 
-  '@wirecat/cli-core@0.414.0(@napi-rs/canvas@1.0.13)(@wirecat/cli-base@3.2.5(commander@15.0.0)(esbuild@0.28.2)(rolldown@1.2.15)(typescript@7.0.2)(vitest@5.0.5))(commander@15.0.0)(typescript@7.0.2)(zod@4.6.7)':
+  '@wirecat/cli-core@0.414.0(@napi-rs/canvas@1.0.13)(@wirecat/cli-base@3.2.8(commander@15.0.0)(esbuild@0.28.2)(rolldown@1.2.15)(typescript@7.0.2)(vitest@5.0.5))(commander@15.0.0)(typescript@7.0.2)(zod@4.6.7)':
     dependencies:
       '@anthropic-ai/sdk': 0.131.0(zod@4.6.7)
       '@bomb.sh/tab': 0.0.22(commander@15.0.0)
@@ -3974,7 +3974,7 @@ snapshots:
       '@modelcontextprotocol/server': 2.3.0
       '@resvg/resvg-js': 2.6.2
       '@valibot/to-json-schema': 1.8.0(valibot@1.5.0(typescript@7.0.2))
-      '@wirecat/cli-base': 3.2.5(commander@15.0.0)(esbuild@0.28.2)(rolldown@1.2.15)(typescript@7.0.2)(vitest@5.0.5)
+      '@wirecat/cli-base': 3.2.8(commander@15.0.0)(esbuild@0.28.2)(rolldown@1.2.15)(typescript@7.0.2)(vitest@5.0.5)
       '@wirecat/cli-core-onnx': 1.0.1
       '@wirecat/cli-core-sqlite': 1.0.1
       '@xmldom/xmldom': 0.9.12
@@ -4124,7 +4124,7 @@ snapshots:
       nan: 2.30.0
     optional: true
 
-  cross-spawn@7.1.0:
+  cross-spawn@7.1.1:
     dependencies:
       path-key: 3.1.1
       shebang-command: 2.0.0

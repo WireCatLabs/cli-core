@@ -180,7 +180,7 @@ table. "Not" lists the words a term replaces. How `cli-dev lint` runs over a CLI
 | `remind` | tell the owner once about what starts soon: print it, or run the owner's own program for it |  |
 | `press` | press a button under a bot's message; the bot sees who pressed it |  |
 | `action` | show what a bot is doing in a chat, such as typing, for a few seconds |  |
-| `watch` | follow new events as they come, and keep them |  |
+| `watch` | follow new events as they come; a messenger's watch also stores the new messages |  |
 | `close` | close a thing that stays: a poll, a task |  |
 | `join` | join a chat |  |
 | `leave` | leave a chat |  |
@@ -285,8 +285,8 @@ table. "Not" lists the words a term replaces. How `cli-dev lint` runs over a CLI
 | `replies` | collection | the automatic replies of a profile |  |
 | `sends` | collection | messages waiting to be sent, or sent by this tool |  |
 | `runs` | collection | past runs of this tool |  |
-| `system-events` | collection | typed records of what happened in the tools, such as a sync that failed or a sign-in that expired; few, no content |  |
-| `notifications` | collection | what the tools tell the owner, on the channels the owner chose: this computer, Desktop, e-mail or a bot |  |
+| `system-events` | collection | typed records of what happened in the tools, such as a sync that failed or a sign-in that expired: only what someone would act on or what explains a later problem, with the tool, profile, codes and counts, never the text of a message or document |  |
+| `notifications` | collection | what the tools tell the owner, sent where the owner's rules say: this computer, WireCat Desktop, e-mail or a bot |  |
 | `topics` | collection | forum topics in a group |  |
 | `models` | collection | local or remote models |  |
 | `tags` | collection | labels the owner puts on things |  |
