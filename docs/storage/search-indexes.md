@@ -401,9 +401,12 @@ embeds in-process itself. Later commands ask the worker over a Unix socket and o
 - **When it ends.** After 10 minutes without a request, on a request for another version or key, and on SIGTERM.
   It removes its socket and lock first.
 - **When it is not used.** No `XDG_RUNTIME_DIR` (macOS, Windows, the benchmark jail), a folder that is not private,
-  no worker, a dead one, one that does not connect in 200 ms or answer in 2 s, or an answer that is not unit vectors
-  of the right count and length: the command loads the model itself, as before. `WIRECAT_EMBED_WORKER=0` turns it
-  off; under vitest it is off unless a test sets `WIRECAT_EMBED_WORKER=1`.
+  no worker, a dead one, one that does not connect in 200 ms, or an answer that is not unit vectors of the right
+  count and length: the command loads the model itself, as before. A query the worker has not answered in 400 ms
+  starts that load too, and the first answer wins. The MCP server keeps its own warm models and never uses it.
+  `WIRECAT_EMBED_WORKER=0` turns it off; under vitest it is off unless a test sets `WIRECAT_EMBED_WORKER=1`.
+- **Its environment.** Only what places the data folder and the runtime (`HOME`, `XDG_*`, `WIRECAT_*`, `PATH`,
+  locale, `TZ`): it outlives the command, and a token from the command's environment has no business there.
 
 ### Measured at 100k messages
 
