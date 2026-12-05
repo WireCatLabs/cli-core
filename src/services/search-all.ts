@@ -196,6 +196,8 @@ export interface SearchAllFound {
   memories?: { by: "words" | "words and meaning"; meaningSkipped?: string }
   /** How the owner's tasks were searched, when they were; `tasks` is left to callers that list tasks beside hits. */
   taskLane?: { by: "words" | "words and meaning"; meaningSkipped?: string }
+  /** How people were searched, when they were; `people` is left to callers that list people beside hits. */
+  personLane?: { by: "words" | "words and meaning"; meaningSkipped?: string }
   /** How payments and bank statement lines were searched, when they were; other business rows by words only. */
   business?: { by: "words" | "words and meaning"; meaningSkipped?: string }
   /** How issues, projects and comments were searched, when they were; never by meaning with `exact`. */
@@ -498,8 +500,7 @@ export const searchAll = async (
   let hasMore = false
   let notes: SearchAllFound["notes"]
   let events: SearchAllFound["events"]
-  let memories: SearchAllFound["memories"]
-  let taskLane: SearchAllFound["taskLane"]
+  const lanes: Pick<SearchAllFound, "memories" | "taskLane" | "personLane"> = {}
   let business: SearchAllFound["business"]
   let tracker: SearchAllFound["tracker"]
   let crm: SearchAllFound["crm"]
@@ -891,8 +892,8 @@ export const searchAll = async (
           })
           hasMore ||= found.hasMore
           for (const [ref, cosine] of found.cosines ?? []) cosines.set(ref, cosine)
-          if (found.meaning && resource === "tasks") taskLane = quickly(found.meaning.by, found.meaning.meaningSkipped)
-          else if (found.meaning) memories = quickly(found.meaning.by, found.meaning.meaningSkipped)
+          const lane = found.meaning && quickly(found.meaning.by, found.meaning.meaningSkipped)
+          if (lane) lanes[resource === "tasks" ? "taskLane" : resource === "people" ? "personLane" : "memories"] = lane
           lists.push(found.items)
           for (const { provider, account } of found.read) accounts.push({ resource, provider, account })
         } else if (resource === "meetings") {
@@ -1012,8 +1013,7 @@ export const searchAll = async (
     skipped: holdsWords(request.text) ? skipped : skipped.filter(told(request.named ?? asked.only ?? [])),
     ...(notes === undefined ? {} : { notes }),
     ...(events === undefined ? {} : { events }),
-    ...(memories === undefined ? {} : { memories }),
-    ...(taskLane === undefined ? {} : { taskLane }),
+    ...lanes,
     ...(business === undefined ? {} : { business }),
     ...(tracker === undefined ? {} : { tracker }),
     ...(crm === undefined ? {} : { crm }),

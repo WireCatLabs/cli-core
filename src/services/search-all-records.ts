@@ -159,8 +159,10 @@ export const searchRecordLane = async (
       0,
       Math.max(0, window - found.items.length),
     )
-    return {
-      items: [
+    return withPersonMeaning(
+      store,
+      text,
+      [
         ...found.items.map((person) => ({
           kind: "person" as const,
           ref: person.person,
@@ -182,9 +184,10 @@ export const searchRecordLane = async (
           foundBy: ["words" as const],
         })),
       ],
-      hasMore: found.hasMore || atCompany.hasMore,
-      read: [OWN],
-    }
+      found.hasMore || atCompany.hasMore,
+      window,
+      options,
+    )
   }
   if (lane === "tags" || lane === "projects") {
     const { entries } = await store.knowledge.vocabulary(lane === "projects" ? { kind: "project" } : {})
@@ -259,6 +262,62 @@ export const searchRecordLane = async (
     }),
     hasMore: found.hasMore,
     read: [...read.values()],
+  }
+}
+
+/** People found by name and company, joined outside quick and exact by those nearest in meaning to the query. */
+const withPersonMeaning = async (
+  store: MessageStore,
+  text: string,
+  listed: SearchAllRecordItem[],
+  hasMore: boolean,
+  window: number,
+  { quick, exact, env, command, embedders }: Pick<MemoriesQuery, "quick" | "exact" | "env" | "command" | "embedders">,
+): Promise<RecordLaneFound> => {
+  const asked = meaningWordsOf(text)
+  let meaningSkipped: string | undefined
+  let near: Awaited<ReturnType<typeof nearestBusinessRecords>> | undefined
+  if (exact) meaningSkipped = "--exact searches words as written"
+  else if (quick) meaningSkipped = QUICK_WORDS_ONLY
+  else if (asked === undefined) meaningSkipped = "the query names a title, which meaning cannot follow"
+  else
+    try {
+      near = await nearestBusinessRecords(store, asked, {
+        kinds: ["person"],
+        limit: window,
+        ...(env === undefined ? {} : { env }),
+        ...(command === undefined ? {} : { command }),
+        ...(embedders === undefined ? {} : { embedders }),
+      })
+    } catch (error) {
+      if (!skipsMeaning(error)) throw error
+      meaningSkipped = error.message
+    }
+  const cosines = new Map<string, number>()
+  const skipped = meaningSkipped === undefined ? {} : { meaningSkipped }
+  if (near === undefined) return { items: listed, hasMore, read: [OWN], cosines, meaning: { by: "words", ...skipped } }
+  const refs = near.map(({ id }) => `person:${id}`)
+  const titles = await store.refs.summaries(refs)
+  const byMeaning = near.map(({ id, score }) => {
+    const ref = `person:${id}`
+    const hit: SearchAllRecordItem = {
+      kind: "person",
+      ref,
+      ...OWN,
+      title: titles.get(ref)?.title ?? null,
+      timestamp: null,
+      text: titles.get(ref)?.in ?? "",
+      foundBy: ["meaning"],
+    }
+    return { hit, score }
+  })
+  const items = fusedLane(listed, byMeaning, false, cosines)
+  return {
+    items: items.slice(0, window),
+    hasMore: hasMore || items.length > window,
+    read: [OWN],
+    cosines,
+    meaning: { by: "words and meaning", ...skipped },
   }
 }
 

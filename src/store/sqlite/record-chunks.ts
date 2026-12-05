@@ -11,6 +11,7 @@ export const RECORD_CHUNK_TYPES = {
   payment: "payment",
   transaction: "financial_transaction",
   task: "task",
+  person: "person",
 } as const
 export type ChunkedRecordKind = keyof typeof RECORD_CHUNK_TYPES
 
@@ -52,12 +53,30 @@ const LIVE: Record<ChunkedRecordKind, string> = {
     "SELECT x.id, x.key, x.title, x.description, x.type, x.status, x.due_at, x.close_reason, x.updated_at, " +
     "(SELECT group_concat(n.body, char(10)) FROM notes n WHERE n.notable_type = 'task' AND n.notable_id = x.id " +
     "AND n.deleted_at IS NULL) AS comments FROM tasks x WHERE x.deleted_at IS NULL",
+  person:
+    "SELECT x.id, x.name, x.kind, x.updated_at, " +
+    "(SELECT group_concat(DISTINCT a.name) FROM aliases a WHERE a.aliasable_type = 'person' AND a.aliasable_id = x.id " +
+    "AND a.name <> coalesce(x.name, '')) AS aliases, " +
+    "(SELECT group_concat(DISTINCT coalesce(o.name, '') || CASE WHEN l.role IS NULL THEN '' ELSE ' (' || l.role || ')' END) " +
+    "FROM links l JOIN organizations o ON o.id = l.to_id WHERE l.from_type = 'person' AND l.from_id = x.id " +
+    "AND l.to_type = 'organization' AND l.kind = 'member-of' AND l.confirmed = 1 AND l.deleted_at IS NULL) AS works, " +
+    "(SELECT group_concat(DISTINCT i.email) FROM identity_links il JOIN identities i ON i.id = il.identity_id " +
+    "WHERE il.person_id = x.id AND i.email IS NOT NULL) AS emails, " +
+    "(SELECT group_concat(DISTINCT i.phone) FROM identity_links il JOIN identities i ON i.id = il.identity_id " +
+    "WHERE il.person_id = x.id AND i.phone IS NOT NULL) AS phones, " +
+    "(SELECT group_concat(DISTINCT i.description) FROM identity_links il JOIN identities i ON i.id = il.identity_id " +
+    "WHERE il.person_id = x.id AND i.description IS NOT NULL) AS about, " +
+    "(SELECT group_concat(DISTINCT t.name) FROM taggings g JOIN canonical_tags t ON t.id = g.tag_id " +
+    "WHERE g.taggable_type = 'person' AND g.taggable_id = x.id) AS tags, " +
+    "(SELECT group_concat(n.body, char(10)) FROM notes n WHERE n.notable_type = 'person' AND n.notable_id = x.id " +
+    "AND n.deleted_at IS NULL) AS notes FROM persons x WHERE x.owner = 0 AND x.name IS NOT NULL",
 }
 
 const LIVE_IDS: Record<ChunkedRecordKind, string> = {
   payment: "SELECT id FROM payments WHERE deleted_at IS NULL AND review <> 'rejected'",
   transaction: "SELECT id FROM financial_transactions WHERE deleted_at IS NULL AND review <> 'rejected'",
   task: "SELECT id FROM tasks WHERE deleted_at IS NULL",
+  person: "SELECT id FROM persons WHERE owner = 0 AND name IS NOT NULL",
 }
 
 const KINDS = Object.keys(RECORD_CHUNK_TYPES) as ChunkedRecordKind[]
@@ -95,15 +114,26 @@ const textOf = (kind: ChunkedRecordKind, row: Row): string => {
             given(row.status),
             given(row.reference),
           ]
-        : [
-            `Task ${given(row.key) ?? ""}: ${given(row.title) ?? ""}`,
-            [given(row.type), given(row.status), row.due_at == null ? undefined : `due ${dayOf(row.due_at)}`]
-              .filter(Boolean)
-              .join(" · "),
-            given(row.description),
-            given(row.close_reason),
-            given(row.comments),
-          ]
+        : kind === "person"
+          ? [
+              `${row.kind === "organization" ? "Contact" : "Person"}: ${given(row.name) ?? ""}`,
+              given(row.aliases) && `Also called ${given(row.aliases)}`,
+              given(row.works) && `Works at ${given(row.works)}`,
+              given(row.about),
+              given(row.emails),
+              given(row.phones),
+              given(row.tags) && `Tags: ${given(row.tags)}`,
+              given(row.notes),
+            ]
+          : [
+              `Task ${given(row.key) ?? ""}: ${given(row.title) ?? ""}`,
+              [given(row.type), given(row.status), row.due_at == null ? undefined : `due ${dayOf(row.due_at)}`]
+                .filter(Boolean)
+                .join(" · "),
+              given(row.description),
+              given(row.close_reason),
+              given(row.comments),
+            ]
   return lines
     .filter((line): line is string => Boolean(line))
     .join("\n")
