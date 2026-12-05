@@ -5,6 +5,27 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.14.3 — 05.12.2026
+
+### Added
+
+- **`WIRECAT_LOCK_SLOW_MS` names the writes that hold the store's lock too long.** Set to a number of
+  milliseconds, it prints to stderr each write transaction that held the write lock, or waited for it, at least that long: the time
+  spent in its body, its drains, its checks and its `COMMIT`, how long it waited for the lock, the gap since this
+  connection's last commit, the rows it drained and its caller. A write that gave up waiting for the lock prints
+  `lock wait … failed` with its caller. Another process waits only 5 s for the lock, so this is how to find the
+  write that made it fail with "database is locked". The `COMMIT` part also counts an automatic WAL checkpoint,
+  which SQLite runs after it has released the lock ([architecture](docs/dev/ARCHITECTURE.md)).
+
+### Fixed
+
+- **A new transcription run is stored even when an older run gave the same result.** A transcript that matched a
+  superseded one was counted as a repeat, and the newer, wrong transcript stayed live. This happened when a CLI
+  changed how it names the speakers and then went back to the earlier names: `--replace` reported success, but
+  nothing changed. `transcribeMeeting` now sets the new `latest` field on its append. With it, only the live
+  transcript counts as a repeat, so a match with a superseded one is stored again as the live transcript. A
+  provider that sends an old version again still counts as a repeat.
+
 ## 3.14.2 — 05.12.2026
 
 ### Added
