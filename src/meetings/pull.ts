@@ -49,7 +49,8 @@ const participantInput = (
   position: number,
   accountId: number,
 ): ParticipantInput => {
-  const { identityExternalId, phone, ...fields } = p
+  const { identityExternalId, phone, replaces: given, ...fields } = p
+  const replaces = given?.trim()
   const externalId =
     identityExternalId ??
     (p.email ? `email:${p.email.toLowerCase()}` : p.externalId) ??
@@ -61,6 +62,7 @@ const participantInput = (
       externalId,
       name: p.displayName,
       ...(phone?.trim() ? { phone } : {}),
+      ...(replaces && replaces !== externalId ? { replaces } : {}),
       metadata: p.metadata,
       associatePerson: Boolean(identityExternalId?.trim() || p.email?.trim() || p.externalId?.trim()),
     },

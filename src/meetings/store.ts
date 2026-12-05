@@ -25,6 +25,8 @@ export interface IdentityInput {
   name: string | null
   /** As the source gave it; the store keeps it only when it reads as E.164. */
   phone?: string | null
+  /** The external id, on the same provider, that this identity takes over in the meeting's participants. */
+  replaces?: string
   metadata: Metadata
 }
 export interface ParticipantInput extends Omit<NewRecord<Participant>, "meetingId" | "identityId"> {

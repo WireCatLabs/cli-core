@@ -11,6 +11,11 @@ export interface SourceParticipant {
    * client to the CRM contact with that number. E.164, or written with `+`; anything else is left out.
    */
   phone?: string | null
+  /**
+   * The identity id an earlier copy of this meeting gave the participant, such as `number:<raw>` before a phone region
+   * read the number as `phone:+…`. The meeting then keeps one row for them, moved to the new identity.
+   */
+  replaces?: string | null
   displayName: string | null
   externalId: string | null
   role: string | null

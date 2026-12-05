@@ -333,6 +333,44 @@ const fillGap = (context: StoreContext, input: MeetingSave, meetingId: number): 
   return meetingId
 }
 
+/** A participant the source now names by another identity is still one person: the meeting keeps one row for them. */
+const takeOver = (
+  database: CacheDatabase,
+  meetingId: number,
+  identityId: number,
+  provider: string,
+  replaced: string,
+  now: number,
+) => {
+  const old = database
+    .prepare(
+      `SELECT p.id FROM meeting_participants p JOIN identities i ON i.id = p.identity_id
+       WHERE p.meeting_id = ? AND i.provider = ? AND i.external_id = ? AND p.identity_id != ?`,
+    )
+    .get(meetingId, provider, replaced, identityId)
+  if (!old) return
+  const oldId = Number(old.id)
+  const kept = database
+    .prepare("SELECT id FROM meeting_participants WHERE meeting_id = ? AND identity_id = ?")
+    .get(meetingId, identityId)
+  if (!kept) {
+    database
+      .prepare("UPDATE meeting_participants SET identity_id = ?, updated_at = ? WHERE id = ?")
+      .run(identityId, now, oldId)
+    return
+  }
+  const keptId = Number(kept.id)
+  database
+    .prepare("UPDATE meeting_transcript_rows SET speaker_participant_id = ? WHERE speaker_participant_id = ?")
+    .run(keptId, oldId)
+  database
+    .prepare(
+      "UPDATE meeting_chat_messages SET sender_participant_id = ?, updated_at = ? WHERE sender_participant_id = ?",
+    )
+    .run(keptId, now, oldId)
+  database.prepare("DELETE FROM meeting_participants WHERE id = ?").run(oldId)
+}
+
 const callDirection = (value: MeetingCallDirection | null): MeetingCallDirection | null => {
   if (value === null || MEETING_CALL_DIRECTIONS.includes(value)) return value
   throw new CliError("validation_error", `a call's direction is in or out, not ${String(value)}`)
@@ -415,14 +453,13 @@ const save = (context: StoreContext, input: MeetingSave): number => {
     now,
   )
 
-  const participantIds = (input.participants ?? []).map(({ identity, ...p }) =>
-    upsert(
+  const participantIds = (input.participants ?? []).map(({ identity, ...p }) => {
+    const identityId = meetingIdentityPk({ ...context, now: () => now }, meeting.accountId, identity)
+    if (identity.replaces) takeOver(database, meetingId, identityId, identity.provider, identity.replaces, now)
+    return upsert(
       database,
       "meeting_participants",
-      {
-        meeting_id: meetingId,
-        identity_id: meetingIdentityPk({ ...context, now: () => now }, meeting.accountId, identity),
-      },
+      { meeting_id: meetingId, identity_id: identityId },
       {
         display_name: p.displayName,
         email: p.email,
@@ -435,8 +472,8 @@ const save = (context: StoreContext, input: MeetingSave): number => {
         metadata: toJson(p.metadata),
       },
       now,
-    ),
-  )
+    )
+  })
   const participantId = (position: number | null) => {
     if (position === null) return null
     const id = participantIds[position]
