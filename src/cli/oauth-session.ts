@@ -17,6 +17,7 @@ import type { AppIdentity } from "../ports/app.js"
 import type { EventSink } from "../runs/events.js"
 import { editDistance } from "../search/correct.js"
 import { answerStdinOption, lineReader, type SignInSteps, signInSteps } from "../terminal/sign-in-steps.js"
+import { stepLines } from "../terminal/step-lines.js"
 import { type BaseEnvironment, baseContext, environmentOf, outputFor } from "./context.js"
 import { refuseOffline } from "./early-refusal.js"
 import { LOCAL_READ, LOCAL_WRITE, logsInOrOut, REMOTE_READ, REMOTE_WRITE } from "./effects.js"
@@ -419,7 +420,18 @@ export const oauthSessionCommand = upkeepCommand((options: OAuthSessionOptions):
       const page = code.verificationUri
       if (steps.json) {
         steps.openUrl(page, `Enter the sign-in code on ${service}'s page`)
-        steps.pairingCode(code.userCode, `Open ${page} and enter it there`, new Date(code.expiresAt), page)
+        // `pairing_code` with the page as `url`: a Desktop that does not read `url` drops only that field, while a new
+        // event name it would drop whole (signin_steps.rs).
+        stepLines(
+          (line) => streams.diagnostic(`${line}\n`),
+          true,
+        )({
+          event: "pairing_code",
+          code: code.userCode,
+          where: `Open ${page} and enter it there`,
+          expires_at: new Date(code.expiresAt).toISOString(),
+          url: page,
+        })
         return
       }
       const minutes = Math.max(1, Math.round((code.expiresAt - Date.now()) / 60_000))
