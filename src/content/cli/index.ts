@@ -22,6 +22,7 @@ import {
   withQuery,
 } from "../../cli/list-query.js"
 import { terminalAsker } from "../../cli/messenger/ask.js"
+import { plansPreview } from "../../cli/preview-plan.js"
 import { CONTENT_KINDS, type ContentPost, POST_STATUSES, POST_TYPES, type PostStatus } from "../../domain/content.js"
 import { aheadOf } from "../../domain/moment.js"
 import { count, text } from "../../entities/fields.js"
@@ -47,6 +48,7 @@ import {
   schedulePost,
   unpublishPost,
   updatePost,
+  visibilityOf,
 } from "../writes.js"
 
 /** The selected profile's content account, opened for one command and closed before its answer is printed. */
@@ -114,6 +116,21 @@ const POSTS_QUERY = {
     }),
   ],
 } as const satisfies QueryRegistry
+
+type TextTyped = { text?: string; textFile?: string }
+
+const textFlags = (command: Command, what: string) =>
+  command
+    .option("--text <text>", `${what}, as typed here; or --text-file`)
+    .option("--text-file <path>", `${what}, from a file, or - for stdin; or --text`)
+
+const oneText = (typed: TextTyped) => {
+  if (typed.text !== undefined && typed.textFile !== undefined)
+    throw new CliError("validation_error", "give the text once: --text or --text-file, not both", {
+      reason: "content.text-twice",
+      param: "--text",
+    })
+}
 
 const TIMES = new Set(["createdAt", "updatedAt", "publishedAt", "scheduledFor"])
 const snake = (name: string) => name.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)
@@ -374,7 +391,9 @@ const addContentCommandsDefinition = (program: Command, options: ContentCommandO
       )
     })
   })
-  const bodyOf = (run: ContentRun, path: string | undefined): string | undefined => {
+  const bodyOf = (run: ContentRun, typed: TextTyped): string | undefined => {
+    if (typed.text !== undefined) return typed.text
+    const path = typed.textFile
     if (path === undefined) return undefined
     if (path !== "-" && refusedPlace(path, options.app, run.env ?? process.env))
       throw new CliError("validation_error", `--text-file may not read ${path}: it holds sign-ins or state`, {
@@ -405,12 +424,14 @@ const addContentCommandsDefinition = (program: Command, options: ContentCommandO
       }
     }
     const takes = new Set(channel.attachments)
-    const create = write("create", "publish a new post now: the channel keeps no draft and cannot be read back")
-      .option("--text-file <path>", "the post's text, from a file, or - for stdin")
-      .option(
-        "--visibility <who>",
-        `who sees it: ${channel.visibility.join(" or ")}; ${channel.visibility[0]} when left out`,
-      )
+    const required = channel.visibilityRequired === true
+    const create = textFlags(
+      write("create", "publish a new post now: the channel keeps no draft and cannot be read back"),
+      "the post's text",
+    ).option(
+      "--visibility <who>",
+      `who sees it: ${channel.visibility.join(" or ")}; ${required ? "required" : `${channel.visibility[0]} if left out`}`,
+    )
     if (takes.has("link"))
       create
         .option("--link <link>", "an address the post shares; the card shows only what is sent")
@@ -421,8 +442,7 @@ const addContentCommandsDefinition = (program: Command, options: ContentCommandO
         .option("--photo-alt <text>", "the image described, for those who cannot see it")
     if (takes.has("video")) create.option("--video <file>", "a video file the post carries")
     create.option("--at-time <time>", "not on this channel: a post goes out when it is created")
-    type Typed = {
-      textFile?: string
+    type Typed = TextTyped & {
       visibility?: string
       link?: string
       title?: string
@@ -431,13 +451,12 @@ const addContentCommandsDefinition = (program: Command, options: ContentCommandO
       video?: string
       atTime?: string
     }
-    example(
-      create,
-      "posts create --text-file post.md",
-      "posts create --text-file post.md --photo chart.png --photo-alt 'Sales by month' --visibility public",
-    ).action(async (typed: Typed, command: Command) => {
+    const narrowest = required ? ` --visibility ${channel.visibility[0]}` : ""
+    /** The flags' own refusals, shared by the run and its `--dry-run`; answers the visibility the post gets. */
+    const flagsOf = (typed: Typed): string => {
       const refuse = (message: string, param: string) =>
         new CliError("validation_error", message, { reason: "content.attachment", param })
+      oneText(typed)
       if (typed.atTime !== undefined)
         throw new CliError(
           "validation_error",
@@ -450,8 +469,21 @@ const addContentCommandsDefinition = (program: Command, options: ContentCommandO
         throw refuse("--title is the link card's title and needs --link", "--title")
       if (typed.photoAlt !== undefined && typed.photo === undefined)
         throw refuse("--photo-alt describes the photo and needs --photo", "--photo-alt")
+      return visibilityOf(typed.visibility, channel)
+    }
+    plansPreview(
+      example(
+        create,
+        `posts create --text 'Version 2 is out'${narrowest}`,
+        `posts create --text-file post.md${narrowest}`,
+        "posts create --text-file post.md --photo chart.png --photo-alt 'Sales by month' " +
+          `--visibility ${channel.visibility.at(-1)}`,
+      ),
+      async (command) => ({ changes: [{ field: "visibility", to: flagsOf(command.opts<Typed>()) }] }),
+    ).action(async (typed: Typed, command: Command) => {
+      const visibility = flagsOf(typed)
       await within(command, false, async (run) => {
-        const body = bodyOf(run, typed.textFile)
+        const body = bodyOf(run, typed)
         const media: ContentAttachment | undefined = typed.photo
           ? { kind: "image", path: typed.photo, ...(typed.photoAlt === undefined ? {} : { alt: typed.photoAlt }) }
           : typed.video
@@ -463,12 +495,12 @@ const addContentCommandsDefinition = (program: Command, options: ContentCommandO
             ? {}
             : { link: { url: typed.link, ...(typed.title === undefined ? {} : { title: typed.title }) } }),
           ...(media ? { media } : {}),
-          ...(typed.visibility === undefined ? {} : { visibility: typed.visibility }),
+          visibility,
         }
         const file = media ? `${media.kind === "image" ? "photo" : "video"} ${basename(media.path)}` : undefined
         const detail = () =>
           [
-            `visibility ${typed.visibility ?? channel.visibility[0]}`,
+            `visibility ${visibility}`,
             typed.link ? `link ${typed.link}` : file,
             body?.trim() ? `text: ${body.trim().slice(0, 120)}` : undefined,
           ]
@@ -628,15 +660,19 @@ const addContentCommandsDefinition = (program: Command, options: ContentCommandO
     }
   }
   const fields = (command: Command) =>
-    command
-      .option("--title <title>", "the post's title")
-      .option("--text-file <path>", "the text as Markdown, from a file, or - for stdin")
+    textFlags(
+      plansPreview(command.option("--title <title>", "the post's title"), async (self) => {
+        oneText(self.opts<TextTyped>())
+        return undefined
+      }),
+      "the text as Markdown",
+    )
       .option("--description <text>", "the short text lists show, the excerpt")
       .option("--slug <slug>", "the address's last part")
       .option("--tags <ids>", "its tags and categories, by comma-separated ids as tags list shows them; replaces them")
-  type Typed = { title?: string; textFile?: string; description?: string; slug?: string; tags?: string }
+  type Typed = TextTyped & { title?: string; description?: string; slug?: string; tags?: string }
   const fieldsOf = (run: ContentRun, typed: Typed): ContentFields => {
-    const body = bodyOf(run, typed.textFile)
+    const body = bodyOf(run, typed)
     const tags = typed.tags
       ?.split(",")
       .map((one) => one.trim())
@@ -658,7 +694,9 @@ const addContentCommandsDefinition = (program: Command, options: ContentCommandO
       `${POST_TYPES.join(" or ")}; post when left out`,
     ),
     "posts create --title 'Version 3' --text-file notes.md",
+    "posts create --title 'Version 3' --text 'Version 3 is out.'",
   ).action(async (typed: Typed & { type?: string }, command: Command) => {
+    oneText(typed)
     if (typed.type !== undefined && !(POST_TYPES as readonly string[]).includes(typed.type))
       throw new InvalidArgumentError(`--type is ${POST_TYPES.join(" or ")}`)
     await within(command, false, async (run) => {
@@ -681,6 +719,7 @@ const addContentCommandsDefinition = (program: Command, options: ContentCommandO
     ),
     "posts update 10 --title 'Version 2 is out now'",
   ).action(async (id: string, typed: Typed & { replaceBody?: boolean }, command: Command) => {
+    oneText(typed)
     await within(command, false, async (run) => {
       const done = await updatePost(contextOf(run, command), id, fieldsOf(run, typed), {
         ...(typed.replaceBody ? { replaceBody: true } : {}),

@@ -79,6 +79,11 @@ describe("contentPublishContract over the fake social channel", () => {
     return {
       publisher: channel.publisher,
       visibility: "connections",
+      publishing: {
+        visibility: ["connections", "public"],
+        visibilityRequired: true,
+        attachments: ["link", "image", "video"],
+      },
       files: { image: join(folder, "a.png"), video: join(folder, "a.mp4") },
       link: { url: "https://example.com/post", title: "Example" },
       loseNextAnswer: () => channel.loseNextAnswer(),

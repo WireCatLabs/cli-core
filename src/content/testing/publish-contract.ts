@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { isCliError } from "@wirecat/cli-base"
 import type { ContractCase } from "../../meetings/index.js"
-import type { ContentLink, ContentPublisher } from "../writer.js"
+import type { ContentLink, ContentPublisher, ContentPublishing } from "../writer.js"
 import { mayHaveLanded } from "../writes.js"
 
 /** One publisher over recorded or faked answers, fresh for each case. */
@@ -9,6 +9,8 @@ export interface ContentPublishFixture {
   publisher: ContentPublisher
   /** A visibility the channel offers. */
   visibility: string
+  /** What the channel declares to `addContentCommands`: each of its visibilities is tried, not only `visibility`. */
+  publishing?: ContentPublishing
   /** Synthetic files of each kind the channel takes; a kind left out is not tried. */
   files?: { image?: string; video?: string }
   /** A link the channel takes, when it takes links. */
@@ -56,6 +58,14 @@ export const contentPublishContract = (
       assert.equal(post.status, "published")
       assert.equal(post.visibility, visibility)
       assert.equal(requests() - before, 1, "a text post is one request")
+    },
+  },
+  {
+    name: "each visibility the channel declares publishes as asked, as a channel that requires one has no fallback",
+    async run() {
+      const { publisher, publishing, visibility } = await make()
+      for (const asked of publishing?.visibility ?? [visibility])
+        assert.equal((await publisher.publish({ body: BODY, visibility: asked }, operation())).visibility, asked)
     },
   },
   {

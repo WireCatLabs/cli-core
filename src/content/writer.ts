@@ -100,8 +100,13 @@ export interface ContentPublisher {
 
 /** What a channel that publishes on create takes (`addContentCommands({ publishes })`). */
 export interface ContentPublishing {
-  /** Who may see a post, in the channel's words; the first is the default, so put the narrowest first. */
+  /**
+   * Who may see a post, in the channel's words; the first is the default, so put the narrowest first. With
+   * `visibilityRequired` there is no default.
+   */
   visibility: readonly [string, ...string[]]
+  /** No default: every `posts create` names its `--visibility`, so nobody posts to a circle they did not choose. */
+  visibilityRequired?: true
   /** What a post may carry beside its text, one at most. */
   attachments: readonly ("link" | "image" | "video")[]
 }

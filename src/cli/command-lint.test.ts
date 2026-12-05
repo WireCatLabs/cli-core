@@ -323,37 +323,47 @@ const socialBaseline = () => {
   return folder
 }
 
-it("a social channel's content commands, publishing on create, pass the command lint with no overrides", async () => {
-  const refuse = async (): Promise<never> => {
-    throw new Error("not read in a lint")
-  }
-  const app = {
-    command: "social",
-    appName: "social-cli",
-    envPrefix: "SOCIAL",
-    description: "synthetic",
-    version: "1.0.0",
-  }
-  const lint = await lintOf(
-    {
-      app,
-      commands: () => {
-        const holder = new Command("social").addCommand(commandsCommand(app))
-        addContentCommands(holder, {
-          app,
-          open: refuse,
-          publishes: { visibility: ["connections", "public"], attachments: ["link", "image", "video"] },
-          writesOverMcp: false,
-        })
-        return [...holder.commands, runsCommand(app)]
+it.each([
+  ["a default", {}],
+  ["a required", { visibilityRequired: true as const }],
+])(
+  "a social channel's content commands, publishing on create with %s visibility, pass the command lint with no overrides",
+  async (_, visibility) => {
+    const refuse = async (): Promise<never> => {
+      throw new Error("not read in a lint")
+    }
+    const app = {
+      command: "social",
+      appName: "social-cli",
+      envPrefix: "SOCIAL",
+      description: "synthetic",
+      version: "1.0.0",
+    }
+    const lint = await lintOf(
+      {
+        app,
+        commands: () => {
+          const holder = new Command("social").addCommand(commandsCommand(app))
+          addContentCommands(holder, {
+            app,
+            open: refuse,
+            publishes: {
+              visibility: ["connections", "public"],
+              attachments: ["link", "image", "video"],
+              ...visibility,
+            },
+            writesOverMcp: false,
+          })
+          return [...holder.commands, runsCommand(app)]
+        },
       },
-    },
-    ["--allow-stale", "--baseline", relative(process.cwd(), socialBaseline())],
-  )
+      ["--allow-stale", "--baseline", relative(process.cwd(), socialBaseline())],
+    )
 
-  expect(`${lint.stdout}${lint.stderr}`).toMatch(/lint: ok/)
-  expect(lint.status).toBe(0)
-})
+    expect(`${lint.stdout}${lint.stderr}`).toMatch(/lint: ok/)
+    expect(lint.status).toBe(0)
+  },
+)
 
 it("every declared output of a shared command names an entity cli-core has", () => {
   const all = (command: Command): Command[] => [command, ...command.commands.flatMap(all)]

@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { CliError } from "@wirecat/cli-base"
-import { describeProgram } from "@wirecat/cli-base/commands"
+import { describeProgram, metaOf } from "@wirecat/cli-base/commands"
 import { Command } from "commander"
 import { afterEach, describe, expect, it } from "vitest"
 import { provide } from "../../cli/context.js"
@@ -36,10 +36,19 @@ afterEach(async () => {
 
 type Answer = { item: Record<string, unknown>; items: Record<string, unknown>[] }
 
-const mount = (root: Command, open: Parameters<typeof addContentCommands>[1]["open"]) =>
-  addContentCommands(root, { app: APP, open, publishes: CHANNEL, now: () => NOW })
+const REQUIRED: ContentPublishing = { ...CHANNEL, visibilityRequired: true }
 
-const setup = async (permissions: Record<string, Level> = {}, extraEnv: Record<string, string> = {}) => {
+const mount = (
+  root: Command,
+  open: Parameters<typeof addContentCommands>[1]["open"],
+  publishes: ContentPublishing = CHANNEL,
+) => addContentCommands(root, { app: APP, open, publishes, now: () => NOW })
+
+const setup = async (
+  permissions: Record<string, Level> = {},
+  extraEnv: Record<string, string> = {},
+  publishes: ContentPublishing = CHANNEL,
+) => {
   const home = mkdtempSync(join(tmpdir(), "content-publish-"))
   const store = await openStore({ path: join(home, "store.db") })
   opened.push(store)
@@ -59,17 +68,22 @@ const setup = async (permissions: Record<string, Level> = {}, extraEnv: Record<s
       .configureOutput({ writeErr: () => undefined, writeOut: () => undefined })
       .option("--json")
       .option("--yes")
-    mount(root, async () => ({
-      account: ACCOUNT,
-      store,
-      env,
-      publishes: () => ({
-        publisher: channel.publisher,
-        app: APP,
+      .option("--dry-run")
+    mount(
+      root,
+      async () => ({
+        account: ACCOUNT,
+        store,
         env,
-        settings: () => ({ profile: "work", permissions, permissionSources: {} }),
+        publishes: () => ({
+          publisher: channel.publisher,
+          app: APP,
+          env,
+          settings: () => ({ profile: "work", permissions, permissionSources: {} }),
+        }),
       }),
-    }))
+      publishes,
+    )
     const asks =
       answer === undefined
         ? {}
@@ -112,6 +126,65 @@ describe("a channel that publishes on create", () => {
     })
     await cli("posts", "create", "--text-file", text, "--visibility", "public", "--yes")
     expect([...channel.posts.values()].map((one) => one.visibility)).toEqual(["connections", "public"])
+  })
+
+  it("takes the text inline with --text, and refuses --text with --text-file before anything opens", async () => {
+    const { cli, channel, file } = await setup()
+    const made = (await cli("posts", "create", "--text", "Version 2 is out (finally) #release", "--yes")).item as {
+      post: { external_id: string }
+    }
+    expect(channel.posts.get(made.post.external_id)).toMatchObject({ body: "Version 2 is out (finally) #release" })
+    const both = cli("posts", "create", "--text", "A", "--text-file", file("post.md", "B"), "--yes")
+    await expect(both).rejects.toMatchObject({
+      code: "validation_error",
+      details: { reason: "content.text-twice" },
+      message: expect.stringMatching(/--text .*--text-file/),
+    })
+    await expect(cli("posts", "create", "--yes")).rejects.toMatchObject({
+      message: expect.stringMatching(/--text or --text-file/),
+    })
+    expect(channel.requests).toEqual(["publish"])
+  })
+
+  it("a channel with no default visibility refuses a post without --visibility, listing the values", async () => {
+    const { cli, channel } = await setup({}, {}, REQUIRED)
+    await expect(cli("posts", "create", "--text", "Example", "--yes")).rejects.toMatchObject({
+      code: "validation_error",
+      details: { reason: "content.visibility", param: "--visibility", values: ["connections", "public"] },
+      message: expect.stringMatching(/connections or public/),
+    })
+    expect(channel.requests).toEqual([])
+    const made = (await cli("posts", "create", "--text", "Example", "--visibility", "public", "--yes")).item as {
+      post: { visibility: string }
+    }
+    expect(made.post.visibility).toBe("public")
+  })
+
+  it("--dry-run shows the post's visibility and sends nothing; a required one missing fails there", async () => {
+    const plan = async (channel: ContentPublishing, ...args: string[]) => {
+      const { cli, channel: fake } = await setup({}, {}, channel)
+      const answer = (await cli("posts", "create", "--text", "Example", ...args, "--dry-run")).item
+      expect(fake.requests).toEqual([])
+      return answer
+    }
+    expect(await plan(CHANNEL)).toMatchObject({ plan: { changes: [{ field: "visibility", to: "connections" }] } })
+    expect(await plan(REQUIRED, "--visibility", "public")).toMatchObject({
+      plan: { changes: [{ field: "visibility", to: "public" }] },
+    })
+    await expect(plan(REQUIRED)).rejects.toMatchObject({ details: { reason: "content.visibility" } })
+    await expect(plan(CHANNEL, "--title", "A")).rejects.toMatchObject({ details: { param: "--title" } })
+    await expect(plan(CHANNEL, "--at-time", "2027-01-01")).rejects.toMatchObject({ details: { param: "--at-time" } })
+  })
+
+  it("help says a required visibility is required, and its examples name one", () => {
+    const root = new Command("social")
+    mount(root, () => Promise.reject(new Error("not opened")), REQUIRED)
+    const create = root.commands[0]?.commands.find((one) => one.name() === "create")
+    if (!create) throw new Error("no posts create")
+    expect(create.options.find((one) => one.long === "--visibility")?.description).toMatch(/required/)
+    const examples = metaOf(create).examples ?? []
+    expect(examples.length).toBeGreaterThan(0)
+    expect(examples.filter((line) => !line.includes("--visibility"))).toEqual([])
   })
 
   it("carries one link, image or video, and refuses a wrong mix before the question", async () => {
