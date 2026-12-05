@@ -10,6 +10,8 @@ describe("withoutSecrets", () => {
     const tokens = [
       `ghp_${x(36)}`,
       `gho_${x(36)}`,
+      `ghu_${x(36)}`,
+      `ghr_${x(76)}`,
       `github_pat_${x(30)}`,
       `sk-${x(24)}`,
       `sk-ant-api03-${x(24)}`,

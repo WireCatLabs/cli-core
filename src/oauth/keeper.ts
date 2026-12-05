@@ -4,12 +4,14 @@ import { setTimeout as delay } from "node:timers/promises"
 import { CliError, type CredentialSource, isCliError, type Logger } from "@wirecat/cli-base"
 import { acquireLock } from "../files/index.js"
 import { type AuthorizeOptions, authorize } from "./authorize.js"
-import type { ExchangeContext, OAuthClient, OAuthProvider, TokenSet } from "./provider.js"
+import { type DeviceAuthorizeOptions, deviceAuthorize } from "./device.js"
+import type { DeviceProvider, ExchangeContext, OAuthClient, OAuthProvider, TokenSet } from "./provider.js"
 import { requestTokens, revokeToken, TOKEN_LOG_EVENT } from "./requests.js"
 import type { StoredTokens, TokenStorage } from "./storage.js"
 
 export interface TokenKeeperOptions {
-  provider: OAuthProvider
+  /** A browser sign-in's provider, or a device sign-in's (`deviceUrl`), which only `deviceSignIn` takes. */
+  provider: OAuthProvider | DeviceProvider
   storage: TokenStorage
   /** The CLI's config directory: the keyring entry varies with it, so the lock must too. */
   lockDir: string
@@ -31,6 +33,9 @@ export type SignInOptions = Omit<AuthorizeOptions, "provider" | "signal"> & {
   accept?: (tokens: TokenSet) => Promise<Record<string, unknown> | undefined> | Record<string, unknown> | undefined
 }
 
+export type DeviceSignInOptions = Pick<DeviceAuthorizeOptions, "scopes" | "show" | "sleep" | "endsBy"> &
+  Pick<SignInOptions, "accept">
+
 export interface TokensOptions {
   /**
    * The server refused the access token this keeper last answered, though `expiresAt` called it fresh (a revoked
@@ -43,6 +48,8 @@ export interface TokenKeeper {
   accessToken(options?: TokensOptions): Promise<string>
   tokens(options?: TokensOptions): Promise<TokenSet>
   signIn(options: SignInOptions): Promise<{ scopes: string[] }>
+  /** The person enters a code on the provider's page (RFC 8628); kept as `signIn` keeps its tokens. */
+  deviceSignIn(options: DeviceSignInOptions): Promise<{ scopes: string[] }>
   /** Saves tokens a CLI got by a flow of its own, under the same lock. */
   save(tokens: TokenSet, extra?: Record<string, unknown>): Promise<void>
   signOut(options?: { revoke?: boolean }): Promise<{ revoked: boolean; removed: CredentialSource[] }>
@@ -183,6 +190,16 @@ export const tokenKeeper = (options: TokenKeeperOptions): TokenKeeper => {
     )
   }
 
+  const keep = async (received: TokenSet, accept: SignInOptions["accept"]) => {
+    const client = provider.client
+    const extra = (await accept?.(received)) ?? undefined
+    await locked(async () => {
+      forget()
+      storage.write({ tokens: received, client, ...(extra ? { extra } : {}) }, { signIn: true })
+    })
+    return { scopes: received.scopes }
+  }
+
   return {
     tokens,
     accessToken: async (tokensOptions) => {
@@ -191,9 +208,10 @@ export const tokenKeeper = (options: TokenKeeperOptions): TokenKeeper => {
       return current.accessToken
     },
     signIn: async ({ accept, ...authorizeOptions }) => {
+      if (!("authorizeUrl" in provider))
+        throw new CliError("configuration_error", `${provider.name} signs in with a code, not in the browser`)
       storage.probe()
       const authorization = await authorize({ ...authorizeOptions, provider, ...(signal ? { signal } : {}) })
-      const client = provider.client
       const received = await exchange(
         {
           grant_type: "authorization_code",
@@ -201,14 +219,24 @@ export const tokenKeeper = (options: TokenKeeperOptions): TokenKeeper => {
           redirect_uri: authorization.redirectUri,
           code_verifier: authorization.codeVerifier,
         },
-        context(client),
+        context(provider.client),
       )
-      const extra = (await accept?.(received)) ?? undefined
-      await locked(async () => {
-        forget()
-        storage.write({ tokens: received, client, ...(extra ? { extra } : {}) }, { signIn: true })
+      return keep(received, accept)
+    },
+    deviceSignIn: async ({ accept, ...deviceOptions }) => {
+      if (!("deviceUrl" in provider))
+        throw new CliError("configuration_error", `${provider.name} signs in in the browser, not with a code`)
+      storage.probe()
+      const received = await deviceAuthorize({
+        ...deviceOptions,
+        provider,
+        fetch: options.fetch,
+        signInCommand: options.signInCommand,
+        now,
+        ...(signal ? { signal } : {}),
+        ...(log ? { log } : {}),
       })
-      return { scopes: received.scopes }
+      return keep(received, accept)
     },
     save: (saved, extra) =>
       locked(async () => {

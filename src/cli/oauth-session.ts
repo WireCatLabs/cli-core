@@ -3,8 +3,9 @@ import type { OAuthFlow } from "@wirecat/cli-base/codegen/runtime"
 import { annotate } from "@wirecat/cli-base/commands"
 import { hostFetch } from "@wirecat/cli-base/http"
 import { Command, type Option } from "commander"
+import type { DeviceCode } from "../oauth/device.js"
 import { type TokenKeeper, tokenKeeper } from "../oauth/keeper.js"
-import type { OAuthClient, OAuthProvider } from "../oauth/provider.js"
+import type { DeviceProvider, OAuthClient, OAuthProvider, TokenSet } from "../oauth/provider.js"
 import {
   credentialStorage,
   type LegacyAccount,
@@ -15,7 +16,8 @@ import {
 import type { AppIdentity } from "../ports/app.js"
 import type { EventSink } from "../runs/events.js"
 import { editDistance } from "../search/correct.js"
-import { answerStdinOption, type SignInSteps, signInSteps } from "../terminal/sign-in-steps.js"
+import { answerStdinOption, lineReader, type SignInSteps, signInSteps } from "../terminal/sign-in-steps.js"
+import { stepLines } from "../terminal/step-lines.js"
 import { type BaseEnvironment, baseContext, environmentOf, outputFor } from "./context.js"
 import { refuseOffline } from "./early-refusal.js"
 import { LOCAL_READ, LOCAL_WRITE, logsInOrOut, REMOTE_READ, REMOTE_WRITE } from "./effects.js"
@@ -66,7 +68,8 @@ export interface OAuthPresetOptions {
 
 /** @experimental */
 export interface OAuthPreset {
-  provider: OAuthProvider
+  /** A browser sign-in's provider, or a device sign-in's from `devicePreset`. */
+  provider: OAuthProvider | DeviceProvider
   scopes: readonly string[]
   rotating: boolean
 }
@@ -108,11 +111,121 @@ export const oauthPreset = (flow: OAuthFlow, options: OAuthPresetOptions): OAuth
   return { provider, scopes: [...options.scopes], rotating: options.rotating === true }
 }
 
+/** @experimental */
+export interface DevicePresetOptions {
+  /** A short word, part of the keyring account: `github`. */
+  id: string
+  name: string
+  /** A public client: the id only. RFC 8628's grant and its refresh need no secret. */
+  client: OAuthClient
+  deviceUrl: string
+  tokenUrl: string
+  revokeUrl?: string
+  scopes: readonly string[]
+  /** The provider sends a new refresh token on each refresh (GitHub, Microsoft): a moved run then never refreshes. */
+  rotating?: boolean
+}
+
+/**
+ * A sign-in where the person enters a code on the provider's page (RFC 8628): GitHub Apps, the Microsoft identity
+ * platform, Google's limited-input devices. Goes to `oauthSessionCommand` with `signIn: "device"`.
+ * @experimental
+ */
+export const devicePreset = (options: DevicePresetOptions): OAuthPreset => {
+  const plain = [options.deviceUrl, options.tokenUrl, options.revokeUrl].find(
+    (url) => url !== undefined && !url.startsWith("https://"),
+  )
+  // The codes and the tokens would cross the network in the clear.
+  if (plain) throw new CliError("configuration_error", `${options.name} signs in at ${plain}, which is not https`)
+  const provider: DeviceProvider = {
+    id: options.id,
+    name: options.name,
+    deviceUrl: options.deviceUrl,
+    tokenUrl: options.tokenUrl,
+    client: options.client,
+    ...(options.revokeUrl ? { revokeUrl: options.revokeUrl } : {}),
+  }
+  return { provider, scopes: [...options.scopes], rotating: options.rotating === true }
+}
+
 /** What the CLI's entry hands `run()` beside cli-core's own; a test hands a fake service and browser. @experimental */
 export interface OAuthEnvironment extends BaseEnvironment {
   fetch?: typeof fetch
   /** Gets the command, so the entry opens nothing under `--json`, `--no-input`, CI or without a terminal. */
   openBrowser?: (url: string, command?: Command) => Promise<void>
+  /** The wait between a device sign-in's polls; a test passes one that returns at once. */
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>
+}
+
+/** @experimental */
+export interface OAuthKeeperOptions {
+  app: AppIdentity
+  /** The preset's `id`, part of the keyring account `oauth:<provider>:<profile>`. */
+  providerId: string
+  profile: string
+  preset: OAuthPreset
+  env: NodeJS.ProcessEnv
+  /** The system keyring when not given; a test passes `memoryKeyring()`. */
+  keyring?: KeyringStore | undefined
+  /** Only the provider's sign-in hosts when not given. */
+  fetch?: typeof fetch | undefined
+  signal?: AbortSignal | undefined
+  codec?: TokenCodec | undefined
+  legacyAccounts?: readonly LegacyAccount[] | undefined
+  storage?: "auto" | "file" | "keyring"
+  warn?: (message: string) => void
+}
+
+const pathsOf = (app: AppIdentity, env: NodeJS.ProcessEnv) => ({ appName: app.appName, prefix: app.envPrefix, env })
+
+const oauthStorage = (options: Omit<OAuthKeeperOptions, "preset" | "fetch" | "signal"> & { rotating?: boolean }) => {
+  const codec = options.codec ?? standardCodec(options.providerId)
+  return credentialStorage({
+    credentials: {
+      service: options.app.appName,
+      configDir: resolvePaths(pathsOf(options.app, options.env)).config,
+      storage: options.storage ?? "auto",
+      env: options.env,
+      isolated: isMovedRun(pathsOf(options.app, options.env)),
+      keyring: options.keyring ?? systemKeyring,
+      ...(options.warn ? { warn: options.warn } : {}),
+    },
+    account: oauthAccount(options.providerId, options.profile),
+    ...(options.legacyAccounts ? { legacyAccounts: options.legacyAccounts } : {}),
+    codec: options.rotating && !codec.rotating ? { ...codec, rotating: true } : codec,
+  })
+}
+
+const hostsOf = (provider: OAuthProvider | DeviceProvider) => [
+  ...new Set(
+    [
+      "authorizeUrl" in provider ? provider.authorizeUrl : undefined,
+      "deviceUrl" in provider ? provider.deviceUrl : undefined,
+      provider.tokenUrl,
+      provider.revokeUrl,
+    ]
+      .filter((url): url is string => url !== undefined)
+      .map((url) => new URL(url).hostname),
+  ),
+]
+
+/**
+ * The keeper `session start` signs in with, for a CLI's own requests: the same entry, lock and refresh, and a preset
+ * that rotates its refresh token keeps a run with moved folders from refreshing the owner's sign-in (WC-SECR-24).
+ * @experimental
+ */
+export const oauthKeeper = (options: OAuthKeeperOptions): TokenKeeper => {
+  const { provider, rotating } = options.preset
+  return tokenKeeper({
+    provider,
+    storage: oauthStorage({ ...options, rotating }),
+    lockDir: resolvePaths(pathsOf(options.app, options.env)).config,
+    // Only the provider's own sign-in hosts: a token request never reaches anything else. Providers often sign in and
+    // hand out tokens on one host; hostFetch refuses a host listed twice.
+    fetch: options.fetch ?? (hostFetch({ hosts: hostsOf(provider) }) as typeof fetch),
+    signInCommand: `${options.app.command} ${options.profile} session start`,
+    ...(options.signal ? { signal: options.signal } : {}),
+  })
 }
 
 /** What `afterSignIn` gets once the sign-in is kept. @experimental */
@@ -166,6 +279,11 @@ export interface OAuthSessionOptions {
   afterSignIn?: (command: Command, signedIn: OAuthSignedIn) => void | Promise<void>
   /** The profiles `session list` names; by default the configured ones and those signed in here before. */
   profiles?: (env: NodeJS.ProcessEnv) => readonly string[]
+  /**
+   * `device`: the person enters a code on the provider's page (`devicePreset`). Decided here, not by the preset, so
+   * the help says which; a preset of the other kind is refused.
+   */
+  signIn?: "browser" | "device"
 }
 
 const PASTE_PROMPT = "the address the browser shows after you allow access, when it does not come back here"
@@ -178,27 +296,20 @@ const PASTE_PROMPT = "the address the browser shows after you allow access, when
  */
 export const oauthSessionCommand = upkeepCommand((options: OAuthSessionOptions): Command => {
   const { app, providerId, service } = options
-  const codec = options.codec ?? standardCodec(providerId)
-  const pathsOf = (env: NodeJS.ProcessEnv) => ({ appName: app.appName, prefix: app.envPrefix, env })
+  const device = options.signIn === "device"
   const storageFor = (
     where: { env: NodeJS.ProcessEnv; keyring?: KeyringStore | undefined; warn?: (message: string) => void },
     profile: string,
     storage: "auto" | "file" | "keyring" = "auto",
-    rotating = false,
   ) =>
-    credentialStorage({
-      credentials: {
-        service: app.appName,
-        configDir: resolvePaths(pathsOf(where.env)).config,
-        storage,
-        env: where.env,
-        isolated: isMovedRun(pathsOf(where.env)),
-        keyring: where.keyring ?? systemKeyring,
-        ...(where.warn ? { warn: where.warn } : {}),
-      },
-      account: oauthAccount(providerId, profile),
-      ...(options.legacyAccounts ? { legacyAccounts: options.legacyAccounts(where.env, profile) } : {}),
-      codec: rotating && !codec.rotating ? { ...codec, rotating: true } : codec,
+    oauthStorage({
+      app,
+      providerId,
+      profile,
+      ...where,
+      storage,
+      codec: options.codec,
+      legacyAccounts: options.legacyAccounts?.(where.env, profile),
     })
   const contextOf = (command: Command) => {
     const base = baseContext(command, options.resolveSettings)
@@ -207,28 +318,20 @@ export const oauthSessionCommand = upkeepCommand((options: OAuthSessionOptions):
     const { profile } = base.settings
     /** The preset is asked only here, after the refusals: a CLI's client choice may fail on its own. */
     const keeperOf = async (storage?: "file", steps?: SignInSteps) => {
-      const { provider, scopes, rotating } = await options.preset(command, steps)
-      const keeper: TokenKeeper = tokenKeeper({
-        provider,
-        storage: storageFor(where, profile, storage ?? "auto", rotating),
-        lockDir: resolvePaths(pathsOf(base.env)).config,
-        // Only the provider's own sign-in hosts: a token request never reaches anything else.
-        fetch:
-          environment.fetch ??
-          (hostFetch({
-            // Providers often sign in and hand out tokens on one host; hostFetch refuses a host listed twice.
-            hosts: [
-              ...new Set(
-                [provider.authorizeUrl, provider.tokenUrl, provider.revokeUrl]
-                  .filter((url): url is string => url !== undefined)
-                  .map((url) => new URL(url).hostname),
-              ),
-            ],
-          }) as typeof fetch),
-        signInCommand: `${app.command} ${profile} session start`,
-        ...(environment.signal ? { signal: environment.signal } : {}),
+      const preset = await options.preset(command, steps)
+      const keeper = oauthKeeper({
+        app,
+        providerId,
+        profile,
+        preset,
+        ...where,
+        storage: storage ?? "auto",
+        codec: options.codec,
+        legacyAccounts: options.legacyAccounts?.(base.env, profile),
+        fetch: environment.fetch,
+        signal: environment.signal,
       })
-      return { keeper, scopes, client: provider.client }
+      return { keeper, scopes: preset.scopes, client: preset.provider.client, provider: preset.provider }
     }
     const saved = () => storageFor(where, profile).read()
     return { ...base, environment, where, profile, keeperOf, saved }
@@ -243,16 +346,27 @@ export const oauthSessionCommand = upkeepCommand((options: OAuthSessionOptions):
       examples: [
         `${app.command} personal session start`,
         `${app.command} personal session start --no-browser`,
-        `${app.command} personal session start --json --answer-stdin`,
+        device
+          ? `${app.command} personal session start --json`
+          : `${app.command} personal session start --json --answer-stdin`,
       ],
     }),
   )
-    .summary(`sign in to ${service} in the browser`)
+    .summary(device ? `sign in to ${service}: enter a code on its page` : `sign in to ${service} in the browser`)
     .description(
-      `sign this profile in to ${service} in the browser; the account is checked before anything is kept, in the ` +
-        "keyring or, with --credential-storage file, a private file",
+      `${
+        device
+          ? `sign this profile in to ${service}: enter the code this shows on ${service}'s page, from any device`
+          : `sign this profile in to ${service} in the browser`
+      }; the account is checked before anything is kept, in the keyring or, with --credential-storage file, a ` +
+        "private file",
     )
-    .option("--no-browser", "print the sign-in URL instead of opening a browser")
+    .option(
+      "--no-browser",
+      device
+        ? "print the page and wait, without offering to open it"
+        : "print the sign-in URL instead of opening a browser",
+    )
     .option(
       "--credential-storage <storage>",
       "where the sign-in is kept: keyring, which falls back to a private file by itself, or file",
@@ -279,43 +393,94 @@ export const oauthSessionCommand = upkeepCommand((options: OAuthSessionOptions):
       keeper,
       scopes: asked,
       client,
+      provider,
     } = await context.keeperOf(args.credentialStorage === "file" ? "file" : undefined, steps)
+    if (device !== "deviceUrl" in provider)
+      throw new CliError(
+        "configuration_error",
+        `${service}'s sign-in is set up ${device ? "for the browser" : "with a code"}, which this command does not take`,
+      )
     let shown: Readonly<Record<string, unknown>> = {}
     let accountId = ""
-    const { scopes } = await context.run((events) =>
-      keeper.signIn({
-        scopes: asked,
-        openBrowser: async (url) => {
-          if (args.browser) await context.environment.openBrowser?.(url, this)
-        },
-        ...(steps.answers
-          ? {
-              readPaste: (stop: AbortSignal) =>
-                steps
-                  .ask({ field: "redirect", secret: true, prompt: PASTE_PROMPT }, stop)
-                  // The browser's callback won the race; the question is withdrawn, not failed.
-                  .catch((error: unknown) => (stop.aborted ? new Promise<string>(() => {}) : Promise.reject(error))),
-            }
-          : {}),
-        showUrl: (url) => {
-          steps.openUrl(url, `Sign in to ${service} and allow access`)
-          streams.diagnostic(`Open ${service} sign-in: ${url}\n`)
-        },
-        // Before anything is saved, so a refused account leaves the profile's sign-in as it was.
-        accept: async (tokens) => {
-          if (!tokens.accessToken) throw new CliError("authentication_error", `${service} returned no access token`)
-          const { id, account, extra } = await options.verify(this, tokens.accessToken, events, tokens.scopes)
-          ;(options.claim ?? ((env, profile, key) => rememberAccount(app, profile, key, env)))(
-            context.env,
-            context.profile,
-            id,
-          )
-          shown = account
-          accountId = id
-          return extra
-        },
-      }),
-    )
+    // Before anything is saved, so a refused account leaves the profile's sign-in as it was.
+    const accept = (events: EventSink) => async (tokens: TokenSet) => {
+      if (!tokens.accessToken) throw new CliError("authentication_error", `${service} returned no access token`)
+      const { id, account, extra } = await options.verify(this, tokens.accessToken, events, tokens.scopes)
+      ;(options.claim ?? ((env, profile, key) => rememberAccount(app, profile, key, env)))(
+        context.env,
+        context.profile,
+        id,
+      )
+      shown = account
+      accountId = id
+      return extra
+    }
+    const enter = new AbortController()
+    const showCode = (code: DeviceCode) => {
+      const page = code.verificationUri
+      if (steps.json) {
+        steps.openUrl(page, `Enter the sign-in code on ${service}'s page`)
+        // `pairing_code` with the page as `url`: a Desktop that does not read `url` drops only that field, while a new
+        // event name it would drop whole (signin_steps.rs).
+        stepLines(
+          (line) => streams.diagnostic(`${line}\n`),
+          true,
+        )({
+          event: "pairing_code",
+          code: code.userCode,
+          where: `Open ${page} and enter it there`,
+          expires_at: new Date(code.expiresAt).toISOString(),
+          url: page,
+        })
+        return
+      }
+      const minutes = Math.max(1, Math.round((code.expiresAt - Date.now()) / 60_000))
+      streams.diagnostic(`Your one-time code: ${code.userCode}\n`)
+      streams.diagnostic(`Enter it at ${page}. The code works for ${minutes} minutes.\n`)
+      if (args.browser) {
+        streams.diagnostic("Press Enter to open that page in your browser.\n")
+        lineReader(context.environment.stdin ?? process.stdin)(enter.signal)
+          .then(() => context.environment.openBrowser?.(page, this))
+          .catch(() => {})
+      }
+      streams.diagnostic(`Waiting for ${service}...\n`)
+    }
+    // Read inside `run()`: only the running command's deadline exists, and the code shown must not outlive it.
+    const endsBy = () => context.environment.deadline?.()?.endsAt
+    const { scopes } = await context
+      .run((events) =>
+        device
+          ? keeper.deviceSignIn({
+              scopes: asked,
+              show: showCode,
+              ...(context.environment.sleep ? { sleep: context.environment.sleep } : {}),
+              ...(endsBy() === undefined ? {} : { endsBy: endsBy() as number }),
+              accept: accept(events),
+            })
+          : keeper.signIn({
+              scopes: asked,
+              openBrowser: async (url) => {
+                if (args.browser) await context.environment.openBrowser?.(url, this)
+              },
+              ...(steps.answers
+                ? {
+                    readPaste: (stop: AbortSignal) =>
+                      steps
+                        .ask({ field: "redirect", secret: true, prompt: PASTE_PROMPT }, stop)
+                        // The browser's callback won the race; the question is withdrawn, not failed.
+                        .catch((error: unknown) =>
+                          stop.aborted ? new Promise<string>(() => {}) : Promise.reject(error),
+                        ),
+                  }
+                : {}),
+              showUrl: (url) => {
+                steps.openUrl(url, `Sign in to ${service} and allow access`)
+                streams.diagnostic(`Open ${service} sign-in: ${url}\n`)
+              },
+              accept: accept(events),
+            }),
+      )
+      .finally(() => enter.abort())
     // The owner chose the file: an older keyring copy must not outlive it with a live refresh token.
     if (args.credentialStorage === "file")
       try {
@@ -345,13 +510,15 @@ export const oauthSessionCommand = upkeepCommand((options: OAuthSessionOptions):
       const context = contextOf(this)
       const saved = context.saved()
       if (!saved) return answer(this, { profile: context.profile, state: "missing", verified: false })
-      const { expiresAt } = saved.tokens
+      const { expiresAt, refreshExpiresAt } = saved.tokens
       const state = {
         profile: context.profile,
         state: "saved",
         scopes: saved.tokens.scopes,
         // The access token's end, which a refresh moves on; a sign-in itself ends only at session end or in the service.
         expires_at: expiresAt ? new Date(expiresAt).toISOString() : null,
+        // Where the provider says: the sign-in ends then unless a refresh renews it before.
+        ...(refreshExpiresAt ? { refresh_expires_at: new Date(refreshExpiresAt).toISOString() } : {}),
       }
       if (!args.check) return answer(this, { ...state, verified: false })
       refuseOffline(this, service)
@@ -394,7 +561,7 @@ export const oauthSessionCommand = upkeepCommand((options: OAuthSessionOptions):
         profile: context.profile,
         ended: false,
         removed,
-        why: isMovedRun(pathsOf(context.env))
+        why: isMovedRun(pathsOf(app, context.env))
           ? "this run has moved folders: the owner's sign-in in the system keyring stays, and this run still reads it"
           : "the sign-in could not be removed from the keyring",
       })
@@ -433,7 +600,9 @@ export const oauthSessionCommand = upkeepCommand((options: OAuthSessionOptions):
     })
 
   return annotate(new Command("session"), { effects: LOCAL_READ })
-    .description(`sign in to ${service} in the browser and manage this profile's sign-in`)
+    .description(
+      `sign in to ${service} ${device ? "with a code on its page" : "in the browser"} and manage this profile's sign-in`,
+    )
     .addCommand(start)
     .addCommand(status)
     .addCommand(end)

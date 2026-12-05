@@ -14,6 +14,13 @@ export * from "../kit/index.js"
 export * from "../mail/testing/index.js"
 /** @experimental */
 export * from "../meetings/testing/index.js"
+/** @experimental */
+export {
+  type FakeDeviceFlow,
+  type FakeDeviceFlowOptions,
+  type FakeDevicePoll,
+  fakeDeviceFlow,
+} from "../oauth/testing/device-flow.js"
 export * from "../skills/validate.js"
 /** @experimental */
 export { type RollbackDatabase, readsAsIs, rollBackTo } from "../store/testing/older-store.js"
