@@ -1,8 +1,8 @@
 import { CliError, isCliError, realSleep } from "@wirecat/cli-base"
 import { withTimeLimit } from "../http/time-limit.js"
-import type { ExchangeContext, OAuthProvider, RequestContext, TokenSet } from "./provider.js"
+import type { ExchangeContext, RequestContext, TokenEndpoint, TokenSet } from "./provider.js"
 
-const REQUEST_LIMIT_MS = 30_000
+export const REQUEST_LIMIT_MS = 30_000
 export const TOKEN_LOG_EVENT = "oauth.token"
 /** The keys the module's log records carry, for a run log's `allow`; names only, never a token. */
 export const TOKEN_LOG_ALLOW = ["provider", "operation", "outcome", "status", "rotated", "pid"] as const
@@ -47,7 +47,12 @@ const transientNetworkError = (error: unknown): boolean => {
  * refused as the next run's would be, a used code is refused and the owner signs in again, as after a lost answer, and
  * a revoke of a revoked token succeeds (RFC 7009).
  */
-const post = async (url: string, body: URLSearchParams, context: RequestContext, deadline: AbortSignal) => {
+export const postForm = async (
+  url: string,
+  body: URLSearchParams,
+  context: RequestContext,
+  deadline: AbortSignal,
+): Promise<Response | undefined> => {
   const signal = requestSignal(deadline, context.signal)
   for (let attempt = 1; ; attempt++) {
     cancelledBy(context.signal)
@@ -72,7 +77,7 @@ const post = async (url: string, body: URLSearchParams, context: RequestContext,
   }
 }
 
-const clientFields = ({ client }: RequestContext): Record<string, string> => ({
+export const clientFields = ({ client }: RequestContext): Record<string, string> => ({
   client_id: client.clientId,
   ...(client.clientSecret ? { client_secret: client.clientSecret } : {}),
 })
@@ -82,23 +87,40 @@ const clientFields = ({ client }: RequestContext): Record<string, string> => ({
  * a log record: both carry codes and tokens.
  */
 export const requestTokens = (
-  provider: OAuthProvider,
+  provider: TokenEndpoint,
   params: Record<string, string>,
   context: ExchangeContext,
 ): Promise<TokenSet> =>
   withTimeLimit(REQUEST_LIMIT_MS, (deadline) => exchangeTokens(provider, params, context, deadline))
 
+export type TokenLog = (level: "info" | "warn" | "error", fields: Record<string, unknown>) => void
+
+export const tokenLog =
+  (provider: TokenEndpoint, operation: string, context: RequestContext): TokenLog =>
+  (level, fields) =>
+    context.log?.[level]({ event: TOKEN_LOG_EVENT, provider: provider.id, operation, pid: process.pid, ...fields })
+
+/** RFC 6749 §5.2's `error`, read at any status: GitHub answers its token errors with 200. */
+export const oauthErrorOf = (body: Record<string, unknown>): string | undefined =>
+  typeof body.error === "string" && body.error ? body.error : undefined
+
+export const readObject = async (response: Response): Promise<Record<string, unknown> | undefined> => {
+  try {
+    return object(await response.json())
+  } catch {
+    return undefined
+  }
+}
+
 const exchangeTokens = async (
-  provider: OAuthProvider,
+  provider: TokenEndpoint,
   params: Record<string, string>,
   context: ExchangeContext,
   deadline: AbortSignal,
 ): Promise<TokenSet> => {
-  const operation = params.grant_type ?? "unknown"
-  const record = (level: "info" | "warn" | "error", fields: Record<string, unknown>) =>
-    context.log?.[level]({ event: TOKEN_LOG_EVENT, provider: provider.id, operation, pid: process.pid, ...fields })
+  const record = tokenLog(provider, params.grant_type ?? "unknown", context)
   const again = `run ${context.signInCommand} again`
-  const response = await post(
+  const response = await postForm(
     provider.tokenUrl,
     new URLSearchParams({ ...params, ...clientFields(context) }),
     context,
@@ -131,33 +153,54 @@ const exchangeTokens = async (
       },
     )
   }
-  let body: Record<string, unknown>
-  try {
-    body = object(await response.json())
-  } catch {
+  const body = await readObject(response)
+  if (!body) {
     record("error", { outcome: "unreadable_response", status: response.status })
     throw new CliError("invalid_response", `${provider.name} returned an unreadable token response; ${again}`, {
       reason: "oauth.invalid-response",
     })
   }
+  if (oauthErrorOf(body)) {
+    record("warn", { outcome: "rejected", status: response.status })
+    throw new CliError("authentication_error", `${provider.name} sign-in was refused; ${again}`, {
+      status: response.status,
+      reason: "oauth.expired",
+    })
+  }
+  return tokenSetOf(provider, body, context, record, response.status)
+}
+
+/** A token answer checked field by field; nothing of it reaches a message or a log record. */
+export const tokenSetOf = (
+  provider: TokenEndpoint,
+  body: Record<string, unknown>,
+  context: ExchangeContext,
+  record: TokenLog,
+  status: number,
+): TokenSet => {
+  const again = `run ${context.signInCommand} again`
   const previous = context.previous
   const refreshToken =
     typeof body.refresh_token === "string" && body.refresh_token ? body.refresh_token : previous?.refreshToken
   const expiresIn = body.expires_in
+  const refreshExpiresIn = body.refresh_token_expires_in
+  const lifetime = (value: unknown) =>
+    value !== undefined && (typeof value !== "number" || !Number.isFinite(value) || value <= 0)
   if (
     typeof body.access_token !== "string" ||
     !body.access_token ||
-    (expiresIn !== undefined && (typeof expiresIn !== "number" || !Number.isFinite(expiresIn) || expiresIn <= 0)) ||
+    lifetime(expiresIn) ||
+    lifetime(refreshExpiresIn) ||
     (body.scope !== undefined && typeof body.scope !== "string") ||
     (body.token_type !== undefined && typeof body.token_type !== "string")
   ) {
-    record("error", { outcome: "invalid_response", status: response.status })
+    record("error", { outcome: "invalid_response", status })
     throw new CliError("invalid_response", `${provider.name} returned an invalid token response; ${again}`, {
       reason: "oauth.invalid-response",
     })
   }
   if (!refreshToken) {
-    record("error", { outcome: "no_refresh_token", status: response.status })
+    record("error", { outcome: "no_refresh_token", status })
     throw new CliError("authentication_error", `${provider.name} returned no offline refresh token; ${again}`, {
       reason: "oauth.failed",
     })
@@ -166,13 +209,20 @@ const exchangeTokens = async (
   const tokenType = typeof body.token_type === "string" ? body.token_type : previous?.tokenType
   record("info", {
     outcome: "received",
-    status: response.status,
+    status,
     ...(previous ? { rotated: refreshToken !== previous.refreshToken } : {}),
   })
+  const refreshExpiresAt =
+    typeof refreshExpiresIn === "number"
+      ? context.now() + refreshExpiresIn * 1000
+      : refreshToken === previous?.refreshToken
+        ? previous.refreshExpiresAt
+        : undefined
   return {
     accessToken: body.access_token,
     refreshToken,
     ...(typeof expiresIn === "number" ? { expiresAt: context.now() + expiresIn * 1000 } : {}),
+    ...(refreshExpiresAt === undefined ? {} : { refreshExpiresAt }),
     scopes,
     ...(tokenType ? { tokenType } : {}),
   }
@@ -193,7 +243,7 @@ const alreadyRevoked = async (response: Response): Promise<boolean> => {
 
 /** Revokes the refresh token at `revokeUrl`. A provider without one, or with another method, declares `revoke`. */
 export const revokeToken = async (
-  provider: OAuthProvider,
+  provider: TokenEndpoint,
   tokens: TokenSet,
   context: RequestContext,
 ): Promise<void> => {
@@ -203,7 +253,7 @@ export const revokeToken = async (
   const { revokeUrl } = provider
   const form = new URLSearchParams({ token: tokens.refreshToken, ...clientFields(context) })
   const { response, gone } = await withTimeLimit(REQUEST_LIMIT_MS, async (deadline) => {
-    const response = await post(revokeUrl, form, context, deadline)
+    const response = await postForm(revokeUrl, form, context, deadline)
     return { response, gone: response ? await alreadyRevoked(response) : false }
   })
   const done = response?.ok || gone

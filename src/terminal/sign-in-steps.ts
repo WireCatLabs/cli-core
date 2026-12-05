@@ -44,7 +44,8 @@ export interface SignInSteps {
   /** Whether `ask` reads answers from stdin; tools keep their own terminal prompt otherwise. */
   readonly answers: boolean
   openUrl: (url: string, purpose: string) => void
-  pairingCode: (code: string, where: string, expiresAt?: Date) => void
+  /** `url`: the page the code is entered on (a device sign-in); a window that does not read it still has `where`. */
+  pairingCode: (code: string, where: string, expiresAt?: Date, url?: string) => void
   progress: (step: string, message: string) => void
   /** A `signal` that aborts withdraws the question: the caller got its answer another way (a browser callback). */
   ask: (need: Need, signal?: AbortSignal) => Promise<string>
@@ -64,8 +65,14 @@ export const signInSteps = ({
     json,
     answers,
     openUrl: (url, purpose) => emit({ event: "open_url", url, purpose }),
-    pairingCode: (code, where, expiresAt) =>
-      emit({ event: "pairing_code", code, where, expires_at: expiresAt?.toISOString() ?? null }),
+    pairingCode: (code, where, expiresAt, url) =>
+      emit({
+        event: "pairing_code",
+        code,
+        where,
+        expires_at: expiresAt?.toISOString() ?? null,
+        ...(url === undefined ? {} : { url }),
+      }),
     progress: (step, message) => emit({ event: "progress", step, message }),
     ask: async ({ field, secret, prompt, hint }, signal) => {
       if (!next)

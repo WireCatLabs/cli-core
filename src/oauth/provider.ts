@@ -17,6 +17,8 @@ export interface TokenSet {
   refreshToken: string
   /** UTC milliseconds; unknown means "refresh before use". */
   expiresAt?: number
+  /** UTC milliseconds the refresh token works until, when the provider says (GitHub: 6 months). */
+  refreshExpiresAt?: number
   scopes: string[]
   tokenType?: string
 }
@@ -36,19 +38,33 @@ export interface ExchangeContext extends RequestContext {
   previous?: TokenSet
 }
 
-/**
- * A provider as a CLI declares it. cli-core holds no provider's URLs or ids; every step may be replaced, and the
- * keeper still holds the lock and the storage around it.
- */
-export interface OAuthProvider {
+/** What every sign-in kind shares: the token endpoint that refreshes, and the revoke. */
+export interface TokenEndpoint {
   /** A short word, part of new keyring account names: `google`, `zoom`. */
   id: string
   /** The name people know, used in messages: `Google`. */
   name: string
-  authorizeUrl: string
   tokenUrl: string
   revokeUrl?: string
   client: OAuthClient
+  exchange?: (params: Record<string, string>, context: ExchangeContext) => Promise<TokenSet>
+  revoke?: (tokens: TokenSet, context: RequestContext) => Promise<void>
+}
+
+/**
+ * A sign-in where the person enters a short code on the provider's page, from any device (RFC 8628): no browser on
+ * this computer and no loopback. A public client: the id only, no secret.
+ */
+export interface DeviceProvider extends TokenEndpoint {
+  deviceUrl: string
+}
+
+/**
+ * A provider as a CLI declares it. cli-core holds no provider's URLs or ids; every step may be replaced, and the
+ * keeper still holds the lock and the storage around it.
+ */
+export interface OAuthProvider extends TokenEndpoint {
+  authorizeUrl: string
   /**
    * `loopback` sends the browser to `http://127.0.0.1:<port>/callback`, or to `http://localhost:<port>/callback` with
    * `host: "localhost"` (the listener then takes `127.0.0.1` and `::1`). `relay` sends it to a fixed page that
@@ -56,8 +72,6 @@ export interface OAuthProvider {
    */
   redirect: { kind: "loopback"; host?: "localhost" } | { kind: "relay"; url: string }
   authorizeParams?: Record<string, string>
-  exchange?: (params: Record<string, string>, context: ExchangeContext) => Promise<TokenSet>
-  revoke?: (tokens: TokenSet, context: RequestContext) => Promise<void>
 }
 
 /** Google's endpoints for a Desktop client; `loginHint` preselects the account the browser offers. */

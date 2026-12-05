@@ -631,12 +631,16 @@ export { dateOrNone } from "./messenger/tasks-command.js"
 export { MODEL_CATALOGUE_QUERY, type ModelCatalogueOptions } from "./model-catalogue-command.js"
 export { writeNewFile } from "./new-file.js"
 export {
+  type DevicePresetOptions,
+  devicePreset,
   type OAuthEnvironment,
+  type OAuthKeeperOptions,
   type OAuthPreset,
   type OAuthPresetOptions,
   type OAuthSessionOptions,
   type OAuthSignedIn,
   oauthFlowOf,
+  oauthKeeper,
   oauthPreset,
 } from "./oauth-session.js"
 export { pagingOf, positiveCount, window, withPaging } from "./paging.js"
