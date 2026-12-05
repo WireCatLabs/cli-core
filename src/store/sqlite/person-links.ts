@@ -265,6 +265,13 @@ export const mergePerson = (context: StoreContext, one: number, other: number, o
     .where(eq(identityLinks.personId, from))
     .all()
   for (const { identityPk } of together) move(context, identityPk, from, to, options)
+  // The scan keeps the older person, often a caller known only by number: the name the other one had must not go.
+  context.database
+    .prepare(
+      "UPDATE persons SET name = (SELECT name FROM persons WHERE id = ?), updated_at = ? " +
+        "WHERE id = ? AND name IS NULL AND owner = 0 AND (SELECT name FROM persons WHERE id = ?) IS NOT NULL",
+    )
+    .run(from, context.now(), to, from)
   settleLinks(context.database, [from, to])
   return to
 }

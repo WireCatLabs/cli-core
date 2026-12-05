@@ -24,6 +24,7 @@ import { type CrmActivityWrites, crmActivitiesOver, forgetActivitiesOn, type Sto
 import { type CrmActivityChunks, crmActivityChunksOver } from "./crm-activity-chunks.js"
 import { type CrmReads, crmReadsOver } from "./crm-changes.js"
 import { type CrmContactsRemoved, removeCrmContacts } from "./crm-contacts.js"
+import { forgetLeadPhones, hasOwnClient, leadClientsOf, listOf } from "./crm-lead-clients.js"
 import {
   type CrmSkipped,
   crmAccountPrefix,
@@ -92,9 +93,11 @@ export interface CrmSaved {
 
 /** `organization` is a store organization by its own id: an own company the owner marked, which no CRM row holds. */
 interface CrmRef {
-  type: DealKind | "contact" | "user" | "company" | "organization"
+  type: DealKind | "contact" | "user" | "company" | "organization" | "lead-person"
   id: string
 }
+
+type PersonList = "contact" | "user" | "lead"
 
 /** A relationship a CRM row reported whose other end is not stored yet; kept in the account's sync state. */
 interface PendingRelation {
@@ -262,12 +265,6 @@ const relationNotes = ({ issues, skippedOwnerRejected, unlistedUsers, droppedPen
 /** The fields of a contact's record that are not its custom values. */
 const PERSON_FIELDS = new Set(["name", "assignee", "created_at", "updated_at", "url"])
 
-/** At most this many of a contact's phones or addresses: a CRM field holds what people typed into it. */
-const MOST_CONTACTS = 20
-
-const listOf = (values: readonly unknown[], most: number): string[] =>
-  values.flatMap((value) => textOf(value, most) ?? []).slice(0, MOST_CONTACTS)
-
 export const crmCopiesOver = (context: StoreContext, people: AccountPeople): CrmCopies => {
   const { database, now } = context
   const { savePipeline, saveItemRow } = crmRowsOver(context)
@@ -361,7 +358,7 @@ export const crmCopiesOver = (context: StoreContext, people: AccountPeople): Crm
       }))
   }
 
-  const personIdOf = (key: AccountKey, externalId: string, type: "contact" | "user" = "contact"): number | null => {
+  const personIdOf = (key: AccountKey, externalId: string, type: PersonList = "contact"): number | null => {
     const row = database
       .prepare(
         "SELECT l.person_id FROM identities i JOIN identity_links l ON l.identity_id = i.id " +
@@ -396,7 +393,7 @@ export const crmCopiesOver = (context: StoreContext, people: AccountPeople): Crm
    * A person a CRM contact or user made has no name when it joined the mail contact of its address first. The owner's
    * name is never a CRM's: a contact on the owner's person by mistake must not rename them.
    */
-  const nameUnnamed = (key: AccountKey, externalId: string, type: "contact" | "user", name: string | null) => {
+  const nameUnnamed = (key: AccountKey, externalId: string, type: PersonList, name: string | null) => {
     const person = personIdOf(key, externalId, type)
     if (person !== null && name)
       database
@@ -406,8 +403,8 @@ export const crmCopiesOver = (context: StoreContext, people: AccountPeople): Crm
   }
 
   const refOf = (key: AccountKey, accountId: number, ref: CrmRef): string | null => {
-    if (ref.type === "contact" || ref.type === "user") {
-      const person = personIdOf(key, ref.id, ref.type)
+    if (ref.type === "contact" || ref.type === "user" || ref.type === "lead-person") {
+      const person = personIdOf(key, ref.id, ref.type === "lead-person" ? "lead" : ref.type)
       return person === null ? null : `person:${person}`
     }
     if (ref.type === "organization") {
@@ -572,7 +569,9 @@ export const crmCopiesOver = (context: StoreContext, people: AccountPeople): Crm
     if (saved.amountNote)
       report.tally.issues.push({ externalId: item.externalId, reason: "crm.amount-unkept", message: saved.amountNote })
     const { id } = saved
-    if (item.people === undefined && item.assignee === undefined) return null
+    const own = hasOwnClient(kind, item)
+    if (own) nameUnnamed(key, item.externalId, "lead", textOf(item.contactName, 200))
+    if (item.people === undefined && item.assignee === undefined && !own) return null
     const self: CrmRef = { type: kind, id: item.externalId }
     const wanted: Wanted[] = (item.people ?? []).map((person) => ({
       from: self,
@@ -581,6 +580,8 @@ export const crmCopiesOver = (context: StoreContext, people: AccountPeople): Crm
       role: (DEAL_ROLES as readonly string[]).includes(person.role) ? person.role : "contact",
       ...(person.primary ? { metadata: { primary: true } } : {}),
     }))
+    if (own)
+      wanted.push({ from: self, to: { type: "lead-person", id: item.externalId }, kind: "related-to", role: "contact" })
     if (item.assignee)
       wanted.push({
         from: self,
@@ -591,7 +592,7 @@ export const crmCopiesOver = (context: StoreContext, people: AccountPeople): Crm
       })
     // Only what the CRM said: its contacts cover the client's roles, its assignee the owner.
     const roles = [
-      ...(item.people === undefined ? [] : DEAL_ROLES.filter((role) => role !== "owner")),
+      ...(item.people === undefined && !own ? [] : DEAL_ROLES.filter((role) => role !== "owner")),
       ...(item.assignee === undefined ? [] : ["owner"]),
     ]
     const scope = { from: [`${kind}:${id}`], kinds: ["related-to" as const], roles }
@@ -884,6 +885,7 @@ export const crmCopiesOver = (context: StoreContext, people: AccountPeople): Crm
     const mark = database.prepare(`UPDATE ${table} SET deleted_at = ? WHERE id = ?`)
     const at = now()
     for (const row of rows) mark.run(at, Number(row.id))
+    if (kind === "lead") forgetLeadPhones(database, key, rows, at)
     const accountId = findAccountPk(context, key)
     if (kind === "organization" && accountId !== undefined)
       forgetActivitiesOn(
@@ -903,7 +905,11 @@ export const crmCopiesOver = (context: StoreContext, people: AccountPeople): Crm
 
   return {
     savePipelines: async (key, kind, pipelines) => savePipelines(key, kind, pipelines),
-    saveItems: async (key, kind, items, options) => saveItems(key, kind, items, options?.users !== false),
+    saveItems: async (key, kind, items, options) => {
+      const clients = leadClientsOf(key, kind, items)
+      if (clients.length) await people.savePeople(key, clients)
+      return saveItems(key, kind, items, options?.users !== false)
+    },
     savePeople: async (key, contacts) => {
       await people.savePeople(
         key,

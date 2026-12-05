@@ -474,7 +474,11 @@ reads every source's numbers.
 exactly the two of them hold the number, one of the holders is keyed by the number itself (`phone:<number>`), and the
 number is a mobile one (`isMobilePhone`). A landline only proposes the pair (score 0.7), since an office's main
 line is everyone's who works there. Two CRM contacts on one number, or an organization holding it, join and propose
-no one (`sharedLine`). A CRM's or a card's number written without `+`, such as `8 (912) 345-67-89`, is read in the
+no one (`sharedLine`). A lead that names no contact is a client of its own, `<account>/lead/<id>` named by
+`CrmItem.contactName` with the lead's `contactPhones`. Two leads on one number are one client asking again, not a
+line, and count as one source, so a call from that mobile joins the caller and all of them. When two people join,
+the one that stays takes the other's name if it has none. A lead the CRM deleted, or that left the copy's users, gives
+up its phones. A CRM's or a card's number written without `+`, such as `8 (912) 345-67-89`, is read in the
 store's `phone_countries` (Russian by default), and every number a CRM keeps in the identity's metadata `phones`
 counts beside the first one in `identities.phone`. The whole scan runs in `memo people scan` and in `memo sync`.
 

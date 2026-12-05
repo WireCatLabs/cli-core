@@ -54,6 +54,11 @@ export interface CrmItem {
   contactName?: string | null
   companyName?: string | null
   /**
+   * A lead's own phones, as the CRM keeps them on the item. A lead that names no contact becomes a person of its own,
+   * `<account>/lead/<id>`, named `contactName`, so a call from one of these numbers joins the lead's client.
+   */
+  contactPhones?: string[]
+  /**
    * Contacts on it, by their id, the part each plays and whether the CRM marks one its main contact. Left out, the CRM
    * did not say who is on it, and the people stored stay.
    */

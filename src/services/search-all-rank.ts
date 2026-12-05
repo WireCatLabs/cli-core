@@ -1,4 +1,6 @@
+import { CliError } from "@wirecat/cli-base"
 import { parseLucene } from "@wirecat/cli-base/query"
+import type { WarmEmbedders } from "../embeddings/embed.js"
 import { RRF_K } from "../search/fusion.js"
 import { meaningWords } from "../search/lucene/meaning-parts.js"
 import { SEARCH_QUERY } from "../search/lucene/types.js"
@@ -8,6 +10,17 @@ import { type WordsQuery, wordsQueryOf } from "../search/words-query.js"
 import type { SearchAllItem, SearchAllRecordItem } from "./search-all.js"
 
 export const QUICK_WORDS_ONLY = "--quick searches words only"
+
+export const RECORD_WORDS_ONLY =
+  "people, tags, projects, organizations, memories, posts and tasks are found by the words of their names and text only"
+
+// Every meaning lane asks its model through this, and steps aside to words, as for a model not downloaded.
+export const WORDS_ONLY: Pick<WarmEmbedders, "get" | "close"> = {
+  get: async () => {
+    throw new CliError("not_found", QUICK_WORDS_ONLY, { reason: "search.quick" })
+  },
+  close: async () => {},
+}
 
 /**
  * What a deal or a lead is found by: plain words or phrases, all of them or any with OR, and words a hit must not

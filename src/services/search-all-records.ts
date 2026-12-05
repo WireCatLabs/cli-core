@@ -1,12 +1,15 @@
 import { INTERNAL_NOTES } from "../domain/providers.js"
+import { skipsMeaning } from "../embeddings/engine.js"
 import { QUERY_LIMITS } from "../search/lucene/types.js"
 import { normalize } from "../store/normalize.js"
 import type { MessageStore } from "../store/store.js"
 import { type MemoriesQuery, searchMemoriesQuery } from "./memories-search.js"
+import { nearestBusinessRecords } from "./records-meaning.js"
 import type { SearchAllRecordItem } from "./search-all.js"
+import { fusedLane, meaningWordsOf, QUICK_WORDS_ONLY } from "./search-all-rank.js"
 
 /** The lanes of records the owner keeps in the store itself, held by no account: `--source` names none of them. */
-export const RECORD_LANES = ["people", "tags", "projects", "organizations", "memories", "posts"] as const
+export const RECORD_LANES = ["people", "tags", "projects", "organizations", "memories", "posts", "tasks"] as const
 export type RecordLane = (typeof RECORD_LANES)[number]
 
 export const isRecordLane = (resource: string): resource is RecordLane =>
@@ -133,6 +136,7 @@ export const searchRecordLane = async (
   }
   // The other lanes take plain words: a query they cannot read is refused before any of them is read.
   const words = plainWords()
+  if (lane === "tasks") return taskLane(store, text, words, window, options)
   if (lane === "people") {
     const found = await store.people.list({
       query: text,
@@ -255,5 +259,65 @@ export const searchRecordLane = async (
     }),
     hasMore: found.hasMore,
     read: [...read.values()],
+  }
+}
+
+/** The owner's tasks by the words of their title, key and description, and outside quick and exact by meaning. */
+const taskLane = async (
+  store: MessageStore,
+  text: string,
+  words: Words,
+  window: number,
+  { quick, exact, env, command, embedders }: Pick<MemoriesQuery, "quick" | "exact" | "env" | "command" | "embedders">,
+): Promise<RecordLaneFound> => {
+  const all = await store.business.tasks()
+  const itemOf = (task: (typeof all)[number], foundBy: SearchAllRecordItem["foundBy"]): SearchAllRecordItem => ({
+    kind: "task",
+    ref: task.ref,
+    ...OWN,
+    title: task.title,
+    timestamp: new Date(task.updatedAt).toISOString(),
+    text: plain([task.key, task.status, task.description ?? ""].filter(Boolean).join(" · ")),
+    foundBy,
+  })
+  const byWords = ranked(all, (task) => nameTier([task.title, task.key, task.description], words), window)
+  const listed = byWords.rows.map((task) =>
+    itemOf(task, nameTier([task.title], words) === undefined ? ["words"] : ["title"]),
+  )
+  const asked = meaningWordsOf(text)
+  let meaningSkipped: string | undefined
+  let near: Awaited<ReturnType<typeof nearestBusinessRecords>> | undefined
+  if (exact) meaningSkipped = "--exact searches words as written"
+  else if (quick) meaningSkipped = QUICK_WORDS_ONLY
+  else if (asked === undefined) meaningSkipped = "the query names a title, which meaning cannot follow"
+  else
+    try {
+      near = await nearestBusinessRecords(store, asked, {
+        kinds: ["task"],
+        limit: window,
+        ...(env === undefined ? {} : { env }),
+        ...(command === undefined ? {} : { command }),
+        ...(embedders === undefined ? {} : { embedders }),
+      })
+    } catch (error) {
+      if (!skipsMeaning(error)) throw error
+      meaningSkipped = error.message
+    }
+  const cosines = new Map<string, number>()
+  const skipped = meaningSkipped === undefined ? {} : { meaningSkipped }
+  if (near === undefined)
+    return { items: listed, hasMore: byWords.hasMore, read: [OWN], cosines, meaning: { by: "words", ...skipped } }
+  const byId = new Map((await store.business.tasks(near.map(({ id }) => id))).map((task) => [task.id, task]))
+  const byMeaning = near.flatMap(({ id, score }) => {
+    const task = byId.get(id)
+    return task ? [{ hit: itemOf(task, ["meaning"]), score }] : []
+  })
+  const items = fusedLane(listed, byMeaning, false, cosines)
+  return {
+    items: items.slice(0, window),
+    hasMore: byWords.hasMore || items.length > window,
+    read: [OWN],
+    cosines,
+    meaning: { by: "words and meaning", ...skipped },
   }
 }
