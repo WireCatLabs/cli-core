@@ -32,6 +32,7 @@ import {
   sendsCommand as sendsCommandDefinition,
 } from "./messenger/guard-commands.js"
 import { imagesCommand as imagesCommandDefinition } from "./messenger/images-command.js"
+import { importedReadCommands as importedReadCommandsDefinition } from "./messenger/imported-reads.js"
 import { inboxCommand as inboxCommandDefinition } from "./messenger/inbox.js"
 import { mcpCommand as mcpCommandDefinition } from "./messenger/mcp-command.js"
 import { mentionsCommand as mentionsCommandDefinition } from "./messenger/mentions-command.js"
@@ -130,6 +131,8 @@ export const floodCommand = sharedCommand(floodCommandDefinition)
 export const recipientsCommand = sharedCommand(recipientsCommandDefinition)
 export const sendsCommand = sharedCommand(sendsCommandDefinition)
 export const imagesCommand = sharedCommand(imagesCommandDefinition)
+/** @experimental */
+export const importedReadCommands = sharedCommand(importedReadCommandsDefinition)
 export const inboxCommand = sharedCommand(inboxCommandDefinition)
 export const mcpCommand = sharedCommand(mcpCommandDefinition)
 export const mentionsCommand = sharedCommand(mentionsCommandDefinition)
