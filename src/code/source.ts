@@ -55,6 +55,12 @@ export interface CodeSourceTraits {
   stablePaging?: boolean
   /** Parents form a graph the commit-graph queries may walk; false for a source without one (Perforce). */
   graph: boolean
+  /**
+   * Which revisions get their file lists read through `files`: every one (the default), or only those no stored
+   * change lists or merged as. A host that charges a request per revision (GitHub) and gives a change's files with
+   * the change says `outside-changes`: the change's files already say what its revisions touched.
+   */
+  revisionFiles?: "all" | "outside-changes"
 }
 
 /**

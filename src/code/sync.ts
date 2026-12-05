@@ -369,6 +369,7 @@ export const syncCode = async (
 
   /** Tasks this run read and that failed or wait on a refused repository: read again next run, not now. */
   const skip: number[] = []
+  const outsideChanges = source.traits.revisionFiles === "outside-changes"
   /** Reads queued tasks up to `upTo`, oldest first across every repository, each page saved with the task. */
   const drain = async (upTo: CodeTask): Promise<BudgetStop | null> => {
     let last = ""
@@ -383,6 +384,7 @@ export const syncCode = async (
       const at = `${queued.id} ${queued.part} ${queued.page}`
       if (at === last) throw new CliError("invalid_response", `queued task ${queued.id} did not move on`)
       last = at
+      if (outsideChanges && (await store.code.dropCoveredFiles(account, queued))) continue
       const why = budget.take()
       if (why) return why
       report.progress.requests += 1

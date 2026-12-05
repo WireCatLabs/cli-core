@@ -49,6 +49,25 @@ interface Tally {
   unsaid: boolean
   log?: EventSink
   line: ReturnType<typeof syncProgress>
+  /** The plain-text line for a person or an agent reading text; none under `--json`, whose stderr stays machine lines. */
+  text?: (line: string) => void
+  startedAt: number
+  saidAt: number
+}
+
+/**
+ * A first sync of a large account runs for minutes; silent, it reads as hung (gthb#18). Text output says how far it
+ * got, but only once a run is long, so a short sync and a CLI's own tests still see an empty stderr on success.
+ */
+const TEXT_AFTER_MS = 10_000
+const TEXT_EVERY_MS = 10_000
+
+const textLine = (tally: Tally) => {
+  const now = Date.now()
+  if (!tally.text || now - tally.startedAt < TEXT_AFTER_MS || now - tally.saidAt < TEXT_EVERY_MS) return
+  tally.saidAt = now
+  const of = tally.unknown || tally.total === null ? "" : ` of ${tally.total}`
+  tally.text(`sync: ${tally.fetched}${of} saved so far, still reading`)
 }
 
 const tallies = new AsyncLocalStorage<Tally>()
@@ -66,6 +85,7 @@ const report = (tally: Tally, always = false) =>
  * Runs a command with somewhere for its sync engines to report to. Only a `sync` prints: `mail send` and a reminder
  * sync on the way to their own answer. Only WireCat Desktop draws the bar, and a script or a CLI's own tests read
  * stderr as empty on success, so the lines go out only when Desktop ran the command; the run's log keeps them always.
+ * In text a run longer than ten seconds also says, every ten seconds, how much it saved.
  */
 export const withSyncProgress = async <T>(
   argv: readonly string[],
@@ -82,6 +102,9 @@ export const withSyncProgress = async <T>(
     unknown: false,
     unsaid: false,
     line: syncProgress(stepLines(diagnostic, asksJson(words) && viaOf(env) === "desktop"), () => tally.log ?? runEvent),
+    ...(asksJson(words) ? {} : { text: diagnostic }),
+    startedAt: Date.now(),
+    saidAt: Number.NEGATIVE_INFINITY,
   }
   const result = await tallies.run(tally, body)
   // A program that printed its own failure returns its exit code, and the failure stays the last line.
@@ -100,6 +123,7 @@ const counted = (change: (tally: Tally) => void) => {
   if (!tally) return
   change(tally)
   tally.unsaid = !report(tally)
+  textLine(tally)
 }
 
 /** Items a sync engine saved just now. */

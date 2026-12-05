@@ -242,3 +242,74 @@ describe("syncCode's commit graph", () => {
     expect((await store.code.change(account, "repo-1", "pr-2"))?.deletedAt).toBeNull()
   })
 })
+
+describe("syncCode with parts given beside the cards", () => {
+  const counted = (fake: CodeSource) => {
+    const calls = { part: [] as string[], files: [] as string[] }
+    const source: CodeSource = {
+      ...fake,
+      part: (scope, change, part, page, context) => {
+        calls.part.push(`${change} ${part}`)
+        return fake.part(scope, change, part, page, context)
+      },
+      files: (scope, revision, page, context) => {
+        calls.files.push(revision)
+        return fake.files(scope, revision, page, context)
+      },
+    }
+    return { source, calls }
+  }
+  const changeIds = exampleCodeRows().flatMap((one) =>
+    one.changes.map((change) => [one.repository.externalId, change.change.externalId] as const),
+  )
+  const partsOf = async (store: MessageStore) =>
+    Promise.all(changeIds.map(([repository, change]) => store.code.changeParts(account, repository, change)))
+
+  it("stores what the part reads would and reads no part", async () => {
+    const plain = await opened()
+    await syncCode(fakeCodeSource({ repositories: exampleCodeRows() }), plain, account, { now: NOW, since: day(2, 0) })
+    const given = await opened()
+    const { source, calls } = counted(fakeCodeSource({ repositories: exampleCodeRows(), partsWithCards: true }))
+    const report = await syncCode(source, given, account, { now: NOW, since: day(2, 0) })
+    expect(report.complete).toBe(true)
+    expect(calls.part).toEqual([])
+    expect(await partsOf(given)).toEqual(await partsOf(plain))
+  })
+
+  it("reads only the part the card left out", async () => {
+    const store = await opened()
+    const fake = fakeCodeSource({ repositories: exampleCodeRows(), partsWithCards: true })
+    fake.cap("repo-1", "pr-1", "files", 1)
+    const { source, calls } = counted(fake)
+    await syncCode(source, store, account, { now: NOW, since: day(2, 0) })
+    expect(calls.part).toEqual(["pr-1 files", "pr-1 revisions", "pr-1 reviews", "pr-1 comments"])
+    expect((await store.code.changeParts(account, "repo-1", "pr-1"))?.readAt).not.toBeNull()
+  })
+
+  it("reads files only of revisions no change lists or merged as, when the source says outside-changes", async () => {
+    const store = await opened()
+    const rows = exampleCodeRows()
+    const { source, calls } = counted(
+      fakeCodeSource({ repositories: rows, partsWithCards: true, revisionFiles: "outside-changes" }),
+    )
+    const report = await syncCode(source, store, account, { now: NOW, since: day(2, 0) })
+    expect(report.complete).toBe(true)
+    const covered = new Set(
+      rows.flatMap((one) =>
+        one.changes.flatMap((change) => [
+          ...change.revisions.map((revision) => revision.revision),
+          ...(change.change.mergeRevision ? [change.change.mergeRevision] : []),
+        ]),
+      ),
+    )
+    const stored: string[] = []
+    for (const one of rows)
+      for (const revision of one.revisions)
+        if (await store.code.revision(account, one.repository.externalId, revision.externalId))
+          stored.push(revision.externalId)
+    const outside = stored.filter((id) => !covered.has(id))
+    expect(outside.length).toBeGreaterThan(0)
+    expect(stored.length).toBeGreaterThan(outside.length)
+    expect([...calls.files].sort()).toEqual([...outside].sort())
+  })
+})

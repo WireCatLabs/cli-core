@@ -6,6 +6,7 @@ export {
   type CodeChangeRevision,
   type CodeComment,
   type CodeFile,
+  type CodeGivenParts,
   type CodePart,
   type CodePartRecords,
   type CodeRecords,

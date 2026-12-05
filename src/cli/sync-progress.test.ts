@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { PassThrough } from "node:stream"
 import { captureStreams } from "@wirecat/cli-base"
 import { Command } from "commander"
-import { expect, it, onTestFinished } from "vitest"
+import { expect, it, onTestFinished, vi } from "vitest"
 import { addContentCommands } from "../content/cli/index.js"
 import { exampleContentRows, fakeContentSource } from "../content/testing/index.js"
 import { syncMail } from "../mail/index.js"
@@ -12,7 +12,7 @@ import { fakeMailSource } from "../mail/testing/index.js"
 import { pull } from "../meetings/index.js"
 import { fakeMeetingSource } from "../meetings/testing/index.js"
 import { findRun, listRuns, readEvents, runsDirFor } from "../runs/run.js"
-import { withSyncProgress } from "../runs/sync-progress.js"
+import { syncSaved, withSyncProgress } from "../runs/sync-progress.js"
 import { openStore } from "../store/store.js"
 import { commandRuns } from "./command-runs.js"
 import { startCli } from "./entry.js"
@@ -161,4 +161,33 @@ it("a mailbox's sync says how many it will read; sending mail, which syncs on th
 
   expect((await sync("sync", "--json")).at(-1)).toMatchObject({ fetched: 3, total: 3 })
   expect(await sync("send", "--json")).toEqual([])
+})
+
+it("a long sync in text says every ten seconds how much it saved, and nothing in its first ten or under --json", async () => {
+  let now = NOW
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now)
+  onTestFinished(() => clock.mockRestore())
+  const sync = async (...argv: string[]) => {
+    const said: string[] = []
+    await withSyncProgress(
+      argv,
+      {},
+      (line) => said.push(line),
+      async () => {
+        for (const [seconds, saved] of [
+          [0, 5],
+          [11, 3],
+          [13, 1],
+          [23, 1],
+        ] as const) {
+          now = NOW + seconds * 1000
+          syncSaved(saved)
+        }
+      },
+    )
+    return said
+  }
+
+  expect(await sync("sync")).toEqual(["sync: 8 saved so far, still reading", "sync: 10 saved so far, still reading"])
+  expect(await sync("sync", "--json")).toEqual([])
 })

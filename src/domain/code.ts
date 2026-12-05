@@ -114,7 +114,16 @@ export interface CodeChange {
   filesCount?: number | null
   revisionsCount?: number | null
   url?: string | null
+  /**
+   * Parts the provider gave with the card in the same request (GitHub's GraphQL nests them), each a complete list.
+   * The store saves them as the change's queued read would, in the task's order up to the first part left out, so a
+   * page of cards costs no request per change. A part left out (capped, or longer than the provider's page) is read
+   * through `part` as before.
+   */
+  parts?: CodeGivenParts
 }
+
+export type CodeGivenParts = { [P in CodePart]?: CodePartRecords[P][] }
 
 /** A revision as a change holds it, in the change's order. */
 export interface CodeChangeRevision {
@@ -282,6 +291,7 @@ const KEYS: Record<keyof CodeShapes, readonly string[]> = allKeys({
     "filesCount",
     "revisionsCount",
     "url",
+    "parts",
   ],
   reviews: ["externalId", "change", "status", "author", "body", "revision", "submittedAt", "url"],
   comments: [

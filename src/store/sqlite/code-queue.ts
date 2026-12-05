@@ -1,5 +1,12 @@
 import { CliError } from "@wirecat/cli-base"
-import type { CodeChangeRevision, CodeFile, CodePart, CodePartRecords, CodeStream } from "../../domain/code.js"
+import type {
+  CodeChange,
+  CodeChangeRevision,
+  CodeFile,
+  CodePart,
+  CodePartRecords,
+  CodeStream,
+} from "../../domain/code.js"
 import type { CacheDatabase } from "../driver.js"
 import {
   CODE_TABLES,
@@ -195,6 +202,65 @@ export const saveQueuedPart = <P extends CodePart>(
       )
       .run(now, Number(task.task === "change"), now, change.id)
   return changed
+}
+
+/**
+ * The parts a page of change cards brought along, saved as the change's own queued read would save them: only for a
+ * task that this page queued or reset (nothing read of it yet), part by part in the task's order up to the first one
+ * left out, which the drain then reads through `part`. The last part ends the task.
+ */
+export const saveGivenParts = (
+  database: CacheDatabase,
+  accountId: number,
+  repository: string,
+  changes: readonly CodeChange[],
+  now: number,
+): number => {
+  let changed = 0
+  for (const change of changes) {
+    if (!change.parts) continue
+    const waiting = database
+      .prepare(
+        "SELECT q.id, q.attempts FROM code_sync_queue q JOIN code_repositories r ON r.id = q.repository_id " +
+          "WHERE q.account_id = ? AND r.external_id = ? AND q.task = 'change' AND q.external_id = ? " +
+          "AND q.part IS NULL AND q.page IS NULL",
+      )
+      .get(accountId, repository, change.externalId)
+    if (!waiting) continue
+    for (const part of PARTS.change ?? []) {
+      const items = change.parts[part]
+      if (items === undefined) break
+      const queued: CodeQueued = {
+        id: Number(waiting.id),
+        repository,
+        task: "change",
+        externalId: change.externalId,
+        part,
+        attempts: Number(waiting.attempts),
+      }
+      changed += saveQueuedPart(database, accountId, queued, items, {}, now)
+    }
+  }
+  return changed
+}
+
+/**
+ * A queued files read of a revision that a stored change lists or merged as: dropped unread, for a source whose
+ * `revisionFiles` is `outside-changes`. Answers whether it was dropped.
+ */
+export const dropCoveredFiles = (database: CacheDatabase, accountId: number, queued: CodeQueued): boolean => {
+  if (queued.task !== "files") return false
+  const covered = database
+    .prepare(
+      "SELECT 1 FROM code_repositories r WHERE r.account_id = ? AND r.external_id = ? AND (" +
+        "EXISTS (SELECT 1 FROM code_change_revisions v WHERE v.repository_id = r.id AND v.revision_external_id = ?) " +
+        "OR EXISTS (SELECT 1 FROM code_changes c WHERE c.repository_id = r.id AND c.merge_revision_external_id = ? " +
+        "AND c.deleted_at IS NULL))",
+    )
+    .get(accountId, queued.repository, queued.externalId, queued.externalId)
+  if (!covered) return false
+  dropQueued(database, accountId, queued.id)
+  return true
 }
 
 /** The stored task: the caller's copy may be from before a reset. */

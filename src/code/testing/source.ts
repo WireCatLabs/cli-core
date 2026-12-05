@@ -5,6 +5,7 @@ import {
   type CodeChangeRevision,
   type CodeComment,
   type CodeFile,
+  type CodeGivenParts,
   type CodePart,
   type CodePartRecords,
   type CodeRecords,
@@ -26,6 +27,7 @@ import type {
   CodePage,
   CodeScope,
   CodeSource,
+  CodeSourceTraits,
 } from "../source.js"
 
 const OVERLAP_MS = 10 * 60_000
@@ -58,6 +60,9 @@ export interface FakeCodeSourceOptions {
   pageSize?: number
   provider?: string
   self?: string
+  /** Each change's parts come with its card, as GitHub's GraphQL nests them; a capped or refused part is left out. */
+  partsWithCards?: boolean
+  revisionFiles?: CodeSourceTraits["revisionFiles"]
 }
 
 /** A row on the host's side, for a fault to name. */
@@ -165,6 +170,16 @@ export const fakeCodeSource = (options: FakeCodeSourceOptions): FakeCodeSource =
     return found
   }
 
+  const withParts = (scope: CodeScope, card: CodeChange): CodeChange => {
+    const found = changeOf(holding(scope.repository ?? ""), card.externalId)
+    const parts: Partial<Record<CodePart, unknown[]>> = {}
+    for (const part of ["files", "revisions", "reviews", "comments"] as const) {
+      const capped = caps.has(`${scope.repository}\u0000${card.externalId}\u0000${part}`)
+      if (!capped && !deniedParts.has(part)) parts[part] = structuredClone(found[part])
+    }
+    return { ...card, parts: parts as CodeGivenParts }
+  }
+
   const removeRow = ({ stream, scope, id }: FakeCodeRow) => {
     if (stream === "repositories") {
       const at = repositories.findIndex((one) => one.repository.externalId === id)
@@ -195,7 +210,12 @@ export const fakeCodeSource = (options: FakeCodeSourceOptions): FakeCodeSource =
 
   const make = (skew: number): FakeCodeSource => ({
     provider: options.provider ?? "fake-code",
-    traits: { streams: CODE_STREAMS, vcs: "git", graph: true },
+    traits: {
+      streams: CODE_STREAMS,
+      vcs: "git",
+      graph: true,
+      ...(options.revisionFiles ? { revisionFiles: options.revisionFiles } : {}),
+    },
     ...(options.self === undefined ? {} : { self: async () => options.self as string }),
     async scopes(stream) {
       named(stream)
@@ -220,7 +240,11 @@ export const fakeCodeSource = (options: FakeCodeSourceOptions): FakeCodeSource =
         .filter((one) => since === null || one.at >= since - OVERLAP_MS)
         .sort((a, b) => a.at - b.at || codeRecordId(stream, a.record).localeCompare(codeRecordId(stream, b.record)))
         .map((one) => one.record as CodeRecords[S])
-      const answer = pageOf(listed, offset, `@${round}`)
+      const paged = pageOf(listed, offset, `@${round}`)
+      const answer =
+        stream === "changes" && options.partsWithCards
+          ? { ...paged, items: paged.items.map((one) => withParts(scope, one as CodeChange) as CodeRecords[S]) }
+          : paged
       return answer.hasMore ? answer : { ...answer, cursor: new Date(round).toISOString() }
     },
     async walk(scope, from, since, page, context) {

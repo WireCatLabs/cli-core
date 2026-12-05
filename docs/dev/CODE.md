@@ -1375,6 +1375,14 @@ beside the source kit, `@experimental`), and the fake's sync faults `review`, `g
 - **Reviews on the clock** take `roundEvery` (an hour by default) over `reviewsEvery` as their share, at least 20.
 - **Status** is per repository (`report.repositories`): its status, whether the backfill is done, the queue's waiting
   tasks as `remaining` in `progressOf`'s shape, and the given-up tasks. Gaps are not kept between runs yet.
+- **Parts with the card** (2026-12-05, gthb#18). A source that reads a change's parts in the card's request
+  (GitHub's GraphQL: 25 pull requests with their parts in one request) sets `CodeChange.parts`, each a complete list.
+  `store.code.save` saves them in the card page's transaction through `saveQueuedPart`, for a task that page queued or
+  reset, in the task's order up to the first part left out; the drain reads the rest through `part`. A run stopped
+  after the cards then leaves no change to read one request at a time.
+- **Revision files outside changes.** With `traits.revisionFiles: "outside-changes"` the drain drops, before it takes
+  a request from the budget, a files task whose revision a stored change lists or merged as (`dropCoveredFiles`).
+  GitHub charges a request a commit for its files; a pull request's files already cover its commits (owner, 2026-12-05).
 - **Left to G4-4**: the merge method and the rebase-match rule, release revisions as `contains` relations, and the
   ancestry read. **Left to a later change**: `git log --numstat` from a linked clone.
 

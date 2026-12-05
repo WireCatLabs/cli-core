@@ -35,10 +35,12 @@ import {
   type CodeQueued,
   type CodeQueueFilter,
   countLive,
+  dropCoveredFiles,
   failQueued,
   markGone,
   markListed,
   nextQueued,
+  saveGivenParts,
   saveQueuedFiles,
   saveQueuedPart,
   sweepUnlisted,
@@ -118,6 +120,7 @@ export interface CodeStore {
    * stored value, `null` clears it, and a key no domain type holds is refused. Resolves parents, ref heads, comment
    * parents and relations to rows already stored, and those stored rows to it; queues a changed change's read and a
    * revision's files. `state` is saved in the same transaction, as a cursor after the page. Answers how many changed.
+   * A change's `parts` are saved with it as its queued read would save them (`saveGivenParts`).
    */
   save<S extends CodeStream>(
     key: AccountKey,
@@ -151,6 +154,8 @@ export interface CodeStore {
   ): Promise<void>
   /** The task to read next: changes first, files last, newest first; `filter` keeps the drain to some of them. */
   nextQueued(key: AccountKey, filter?: CodeQueueFilter): Promise<CodeQueued | undefined>
+  /** Drops a queued files read whose revision a stored change lists or merged as; answers whether it did. */
+  dropCoveredFiles(key: AccountKey, queued: CodeQueued): Promise<boolean>
   /** One page of a queued walk from a head or a parent, saved with the task moved on or ended. */
   saveWalk(
     key: AccountKey,
@@ -401,7 +406,9 @@ export const codeStoreOver = (context: StoreContext): CodeStore => {
   return {
     save: async (key, stream, repository, records, now, state = {}) =>
       writing(key, (account) => {
-        const changed = saveCodeRecords(database, account, stream, repository, records, now)
+        let changed = saveCodeRecords(database, account, stream, repository, records, now)
+        if (stream === "changes" && repository !== null)
+          changed += saveGivenParts(database, account.id, repository, records as readonly CodeChange[], now)
         for (const [name, value] of Object.entries(state)) writeState(context, account.id, name, value)
         return changed
       }),
@@ -414,6 +421,7 @@ export const codeStoreOver = (context: StoreContext): CodeStore => {
         queueTask(database, account.id, repositoryRowOf(database, account.id, repository).id, task, now)
       }),
     nextQueued: async (key, filter) => reading(key, (accountId) => nextQueued(database, accountId, filter), undefined),
+    dropCoveredFiles: async (key, queued) => writing(key, (account) => dropCoveredFiles(database, account.id, queued)),
     saveWalk: async (key, queued, revisions, next, now) =>
       writing(key, (account) => saveWalkPage(database, account, queued, revisions, next, now)),
     walkGone: async (key, queued, error, now) =>
