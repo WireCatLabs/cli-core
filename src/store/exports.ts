@@ -33,6 +33,7 @@ export {
   type BusinessSearchStore,
   type BusinessSource,
   businessHitTime,
+  type TaskHit,
 } from "./sqlite/business-search.js"
 export type { ChatActivityCount } from "./sqlite/chat-activity-counts.js"
 export type { ChatRekey, ChatRekeys } from "./sqlite/chat-rekey.js"
@@ -140,6 +141,7 @@ export { type ColumnMap, foldedWords, queryFilter, type Where } from "./sqlite/q
 export type { RankedEvidence, RankingEvidenceItem, RankingEvidenceRequest } from "./sqlite/ranking-evidence.js"
 export type { RankedStoreFound, RankedStoreRow, RankingRequest } from "./sqlite/rankings.js"
 export { AGENDA_COLUMNS } from "./sqlite/reads.js"
+export type { ChunkedRecordKind, NearestRecord, RecordToEmbed } from "./sqlite/record-chunks.js"
 export type { RetentionResult } from "./sqlite/retention.js"
 export type {
   MemberCount,

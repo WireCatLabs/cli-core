@@ -396,6 +396,8 @@ const ALL_HIT_UNTRUSTED: Record<HitItem["kind"], string[] | undefined> = {
   // A memory rests on others' messages, and an agent may have written it from them.
   memory: ["title", "excerpt"],
   post: ["title", "excerpt"],
+  // An agent or an import may have written a task from someone else's words.
+  task: ["title", "excerpt"],
 }
 
 /** Whom the owner's own mail went to, on one line: the person a hit is about when he wrote it. */

@@ -3,6 +3,15 @@ import { BUSINESS_KINDS, type BusinessKind } from "../../domain/business.js"
 import { fold } from "../normalize.js"
 import type { AccountKey } from "../types.js"
 import type { StoreContext } from "./open.js"
+import {
+  type ChunkedRecordKind,
+  hasRecordVectors,
+  type NearestRecord,
+  nearestRecords,
+  type RecordToEmbed,
+  recordsToEmbed,
+  saveRecordVectors,
+} from "./record-chunks.js"
 import { pageOfRows } from "./rows-page.js"
 import { TITLE_PIECE_LETTERS } from "./title-trigrams.js"
 
@@ -54,6 +63,38 @@ export interface BusinessSearchStore {
   find(search: BusinessSearch): Promise<ListResult<BusinessHit>>
   /** Every account with a live record of a row the lane reads. */
   accounts(): Promise<AccountKey[]>
+  /** The rows of these refs (`payment:…`, `transaction:…`) as `find` gives them, in the order asked; gone ones left out. */
+  hits(refs: readonly string[]): Promise<BusinessHit[]>
+  /** Payments, statement lines and tasks without a current vector of `model`: at most `limit`, and how many in all. */
+  recordsToEmbed(model: string, limit: number): Promise<{ items: RecordToEmbed[]; total: number }>
+  /** Keeps each record's vector of `model` and makes its hash the record's chunk. */
+  saveRecordVectors(
+    model: string,
+    dims: number,
+    records: (Omit<RecordToEmbed, "text"> & { length: number; vector: Float32Array })[],
+  ): Promise<void>
+  /** Whether any record of these kinds has a vector of `model`. */
+  hasRecordVectors(model: string, kinds: readonly ChunkedRecordKind[]): Promise<boolean>
+  /** The live records of these kinds nearest to `query` by their vector of `model`, best first. */
+  nearestRecords(
+    model: string,
+    query: Float32Array,
+    options: { kinds: readonly ChunkedRecordKind[]; limit: number },
+  ): Promise<NearestRecord[]>
+  /** Live tasks, or those of `ids`, as a search lane shows them. */
+  tasks(ids?: readonly number[]): Promise<TaskHit[]>
+}
+
+export interface TaskHit {
+  id: number
+  /** `task:<key>`, or the task's package id. */
+  ref: string
+  key: string
+  title: string
+  status: string
+  description: string | null
+  /** Epoch ms. */
+  updatedAt: number
 }
 
 const party = (kind: string, id: string, as: string) =>
@@ -136,13 +177,37 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/
 export const businessHitTime = ({ date, updatedAt }: { date?: string | undefined; updatedAt: number }): number =>
   date === undefined ? updatedAt : Date.parse(`${date}T12:00:00.000Z`)
 
-export const businessSearchOver = ({ database }: StoreContext): BusinessSearchStore => {
+const matchOf = (kind: BusinessKind, row: Record<string, unknown>, parts: string[], score: number): Matched => {
+  const source = String(row.source)
+  return {
+    kind,
+    id: Number(row.id),
+    review: row.review === "proposed" ? "proposed" : "confirmed",
+    imported: source.startsWith(IMPORT) ? source.slice(IMPORT.length) : undefined,
+    parts,
+    score,
+    updatedAt: Number(row.updated_at),
+    date: typeof row.dated === "string" && DAY.test(row.dated) ? row.dated : undefined,
+  }
+}
+
+const partsOf = (row: Record<string, unknown>) =>
+  FIELDS.flatMap((field) => (row[field] == null ? [] : [String(row[field])]))
+
+/** The business kind a chunked record is, and back: a statement line's chunk is a `transaction` hit. */
+const MEANING_KINDS: Partial<Record<BusinessKind, ChunkedRecordKind>> = {
+  payment: "payment",
+  transaction: "transaction",
+}
+
+export const businessSearchOver = (context: StoreContext): BusinessSearchStore => {
+  const { database } = context
   const matchedOf = (kind: BusinessKind, wanted: string[], anyWord: boolean, unwanted: string[]): Matched[] =>
     database
       .prepare(SEARCHED[kind])
       .all()
       .flatMap((row) => {
-        const parts = FIELDS.flatMap((field) => (row[field] == null ? [] : [String(row[field])]))
+        const parts = partsOf(row)
         // A newline between fields keeps a phrase from matching across two of them.
         const folded = fold(parts.join("\n"))
         if (unwanted.some((word) => startsAWord(folded, word))) return []
@@ -152,19 +217,13 @@ export const businessSearchOver = ({ database }: StoreContext): BusinessSearchSt
         )
         const held = marks.filter((mark) => mark > 0).length
         if (anyWord ? held === 0 : held < wanted.length) return []
-        const score = marks.reduce<number>((sum, mark) => sum + mark, 0)
-        const source = String(row.source)
         return [
-          {
+          matchOf(
             kind,
-            id: Number(row.id),
-            review: row.review === "proposed" ? "proposed" : "confirmed",
-            imported: source.startsWith(IMPORT) ? source.slice(IMPORT.length) : undefined,
+            row,
             parts,
-            score,
-            updatedAt: Number(row.updated_at),
-            date: typeof row.dated === "string" && DAY.test(row.dated) ? row.dated : undefined,
-          },
+            marks.reduce<number>((sum, mark) => sum + mark, 0),
+          ),
         ]
       })
 
@@ -222,7 +281,11 @@ export const businessSearchOver = ({ database }: StoreContext): BusinessSearchSt
               return source !== undefined && within.has(keyOf(source))
             })
             .slice(0, most + 1)
-    const hits = kept.map((one): BusinessHit => {
+    return pageOfRows(hitsOf(kept, sources), most)
+  }
+
+  const hitsOf = (matched: readonly Matched[], sources: Map<string, BusinessSource>): BusinessHit[] =>
+    matched.map((one): BusinessHit => {
       const ref = `${one.kind}:${one.id}`
       const source = sources.get(ref)
       return {
@@ -236,8 +299,45 @@ export const businessSearchOver = ({ database }: StoreContext): BusinessSearchSt
         ...(one.date === undefined ? {} : { date: one.date }),
       }
     })
-    return pageOfRows(hits, most)
+
+  const hits = (refs: readonly string[]): BusinessHit[] => {
+    const wanted = refs.flatMap((ref) => {
+      const at = ref.indexOf(":")
+      const kind = ref.slice(0, at) as BusinessKind
+      return MEANING_KINDS[kind] === undefined ? [] : [{ kind, id: Number(ref.slice(at + 1)) }]
+    })
+    const found = new Map<string, Matched>()
+    for (const kind of Object.keys(MEANING_KINDS) as BusinessKind[]) {
+      const ids = wanted.filter((one) => one.kind === kind).map(({ id }) => id)
+      if (!ids.length) continue
+      for (const row of database
+        .prepare(`${SEARCHED[kind]} AND x.id IN (SELECT value FROM json_each(?))`)
+        .all(JSON.stringify(ids)))
+        found.set(`${kind}:${row.id}`, matchOf(kind, row, partsOf(row), 0))
+    }
+    const ordered = refs.flatMap((ref) => {
+      const one = found.get(ref)
+      return one ? [one] : []
+    })
+    return hitsOf(ordered, sourcesOf(ordered))
   }
+
+  const tasks = (ids?: readonly number[]): TaskHit[] =>
+    database
+      .prepare(
+        "SELECT id, key, package_id, title, status, description, updated_at FROM tasks WHERE deleted_at IS NULL" +
+          (ids === undefined ? " ORDER BY updated_at DESC, id DESC" : " AND id IN (SELECT value FROM json_each(?))"),
+      )
+      .all(...(ids === undefined ? [] : [JSON.stringify(ids)]))
+      .map((row) => ({
+        id: Number(row.id),
+        ref: `task:${String(row.package_id ?? row.key)}`,
+        key: String(row.key),
+        title: String(row.title),
+        status: String(row.status),
+        description: row.description == null ? null : String(row.description),
+        updatedAt: Number(row.updated_at),
+      }))
 
   const sourceAccounts = (): AccountKey[] =>
     database
@@ -252,5 +352,11 @@ export const businessSearchOver = ({ database }: StoreContext): BusinessSearchSt
   return {
     find: async (search) => find(search),
     accounts: async () => sourceAccounts(),
+    hits: async (refs) => hits(refs),
+    recordsToEmbed: async (model, limit) => recordsToEmbed(context, model, limit),
+    saveRecordVectors: async (model, dims, records) => saveRecordVectors(context, model, dims, records),
+    hasRecordVectors: async (model, kinds) => hasRecordVectors(context, model, kinds),
+    nearestRecords: async (model, query, options) => nearestRecords(context, model, query, options),
+    tasks: async (ids) => tasks(ids),
   }
 }

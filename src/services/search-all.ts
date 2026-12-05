@@ -6,7 +6,7 @@ import type { DealKind } from "../domain/deals.js"
 import { parseLocator } from "../domain/locator.js"
 import { type MailFields, senderIsMe } from "../domain/models.js"
 import { holdsKind, INTERNAL_NOTES, isDocumentAccountProvider } from "../domain/providers.js"
-import { runEmbedders, type WarmEmbedders } from "../embeddings/embed.js"
+import { runEmbedders } from "../embeddings/embed.js"
 import { skipsMeaning } from "../embeddings/engine.js"
 import { chosenTextModel } from "../embeddings/models.js"
 import { formatMeetingReference } from "../meetings/index.js"
@@ -35,7 +35,7 @@ import { MAX_SEARCH_OFFSET, searchStore } from "./messages-archive-search.js"
 import { filterPks, type MeaningLane, type MeaningSkipped, nearEligible } from "./messages-discovery.js"
 import type { SearchCoverage, SearchReads } from "./messages-search.js"
 import { importAccounts, notesScopeOf, searchNotes } from "./notes-search.js"
-import { BUSINESS_WORDS_ONLY, searchBusiness } from "./search-all-business.js"
+import { searchBusiness } from "./search-all-business.js"
 import { type MeetingAccountCoverage, type MeetingSearchItem, meetingLane } from "./search-all-meetings.js"
 import { type HeldPeriods, heldPeriodsOf } from "./search-all-periods.js"
 import {
@@ -55,7 +55,9 @@ import {
   oneList,
   PERIOD_DEPTH,
   QUICK_WORDS_ONLY,
+  RECORD_WORDS_ONLY,
   titleWords,
+  WORDS_ONLY,
 } from "./search-all-rank.js"
 import { isRecordLane, RECORD_LANES, type RecordLane, searchRecordLane } from "./search-all-records.js"
 import { trackerLane } from "./search-all-tracker.js"
@@ -68,15 +70,6 @@ export { titleWords } from "./search-all-rank.js"
 
 /** How many of the newest messages, and of the newest mails, a 1–2 letter quick search reads. */
 export const QUICK_NEWEST_ROWS = 2_000
-const RECORD_WORDS_ONLY =
-  "people, tags, projects, organizations, memories and posts are found by the words of their names and text only"
-// Every meaning lane asks its model through this, and steps aside to words, as for a model not downloaded.
-const WORDS_ONLY: Pick<WarmEmbedders, "get" | "close"> = {
-  get: async () => {
-    throw new CliError("not_found", QUICK_WORDS_ONLY, { reason: "search.quick" })
-  },
-  close: async () => {},
-}
 
 export const RESOURCES_SEARCHED = [
   "messages",
@@ -114,6 +107,7 @@ export interface SearchAllRecordItem {
     | "organization"
     | "memory"
     | "post"
+    | "task"
   /**
    * `msg:…` for a message or a mail, `note:…`, `event:…`, `deal:…`, `lead:…`, `crmfile:<file id>` for a downloaded CRM
    * file, `tracker:<provider>/<account>/<kind>/<id>` for an issue, a project or a comment, or a business ref: `invoice:…`.
@@ -200,6 +194,10 @@ export interface SearchAllFound {
   events?: { by: "words" | "words and meaning"; meaningSkipped?: string }
   /** How memories were searched, when they were. */
   memories?: { by: "words" | "words and meaning"; meaningSkipped?: string }
+  /** How the owner's tasks were searched, when they were. */
+  tasks?: { by: "words" | "words and meaning"; meaningSkipped?: string }
+  /** How payments and bank statement lines were searched, when they were; other business rows by words only. */
+  business?: { by: "words" | "words and meaning"; meaningSkipped?: string }
   /** How issues, projects and comments were searched, when they were; never by meaning with `exact`. */
   tracker?: { by: "words" | "words and meaning"; meaningSkipped?: string }
   /** How deals and leads were searched, when they were: by meaning too through their activities' vectors. */
@@ -501,6 +499,8 @@ export const searchAll = async (
   let notes: SearchAllFound["notes"]
   let events: SearchAllFound["events"]
   let memories: SearchAllFound["memories"]
+  let tasks: SearchAllFound["tasks"]
+  let business: SearchAllFound["business"]
   let tracker: SearchAllFound["tracker"]
   let crm: SearchAllFound["crm"]
   const by: { messages?: SearchAllFound["messages"]; mail?: SearchAllFound["mail"] } = {}
@@ -866,15 +866,16 @@ export const searchAll = async (
           lists.push(found.hits)
           for (const { provider, account } of read) accounts.push({ resource, provider, account })
         } else if (resource === "business") {
-          const { words, anyWord, without } = contentWords(titleWords(request.text, BUSINESS_WORDS_ONLY), discover)
-          const found = await searchBusiness(store, {
-            words,
-            anyWord: anyWord || discover,
-            without,
+          const found = await searchBusiness(store, request, {
+            discover,
             window: depth,
             accounts: scope?.business,
+            cosines,
+            embedders,
+            command,
           })
           hasMore ||= found.hasMore
+          business = quickly(found.by, found.meaningSkipped)
           lists.push(found.items)
           for (const { provider, account } of found.read) accounts.push({ resource, provider, account })
         } else if (isRecordLane(resource)) {
@@ -890,7 +891,8 @@ export const searchAll = async (
           })
           hasMore ||= found.hasMore
           for (const [ref, cosine] of found.cosines ?? []) cosines.set(ref, cosine)
-          if (found.meaning) memories = quickly(found.meaning.by, found.meaning.meaningSkipped)
+          if (found.meaning && resource === "tasks") tasks = quickly(found.meaning.by, found.meaning.meaningSkipped)
+          else if (found.meaning) memories = quickly(found.meaning.by, found.meaning.meaningSkipped)
           lists.push(found.items)
           for (const { provider, account } of found.read) accounts.push({ resource, provider, account })
         } else if (resource === "meetings") {
@@ -1011,6 +1013,8 @@ export const searchAll = async (
     ...(notes === undefined ? {} : { notes }),
     ...(events === undefined ? {} : { events }),
     ...(memories === undefined ? {} : { memories }),
+    ...(tasks === undefined ? {} : { tasks }),
+    ...(business === undefined ? {} : { business }),
     ...(tracker === undefined ? {} : { tracker }),
     ...(crm === undefined ? {} : { crm }),
     ...(by.messages === undefined ? {} : { messages: by.messages }),
