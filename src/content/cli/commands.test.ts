@@ -154,6 +154,25 @@ describe("content commands", () => {
     expect(versions.map((one) => one.reason)).toEqual(["write", "write"])
   })
 
+  it("takes a draft's text inline with --text, and refuses --text with --text-file without sending", async () => {
+    const { cli, source } = await setup()
+    await cli("sync")
+    const made = (await cli("posts", "create", "--title", "Inline", "--text", "A new post.", "--yes")).item as {
+      post: { external_id: string }
+    }
+    expect((await cli("posts", "show", made.post.external_id)).item).toMatchObject({ body: "A new post." })
+    const file = join(mkdtempSync(join(tmpdir(), "content-text-")), "post.md")
+    writeFileSync(file, "Other text")
+    const sent = source.requests.length
+    for (const verb of [["create"], ["update", made.post.external_id]])
+      for (const flag of ["--yes", "--dry-run"])
+        await expect(cli("posts", ...verb, "--text", "A", "--text-file", file, flag)).rejects.toMatchObject({
+          code: "validation_error",
+          details: { reason: "content.text-twice" },
+        })
+    expect(source.requests.length).toBe(sent)
+  })
+
   it("refuses to publish when the profile denies posts.publish, and sends nothing", async () => {
     const { cli, source } = await setup({ "posts.publish": "deny" })
     await cli("sync")

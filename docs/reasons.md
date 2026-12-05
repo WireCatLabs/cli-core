@@ -95,8 +95,9 @@ headings.
 | `content.get-unsupported` | `configuration_error` | the source cannot read one post, author or term by its id |  |
 | `content.lossy-body` | `validation_error` | the post's text holds blocks or embeds Markdown does not keep; --replace-body |  |
 | `content.schedule-past` | `validation_error` | a post is scheduled for a time to come, not one that passed |  |
+| `content.text-twice` | `validation_error` | the text is given twice: --text or --text-file, one of the two |  |
 | `content.unlisted-held` | `validation_error` | a content id list would mark too much deleted, the sign-in read only part, or the site moved; nothing was |  |
-| `content.visibility` | `validation_error` | the visibility is not one the channel offers; details.param names the flag |  |
+| `content.visibility` | `validation_error` | the visibility is missing where the channel requires one, or is not one it offers; details.values lists them |  |
 | `content.write-unsupported` | `validation_error` | the source does not take this write, such as a deletion past the trash |  |
 | `context.read-budget` | `validation_error` | the selected context reads exceed their text or request allowance |  |
 | `contract.field` | `validation_error` | a field of the contract is not valid |  |

@@ -180,7 +180,9 @@ export const createPost = async (context: ContentWriteContext, draft: ContentDra
       { reason: "content.write-unsupported" },
     )
   if (!draft.title?.trim() && !draft.body?.trim())
-    throw new CliError("validation_error", "a new post needs a title or a body", { reason: "content.empty" })
+    throw new CliError("validation_error", "a new post needs a --title, or its text with --text or --text-file", {
+      reason: "content.empty",
+    })
   const operationId = newOperationId()
   const post = await written(context, "posts.create", [], operationId, (confirmed) =>
     context.writes.writer.createDraft(draft, { operationId, confirmed }),
@@ -304,6 +306,25 @@ const checkFile = (context: ContentPublishContext, path: string, param: string):
 
 const FLAGS = { link: "--link", image: "--photo", video: "--video" } as const
 
+/** Who sees the post: the value asked, else the channel's default; refused when unknown or required and missing. */
+export const visibilityOf = (asked: string | undefined, publishing: ContentPublishing): string => {
+  const values = publishing.visibility.join(" or ")
+  if (asked === undefined && publishing.visibilityRequired)
+    throw new CliError("validation_error", `this channel has no default visibility: give --visibility ${values}`, {
+      reason: "content.visibility",
+      param: "--visibility",
+      values: [...publishing.visibility],
+    })
+  const visibility = asked ?? publishing.visibility[0]
+  if (!publishing.visibility.includes(visibility))
+    throw new CliError("validation_error", `--visibility is ${values}`, {
+      reason: "content.visibility",
+      param: "--visibility",
+      values: [...publishing.visibility],
+    })
+  return visibility
+}
+
 /** The draft as the channel takes it, its visibility filled in; refused here, before the owner is asked. */
 const publishable = (
   context: ContentPublishContext,
@@ -312,7 +333,9 @@ const publishable = (
 ): ContentDraft => {
   const { link, media } = draft
   if (!draft.body?.trim() && !link && !media)
-    throw new CliError("validation_error", "a new post needs its text, a link or a file", { reason: "content.empty" })
+    throw new CliError("validation_error", "a new post needs its text (--text or --text-file), a link or a file", {
+      reason: "content.empty",
+    })
   if (link && media) throw attachmentRefusal("a post carries one link, photo or video, not two", FLAGS[media.kind])
   const kind = link ? "link" : media?.kind
   if (kind && !publishing.attachments.includes(kind))
@@ -326,13 +349,7 @@ const publishable = (
   if (media?.alt !== undefined && media.kind !== "image")
     throw attachmentRefusal("only a photo takes a text for those who cannot see it", "--photo-alt")
   if (media) checkFile(context, media.path, FLAGS[media.kind])
-  const visibility = draft.visibility ?? publishing.visibility[0]
-  if (!publishing.visibility.includes(visibility))
-    throw new CliError("validation_error", `--visibility is ${publishing.visibility.join(" or ")}`, {
-      reason: "content.visibility",
-      param: "--visibility",
-    })
-  const ready = { ...draft, visibility }
+  const ready = { ...draft, visibility: visibilityOf(draft.visibility, publishing) }
   context.writes.publisher.check?.(ready)
   return ready
 }
