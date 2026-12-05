@@ -32,7 +32,7 @@ import type { AccountKey, EnrichmentSubject, MessageStore, StoredAccount } from 
 import { openPictureEmbedderFor } from "./document-pictures.js"
 import { documentSource, noteAuthor } from "./document-source.js"
 import { type EnrichOptions, type EnrichRun, enrichRecords } from "./enrichment.js"
-import { noteExcerpt } from "./excerpt.js"
+import { noteExcerpt, notePassage } from "./excerpt.js"
 import { meaningModel } from "./meaning-model.js"
 import { equalTitleFirst, plainQueryText, plainQueryWords, titleLane, withTitleHits } from "./notes-title-tier.js"
 import { PICTURE_FLOOR, plainWords } from "./pictures.js"
@@ -485,7 +485,16 @@ export interface NotesQuery {
   pictureEmbedder?: PictureEmbedder
 }
 
-type Held = { note: Note; at: string; score: number; foundBy: ("title" | "words" | "meaning")[] }
+/** Where in the note's indexed text (title, then text) its best chunk by meaning stands. */
+type Passage = { start: number; end: number }
+
+type Held = {
+  note: Note
+  at: string
+  score: number
+  foundBy: ("title" | "words" | "meaning")[]
+  passage?: Passage
+}
 
 const MAX_NOTES_OFFSET = 1000
 /** How deep each half is read before the two are merged. */
@@ -737,7 +746,7 @@ export const searchNotes = async (
     ...(timezone === undefined ? {} : { timezone }),
   }
   let meaningSkipped: string | undefined
-  let meaning: { ref: string; note: Note; at: string }[] | undefined
+  let meaning: { ref: string; note: Note; at: string; range?: Passage }[] | undefined
   const cosines = new Map<string, number>()
   /** Every note found by meaning; `meaningComplete` is false when the nearest overall were cut at the depth. */
   let meaningRefs: Set<string> | undefined
@@ -755,7 +764,7 @@ export const searchNotes = async (
     const depth = Math.max(window, CANDIDATES)
     try {
       const within = narrowing === undefined ? undefined : await filterRefs(store, narrowing, scope)
-      let nearest: { ref: string; score: number }[]
+      let nearest: { ref: string; score: number; range?: Passage }[]
       if (within === undefined) {
         nearest = await nearestNotes(store, words, { ...lane, limit: depth })
         meaningComplete = nearest.length < depth
@@ -770,10 +779,10 @@ export const searchNotes = async (
         narrowing,
         scope,
       )
-      meaning = nearest.flatMap(({ ref, score }) => {
+      meaning = nearest.flatMap(({ ref, score, range }) => {
         const found = allowed.get(ref)
         if (found) cosines.set(ref, score)
-        return found ? [{ ref, ...found }] : []
+        return found ? [{ ref, ...found, ...(range ? { range } : {}) }] : []
       })
       meaningRefs ??= new Set(meaning.map(({ ref }) => ref))
     } catch (error) {
@@ -799,10 +808,11 @@ export const searchNotes = async (
     ...scope,
   })
   const ranked = new Map<string, Held>()
-  const add = (list: { ref: string; note: Note; at: string }[], by: "words" | "meaning") =>
-    list.forEach(({ ref, note, at }, rank) => {
-      const held = ranked.get(ref) ?? { note, at, score: 0, foundBy: [] }
+  const add = (list: { ref: string; note: Note; at: string; range?: Passage }[], by: "words" | "meaning") =>
+    list.forEach(({ ref, note, at, range }, rank) => {
+      const held: Held = ranked.get(ref) ?? { note, at, score: 0, foundBy: [] }
       held.foundBy.push(by)
+      if (range) held.passage = range
       ranked.set(ref, held)
       const vote = 1 / (RRF_K + rank + 1)
       // A question's any-word list holds nearly every note meaning finds; a second vote there buried notes found by
@@ -831,7 +841,7 @@ export const searchNotes = async (
   const counts = new Map<string, LinkedRecord>()
   const accounts = await store.accounts.storedAccounts()
   const profiles = await store.accounts.profiles()
-  for (const [ref, { note, at, foundBy }] of page) {
+  for (const [ref, { note, at, foundBy, passage }] of page) {
     const links = (await store.notes.links({ from: ref })).map(({ to, targetText, kind, anchor }) => ({
       to,
       target_text: targetText,
@@ -852,7 +862,9 @@ export const searchNotes = async (
       ),
       updated_at: at,
       ...noteAuthor(note),
-      excerpt: noteExcerpt(note.text, words),
+      excerpt: passage
+        ? notePassage(note, passage, words, { byWords: foundBy.includes("words") })
+        : noteExcerpt(note.text, words),
       links,
       found_by: foundBy,
       ...(cosines.has(ref) ? { meaning_score: cosines.get(ref) as number } : {}),
