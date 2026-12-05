@@ -810,6 +810,7 @@ CrmItem · interface · closedReason?: string | null;
 CrmItem · interface · organization?: string | null;
 CrmItem · interface · contactName?: string | null;
 CrmItem · interface · companyName?: string | null;
+CrmItem · interface · contactPhones?: string[];
 CrmItem · interface · people?: {
 CrmItem · interface · externalId: string;
 CrmItem · interface · role: DealRole;
