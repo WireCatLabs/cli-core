@@ -31,7 +31,7 @@ export interface MeetingVectors {
     input: Scope,
   ): Promise<{ saved: number; skipped: number }>
   rebuild(
-    input: Scope & TextBudget & { afterTranscriptId?: number; limit?: number },
+    input: Scope & TextBudget & { afterTranscriptId?: number; limit?: number; unsplitOnly?: boolean },
   ): Promise<{ transcripts: number; chunks: number; hasMore: boolean; nextTranscriptId?: number }>
   chunksToEmbed(
     model: string,
@@ -217,7 +217,11 @@ export const meetingVectorsOver = (context: StoreContext): MeetingVectors => ({
     return write(context.database, () => {
       const found = context.database
         .prepare(
-          "SELECT t.id,a.scope,NULL AS project_id,m.started_at FROM meeting_transcripts t JOIN meetings m ON m.id=t.meeting_id JOIN accounts a ON a.id=m.account_id WHERE m.account_id=? AND m.deleted_at IS NULL AND t.deleted_at IS NULL AND t.superseded_at IS NULL AND t.id>? ORDER BY t.id LIMIT ?",
+          "SELECT t.id,a.scope,NULL AS project_id,m.started_at FROM meeting_transcripts t JOIN meetings m ON m.id=t.meeting_id JOIN accounts a ON a.id=m.account_id WHERE m.account_id=? AND m.deleted_at IS NULL AND t.deleted_at IS NULL AND t.superseded_at IS NULL AND t.id>?" +
+            (input.unsplitOnly
+              ? " AND NOT EXISTS (SELECT 1 FROM chunks c WHERE c.chunkable_type='meeting_transcript' AND c.chunkable_id=t.id)"
+              : "") +
+            " ORDER BY t.id LIMIT ?",
         )
         .all(input.accountId, input.afterTranscriptId ?? 0, limit + 1)
       const selected = found.slice(0, limit)

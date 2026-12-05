@@ -577,6 +577,7 @@ export {
   type MeetingTaskView,
   readMeetingTask,
 } from "./meeting-tasks.js"
+export { embedMeetingTranscripts } from "./meeting-transcript-vectors.js"
 export {
   embedMemories,
   type FoundMemory,
