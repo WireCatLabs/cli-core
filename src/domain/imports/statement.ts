@@ -28,32 +28,46 @@ const NAME_MAX = 200
 
 // OFX 1.x starts with an SGML header (OFXHEADER:100), OFX 2.x with <?OFX OFXHEADER="200"?>; QFX and QBO are OFX 1.x
 // with Intuit's tags (https://www.ofx.net/downloads.html, OFX 2.2 specification, chapters 2 and 11).
-const OFX_START = /OFXHEADER\s*[:=]|<OFX>/i
+const OFX_START = /^\s*(?:OFXHEADER\s*:|<\?xml[^>]*\?>\s*<\?OFX\b|<\?OFX\b|<OFX>)/i
 
 /**
  * Whether a text is an OFX statement (OFX 1.x SGML or 2.x XML; Quicken's QFX and QuickBooks' QBO are OFX 1.x).
  * @experimental
  */
-export const isOfx = (text: string): boolean => OFX_START.test(text.slice(0, 4096))
+export const isOfx = (text: string): boolean => OFX_START.test(text.replace(/^﻿/, "").slice(0, 4096))
 
-const DATE = ["date", "transaction date", "posted date", "posting date", "booking date", "trans. date", "fecha"]
-const DATE_MORE = ["fecha operación", "fecha operacion", "f. operación", "value date", "fecha valor"]
+const DATE = [
+  "date",
+  "transaction date",
+  "posted date",
+  "posting date",
+  "booking date",
+  "completed date",
+  "trans. date",
+  "fecha",
+]
+const DATE_MORE = ["started date", "fecha operación", "fecha operacion", "f. operación", "value date", "fecha valor"]
 const AMOUNT = ["amount", "transaction amount", "value", "importe", "cantidad"]
-const DEBIT = ["paid out", "debit", "debits", "withdrawal", "withdrawals", "money out", "debit amount", "cargo", "out"]
-const CREDIT = ["paid in", "credit", "credits", "deposit", "deposits", "money in", "credit amount", "abono", "in"]
+const DEBIT = ["paid out", "debit", "debits", "withdrawal", "withdrawals", "money out", "debit amount", "cargo"]
+const CREDIT = ["paid in", "credit", "credits", "deposit", "deposits", "money in", "credit amount", "abono"]
 const DESCRIPTION = ["description", "details", "transaction description", "narrative", "memo", "concepto", "detail"]
 const COUNTERPARTY = ["payee", "counterparty", "counterparty name", "merchant", "merchant name", "beneficiary", "name"]
-const REFERENCE = ["reference", "ref", "transaction reference", "referencia"]
+const REFERENCE = ["reference", "ref", "transaction reference", "payment reference", "referencia"]
 const CURRENCY = ["currency", "ccy", "moneda", "divisa"]
 const STATUS = ["status", "state"]
+/** Lines a bank lists that moved no money. */
+const NOT_BOOKED = new Set(["declined", "reverted", "failed", "cancelled", "canceled", "rejected"])
 
 const amountColumn = (cells: string[]) => cells.find((one) => AMOUNT.includes(one) || /^amount \(/.test(one))
 
-/** A records sheet names `external_id`: wcat's own `transaction` template is a table, never a bank's statement. */
+/**
+ * A records sheet names `external_id`: wcat's own `transaction` template is a table, never a bank's statement. Words
+ * come from a description, else a payee or a reference (N26 writes no description).
+ */
 const isHeader = (cells: string[]) =>
   !cells.includes("external_id") &&
   [...DATE, ...DATE_MORE].some((one) => cells.includes(one)) &&
-  DESCRIPTION.some((one) => cells.includes(one)) &&
+  [...DESCRIPTION, ...COUNTERPARTY, ...REFERENCE].some((one) => cells.includes(one)) &&
   (amountColumn(cells) !== undefined ||
     (DEBIT.some((one) => cells.includes(one)) && CREDIT.some((one) => cells.includes(one))))
 
@@ -93,6 +107,7 @@ const moneyOf = (cell: string) => {
     negative = !negative
     value = value.slice(0, -1)
   }
+  if (/^[.,]\d/.test(value)) value = `0${value}`
   if (!/^\d[\d.,]*$/.test(value)) return undefined
   const decimals = /[.,](\d{1,2})$/.exec(value)
   return { negative, value, mark: decimals ? value[value.length - (decimals[1]?.length ?? 0) - 1] : undefined }
@@ -170,7 +185,9 @@ const csvStatement = (
     return undefined
   }
   const rows = table.rows.filter((row) => row.cells.some((cell) => cell.trim() !== ""))
-  const dates = rows.map((row) => table.cell(row, ...DATE, ...DATE_MORE)).filter(Boolean)
+  // Revolut writes `2026-11-30 10:15:03`: the day is the statement's, its time is not read.
+  const dateOf = (row: { cells: string[] }) => table.cell(row, ...DATE, ...DATE_MORE).split(/\s+|T(?=\d)/)[0] ?? ""
+  const dates = rows.map(dateOf).filter(Boolean)
   const found = orderOfDates(dates)
   if (found === "both") {
     report("some dates have the day above 12 first and others second: the file is not read")
@@ -207,13 +224,17 @@ const csvStatement = (
   const walletId = "statement"
   const transactions: EnvelopeRecord[] = []
   const seen = new Map<string, number>()
-  const currencies = new Set<string>()
+  let walletCurrency: string | undefined
   for (const row of rows) {
     const at = (message: string) => report(message, row.line)
-    const date = table.cell(row, ...DATE, ...DATE_MORE)
-    const day = dayOf(date, order)
+    const status = table.cell(row, ...STATUS).toLowerCase()
+    if (NOT_BOOKED.has(status)) {
+      at(`${status}: moved no money, left out`)
+      continue
+    }
+    const day = dayOf(dateOf(row), order)
     if (day === undefined) {
-      at(`"${date}" is not a date: left out`)
+      at(`"${table.cell(row, ...DATE, ...DATE_MORE)}" is not a date: left out`)
       continue
     }
     let money: { amount: string; negative: boolean } | undefined
@@ -225,7 +246,8 @@ const csvStatement = (
         at("both paid out and paid in: left out")
         continue
       }
-      money = out ? { amount: out.amount, negative: !out.negative } : into
+      // The column says the direction: a bank that writes a debit as -12.50 still means money out.
+      money = out ? { amount: out.amount, negative: true } : into ? { amount: into.amount, negative: false } : undefined
     }
     if (!money) {
       at("no amount, or an amount of 0: left out")
@@ -236,11 +258,14 @@ const csvStatement = (
       at(`currency "${currency}" is no ISO 4217 code: left out`)
       continue
     }
-    currencies.add(currency)
+    walletCurrency ??= currency
+    if (currency !== walletCurrency) {
+      at(`in ${currency}, and the account is in ${walletCurrency}: left out`)
+      continue
+    }
     const description = table.cell(row, ...DESCRIPTION)
     const counterparty = table.cell(row, ...COUNTERPARTY)
     const reference = table.cell(row, ...REFERENCE)
-    const status = table.cell(row, ...STATUS).toLowerCase()
     const direction = money.negative ? "out" : "in"
     const twin = [day, direction, money.amount, currency, description, counterparty, reference].join("\n")
     const index = seen.get(twin) ?? 0
@@ -263,10 +288,8 @@ const csvStatement = (
       ),
     )
   }
-  const [first] = [...currencies]
-  if (currencies.size > 1) report(`amounts in ${[...currencies].join(", ")}: the account is kept in ${first}`)
   return {
-    wallet: walletOf(walletId, { name: account, kind: "bank", currency: first ?? fallback ?? "" }),
+    wallet: walletOf(walletId, { name: account, kind: "bank", currency: walletCurrency ?? fallback ?? "" }),
     transactions,
   }
 }
@@ -290,13 +313,16 @@ const decoded = (value: string) =>
 
 /**
  * OFX's elements as a tree. SGML (1.x) leaves a value's element unclosed (`<TRNAMT>-12.50`), XML (2.x) closes it:
- * an element followed by text is a value either way, and an aggregate is closed by its own end tag.
+ * an element followed by text is a value either way, and an aggregate is closed by its own end tag. An empty element
+ * no end tag closes (`<MEMO>` with nothing after it in SGML, `<MEMO/>`) is an empty value, never an aggregate that
+ * would swallow the rest of its transaction.
  */
 const ofxTree = (text: string): Node => {
   const root: Node = { tag: "", values: new Map(), children: [] }
   const stack: Node[] = [root]
   const body = text.slice(Math.max(0, text.search(/<OFX>/i)))
-  for (const [, slash, rawTag = "", rawValue = ""] of body.matchAll(/<(\/?)([A-Za-z0-9.]+)[^>]*>([^<]*)/g)) {
+  const closed = new Set([...body.matchAll(/<\/([A-Za-z0-9.]+)\s*>/g)].map((found) => (found[1] ?? "").toUpperCase()))
+  for (const [whole, slash, rawTag = "", rawValue = ""] of body.matchAll(/<(\/?)([A-Za-z0-9.]+)[^>]*>([^<]*)/g)) {
     const tag = rawTag.toUpperCase()
     const top = stack[stack.length - 1] as Node
     if (slash) {
@@ -305,6 +331,7 @@ const ofxTree = (text: string): Node => {
       continue
     }
     const value = decoded(rawValue)
+    if (/\/>/.test(whole.slice(0, whole.indexOf(">") + 1)) || (value === "" && !closed.has(tag))) continue
     if (value !== "") {
       if (!top.values.has(tag)) top.values.set(tag, value)
       continue
@@ -341,10 +368,11 @@ const ofxStatement = (
     return undefined
   }
   const bankId = from?.values.get("BANKID") ?? ""
-  const walletId = hashed("ofx:", [bankId, accountId])
   const hint = accountId.replace(/[^0-9A-Za-z]/g, "").slice(-4)
   const type = from?.values.get("ACCTTYPE")?.toLowerCase()
   const kind = card || type === "creditline" ? "card" : "bank"
+  // Never from the whole ACCTID: a card number's hash is guessed back in milliseconds from its known parts.
+  const walletId = hashed("ofx:", [bankId, card ? "card" : (type ?? ""), hint])
   const wallet = walletOf(walletId, {
     name: [institution, card ? "card" : type, `…${hint}`].filter(Boolean).join(" "),
     kind,
@@ -353,10 +381,16 @@ const ofxStatement = (
     ...(hint ? { number_hint: hint } : {}),
   })
   const transactions: EnvelopeRecord[] = []
+  const fitIds = new Map<string, number>()
   for (const one of all(statement, "STMTTRN")) {
     const value = (tag: string) => one.values.get(tag)
     const payee = first(one, "PAYEE")?.values.get("NAME")
-    const fitId = value("FITID")
+    const given = value("FITID")
+    // Some banks give two lines of one statement the same FITID: both are kept, the second numbered.
+    const twice = given === undefined ? 0 : (fitIds.get(given) ?? 0)
+    if (given !== undefined) fitIds.set(given, twice + 1)
+    if (twice > 0) report(`FITID ${given} names ${twice + 1} lines of this statement: each kept`)
+    const fitId = twice > 0 ? `${given}#${twice + 1}` : given
     const day = ofxDay(value("DTPOSTED"))
     const money = decimalOf(value("TRNAMT") ?? "", (value("TRNAMT") ?? "").includes(",") ? "," : ".")
     if (!fitId || day === undefined || !money) {
@@ -434,9 +468,14 @@ export const envelopeOfStatements = (
     }
     for (const { wallet, transactions: lines } of statements) {
       const held = wallets.get(wallet.external_id)
-      if (held && held.fields?.currency !== wallet.fields?.currency)
-        report(`the account is in ${held.fields?.currency} in an earlier file: kept as it was`)
-      else wallets.set(wallet.external_id, wallet)
+      if (held && held.fields?.currency !== wallet.fields?.currency) {
+        report(
+          `the account is in ${held.fields?.currency} in an earlier file and in ${wallet.fields?.currency} here: ` +
+            "this statement is not read; import each account into an account of its own",
+        )
+        continue
+      }
+      wallets.set(wallet.external_id, wallet)
       // An OFX line repeated by an overlapping download is one line: FITID names it.
       for (const line of lines) transactions.set(line.external_id, line)
     }

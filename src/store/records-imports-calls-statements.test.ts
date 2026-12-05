@@ -195,4 +195,68 @@ it("imports OFX 1.x and 2.x: a wallet per account, keyed by FITID, an overlappin
     description: "Tidewater Parking / Meter 18",
     counterparty_name: "Tidewater Parking",
   })
+  const stored = JSON.stringify([...wallets.items, ...parking.items])
+  expect(stored).not.toContain("4111000011119038")
+  expect(stored).not.toContain("000012345678")
+})
+
+it("reads the lines banks write oddly: an empty SGML value, a FITID twice, a debit written negative", async () => {
+  const { store } = await recordsFixture(handles)
+  const sgml = [
+    "OFXHEADER:100",
+    "DATA:OFXSGML",
+    "",
+    "<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>EUR",
+    "<BANKACCTFROM><BANKID>9999<ACCTID>ES0000001234<ACCTTYPE>CHECKING</BANKACCTFROM><BANKTRANLIST>",
+    "<STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20261201<TRNAMT>-.89<FITID>A1<MEMO>",
+    "<NAME>Kiosk Faro</STMTTRN>",
+    "<STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20261202<TRNAMT>-3.10<FITID>A2<NAME>Kiosk Faro</STMTTRN>",
+    "<STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20261202<TRNAMT>-3.10<FITID>A2<NAME>Kiosk Faro</STMTTRN>",
+    "</BANKTRANLIST></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>",
+  ].join("\n")
+  const ofx = await ingestStatements(store, sgml, { provider: "import", account: "faro", batchId: "b-1" })
+  expect(ofx).toMatchObject({ created: 4, refused: 0, errors: [] })
+  expect(issuesOf(ofx.export)).toEqual([[null, "FITID A2 names 2 lines of this statement"]])
+  const lines = await store.records.list({ provider: "import", account: "faro", type: "transaction" })
+  expect(lines.items.map(({ fields }) => [fields.amount, fields.counterparty_name]).sort()).toEqual([
+    ["0.89", "Kiosk Faro"],
+    ["3.10", "Kiosk Faro"],
+    ["3.10", "Kiosk Faro"],
+  ])
+
+  const csv = ["Date,Description,Paid out,Paid in", "02/12/2026,PARKING,-12.50,", "14/12/2026,REFUND,,7.00"].join("\n")
+  const read = await ingestStatements(store, csv, {
+    provider: "import",
+    account: "current",
+    batchId: "b-1",
+    currency: "GBP",
+  })
+  expect(read.errors).toEqual([])
+  const current = await store.records.list({ provider: "import", account: "current", type: "transaction" })
+  expect(current.items.map(({ fields }) => [fields.description, fields.direction]).sort()).toEqual([
+    ["PARKING", "out"],
+    ["REFUND", "in"],
+  ])
+})
+
+it("reads a fintech CSV: a date with its time, a declined line and another currency left out with a notice", async () => {
+  const { store } = await recordsFixture(handles)
+  const csv = [
+    "Type,Product,Started Date,Completed Date,Description,Amount,Fee,Currency,State,Balance",
+    "CARD_PAYMENT,Current,2026-11-30 10:15:03,2026-12-01 08:00:10,Harbour Bakery,-4.20,0.00,EUR,COMPLETED,95.80",
+    "CARD_PAYMENT,Current,2026-12-02 09:00:00,,Ferry Tickets,-30.00,0.00,EUR,DECLINED,95.80",
+    "CARD_PAYMENT,Current,2026-12-03 09:00:00,2026-12-03 09:00:01,Tidewater Parking,-6.00,0.00,USD,COMPLETED,95.80",
+    "TOPUP,Current,2026-12-04 12:00:00,2026-12-04 12:00:02,Top-up by card,50.00,0.00,EUR,COMPLETED,145.80",
+  ].join("\n")
+  const receipt = await ingestStatements(store, csv, { provider: "import", account: "fintech", batchId: "b-1" })
+  expect(receipt).toMatchObject({ created: 3, refused: 0, errors: [] })
+  expect(issuesOf(receipt.export)).toEqual([
+    [3, "declined"],
+    [4, "in USD, and the account is in EUR"],
+  ])
+  const lines = await store.records.list({ provider: "import", account: "fintech", type: "transaction" })
+  expect(lines.items.map(({ fields }) => [fields.date, fields.direction, fields.amount]).sort()).toEqual([
+    ["2026-12-01", "out", "4.20"],
+    ["2026-12-04", "in", "50.00"],
+  ])
 })

@@ -216,7 +216,7 @@ const csvCalls = (
     let at: number | undefined
     if (/^\d{10,13}$/.test(when)) at = when.length === 13 ? Number(when) : Number(when) * 1000
     else {
-      const [date = "", ...rest] = when.split(/[\sT]+/)
+      const [date = "", ...rest] = when.split(/\s+|T(?=\d)/)
       const day = dayOf(date, order)
       const clock = clockOf(rest.join(" ") || table.cell(row, ...CLOCK) || "00:00")
       if (day !== undefined && clock !== undefined) {
@@ -253,7 +253,7 @@ const datesOf = (text: string): string[] => {
   const table = tableOf(text, isHeader)
   if (!table) return []
   return table.rows
-    .map((row) => table.cell(row, ...WHEN).split(/[\sT]+/)[0] ?? "")
+    .map((row) => table.cell(row, ...WHEN).split(/\s+|T(?=\d)/)[0] ?? "")
     .filter((cell) => cell !== "" && !/^\d{10,13}$/.test(cell))
 }
 

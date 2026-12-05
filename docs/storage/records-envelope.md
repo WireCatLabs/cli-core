@@ -604,9 +604,11 @@ CSV statement, several of them, or a zip. Transactions are money: each is a prop
 (`review: proposal`), as a `transaction` sheet's are.
 
 - **OFX.** A `wallet` per `STMTRS` (`bank`; `card` for `ACCTTYPE` `CREDITLINE`) and `CCSTMTRS` (`card`):
-  `external_id` a hash of `BANKID` and `ACCTID`, `currency` its `CURDEF`, `institution` the `FI`'s `ORG`,
-  `number_hint` the last four characters of `ACCTID` (never the whole number). A `transaction` per `STMTTRN`:
-  `external_id` the wallet's and the `FITID`, `direction` from `TRNAMT`'s sign and `amount` without it, `booked_date`
+  `external_id` a hash of `BANKID`, the account type and the last four characters of `ACCTID` (never of the whole
+  number: a card number's hash is guessed back from its known parts), `currency` its `CURDEF`, `institution` the
+  `FI`'s `ORG`, `number_hint` those four characters. A `transaction` per `STMTTRN`:
+  `external_id` the wallet's and the `FITID` (a FITID the statement gives twice numbered `#2`, as an issue),
+  `direction` from `TRNAMT`'s sign and `amount` without it (`-.89` read too), `booked_date`
   the `DTPOSTED` day as the bank wrote it (its time and zone not read, so the day never moves), `date` the `DTUSER`
   day when given, `counterparty_name` `NAME` (or `PAYEE`'s), `description` `NAME / MEMO`, `reference` `REFNUM`, else
   `CHECKNUM`, else `SRVRTID`. A line in another `CURRENCY` is converted with its `CURRATE`, the original amount kept in
@@ -615,13 +617,19 @@ CSV statement, several of them, or a zip. Transactions are money: each is a prop
   Spanish names, separated by `,`, `;` or tabs, after any preamble. One `wallet` per import account (`external_id`
   `statement`, named after the account): a CSV names no account, so two accounts go into two import accounts.
   Amounts read `1,450.00`, `1.450,00`, `-12.50`, `(12.50)`, `12.50 DR`; the decimal mark is read from the file, and
-  one that uses both is refused. The currency comes from a currency column, else `currency`, else the file is
-  refused. Day and month order as the call log's. `external_id` is a hash of the day, direction, amount, currency,
+  one that uses both is refused. A paid out column is money out whatever its sign. The currency comes from a currency
+  column, else `currency`, else the file is refused; a line in another currency than the file's first is left out, as
+  an issue. A date cell with a time (`2026-11-30 10:15:03`) gives its day. A line whose status is `declined`,
+  `reverted`, `failed`, `cancelled` or `rejected` moved no money and is left out; `pending` is kept as pending. Day
+  and month order as the call log's. `external_id` is a hash of the day, direction, amount, currency,
   description, counterparty and reference, with the place among identical lines of the file, so two equal coffees
   of one day stay two and the same file again is `unchanged`.
 - **Lost.** Balances, the bank's transaction type (`SO`, `DEB`), categories. A CSV line with no amount, both paid out
   and paid in, or no date is an issue. A CSV with no counterparty column gives none: it is never guessed from the
-  description.
+  description. A statement whose account is already in the input in another currency is not read, as an issue.
+- **Known limits.** Files are read as UTF-8: an OFX 1.x file in `CHARSET:1252` or a CSV saved in Latin-1 keeps
+  `�` for its accented letters. A card CSV that writes charges as positive amounts reads them as money in. A
+  currency with no minor unit (JPY) converted from another gets two decimals.
 
 ## Phone data: SMS, calls, contacts
 
