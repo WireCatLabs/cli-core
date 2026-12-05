@@ -88,6 +88,10 @@ None open.
   hard condition that a first-use install never breaks a command; Anthropic over `fetch` and readers on first use
   are in; source maps first:
   [plans/2026-10-18-install-size.md](plans/2026-10-18-install-size.md#owners-decision-2026-11-26).
+- **CORE-74** · P2 · Debt: the user install grew from 50.9 MB (3.4.1, 2026-11-29) to 52.0 MB (3.14.3) and hit
+  the 52 MB ceiling in `scripts/install-size.json`. All of it is `@wirecat/cli-core` itself, no dependency grew: the
+  main bundle +0.82 MB, `dist/bundle/testing.js` +0.15 MB, `CHANGELOG.md` +0.12 MB (du on one machine; CI reads less).
+  #3754 takes the changelog out; the bundle keeps growing about 0.1 MB a day. CORE-3 has the plan.
 - **CORE-4** · P2 · 🟡 🚧 `fix/standards-vocabulary-paths` The audited personal-account result entities,
   examples and list queries are merged. Canonical command paths and removal of compatibility spellings ship in
   #1837 (owner, 2026-10-24); every CLI adopts them in the same-day cli-core raise. New bot query/schema gaps are separate

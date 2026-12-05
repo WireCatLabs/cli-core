@@ -1,0 +1,185 @@
+import { timezoneOf } from "@wirecat/cli-base/query"
+import { chunkHash } from "../conversations/chunks.js"
+import type { Id } from "../domain/models.js"
+import { isImportedProvider } from "../domain/providers.js"
+import type { Embedder } from "../embeddings/embed.js"
+import type { AccountKey, MessageStore } from "../store/store.js"
+import { localModel, type NotesEmbedded, type NotesEmbedOptions, stopsAt, withLocal } from "./notes-search.js"
+
+/** Messages read per page while looking for those without a current vector. */
+const MESSAGE_PAGE = 5_000
+
+/** Messages one local batch embeds: one short transaction writes each. */
+const PER_BATCH = 8
+
+export interface MessageVector {
+  messagePk: number
+  /** What is embedded: the message's text under its chat, sender and day. */
+  text: string
+  /** The message's own text, which its chunk spans. */
+  length: number
+  hash: string
+  occurredAt: number
+}
+
+/**
+ * A message as it is embedded: its chat title, sender and local day above its text. A short reply («уйдёт в 9:40»)
+ * says what it is about only through where it was said, so a question naming the chat or the month finds it by meaning.
+ * A renamed chat or sender changes the hash, and the message is embedded again.
+ */
+export const messagePassage = (
+  {
+    text,
+    chatTitle,
+    senderName,
+    sentAt,
+  }: { text: string; chatTitle: string | null; senderName: string | null; sentAt: number },
+  zone: string,
+): string => {
+  const day = new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(sentAt)
+  const head = [chatTitle?.trim(), senderName?.trim(), day].filter(Boolean).join(" · ")
+  return `${head}\n${text}`
+}
+
+/**
+ * The messages of the account, or of one chat, whose own vector is missing or older than their text: at most
+ * `budget` of them in hand, and how many more there are. Gone messages lose their chunks first.
+ */
+export const messagesWithoutVector = async (
+  store: MessageStore,
+  account: AccountKey,
+  { chatId, model, budget, check }: { chatId?: Id; model: string; budget: number; check?: () => void },
+): Promise<{ items: MessageVector[]; beyond: number }> => {
+  await store.vectors.dropGoneMessages(account)
+  const items: MessageVector[] = []
+  const zone = timezoneOf()
+  let beyond = 0
+  let after = 0
+  for (;;) {
+    check?.()
+    const page = await store.vectors.messagesToEmbed(account, {
+      ...(chatId === undefined ? {} : { chatId }),
+      model,
+      after,
+      limit: MESSAGE_PAGE,
+    })
+    const last = page.at(-1)
+    if (!last) break
+    after = last.messagePk
+    for (const one of page) {
+      const passage = messagePassage(one, zone)
+      const hash = chunkHash(passage)
+      if (hash === one.hash && one.embedded) continue
+      if (items.length < budget)
+        items.push({ messagePk: one.messagePk, text: passage, length: one.text.length, hash, occurredAt: one.sentAt })
+      else beyond++
+    }
+  }
+  return { items, beyond }
+}
+
+/** Embeds `items` batch by batch, each message's chunk saved with its vector; how many were done before `stop`. */
+export const embedMessageVectors = async (
+  store: MessageStore,
+  account: AccountKey,
+  items: MessageVector[],
+  { key, dims, perBatch }: { key: string; dims: number; perBatch: number },
+  embedder: Embedder,
+  check: (() => void) | undefined,
+  stop: () => boolean,
+): Promise<number> => {
+  for (let at = 0; at < items.length; at += perBatch) {
+    check?.()
+    if (stop()) return at
+    const batch = items.slice(at, at + perBatch)
+    const vectors = await embedder.embed(
+      batch.map(({ text }) => text),
+      "passage",
+    )
+    await store.vectors.saveMessageVectors(
+      account,
+      key,
+      dims,
+      batch.map(({ messagePk, hash, length, occurredAt }, index) => ({
+        messagePk,
+        hash,
+        length,
+        occurredAt,
+        vector: vectors[index] as Float32Array,
+      })),
+    )
+  }
+  return items.length
+}
+
+/**
+ * Embeds the messages of import-only accounts (a WhatsApp chat, SMS, LinkedIn imported as records) as a messenger's
+ * refresh embeds its own. No messenger CLI syncs those accounts, so without this they are found by words only.
+ */
+export const embedImportedMessages = async (
+  store: MessageStore,
+  {
+    model: choice,
+    maxChunks = Number.POSITIVE_INFINITY,
+    env,
+    threads,
+    command,
+    deadline,
+    signal,
+  }: NotesEmbedOptions & { command?: string } = {},
+): Promise<NotesEmbedded> => {
+  const { model, directory, key, engine } = localModel(choice, env, command)
+  const accounts = (await store.accounts.accounts()).filter(({ provider }) => isImportedProvider(provider))
+  const pending: { account: AccountKey; items: MessageVector[] }[] = []
+  let total = 0
+  for (const account of accounts) {
+    const { items, beyond } = await messagesWithoutVector(store, account, {
+      model: key,
+      budget: Math.max(0, maxChunks - total),
+    })
+    total += items.length + beyond
+    if (items.length) pending.push({ account, items })
+  }
+  if (pending.length === 0) return { model: model.id, embedded: 0, left: total > 0 }
+  const until = stopsAt(deadline)
+  let slowest = 0
+  let last: number | undefined
+  let stopped: "deadline" | "cancelled" | undefined
+  const stop = () => {
+    const now = Date.now()
+    if (last !== undefined) slowest = Math.max(slowest, now - last)
+    last = now
+    if (signal?.aborted) stopped = "cancelled"
+    else if (now + slowest >= until) stopped = "deadline"
+    return stopped !== undefined
+  }
+  const embedded = await withLocal(
+    model,
+    directory,
+    threads,
+    async (embedder) => {
+      let done = 0
+      for (const { account, items } of pending) {
+        done += await embedMessageVectors(
+          store,
+          account,
+          items,
+          { key, dims: model.dims, perBatch: PER_BATCH },
+          embedder,
+          undefined,
+          stop,
+        )
+        if (stopped) break
+      }
+      return done
+    },
+    undefined,
+    engine,
+  )
+  return {
+    model: model.id,
+    embedded,
+    left: embedded < total,
+    ...(stopped ? { stopped, remaining: total - embedded } : {}),
+  }
+}

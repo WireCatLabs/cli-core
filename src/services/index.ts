@@ -584,6 +584,7 @@ export {
   type MemoriesQuery,
   searchMemoriesQuery,
 } from "./memories-search.js"
+export { embedImportedMessages } from "./message-vectors.js"
 export type { MeaningLane, MeaningSkipped } from "./messages-discovery.js"
 export { meaningLane } from "./messages-meaning.js"
 export type { QueryMetadata, SearchCoverage } from "./messages-search.js"
