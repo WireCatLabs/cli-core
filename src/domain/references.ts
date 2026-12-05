@@ -14,6 +14,11 @@ export type Reference =
   | { type: "contact"; provider: string; id: string }
   /** One item of a tracker's copy in one account: `kind` is the tracker's (`issue`, `comment`), `id` its external id. */
   | { type: "tracker"; provider: string; account: string; kind: TrackerKind; id: string }
+  /**
+   * One row of a code host's copy in one account: `repository` is the repository's external id, `id` the row's own
+   * (the repository's again for `kind` `repository`), so each kind names one id space.
+   */
+  | { type: "code"; provider: string; account: string; kind: CodeRefKind; repository: string; id: string }
   | { type: SimpleReference; id: string }
   /** A notes folder, or one subfolder of it: `path` is inside the folder, `null` the folder itself. */
   | { type: "folder"; id: string; path: string | null }
@@ -52,6 +57,21 @@ export const SIMPLE_REFERENCES = [
 export type SimpleReference = (typeof SIMPLE_REFERENCES)[number]
 
 export type RefKindName = Exclude<Reference["type"], "entity">
+
+/** What a `code:` ref names; a comment by its kind, each kind its own id space at the provider (docs/dev/CODE.md). */
+export const CODE_REF_KINDS = [
+  "repository",
+  "revision",
+  "ref",
+  "change",
+  "review",
+  "release",
+  "conversation-comment",
+  "line-comment",
+  "revision-comment",
+  "release-comment",
+] as const
+export type CodeRefKind = (typeof CODE_REF_KINDS)[number]
 
 /** @experimental */
 export interface RefKindSpec<R extends Reference = Reference> {
@@ -95,6 +115,7 @@ const folderPath = (path: string): string | null => {
 }
 
 const TRACKER_SHAPE = "tracker:<provider>/<account>/<kind>/<id>"
+const CODE_SHAPE = "code:<provider>/<account>/<kind>/<repository>/<id>, or code:<provider>/<account>/repository/<id>"
 const MEETING_SHAPE = "meeting:<account>/<meeting>[/<transcript>[/<cue>]] with safe integer ids"
 
 const kind = <R extends Reference>(spec: RefKindSpec<R>) => spec as unknown as RefKindSpec
@@ -169,6 +190,27 @@ export const REF_KINDS: readonly RefKindSpec[] = [
       return { type: "tracker", provider, account, kind, id }
     },
     format: ({ provider, account, kind, id }) => `tracker:${encoded(provider, account, kind, id)}`,
+  }),
+  kind<Extract<Reference, { type: "code" }>>({
+    prefix: "code",
+    type: "code",
+    shape: CODE_SHAPE,
+    parse: (rest, text) => {
+      const own = rest.split("/")[2] === "repository"
+      const [provider, account, kind, repository, id] = parts(rest, own ? 4 : 5, text, CODE_SHAPE) as [
+        string,
+        string,
+        CodeRefKind,
+        string,
+        string | undefined,
+      ]
+      if (!(CODE_REF_KINDS as readonly string[]).includes(kind)) throw malformed(text, CODE_SHAPE)
+      return { type: "code", provider, account, kind, repository, id: id ?? repository }
+    },
+    format: ({ provider, account, kind, repository, id }) =>
+      kind === "repository"
+        ? `code:${encoded(provider, account, kind, repository)}`
+        : `code:${encoded(provider, account, kind, repository, id)}`,
   }),
   kind<Extract<Reference, { type: "folder" }>>({
     prefix: "folder",

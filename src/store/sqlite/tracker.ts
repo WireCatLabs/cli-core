@@ -8,18 +8,7 @@ import {
   trackerParentOf,
   trackerTitleOf,
 } from "../../domain/tracker.js"
-import { START_LETTERS } from "../../search/stem.js"
-import {
-  aloneProbeOf,
-  clauseIn,
-  clausesOf,
-  type Probe,
-  probeOf,
-  type QueryWord,
-  type StoredWord,
-  tokensOf,
-  wordMatches,
-} from "../../search/word-match.js"
+import { clauseIn, type QueryWord, type StoredWord, tokensOf, wordMatches } from "../../search/word-match.js"
 import type { CacheDatabase } from "../driver.js"
 import { fold, normalize } from "../normalize.js"
 import type { AccountKey } from "../types.js"
@@ -42,6 +31,7 @@ import {
 } from "./tracker-chunks.js"
 import { read, write } from "./transaction.js"
 import { dropUnusedVectors } from "./vector-index.js"
+import { wordQueryOf } from "./word-query.js"
 import { SOURCE_WORDS } from "./words.js"
 
 /** A live issue before a deleted one; `kind = 'issue'` is written out, or SQLite cannot use the partial index. */
@@ -295,36 +285,6 @@ const deleteComments = (database: CacheDatabase, accountId: number, issues: read
     .all(now, accountId, JSON.stringify(issues))
     .map((row) => Number(row.id))
   dropTrackerChunks(database, ids)
-}
-
-/**
- * The words as clauses for `clauseIn`, and the index expression that finds the rows they could match: a word, a word
- * it begins, or a word that begins with its stem. A Snowball stem begins its word, but for the English `y` it turns to
- * `i` (`compani`), so a stem ending in `i` is looked up without it.
- */
-const queryOf = (words: readonly string[], exact: boolean, corrections: ReadonlyMap<string, string[]> = new Map()) => {
-  const tokens = clausesOf(words)
-  const alone = tokens.length === 1 && tokens[0]?.length === 1
-  const clauses: QueryWord[][] = tokens.map((clause) =>
-    clause.map(
-      (token) => corrections.get(normalize(token))?.map(probeOf) ?? [alone ? aloneProbeOf(token) : probeOf(token)],
-    ),
-  )
-  if (!clauses.length) return undefined
-  const termOf = ({ literal, stems, start }: Probe) => {
-    const terms = new Set([exact || !start ? `"${literal}"` : `"${literal}"*`])
-    if (!exact)
-      for (const stem of stems) {
-        const begins = stem.endsWith("i") ? stem.slice(0, -1) : stem
-        if (begins.length >= START_LETTERS) terms.add(`"${begins}"*`)
-      }
-    return terms.size > 1 ? `(${[...terms].join(" OR ")})` : [...terms].join("")
-  }
-  const expressions = clauses.map(
-    (clause) =>
-      `(${clause.map((word) => (word.length > 1 ? `(${word.map(termOf).join(" OR ")})` : termOf(word[0] as Probe))).join(" AND ")})`,
-  )
-  return { clauses, match: (anyWord: boolean) => expressions.join(anyWord ? " OR " : " AND ") }
 }
 
 export const trackerStoreOver = (context: StoreContext): TrackerStore => {
@@ -671,9 +631,9 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
     respell = true,
   }: TrackerSearch) => {
     const fixes = await respelledWords(context, words, SOURCE_WORDS.tracker, exact || !respell)
-    const query = queryOf(words, exact, fixes)
+    const query = wordQueryOf(words, exact, fixes)
     if (!query) return { items: [], hasMore: false }
-    const excluded = queryOf(without, exact)?.clauses ?? []
+    const excluded = wordQueryOf(without, exact)?.clauses ?? []
     const most = Math.min(Math.max(limit ?? 100, 1), MOST)
     const scoped = accounts?.map((one) => findAccountPk(context, one)).filter((one) => one !== undefined) ?? []
     if (accounts !== undefined && !scoped.length) return { items: [], hasMore: false }

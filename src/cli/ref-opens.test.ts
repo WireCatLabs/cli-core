@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { type Command, Command as CommanderCommand } from "commander"
 import { expect, it } from "vitest"
+import { addCodeCommands } from "../code/cli/index.js"
 import { PROVIDERS } from "../domain/providers.js"
 import { expected, type Manifest } from "../parity/manifest.js"
 import { addTrackerCommands } from "../tracker/cli/index.js"
@@ -57,10 +58,24 @@ addTrackerCommands(tracker, {
   },
 })
 
-it.each(opensOf("tracker"))("%s opens a %s with the shared tracker command, taking the ref alone", (_, __, words) => {
+// gthb mounts the code kit beside the tracker's commands, under its own word for a change.
+addCodeCommands(tracker, {
+  app: { ...app, command: "tracker" },
+  open: async () => {
+    throw new Error("no store in this test")
+  },
+  words: { one: "pull request", many: "pulls" },
+})
+
+const TRACKER_SAMPLE: Record<string, string> = {
+  tracker: "tracker:linear/user-1/issue/issue-1",
+  code: "code:github/user-1/change/repo-1/pr-1",
+}
+
+it.each(opensOf("tracker"))("%s opens a %s with the shared tracker command, taking the ref alone", (_, kind, words) => {
   const command = commandAt(tracker, words) as Command
   expect(command).toBeDefined()
-  const { operands, unknown } = command.parseOptions(["tracker:linear/user-1/issue/issue-1"])
+  const { operands, unknown } = command.parseOptions([TRACKER_SAMPLE[kind] as string])
   expect(unknown).toEqual([])
   expect(operands).toHaveLength(1)
   expect(command.registeredArguments.filter((argument) => argument.required)).toHaveLength(1)

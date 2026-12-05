@@ -1,9 +1,12 @@
 # Code
 
 **Status: the tables (store version 83, G4-1), the port and source kit, `store.code` and `syncCode` with its contract
-are built (G4-3); reads, search and mentions are design.** Each part's implementation notes below say what was built and
-where it departs from this page: [G4-1](#implementation-notes-g4-1), [port and kit](#implementation-notes-port-and-kit),
-[store writer](#implementation-notes-store-writer-and-reads), [sync engine](#implementation-notes-sync-engine). It
+are built (G4-3); search by words, the `code` lane of `search all`, `code:` refs and the `search`/`show` command kit are
+built (part of G4-5); meaning search, the query fields, the other reads and mentions are design.** Each part's
+implementation notes below say what was built and where it departs from this page:
+[G4-1](#implementation-notes-g4-1), [port and kit](#implementation-notes-port-and-kit),
+[store writer](#implementation-notes-store-writer-and-reads), [sync engine](#implementation-notes-sync-engine),
+[search by words](#implementation-notes-search-by-words). It
 settles the provider-neutral code domain that a code-host CLI (github-cli first, then GitLab, Gerrit, Mercurial,
 Subversion, Perforce) writes an adapter for: the tables, the indexes, search, the port, the sync engine, the contract
 kit and the commit graph. It answers gap items G4, G14 and the cli-core part of G5 of the [GitHub CLI
@@ -1385,6 +1388,32 @@ beside the source kit, `@experimental`), and the fake's sync faults `review`, `g
   GitHub charges a request a commit for its files; a pull request's files already cover its commits (owner, 2026-12-05).
 - **Left to G4-4**: the merge method and the rebase-match rule, release revisions as `contains` relations, and the
   ancestry read. **Left to a later change**: `git log --numstat` from a linked clone.
+
+### Implementation notes (search by words)
+
+The part of G4-5 that makes synced pull requests findable (github-cli issue #17, 2026-12-05): after a complete sync,
+107 pull requests could not be found by any local search, since nothing read the word indexes.
+
+- **Built.** `store.code.find` (`src/store/sqlite/code-find.ts`): words over changes (title and body), reviews (body),
+  change comments (body) and releases (name and notes), matched as `store.tracker.find` matches (`wordQueryOf`,
+  `src/store/sqlite/word-query.ts`, moved out of the tracker's store; respelling over `SOURCE_WORDS.code`). Each
+  index is read by `codeWordHitsSql` (`code-queries.ts`, planned by the Q4 case in `code-indexes.test.ts`), its
+  candidates checked word by word and ranked in its own order, and the lists merged by reciprocal rank. The `code`
+  lane (`src/services/search-all-code.ts`), a `code` kind in `KINDS` and github's entry
+  (`kinds: ["tracker", "documents", "code"]`, `opens.code: "pulls show"`), the `code:` ref kind, its summaries reader
+  (`ref-summaries.ts`) and `codeReferenceOf` (`ref-arguments.ts`). `oneHitPerItem` moved to `search-all-rank.ts`.
+- **The command kit.** `addCodeCommands(program, { app, open, words: { one, many } })` (`src/code/cli/index.ts`)
+  mounts `<many> search <words…>` (paged as `issues search`) and `<many> show <owner/name#n | code: ref>`: the change,
+  its live reviews and comments from the store, no diff; a review's or a change comment's ref opens its change, a
+  release's ref the release. `open` takes a `TrackerRun`, so a CLI passes the one it has. Reads behind `show`:
+  `store.code.discussion`, `parentChange`, `release` (`code-discussion.ts`).
+- **Words only.** No chunks or vectors: the lane answers `code: { by: "words", meaningSkipped }`. No query fields
+  beyond the words, `OR`, `-` and phrases; a field (`from:`, `repo:`) skips the lane with the reason.
+- **Left out.** Revisions (their messages would fill each candidate cap, and no command opens one yet) and comments on
+  a revision or a release (no command opens them): `find` reads only `commentable_type = 'code_change'`. The trigram
+  title pieces (`code_change_titles_fts`) are not read. A comment of a deleted change is still summarised as available.
+- **Older builds.** A build without the `code` kind refuses github's stored entry and keeps its own seeded one, so it
+  reads github's issues and READMEs as before and no code lane.
 
 ## Other providers
 

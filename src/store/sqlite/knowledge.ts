@@ -373,6 +373,7 @@ export const knowledgeStoreOver = (context: StoreContext): KnowledgeStore => {
       parsed.type === "event" ||
       parsed.type === "meeting" ||
       parsed.type === "tracker" ||
+      parsed.type === "code" ||
       isBusinessType(parsed.type)
     )
       return undefined

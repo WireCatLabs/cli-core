@@ -36,6 +36,7 @@ export const SOURCE_WORDS = {
   memories: ["memory_words"],
   tasks: ["task_words"],
   tracker: ["tracker_item_words"],
+  code: ["code_change_words", "code_review_words", "code_comment_words", "code_release_words"],
   posts: ["content_post_words"],
   crmFiles: ["crm_file_words"],
   transcripts: ["transcript_words"],

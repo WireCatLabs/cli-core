@@ -65,6 +65,60 @@ export const releaseByTagSql = (repositoryId: number, tagName: string): CodeSql 
   params: [repositoryId, tagName],
 })
 
+/** The texts `store.code.find` reads, each its own word index (docs/dev/CODE.md, "Search"). */
+export type CodeWordIndex = "change" | "review" | "comment" | "release"
+
+const WORD_HITS: Record<CodeWordIndex, { index: string; from: string; filter: string }> = {
+  change: {
+    index: "code_change_words",
+    from: "JOIN code_changes x ON x.id = w.rowid JOIN code_repositories r ON r.id = x.repository_id",
+    filter: "",
+  },
+  review: {
+    index: "code_review_words",
+    from:
+      "JOIN code_reviews x ON x.id = w.rowid JOIN code_changes c ON c.id = x.change_id " +
+      "JOIN code_repositories r ON r.id = c.repository_id",
+    filter: " AND c.deleted_at IS NULL",
+  },
+  // Only a change's comments: a revision's or a release's has no command that opens it yet.
+  comment: {
+    index: "code_comment_words",
+    from:
+      "JOIN code_comments x ON x.id = w.rowid JOIN code_changes c ON c.id = x.commentable_id " +
+      "JOIN code_repositories r ON r.id = x.repository_id",
+    filter: " AND +x.commentable_type = 'code_change' AND c.deleted_at IS NULL",
+  },
+  release: {
+    index: "code_release_words",
+    from: "JOIN code_releases x ON x.id = w.rowid JOIN code_repositories r ON r.id = x.repository_id",
+    filter: "",
+  },
+}
+
+/**
+ * One word index's live rows that may hold the words, in the index's own order, at most `limit`: of a live, active
+ * repository, a review's or a comment's change live too; `accountIds` absent, every account's. The filters beside the
+ * hits carry a unary `+`, so SQLite reads the index first and each row by its id (docs/dev/CODE.md, "Word hits join by
+ * id").
+ */
+export const codeWordHitsSql = (
+  kind: CodeWordIndex,
+  match: string,
+  accountIds: readonly number[] | undefined,
+  limit: number,
+): CodeSql => {
+  const { index, from, filter } = WORD_HITS[kind]
+  const accounts = accountIds === undefined ? "" : ` AND +x.account_id IN (${accountIds.map(() => "?").join(", ")})`
+  return {
+    sql:
+      `SELECT x.id FROM (SELECT rowid, rank FROM ${index} WHERE ${index} MATCH ?) w ${from} ` +
+      `WHERE +x.deleted_at IS NULL AND +r.deleted_at IS NULL AND +r.status = 'active'${filter}${accounts} ` +
+      "ORDER BY w.rank, x.id DESC LIMIT ?",
+    params: [match, ...(accountIds ?? []), limit],
+  }
+}
+
 /**
  * The changes that brought a full sha, each once with the first route that found it: a revision the change holds (1),
  * one it landed as (2), and the change's own merge revision (3, the only route before `merge_method` is known).
