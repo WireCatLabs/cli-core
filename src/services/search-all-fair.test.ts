@@ -50,6 +50,36 @@ describe("search all's first page across kinds", () => {
     expect(refs(page)).toEqual([...documents.map(({ ref }) => ref), "event:0"])
   })
 
+  it("**keeps a hit only words found under a hit words and meaning found above it**, with every word", () => {
+    const cosines = new Map<string, number>([
+      ["document:0", 0.5],
+      ["document:1", 0.39],
+      ["document:2", 0.41],
+    ])
+    const top = hit("document", "document:0")
+    const version = hit("document", "document:1", { foundBy: ["words", "meaning"] })
+    const other = hit("document", "document:2")
+    const stem = hit("document", "document:3", { foundBy: ["words"] })
+
+    expect(refs(oneList([[top, version, other, stem]], cosines, true))).toEqual([
+      "document:0",
+      "document:1",
+      "document:3",
+      "document:2",
+    ])
+  })
+
+  it("still lifts an exact phrase only words found over hits only meaning found", () => {
+    const cosines = new Map<string, number>([
+      ["meeting:0", 0.4],
+      ["meeting:1", 0.36],
+    ])
+    const lane = [hit("document", "meeting:0"), hit("document", "meeting:1")]
+    const phrase = hit("document", "meeting:2", { foundBy: ["words"] })
+
+    expect(refs(oneList([[...lane, phrase]], cosines, true))).toEqual(["meeting:0", "meeting:2", "meeting:1"])
+  })
+
   it("**does not lead with a source's best hit far under the best cosine**", () => {
     const cosines = new Map<string, number>()
     const documents = listOf("document", [0.8, 0.79], cosines)

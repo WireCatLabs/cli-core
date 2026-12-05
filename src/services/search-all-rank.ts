@@ -130,11 +130,18 @@ export const oneList = (lists: SearchAllItem[][], cosines: Map<string, number>, 
     everyWord && item.foundBy?.some((by) => by !== "meaning") ? EVERY_WORD_GAIN : 0
   for (const list of lists) {
     let above = Number.NEGATIVE_INFINITY
+    // A hit only words found never passes a hit its source ranked above it that words found too: both hold the
+    // words, and meaning agrees with the other. A stem match («instalment» for «installer») stood above the version
+    // that answered (2026-12-06 replay). Over hits only meaning found it still gains: an exact phrase is evidence.
+    let wordsFloor = Number.POSITIVE_INFINITY
     list.forEach((item, rank) => {
       const key = hitKey(item)
-      above = cosines.get(item.ref) ?? above
+      const own = cosines.get(item.ref)
+      above = own ?? above
+      const cosine = own === undefined ? Math.min(above + gain(item), wordsFloor) : own + gain(item)
+      if (gain(item) && Number.isFinite(cosine)) wordsFloor = Math.min(wordsFloor, cosine)
       const held = place.get(key)
-      if (!held || rank < held.rank) place.set(key, { item, rank, cosine: above + gain(item) })
+      if (!held || rank < held.rank) place.set(key, { item, rank, cosine })
     })
   }
   const placed = [...place.values()]
