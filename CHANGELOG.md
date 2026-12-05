@@ -36,6 +36,13 @@ shape of this file.
 - **`fakeDeviceFlow()` in `@wirecat/cli-core/testing`:** a device-flow server as a `fetch`, GitHub's flavour by
   default (errors answered with 200): pending, `slow_down`, approval, expiry, refusal, device sign-in off, and
   refresh tokens that work once.
+- **A lead without a contact is a client of its own, so a call from its number finds it.** `CrmItem.contactPhones`
+  carries a lead's own phones. A lead that names no contact and has a phone becomes an identity
+  `<account>/lead/<id>`, named by `contactName`, on a person related to the lead with role `contact`. The people
+  scan treats two leads on one number as one client asking again, not as a company's line, so a caller's mobile joins
+  all of them (scan rules 10: the next scan reads everything once). A landline still joins no one. A lead the CRM
+  deleted, or that left the copy's users, gives up its phones. Before, a client who only ever left leads stayed a
+  bare number on every call.
 
 ### Fixed
 
@@ -45,6 +52,17 @@ shape of this file.
 - **A token answer with an OAuth `error` and HTTP 200 is a refused sign-in (`oauth.expired`), not an unreadable
   answer (`oauth.invalid-response`).** GitHub refuses a used or revoked refresh token that way. A provider's
   `refresh_token_expires_in` is kept as the entry's `refreshExpiresAt`.
+- A code sync's `saved` for changes counts the changes, not the files, commits, reviews and comments a source gave
+  with them (`CodeChange.parts`): 4 pull requests saved read as 4, not 17.
+- **Leads on one mobile are one client only under one name.** Two leads with different names on one number are a
+  shared line, as two CRM contacts are, so a secretary or a broker who leaves leads for several clients from one
+  mobile is not joined into one person. A lead without a name goes with the others. A client with many leads counts
+  once against the limit of six people on one number, so their call still joins all of them (scan rules 11).
+- **The package users install leaves out CHANGELOG.md.** Nothing runs it, and it took 1.7 MB of every install: 3.14.4
+  measured 52.0 MB against the 52 MB ceiling, now 50.4 MB. The `-dev` package still has it.
+- **Two people joined into one keep a name.** The person that stays is the older one, often a caller known only by
+  number; it now takes the other person's name when it has none (never the owner's). Before, a CRM contact joined to
+  its caller lost its name on the call and in `people` lists.
 
 ## 3.14.3 — 05.12.2026
 

@@ -4,6 +4,7 @@ import { fullFormKey, nameSkeletons, variantKey } from "../../domain/name-varian
 import { BARE_INTERNATIONAL_PROVIDERS, isMobilePhone, nationalPhone, storedPhone } from "../../domain/phones.js"
 import type { CacheDatabase } from "../driver.js"
 import type { IdentityLinkSignal, MatchScan, SharedMailbox } from "../identity-links.js"
+import { fold } from "../normalize.js"
 import { type LinkIndex, linkIndex, linkRows, settleLinks } from "./identity-link-rows.js"
 import { type Opening, openIdentityLink } from "./identity-proposals.js"
 import type { Author } from "./memories.js"
@@ -28,7 +29,7 @@ const MOST_SHARING = 6
 const CURSOR = "people.scan"
 
 /** Raised when a rule changes what a pass finds in values nobody touched: the next pass then reads everything once. */
-const RULES = 10
+const RULES = 11
 
 /**
  * A shared mailbox says little alone, so its proposal is scored by what else the two people have in common.
@@ -79,6 +80,28 @@ export const oneHolderPerSource = (holders: Holder[]): boolean => {
  */
 const isLeadList = (list: string): boolean => list.endsWith("/lead/")
 
+/**
+ * The owner's ruling (2026-12-05): leads on one number are one client only when they name one person or none. A
+ * secretary or a broker who leaves leads for several clients from one mobile is a shared line.
+ */
+const leadsNameOthers = (holders: Holder[]): boolean =>
+  new Set(
+    holders
+      .filter(({ list, name }) => isLeadList(list) && name?.trim())
+      .map(({ name }) => fullFormKey(name) ?? fold(name as string).trim()),
+  ).size > 1
+
+/**
+ * How many people a number is shared by: the people of a lead client asking again count once, so a client with
+ * many leads still reaches their call.
+ */
+const candidatesOf = (people: Map<number, number>, holders: Holder[]): number => {
+  const leadOnly = [...people.values()].filter((identity) =>
+    holders.some((holder) => holder.identity === identity && isLeadList(holder.list)),
+  ).length
+  return leadOnly > 1 ? people.size - leadOnly + 1 : people.size
+}
+
 /** Safe option until the owner rules: an address more than two people have is shared, so it proposes. */
 const addressGroupJoins = (people: number): boolean => people <= 2
 
@@ -90,6 +113,8 @@ export interface Holder {
   list: string
   /** An organization holds this identity: its number or address is the company's. */
   company: boolean
+  /** Read only for a CRM lead's client: leads on one number are one client only under one name. */
+  name?: string
 }
 
 /** A bot or a service account shares its number or address with whoever runs it; it is nobody's person. */
@@ -103,7 +128,7 @@ const COMPANY = "EXISTS (SELECT 1 FROM organization_identities o WHERE o.identit
  * two of its accounts on one number are a number that changed hands, not a company's line.
  */
 export const sharedLine = (context: StoreContext, holders: Holder[]): boolean => {
-  if (holders.some(({ company }) => company)) return true
+  if (holders.some(({ company }) => company) || leadsNameOthers(holders)) return true
   const seen = new Map<string, number>()
   for (const { identity, provider, list } of holders) {
     if (
@@ -173,6 +198,7 @@ const holderOf = (row: Record<string, unknown>): Holder => {
     externalId: String(row.external_id),
     list: `${provider}:${String(row.external_id).replace(/[^/]*$/u, "")}`,
     company: row.company === 1,
+    ...(typeof row.name === "string" ? { name: row.name } : {}),
   }
 }
 
@@ -209,7 +235,7 @@ export const phoneHolders = (database: CacheDatabase): Holders => {
   const countries = storePhoneCountries(database)
   for (const row of database
     .prepare(
-      `SELECT i.id, i.provider, i.external_id, i.phone, i.metadata, ${COMPANY} FROM identities i ` +
+      `SELECT i.id, i.provider, i.external_id, i.name, i.phone, i.metadata, ${COMPANY} FROM identities i ` +
         "JOIN identity_links l ON l.identity_id = i.id WHERE (i.provider = 'phone' OR i.phone IS NOT NULL OR " +
         `(json_valid(i.metadata) AND json_extract(i.metadata, '$.phones') IS NOT NULL)) AND ${NOT_A_BOT} ORDER BY i.id`,
     )
@@ -372,8 +398,8 @@ const proposeEachPair = (pass: Pass, people: Map<number, number>, signal: Identi
       })
 }
 
-const tooMany = (pass: Pass, people: Map<number, number>, reason: string, signal: string): boolean => {
-  if (people.size <= MOST_SHARING) return false
+const tooMany = (pass: Pass, people: Map<number, number>, reason: string, signal: string, count = people.size) => {
+  if (count <= MOST_SHARING) return false
   pass.result.skipped.push({ persons: [...people.keys()].map(String), signal, reason })
   return true
 }
@@ -388,7 +414,7 @@ const skipShared = (pass: Pass, people: Map<number, number>, signal: string) =>
  */
 const samePhone = (pass: Pass, phone: string, holders: Holder[]) => {
   const people = peopleOf(pass.context, holders)
-  if (people.size < 2 || tooMany(pass, people, "identity.shared-phone", "phone")) return
+  if (people.size < 2 || tooMany(pass, people, "identity.shared-phone", "phone", candidatesOf(people, holders))) return
   if (sharedLine(pass.context, holders)) return skipShared(pass, people, "phone")
   if (!(people.size === 2 || oneHolderPerSource(holders)) || !phonePairJoins(phone, holders))
     return proposeEachPair(pass, people, "phone")

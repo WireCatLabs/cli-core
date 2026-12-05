@@ -21,12 +21,14 @@ export const keptOf = (dir: string): Set<string> =>
   new Set((JSON.parse(readFileSync(join(dir, BY_PATH), "utf8")) as { keep: string[] }).keep)
 
 /**
- * What users do not get: the type files, every map, the sources the maps point at, and the tsc output outside
- * `dist/bundle/` except what `kept` names.
+ * What users do not get: the type files, every map, the sources the maps point at, the tsc output outside
+ * `dist/bundle/` except what `kept` names, and the changelog, which nothing runs and which took 1.7 MB of every
+ * install (3.14.4 went over the install-size ceiling by it).
  */
 export const developerOnly =
   (kept: ReadonlySet<string>) =>
   (path: string): boolean =>
+    path === "CHANGELOG.md" ||
     path.startsWith("src/") ||
     /\.d\.ts$|\.d\.ts\.map$|\.js\.map$/.test(path) ||
     (/^dist\/.*\.js$/.test(path) && !path.startsWith("dist/bundle/") && !kept.has(path))

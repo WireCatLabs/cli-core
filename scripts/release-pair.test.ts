@@ -69,8 +69,10 @@ describe("the release pair", () => {
     expect(pairProblems(lean(), changed, "2.1.0")).toEqual(["package.json differs in more than the version"])
   })
 
-  it("leaves out of the user package exactly the types, the maps, src/ and the unbundled .js nothing starts", () => {
+  it("leaves out of the user package exactly the types, the maps, src/, the unbundled .js nothing starts and the changelog", () => {
     const paths = [
+      "CHANGELOG.md",
+      "README.md",
       "dist/a.d.ts",
       "dist/a.d.ts.map",
       "dist/a.js.map",
@@ -82,6 +84,7 @@ describe("the release pair", () => {
       "schemas/a.json",
     ]
     expect(paths.filter(developerOnly(new Set(["dist/embeddings/child.js"])))).toEqual([
+      "CHANGELOG.md",
       "dist/a.d.ts",
       "dist/a.d.ts.map",
       "dist/a.js.map",
