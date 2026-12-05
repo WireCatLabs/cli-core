@@ -5,6 +5,26 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.14.5 — 05.12.2026
+
+### Added
+
+- **Payments, bank statement lines and tasks are found by meaning.** `embedBusinessRecords` gives each live payment,
+  statement line and task one chunk, cut from its own fields (names, amount with currency, dates, status, reference,
+  description, comments), and embeds it with the chosen text model; a sync calls it as it calls `embedEvents`, and
+  `left` says more is waiting. `search all`'s `business` lane then finds payments and statement lines by meaning as well
+  as by words (`business.by`, `business.meaningSkipped`), and a new `tasks` lane finds the owner's tasks by the words of
+  their title, key and description and by meaning (`tasks.by`). See the
+  [query language](docs/search/query-language.md).
+
+### Fixed
+
+- **Messages imported as records get vectors.** A WhatsApp chat, SMS or LinkedIn messages imported under an
+  import-only provider (`import`, `phone`, `linkedin`) were never chunked, because only a messenger CLI's
+  `embeddings refresh` chunks messages and none syncs those accounts, so they were found by words only.
+  `embedImportedMessages(store, options)` chunks and embeds them as the refresh does (same passage and hash, so neither
+  re-embeds the other's work) and answers `{ model, embedded, left }` as `embedEvents` does; wcat's sync calls it.
+
 ## 3.14.4 — 05.12.2026
 
 ### Added
