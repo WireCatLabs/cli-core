@@ -123,6 +123,59 @@ describe("deviceAuthorize", () => {
     }
   })
 
+  it("tells a busy provider from a refused app, whatever error the body names", async () => {
+    const { provider } = setup()
+    const code = { device_code: "d", user_code: "U", verification_uri: "https://x.test/device", expires_in: 900 }
+    const run = (answers: Response[]) =>
+      failure(
+        deviceAuthorize({
+          provider,
+          scopes: [],
+          fetch: (async () => answers.shift()) as typeof fetch,
+          signInCommand: "hub personal session start",
+          show: () => {},
+          sleep: async () => {},
+        }),
+      )
+    expect(await run([Response.json({ error: "Not Found" }, { status: 404 })])).toMatchObject({
+      code: "configuration_error",
+      details: { reason: "sign-in.client-rejected" },
+    })
+    expect(await run([Response.json({ error: "server_error" }, { status: 503 })])).toMatchObject({
+      details: { reason: "oauth.unavailable", retryable: true },
+    })
+    expect(
+      await run([Response.json(code), Response.json({ error: "temporarily_unavailable" }, { status: 503 })]),
+    ).toMatchObject({ details: { reason: "oauth.unavailable" } })
+  })
+
+  it("says an app whose tokens never expire cannot keep the sign-in, rather than to sign in again", async () => {
+    const { provider } = setup()
+    const answers = [
+      { device_code: "d", user_code: "U", verification_uri: "https://x.test/device", expires_in: 900 },
+      { access_token: "a", token_type: "bearer", scope: "" },
+    ]
+    const error = await failure(
+      deviceAuthorize({
+        provider,
+        scopes: [],
+        fetch: (async () => Response.json(answers.shift())) as typeof fetch,
+        signInCommand: "hub personal session start",
+        show: () => {},
+        sleep: async () => {},
+      }),
+    )
+    expect(error).toMatchObject({ code: "configuration_error", details: { reason: "sign-in.client-rejected" } })
+    expect(error.message).toContain("expire")
+  })
+
+  it("names the run's time limit when that ends the wait", async () => {
+    const { signIn } = setup({ polls: ["pending"] }, START + 60_000)
+    const error = await failure(signIn())
+    expect(error).toMatchObject({ code: "timeout", details: { reason: "oauth.timeout" } })
+    expect(error.message).toContain("--timeout")
+  })
+
   it("takes Google's verification_url", async () => {
     const { provider } = setup()
     const shown: DeviceCode[] = []

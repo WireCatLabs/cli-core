@@ -150,16 +150,20 @@ export const deviceAuthorize = async (options: DeviceAuthorizeOptions): Promise<
   const asked = await call(provider.deviceUrl, options.scopes.length ? { scope: options.scopes.join(" ") } : {})
   if (signal?.aborted) throw cancelled()
   if (!asked) throw unanswered(issue)
-  const issuedError = asked.body && oauthErrorOf(asked.body)
-  if (issuedError) throw refused(issue, asked, issuedError)
   if (asked.status === 429 || asked.status >= 500) throw unavailable(issue, asked.status)
+  const issuedError = asked.body && oauthErrorOf(asked.body)
+  // Any other refusal of the very first request is about the app: its id, or device sign-in turned off.
   if (!asked.ok) {
     issue("warn", { outcome: "rejected", status: asked.status })
-    throw new CliError("configuration_error", `${provider.name} refused this app's sign-in (HTTP ${asked.status})`, {
-      reason: "sign-in.client-rejected",
-      status: asked.status,
-    })
+    throw (
+      (issuedError && refusalOf(issuedError, provider.name, again)) ??
+      new CliError("configuration_error", `${provider.name} refused this app's sign-in (HTTP ${asked.status})`, {
+        reason: "sign-in.client-rejected",
+        status: asked.status,
+      })
+    )
   }
+  if (issuedError) throw refused(issue, asked, issuedError)
   const deviceCode = text(asked.body?.device_code)
   const userCode = text(asked.body?.user_code)
   // Google names it verification_url.
@@ -168,7 +172,8 @@ export const deviceAuthorize = async (options: DeviceAuthorizeOptions): Promise<
   if (!deviceCode || !userCode || !verificationUri || !lifeS) throw unusable(issue, asked.status)
   issue("info", { outcome: "issued", status: asked.status })
   const complete = https(asked.body?.verification_uri_complete)
-  const expiresAt = Math.min(now() + lifeS * 1000, options.endsBy ?? Number.POSITIVE_INFINITY)
+  const codeEnds = now() + lifeS * 1000
+  const expiresAt = Math.min(codeEnds, options.endsBy ?? Number.POSITIVE_INFINITY)
   await options.show({
     userCode,
     verificationUri,
@@ -181,6 +186,12 @@ export const deviceAuthorize = async (options: DeviceAuthorizeOptions): Promise<
   for (;;) {
     if (now() + intervalS * 1000 > expiresAt) {
       poll("warn", { outcome: "expired" })
+      if (expiresAt < codeEnds)
+        throw new CliError(
+          "timeout",
+          `the run's time limit ended before the ${provider.name} code was entered; ${again} with a longer --timeout`,
+          { reason: "oauth.timeout" },
+        )
       throw refusalOf("expired_token", provider.name, again) as CliError
     }
     await sleep(intervalS * 1000, signal).catch(() => {
@@ -197,9 +208,18 @@ export const deviceAuthorize = async (options: DeviceAuthorizeOptions): Promise<
       intervalS = Math.max(intervalS + SLOW_DOWN_S, positive(answer.body?.interval) ?? 0)
       continue
     }
-    if (error) throw refused(poll, answer, error)
     if (answer.status === 429 || answer.status >= 500) throw unavailable(poll, answer.status)
+    if (error) throw refused(poll, answer, error)
     if (!answer.ok || !answer.body) throw unusable(poll, answer.status)
+    if (!text(answer.body.refresh_token)) {
+      poll("error", { outcome: "no_refresh_token", status: answer.status })
+      throw new CliError(
+        "configuration_error",
+        `${provider.name} gave a sign-in that cannot be renewed; the app must issue user tokens that expire, with a ` +
+          "refresh token",
+        { reason: "sign-in.client-rejected" },
+      )
+    }
     return tokenSetOf(provider, answer.body, context, poll, answer.status)
   }
 }
