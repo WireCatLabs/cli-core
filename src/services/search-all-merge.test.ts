@@ -164,6 +164,33 @@ describe("search all's one list of mail and notes", () => {
     })
   })
 
+  it("**cuts every page from the same order**, whatever the offset", async () => {
+    const mails = Array.from({ length: 25 }, (_, n) => `Harbour retreat plans, part ${n + 1}.`)
+    const notes = Array.from({ length: 8 }, (_, n) => `Harbour loft, visit ${n + 1}.`)
+    const store = await seeded(mails, notes)
+    const page = async (offset: number, limit: number) =>
+      (
+        await searchAll(
+          store,
+          MAIL,
+          {
+            text: "harbour",
+            limit,
+            offset,
+            only: ["mail", "notes"],
+            env: { WIRECAT_STATE_DIR: mkdtempSync(join(tmpdir(), "no-model-")) },
+          },
+          {},
+          undefined,
+          nearest(mails.map((_, n) => n)),
+        )
+      ).items.map(({ ref }) => ref)
+
+    const whole = await page(0, 20)
+
+    expect([...(await page(0, 10)), ...(await page(10, 10))]).toEqual(whole)
+  })
+
   it("keeps both hits of a rare word that meaning found neither of on the page", async () => {
     const mails = Array.from({ length: 12 }, (_, n) => `Retreat plans, part ${n + 1}.`)
     const rare = ["The zephyrine contract is signed.", "Zephyrine invoice attached."]

@@ -50,6 +50,7 @@ import {
 } from "./search-all-person.js"
 import {
   contentWords,
+  FAIR_DEPTH,
   fusedLane,
   insidePeriodFirst,
   meaningWordsOf,
@@ -490,7 +491,7 @@ export const searchAll = async (
   // Each resource is read deep enough for the merged page, then the merge is cut; a named period reads deeper, so a
   // hit inside it can move up from below the page.
   const window = offset + request.limit
-  const depth = Math.max(window, period ? PERIOD_DEPTH : 0, request.harder ? HARDER_CANDIDATES : 0)
+  const depth = Math.max(window, FAIR_DEPTH, period ? PERIOD_DEPTH : 0, request.harder ? HARDER_CANDIDATES : 0)
   const chosen =
     request.source === undefined
       ? { only: request.only ?? RESOURCES_SEARCHED, scope: request.scope, skipped: [] }

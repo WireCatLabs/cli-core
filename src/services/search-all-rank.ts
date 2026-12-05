@@ -125,7 +125,7 @@ export const EVERY_WORD_GAIN = 0.05
  * hits gain nothing.
  */
 export const oneList = (lists: SearchAllItem[][], cosines: Map<string, number>, everyWord = false): SearchAllItem[] => {
-  const place = new Map<string, { item: SearchAllItem; rank: number; cosine: number }>()
+  const place = new Map<string, Placed>()
   const gain = (item: SearchAllItem) =>
     everyWord && item.foundBy?.some((by) => by !== "meaning") ? EVERY_WORD_GAIN : 0
   for (const list of lists) {
@@ -137,10 +137,87 @@ export const oneList = (lists: SearchAllItem[][], cosines: Map<string, number>, 
       if (!held || rank < held.rank) place.set(key, { item, rank, cosine: above + gain(item) })
     })
   }
-  const head = (rank: number) => Math.min(rank, 1)
-  return [...place.values()]
-    .sort((a, b) => head(a.rank) - head(b.rank) || b.cosine - a.cosine || a.rank - b.rank)
-    .map(({ item }) => item)
+  const placed = [...place.values()]
+  const best = placed.reduce((most, { cosine }) => Math.max(most, cosine), Number.NEGATIVE_INFINITY)
+  const head = ({ rank, cosine }: Placed) => (rank === 0 && leads(cosine, best) ? 0 : 1)
+  return fairBlocks(placed.sort((a, b) => head(a) - head(b) || b.cosine - a.cosine || a.rank - b.rank)).map(
+    ({ item }) => item,
+  )
+}
+
+type Placed = { item: SearchAllItem; rank: number; cosine: number }
+
+/**
+ * How far under the list's best cosine a source's best hit may be and still lead the page, and how close another
+ * kind's hit must come to take a slot from a kind past its share. On 2026-12-05 a standing order and an unrelated
+ * event led a survey query only because each was its source's best (wcat-3.10.31-failures, crowded first page).
+ */
+export const LEAD_MARGIN = 0.1
+
+/** A kind's share of each block of `FAIR_BLOCK` hits while other kinds still have hits near enough. */
+export const KIND_SHARE = 3
+export const FAIR_BLOCK = 10
+/**
+ * How much of the list's head the fair order rearranges. Every lane reads at least this deep (`searchAll`), so the
+ * first pages are cut from the same head whatever the offset; past it the order is left as merged.
+ */
+export const FAIR_DEPTH = 30
+
+/** A source's best leads when it is near the best cosine, or when its source gives no cosine to compare. */
+const leads = (cosine: number, best: number) => cosine === Number.NEGATIVE_INFINITY || cosine >= best - LEAD_MARGIN
+
+/**
+ * One meeting's passages count as one thing toward its kind's share: a long call shows several passages (at most
+ * `MOST_HITS_PER_MEETING`) without pushing other meetings off the page.
+ */
+const thingOf = (item: SearchAllItem) => (item.kind === "meeting" ? `meeting:${item.meetingId}` : item.ref)
+
+/**
+ * The head of the list in blocks of ten, each kind holding at most three things of a block while another kind has a
+ * hit within `LEAD_MARGIN` of the one it would push down; what waits fills the block's end, or leads the next.
+ * Documents had taken six of ten lines and left the mail that answered on page two (wcat-3.10.31-failures,
+ * 2026-12-05). A hit with no cosine (its lane had no model) has no distance to measure, so it neither waits nor
+ * makes another wait, as before.
+ */
+export const fairBlocks = (ordered: Placed[]): Placed[] => {
+  const out: Placed[] = []
+  let rest = ordered.slice(0, FAIR_DEPTH)
+  while (rest.length) {
+    const block: Placed[] = []
+    const things = new Map<string, Set<string>>()
+    const full = (kind: string, thing: string) => {
+      const held = things.get(kind)
+      return held !== undefined && !held.has(thing) && held.size >= KIND_SHARE
+    }
+    const waiting: Placed[] = []
+    const later: Placed[] = []
+    for (const [index, one] of rest.entries()) {
+      if (block.length >= FAIR_BLOCK) {
+        later.push(one)
+        continue
+      }
+      const thing = thingOf(one.item)
+      if (Number.isFinite(one.cosine) && full(one.item.kind, thing)) {
+        const rival = rest
+          .slice(index + 1)
+          .some(
+            ({ item, cosine }) =>
+              item.kind !== one.item.kind && !full(item.kind, thingOf(item)) && cosine >= one.cosine - LEAD_MARGIN,
+          )
+        if (rival) {
+          waiting.push(one)
+          continue
+        }
+      }
+      block.push(one)
+      things.set(one.item.kind, (things.get(one.item.kind) ?? new Set()).add(thing))
+    }
+    const room = FAIR_BLOCK - block.length
+    for (const one of [...block, ...waiting.slice(0, room)]) out.push(one)
+    rest = [...waiting.slice(room), ...later]
+  }
+  for (const one of ordered.slice(FAIR_DEPTH)) out.push(one)
+  return out
 }
 
 export const PERIOD_DEPTH = 100
