@@ -95,7 +95,7 @@ const inProcess = async (kind: "query" | "passage" = "query") => {
 }
 
 /** The client with a spy on the in-process load and on starting the worker. */
-const client = async (folder: string, timeouts?: { connectMs?: number; replyMs?: number }) => {
+const client = async (folder: string, timeouts?: { connectMs?: number; replyMs?: number; hedgeMs?: number }) => {
   const counts = { local: 0, started: 0 }
   const embedder = await viaWorker(
     folder,
@@ -235,6 +235,16 @@ describe("the client falls back to the in-process model", () => {
     expect(Date.now() - started).toBeLessThan(2_000)
     expect(await embedder.embed(texts, "query")).toEqual(await inProcess())
     expect({ calls, ...counts }).toEqual({ calls: 2, local: 1, started: 0 })
+  })
+
+  it("**with a busy worker**: loads the model here after a short wait, and the first answer wins", async () => {
+    const { folder, place } = await setUp()
+    await listening(place.socket, (line) => (JSON.parse(line).texts.length === 0 ? '{"vectors":[]}\n' : undefined))
+    const { embedder, counts } = await client(folder, { hedgeMs: 50, replyMs: 5_000 })
+    const started = Date.now()
+    expect(await embedder.embed(texts, "query")).toEqual(await inProcess())
+    expect(Date.now() - started).toBeLessThan(3_000)
+    expect(counts.local).toBe(1)
   })
 
   it.each([

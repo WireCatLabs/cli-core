@@ -15,7 +15,7 @@
  */
 import { spawn } from "node:child_process"
 import { createHash } from "node:crypto"
-import { closeSync, openSync, readFileSync, rmSync, statSync, writeSync } from "node:fs"
+import { linkSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { createConnection, createServer, type Server, type Socket } from "node:net"
 import { dirname, isAbsolute, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -37,6 +37,10 @@ const MAX_LINE = 1024 * 1024
 export const CONNECT_MS = 200
 /** Five parallel searches queue behind each other at 20–50 ms a query; past this, loading the model here is faster. */
 export const REPLY_MS = 2_000
+/** A query unanswered by then starts loading the model here too, and the first of the two answers. */
+export const HEDGE_MS = 400
+/** A model that has not opened by then never will; the worker gives its place up. */
+const OPEN_MS = 120_000
 
 const coreVersion = (() => {
   try {
@@ -219,6 +223,9 @@ const readLockFile = (path: string): LockFile | undefined => {
 
 const isWorker = (place: WorkerPlace) => (pid: number) => carries(pid, `${MARK}=${place.socket}`)
 
+const WORKER_ENV =
+  /^(PATH|HOME|USERPROFILE|APPDATA|LOCALAPPDATA|LANG|LC_\w+|TZ|TMPDIR|XDG_\w+|WIRECAT_\w+|LD_LIBRARY_PATH)$/
+
 /** Starts the worker unless one holds the lock (running, or still loading); never waits for it. */
 export const startWorker = (
   place: WorkerPlace,
@@ -228,12 +235,15 @@ export const startWorker = (
 ): void => {
   const held = readLockFile(place.lock)
   if (held && running(held.pid)) return
+  // Where the data folder and the native runtime are, and nothing else: the worker outlives the command by minutes,
+  // and a token in the command's environment has no business there.
+  const kept = Object.fromEntries(Object.entries(env).filter(([name]) => WORKER_ENV.test(name)))
   try {
     const child = spawn(
       process.execPath,
       [fileURLToPath(new URL("./worker.js", import.meta.url)), JSON.stringify({ setup, place })],
       // The worker outlives this command: an inherited stdout would hold the caller's pipe open until it exits.
-      { detached: true, stdio: "ignore", cwd: "/", env: { ...env, [MARK]: place.socket, [EMBED_WORKER_SWITCH]: "0" } },
+      { detached: true, stdio: "ignore", cwd: "/", env: { ...kept, [MARK]: place.socket, [EMBED_WORKER_SWITCH]: "0" } },
     )
     child.on("error", () => {})
     child.unref()
@@ -250,7 +260,10 @@ export const viaWorker = async (
   directory: string,
   { threads, engine, idleMs }: { threads: number; engine?: EngineContext | undefined; idleMs: number },
   local: () => Promise<Embedder>,
-  { start = startWorker, timeouts }: { start?: typeof startWorker; timeouts?: Parameters<typeof askWorker>[2] } = {},
+  {
+    start = startWorker,
+    timeouts,
+  }: { start?: typeof startWorker; timeouts?: { connectMs?: number; replyMs?: number; hedgeMs?: number } } = {},
 ): Promise<Embedder> => {
   const env = engine?.env ?? process.env
   let setup: WorkerSetup | undefined
@@ -269,12 +282,14 @@ export const viaWorker = async (
     const begin = setup
     return {
       ...embedder,
-      embed: (texts, kind) => {
+      embed: async (texts, kind) => {
+        const vectors = await embedder.embed(texts, kind)
+        // After this command's own query, so the worker's model load does not compete with it.
         if (kind === "query" && !started) {
           started = true
           start(place, begin, env)
         }
-        return embedder.embed(texts, kind)
+        return vectors
       },
     }
   }
@@ -286,12 +301,22 @@ export const viaWorker = async (
   return {
     model,
     embed: async (texts, kind) => {
-      if (kind === "query" && !own) {
-        const answer = await askWorker(place.socket, { ...hello, kind, texts }, timeouts)
-        const vectors = vectorsOf(answer, texts.length, model.dims)
-        if (vectors) return vectors
-      }
-      return (await here()).embed(texts, kind)
+      if (kind !== "query" || own) return (await here()).embed(texts, kind)
+      const asked = askWorker(place.socket, { ...hello, kind, texts }, timeouts).then((answer) =>
+        vectorsOf(answer, texts.length, model.dims),
+      )
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const quick = await Promise.race([
+        asked,
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(() => resolve(undefined), timeouts?.hedgeMs ?? HEDGE_MS)
+        }),
+      ])
+      clearTimeout(timer)
+      if (quick) return quick
+      // A busy worker may still answer first; the model loading here bounds the wait near today's cost.
+      const loaded = here().then((embedder) => embedder.embed(texts, kind))
+      return Promise.race([asked.then((vectors) => vectors ?? loaded), loaded])
     },
     close: async () => {
       if (own) await (await own).close()
@@ -299,36 +324,69 @@ export const viaWorker = async (
   }
 }
 
+/**
+ * The lock appears with its content in one step (a link of a written file), so a worker starting at the same moment
+ * never reads it empty. A dead holder's lock is replaced by a rename; two workers replacing it at once both
+ * succeed, and `ownsLock` before listening leaves the place to the one whose lock stayed.
+ */
 const takeLock = (place: WorkerPlace, setup: WorkerSetup, running: (pid: number) => boolean): boolean => {
-  for (let attempt = 0; attempt < 2; attempt++) {
+  const mine = `${place.lock}.${process.pid}`
+  try {
+    writeFileSync(mine, JSON.stringify({ pid: process.pid, version: setup.version, key: setup.key }), { mode: 0o600 })
     try {
-      const fd = openSync(place.lock, "wx", 0o600)
-      writeSync(fd, JSON.stringify({ pid: process.pid, version: setup.version, key: setup.key }))
-      closeSync(fd)
+      linkSync(mine, place.lock)
       return true
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") return false
-      const held = readLockFile(place.lock)
-      if (held && running(held.pid)) return false
-      rmSync(place.lock, { force: true })
     }
+    const held = readLockFile(place.lock)
+    if (held && running(held.pid)) return false
+    renameSync(mine, place.lock)
+    return true
+  } catch {
+    return false
+  } finally {
+    rmSync(mine, { force: true })
   }
-  return false
 }
+
+const inodeOf = (path: string): number | undefined => {
+  try {
+    return statSync(path).ino
+  } catch {
+    return undefined
+  }
+}
+
+const ownsLock = (place: WorkerPlace) => readLockFile(place.lock)?.pid === process.pid
 
 const releaseLock = (place: WorkerPlace) => {
-  if (readLockFile(place.lock)?.pid === process.pid) rmSync(place.lock, { force: true })
+  if (ownsLock(place)) rmSync(place.lock, { force: true })
 }
 
-const lines = (socket: Socket, onLine: (line: string) => void) => {
+/** One request a connection: the first line, once. */
+const firstLine = (socket: Socket, onLine: (line: string) => void) => {
   let buffered = ""
   socket.setEncoding("utf8")
-  socket.on("data", (chunk: string) => {
+  const read = (chunk: string) => {
     buffered += chunk
     const end = buffered.indexOf("\n")
-    if (end >= 0) onLine(buffered.slice(0, end))
-    else if (buffered.length > MAX_LINE) socket.destroy()
-  })
+    if (end >= 0) {
+      socket.off("data", read)
+      onLine(buffered.slice(0, end))
+    } else if (buffered.length > MAX_LINE) socket.destroy()
+  }
+  socket.on("data", read)
+}
+
+const settlesWithin = <T>(work: Promise<T>, ms: number): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  return Promise.race([
+    work,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`not settled in ${ms} ms`)), ms)
+    }),
+  ]).finally(() => clearTimeout(timer))
 }
 
 const isRequest = (value: unknown): value is WorkerRequest => {
@@ -361,13 +419,21 @@ export const serveEmbedWorker = async (
   if (!takeLock(place, setup, running)) return undefined
   let embedder: Embedder
   try {
-    embedder = await open(setup.model, setup.directory, { threads: setup.threads, engine: { folders: setup.folders } })
+    embedder = await settlesWithin(
+      open(setup.model, setup.directory, { threads: setup.threads, engine: { folders: setup.folders } }),
+      OPEN_MS,
+    )
   } catch {
     releaseLock(place)
     return undefined
   }
+  if (!ownsLock(place)) {
+    await embedder.close().catch(() => {})
+    return undefined
+  }
   // The lock is ours, so a socket left here belongs to a worker that is gone.
   rmSync(place.socket, { force: true })
+  let listening: number | undefined
   let last: Promise<unknown> = Promise.resolve()
   let idle: ReturnType<typeof setTimeout> | undefined
   let stopping: Promise<void> | undefined
@@ -377,7 +443,7 @@ export const serveEmbedWorker = async (
   })
   const server: Server = createServer((socket) => {
     socket.on("error", () => {})
-    lines(socket, (line) => {
+    firstLine(socket, (line) => {
       const reply = (answer: WorkerReply) => {
         if (!socket.destroyed) socket.end(`${JSON.stringify(answer)}\n`)
       }
@@ -408,12 +474,15 @@ export const serveEmbedWorker = async (
     clearTimeout(idle)
     idle = setTimeout(() => void stop(), setup.idleMs)
   }
-  // The socket goes and the lock is given up before anything is awaited, so a worker started next owns both.
+  // The socket goes and the lock is given up before anything is awaited, so a worker started next owns both. Closing
+  // the server unlinks its path, so a path another worker has taken since is left open, and the process exits.
   const stop = (): Promise<void> => {
     stopping ??= (async () => {
       clearTimeout(idle)
-      server.close()
-      rmSync(place.socket, { force: true })
+      if (inodeOf(place.socket) === listening) {
+        server.close()
+        rmSync(place.socket, { force: true })
+      }
       releaseLock(place)
       await last
       await embedder.close().catch(() => {})
@@ -434,6 +503,7 @@ export const serveEmbedWorker = async (
   } finally {
     process.umask(umask)
   }
+  listening = inodeOf(place.socket)
   rearm()
   return { stopped: done, stop }
 }

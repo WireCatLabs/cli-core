@@ -60,7 +60,11 @@ export const runEmbedders = (): Pick<WarmEmbedders, "get" | "close"> => {
   }
 }
 
+/** A process that keeps its own models warm (the MCP server) gains nothing from the worker and would hold the model twice. */
+let keepsOwnModels = false
+
 export const warmEmbedders = ({ idleMs = WARM_IDLE_MS }: { idleMs?: number } = {}): WarmEmbedders => {
+  keepsOwnModels = true
   const held = new Map<string, Promise<{ close(): Promise<void> }>>()
   const timers = new Map<string, ReturnType<typeof setTimeout>>()
   const running = new Map<string, number>()
@@ -207,6 +211,7 @@ export const openEmbedder = async (
   directory: string,
   options: EmbedderOptions = {},
 ): Promise<Embedder> => {
+  if (keepsOwnModels) return openLocalEmbedder(model, directory, options)
   const { embedWorker, viaWorker } = await import("./embed-worker.js")
   const folder = embedWorker(options.engine?.env ?? process.env)
   if (!folder) return openLocalEmbedder(model, directory, options)
