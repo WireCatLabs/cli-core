@@ -16,6 +16,7 @@ import {
   fusedLane,
   insidePeriodFirst,
   meaningWordsOf,
+  oneHitPerItem,
   oneList,
   PERIOD_DEPTH,
   titleWords,
@@ -35,34 +36,6 @@ const trackerExcerpt = ({ kind, record }: TrackerItem, query: string): string =>
   excerpt([trackerTitleOf(kind, record), trackerBodyOf(kind, record)].filter(Boolean).join("\n"), query, 240, {
     whole: WHOLE_HIT_CHARS,
   })
-
-/**
- * One hit per tracker item, best first: the copies other sign-ins hold of one item (`items` maps a hit's ref to the
- * item, for a provider whose ids name one item across its accounts) join the best-placed one, which names every account and takes the best cosine and every way any was found.
- */
-const oneHitPerItem = (
-  ordered: SearchAllRecordItem[],
-  cosines: Map<string, number>,
-  items: Map<string, string>,
-): SearchAllRecordItem[] => {
-  const kept = new Map<string, SearchAllRecordItem>()
-  for (const hit of ordered) {
-    const key = items.get(hit.ref) ?? hit.ref
-    const held = kept.get(key)
-    if (!held) {
-      kept.set(key, hit)
-      continue
-    }
-    held.accounts = [...(held.accounts ?? [held.account]), hit.account]
-    held.foundBy = (["words", "meaning"] as const).filter((by) =>
-      [held, hit].some(({ foundBy }) => foundBy.includes(by)),
-    )
-    const cosine = cosines.get(hit.ref)
-    if (cosine !== undefined && cosine > (cosines.get(held.ref) ?? Number.NEGATIVE_INFINITY))
-      cosines.set(held.ref, cosine)
-  }
-  return [...kept.values()]
-}
 
 interface TrackerLaneRequest {
   text: string

@@ -136,7 +136,12 @@ export const refEndsOf = (database: CacheDatabase, text: string): AccountKey[][]
   } catch {
     return undefined
   }
-  if (reference.type === "message" || reference.type === "chat" || reference.type === "tracker")
+  if (
+    reference.type === "message" ||
+    reference.type === "chat" ||
+    reference.type === "tracker" ||
+    reference.type === "code"
+  )
     return [[{ provider: reference.provider, account: reference.account }]]
   const thing = thingOf(database, reference)
   if (!thing) return undefined

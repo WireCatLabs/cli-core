@@ -1,7 +1,7 @@
 import { CliError } from "@wirecat/cli-base"
 import type { Id, Provider } from "./models.js"
 import { hasGlobalItemIds, providerLabel, providerNamed } from "./providers.js"
-import { looksLikeReference, parseReference, type Reference } from "./references.js"
+import { type CodeRefKind, looksLikeReference, parseReference, type Reference } from "./references.js"
 import type { TrackerKind } from "./tracker.js"
 
 /** A `chat:` or `msg:` reference given where a messenger command takes a chat or a message. */
@@ -105,6 +105,32 @@ export const trackerReferenceOf = (
   if (reference.account !== account.account && !hasGlobalItemIds(reference.provider))
     throw wrongAccount({ text: trimmed, account: reference.account }, { account: account.account })
   return { kind: reference.kind, id: reference.id }
+}
+
+/**
+ * The row a `code:` reference names in `account`'s copy, when `text` is one; `undefined` for any other text. Another
+ * provider's reference or a kind not in `kinds` is refused; another account's too, unless the provider's ids name one
+ * row across its accounts, as `search all` shows such a row once under whichever copy it placed best.
+ */
+export const codeReferenceOf = (
+  text: string,
+  account: { provider: Provider; account: Id },
+  kinds: readonly CodeRefKind[],
+): { kind: CodeRefKind; repository: Id; id: Id } | undefined => {
+  const trimmed = text.trim()
+  if (!trimmed.startsWith("code:")) return undefined
+  const reference = parseReference(trimmed)
+  if (reference.type !== "code") return undefined
+  if (reference.provider !== account.provider) throw wrongProvider(trimmed, reference.provider, reference.type)
+  if (!kinds.includes(reference.kind))
+    throw new CliError(
+      "validation_error",
+      `${trimmed} names a ${reference.kind}; this takes ${kinds.map((kind) => `${article(kind)} ${kind}`).join(", ")}`,
+      { reason: "ref.wrong-kind" },
+    )
+  if (reference.account !== account.account && !hasGlobalItemIds(reference.provider))
+    throw wrongAccount({ text: trimmed, account: reference.account }, { account: account.account })
+  return { kind: reference.kind, repository: reference.repository, id: reference.id }
 }
 
 /** The refusal of another account's reference: switching to it silently would read or send as somebody else. */

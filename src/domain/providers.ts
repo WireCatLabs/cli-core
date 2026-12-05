@@ -3,7 +3,7 @@ import type { Provider } from "./models.js"
 import { REF_KINDS, type RefKindName } from "./references.js"
 
 /** What a search reads; the same names `--only`, `searched` and `skipped` use. */
-export const KINDS = ["messages", "mail", "notes", "documents", "meetings", "events", "crm", "tracker"] as const
+export const KINDS = ["messages", "mail", "notes", "documents", "meetings", "events", "crm", "tracker", "code"] as const
 export type Kind = (typeof KINDS)[number]
 
 export interface ProviderEntry {
@@ -69,15 +69,16 @@ export const PROVIDERS: readonly ProviderEntry[] = [
     opens: TRACKER_OPENS,
     globalItemIds: true,
   },
-  // Seeded as linear is: gthb's issues are the tracker's, its READMEs documents (one folder per repository). GitHub's
-  // node ids name one object across every account, so two sign-ins' copies of an issue are one item.
+  // Seeded as linear is: gthb's issues are the tracker's, its READMEs documents (one folder per repository), its pull
+  // requests the code domain's. GitHub's node ids name one object across every account, so two sign-ins' copies of an
+  // issue are one item.
   {
     name: "github",
     kind: "tracker",
-    kinds: ["tracker", "documents"],
+    kinds: ["tracker", "documents", "code"],
     aliases: ["gthb"],
     command: "gthb",
-    opens: TRACKER_OPENS,
+    opens: { ...TRACKER_OPENS, code: "pulls show" },
     globalItemIds: true,
   },
   // Its meetings come from the notes Telemost mails (`keeper@telemost.yandex.ru`), read by a mail rule.

@@ -8,9 +8,11 @@ import { migrate } from "./migrations.js"
 import { openCache } from "./open.js"
 import {
   type CodeSql,
+  type CodeWordIndex,
   changeByExternalIdSql,
   changeByNumberSql,
   changesOfRevisionSql,
+  codeWordHitsSql,
   releaseByTagSql,
   repositoriesByShortNameSql,
   repositoryByNameSql,
@@ -514,6 +516,30 @@ describe("the questions' routes", () => {
     expect(plan).toContain("SEARCH c USING INTEGER PRIMARY KEY (rowid=?)")
     expect(plan.some((line) => line.includes("code_comments_by_parent"))).toBe(false)
     expect(rows(query).length).toBeGreaterThan(0)
+  })
+
+  it("Q4: each word index of find is read first, its rows by id, the filters kept off their indexes", () => {
+    const words: Record<CodeWordIndex, string> = {
+      change: '"change"',
+      review: '"looks"',
+      comment: '"retry"',
+      release: '"release"',
+    }
+    for (const [kind, match] of Object.entries(words) as [CodeWordIndex, string][]) {
+      const query = codeWordHitsSql(kind, match, [seeded.accounts.a], 50)
+      const plan = planOf(query)
+      expect(
+        plan.some((line) => /^SCAN \S+ VIRTUAL TABLE INDEX/.test(line)),
+        `${kind}: ${plan.join(" | ")}`,
+      ).toBe(true)
+      expect(plan, kind).toContain("SEARCH x USING INTEGER PRIMARY KEY (rowid=?)")
+      expect(plan, kind).toContain("SEARCH r USING INTEGER PRIMARY KEY (rowid=?)")
+      expect(
+        plan.filter((line) => /^SCAN (?!.* VIRTUAL TABLE)/.test(line) || /USING (COVERING )?INDEX/.test(line)),
+        kind,
+      ).toEqual([])
+      expect(rows(query).length, kind).toBeGreaterThan(0)
+    }
   })
 
   it("Q19: which revisions changed one file", () => {

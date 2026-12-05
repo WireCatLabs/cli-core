@@ -36,6 +36,7 @@ import { filterPks, type MeaningLane, type MeaningSkipped, nearEligible } from "
 import type { SearchCoverage, SearchReads } from "./messages-search.js"
 import { importAccounts, notesScopeOf, searchNotes } from "./notes-search.js"
 import { BUSINESS_WORDS_ONLY, searchBusiness } from "./search-all-business.js"
+import { type CodeHitKind, codeLane } from "./search-all-code.js"
 import { type MeetingAccountCoverage, type MeetingSearchItem, meetingLane } from "./search-all-meetings.js"
 import { type HeldPeriods, heldPeriodsOf } from "./search-all-periods.js"
 import {
@@ -87,6 +88,7 @@ export const RESOURCES_SEARCHED = [
   "business",
   "meetings",
   "tracker",
+  "code",
   ...RECORD_LANES,
 ] as const
 export type SearchedResource = (typeof RESOURCES_SEARCHED)[number]
@@ -106,6 +108,7 @@ export interface SearchAllRecordItem {
     | "lead"
     | "crm_file"
     | TrackerHitKind
+    | CodeHitKind
     | BusinessKind
     | "person"
     | "tag"
@@ -202,6 +205,8 @@ export interface SearchAllFound {
   memories?: { by: "words" | "words and meaning"; meaningSkipped?: string }
   /** How issues, projects and comments were searched, when they were; never by meaning with `exact`. */
   tracker?: { by: "words" | "words and meaning"; meaningSkipped?: string }
+  /** How pull requests, reviews, comments and releases were searched, when they were: by words only so far. */
+  code?: { by: "words"; meaningSkipped?: string }
   /** How deals and leads were searched, when they were: by meaning too through their activities' vectors. */
   crm?: {
     by: "words" | "words and meaning"
@@ -362,7 +367,7 @@ const strictWords = (text: string): string[] => {
 }
 
 /** The lanes that read a record by its words alone: a query of fields alone is nothing they could answer. */
-const WORDS_LANES: ReadonlySet<SearchedResource> = new Set(["crm", "business", ...RECORD_LANES])
+const WORDS_LANES: ReadonlySet<SearchedResource> = new Set(["crm", "business", "code", ...RECORD_LANES])
 
 const holdsWords = (text: string) => {
   try {
@@ -502,6 +507,7 @@ export const searchAll = async (
   let events: SearchAllFound["events"]
   let memories: SearchAllFound["memories"]
   let tracker: SearchAllFound["tracker"]
+  let code: SearchAllFound["code"]
   let crm: SearchAllFound["crm"]
   const by: { messages?: SearchAllFound["messages"]; mail?: SearchAllFound["mail"] } = {}
   let server: ServerSearched | undefined
@@ -865,6 +871,13 @@ export const searchAll = async (
           tracker = found.tracker && quickly(found.tracker.by, found.tracker.meaningSkipped)
           lists.push(found.hits)
           for (const { provider, account } of read) accounts.push({ resource, provider, account })
+        } else if (resource === "code") {
+          const found = await codeLane(store, { ...request, accounts: scope?.code, depth, discover, cosines })
+          if (!found) continue
+          code = found.code
+          hasMore ||= found.hasMore
+          lists.push(found.hits)
+          accounts.push(...found.read.map((one) => ({ resource, ...one })))
         } else if (resource === "business") {
           const { words, anyWord, without } = contentWords(titleWords(request.text, BUSINESS_WORDS_ONLY), discover)
           const found = await searchBusiness(store, {
@@ -1012,6 +1025,7 @@ export const searchAll = async (
     ...(events === undefined ? {} : { events }),
     ...(memories === undefined ? {} : { memories }),
     ...(tracker === undefined ? {} : { tracker }),
+    ...(code === undefined ? {} : { code }),
     ...(crm === undefined ? {} : { crm }),
     ...(by.messages === undefined ? {} : { messages: by.messages }),
     ...(by.mail === undefined ? {} : { mail: by.mail }),

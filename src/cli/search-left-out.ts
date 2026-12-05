@@ -19,6 +19,8 @@ const LIST_KEYS = {
   // A deal found by the meaning of its activities shows their text.
   crm_activity: "activities.list",
   tracker: "issues.list",
+  // The search `addCodeCommands` mounts under gthb's word for its changes; another code host's CLI uses the same key.
+  code: "pulls.search",
 } as const satisfies Record<string, PermissionKey>
 
 /** @experimental */
