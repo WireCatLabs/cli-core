@@ -4980,7 +4980,7 @@ storeSummary · const · }>;
 tagsCommand · const · export declare const tagsCommand: (messenger: import("./index.js").Messenger) => import("commander").Command;
 tasksCommand · const · export declare const tasksCommand: (messenger: import("./index.js").Messenger) => import("commander").Command;
 termField · const · export declare const termField: (name: string, type: FieldType, example: string, more?: Pick<FieldSpec, "values" | "relation">) => FieldSpec;
-terminalAsker · const · export declare const terminalAsker: (command: Command) => Asker;
+terminalAsker · const · export declare const terminalAsker: (command: Command, detail?: () => string) => Asker;
 timeLimit · const · export declare const timeLimit: (ms: number) => TimeLimit;
 tokenSessionCommand · const · export declare const tokenSessionCommand: (options: TokenSessionOptions) => Command;
 typedQuery · const · export declare const typedQuery: (words: QueryWords) => string;
