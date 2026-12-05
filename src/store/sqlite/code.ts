@@ -120,7 +120,7 @@ export interface CodeStore {
    * stored value, `null` clears it, and a key no domain type holds is refused. Resolves parents, ref heads, comment
    * parents and relations to rows already stored, and those stored rows to it; queues a changed change's read and a
    * revision's files. `state` is saved in the same transaction, as a cursor after the page. Answers how many changed.
-   * A change's `parts` are saved with it as its queued read would save them (`saveGivenParts`).
+   * A change's `parts` are saved with it as its queued read would save them (`saveGivenParts`), outside the count.
    */
   save<S extends CodeStream>(
     key: AccountKey,
@@ -406,9 +406,10 @@ export const codeStoreOver = (context: StoreContext): CodeStore => {
   return {
     save: async (key, stream, repository, records, now, state = {}) =>
       writing(key, (account) => {
-        let changed = saveCodeRecords(database, account, stream, repository, records, now)
+        const changed = saveCodeRecords(database, account, stream, repository, records, now)
+        // The count is of the stream's own records: a page of 25 pull requests saved reads as 25, not as their parts.
         if (stream === "changes" && repository !== null)
-          changed += saveGivenParts(database, account.id, repository, records as readonly CodeChange[], now)
+          saveGivenParts(database, account.id, repository, records as readonly CodeChange[], now)
         for (const [name, value] of Object.entries(state)) writeState(context, account.id, name, value)
         return changed
       }),

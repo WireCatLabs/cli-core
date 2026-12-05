@@ -274,6 +274,11 @@ describe("syncCode with parts given beside the cards", () => {
     expect(report.complete).toBe(true)
     expect(calls.part).toEqual([])
     expect(await partsOf(given)).toEqual(await partsOf(plain))
+    // A report of changes saved counts pull requests, not the files and reviews that came with them.
+    const changesSaved = report.synced
+      .filter((one) => one.stream === "changes")
+      .reduce((sum, one) => sum + one.saved, 0)
+    expect(changesSaved).toBe(changeIds.length)
   })
 
   it("reads only the part the card left out", async () => {
