@@ -114,7 +114,15 @@ describe.each(stores)("events list on the %s store", (_name, open) => {
     expect(await refused("ends_at<2026-11-02")).toBe("query.unsupported-operator")
     expect(await refused("changed_at:[2026-10-01 TO 2026-10-02]")).toBe("query.unsupported-operator")
     expect(await refused("week")).toMatch(/^query\./u)
-    expect(await refused("starts_at>=2026-11-02 starts_at<2026-11-07")).toBe("query.unsupported-placement")
+    expect(await refused("starts_at>=2026-11-02 starts_at>=2026-11-07")).toBe("query.unsupported-placement")
+  })
+
+  it("reads two bounds of starts_at as the range they make", async () => {
+    const { store, accountId } = await seeded(open, [])
+    const filter = (query: string) => eventsFilter(query, { store, accountId, zone: "UTC", now: 0 })
+    expect(await filter("starts_at>=2026-11-02 starts_at<2026-11-07")).toEqual(
+      await filter("starts_at:[2026-11-02 TO 2026-11-07}"),
+    )
   })
 
   it("has_more is true only while another event follows the page", async () => {

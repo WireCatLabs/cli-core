@@ -77,6 +77,21 @@ describe("timeBounds", () => {
     expect(bounds(`time:["2026-10-01T00:00:00Z" TO "${at}"}`)).toMatchObject({ until: Date.parse(at) - 1 })
   })
 
+  it("reads two bounds of one field as the range they make, in either order", () => {
+    const range = bounds("time:[2026-08-07 TO 2026-08-08}")
+    expect(bounds("time>=2026-08-07 time<2026-08-08")).toMatchObject({ since: range.since, until: range.until })
+    expect(bounds("time<=2026-08-08 time>2026-08-07")).toMatchObject({
+      since: Date.parse("2026-08-08T00:00:00Z"),
+      until: Date.parse("2026-08-08T23:59:59.999Z"),
+    })
+  })
+
+  it("names the range form when one field comes twice in a way that is not a range", () => {
+    expect(() => bounds("time>=2026-08-07 time>=2026-08-08")).toThrow(
+      "time only once here; a range is time:[A TO B} or time>=A time<B",
+    )
+  })
+
   it("reads a relative term against the clock it is given", () => {
     const now = Date.parse("2026-01-02T12:00:00Z")
     const term = nativeTerms(listQuery("time>=1d", TIMED, "events list"), "events list").get("time")

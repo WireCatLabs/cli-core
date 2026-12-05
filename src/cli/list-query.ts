@@ -177,10 +177,31 @@ export const negatableOf = (registry: QueryRegistry): string[] =>
 export const nativeTerms = (ast: QueryAst | undefined, command: string): Map<string, Predicate> =>
   new Map([...nativeTermLists(ast, command)].map(([field, [node]]) => [field, node as Predicate]))
 
+const openAbove = (node: Predicate) => node.operator === "range" && node.upper === "*" && node.value !== "*"
+const openBelow = (node: Predicate) =>
+  node.operator === "range" && node.value === "*" && node.upper !== undefined && node.upper !== "*"
+
+const boundsJoined = (a: Predicate, b: Predicate): Predicate | undefined => {
+  const lower = openAbove(a) ? a : openAbove(b) ? b : undefined
+  const upper = openBelow(a) ? a : openBelow(b) ? b : undefined
+  if (!lower || !upper?.upper) return undefined
+  return {
+    kind: "predicate",
+    field: a.field,
+    operator: "range",
+    value: lower.value,
+    upper: upper.upper,
+    lower_inclusive: lower.lower_inclusive !== false,
+    upper_inclusive: upper.upper_inclusive !== false,
+    span: { start: Math.min(a.span.start, b.span.start), end: Math.max(a.span.end, b.span.end) },
+  }
+}
+
 /**
  * As `nativeTerms`, but each `repeatable` field may be named again, every term kept in order: `person:a person:b`
  * asks for both, as AND reads. A `negatable` field may also be excluded, `-field:value` or `NOT field:value`, as
- * often as wanted; those terms are kept under `-field`.
+ * often as wanted; those terms are kept under `-field`. Two bounds of one field, `f>=A f<B`, are joined into the
+ * range `f:[A TO B}`: it is how people write a range first.
  * @experimental
  */
 export const nativeTermLists = (
@@ -217,8 +238,19 @@ export const nativeTermLists = (
       return
     }
     const held = terms.get(node.field)
-    if (held && !repeatable.includes(node.field))
-      queryError("query.unsupported-placement", node.span, `${node.field} only once here`, context)
+    if (held && !repeatable.includes(node.field)) {
+      const range = held.length === 1 && held[0] ? boundsJoined(held[0], node) : undefined
+      if (range) {
+        terms.set(node.field, [range])
+        return
+      }
+      queryError(
+        "query.unsupported-placement",
+        node.span,
+        `${node.field} only once here; a range is ${node.field}:[A TO B} or ${node.field}>=A ${node.field}<B`,
+        context,
+      )
+    }
     terms.set(node.field, [...(held ?? []), node])
   }
   add(ast.root)
