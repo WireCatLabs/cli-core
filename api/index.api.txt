@@ -2897,7 +2897,7 @@ SignInSteps · interface · export interface SignInSteps {
 SignInSteps · interface · readonly json: boolean;
 SignInSteps · interface · readonly answers: boolean;
 SignInSteps · interface · openUrl: (url: string, purpose: string) => void;
-SignInSteps · interface · pairingCode: (code: string, where: string, expiresAt?: Date) => void;
+SignInSteps · interface · pairingCode: (code: string, where: string, expiresAt?: Date, url?: string) => void;
 SignInSteps · interface · progress: (step: string, message: string) => void;
 SignInSteps · interface · ask: (need: Need, signal?: AbortSignal) => Promise<string>;
 SignInSteps · interface · }
