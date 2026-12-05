@@ -355,7 +355,7 @@ describe("which calendar copies make an event searchable", () => {
 })
 
 describe("an event deleted in Google", () => {
-  it("is gone from search, search all and the upcoming list when it was still to come, and stays when it had passed", async () => {
+  it("is found marked cancelled in search and search all when it was still to come, and stays when it had passed", async () => {
     const store = await calendarStore([
       entry("past", "Offsite", NOW - DAY, { participants: [{ email: "ana@x.com", name: "Ana" }] }),
       entry("next", "Offsite", NOW + DAY, { participants: [{ email: "ana@x.com", name: "Ana" }] }),
@@ -365,19 +365,26 @@ describe("an event deleted in Google", () => {
     await store.calendar.markUnseen(calendar, NOW, { from: NOW - 30 * DAY, to: NOW + 30 * DAY }, NOW)
 
     const found = await searchEvents(store, "offsite")
-    expect(found.items.map(({ starts_at }) => starts_at)).toEqual([new Date(NOW - DAY).toISOString()])
-    expect(found.items[0]?.account).toBe("owner-1")
+    const byStart = found.items.toSorted((a, b) => String(a.starts_at).localeCompare(String(b.starts_at)))
+    expect(byStart.map(({ starts_at, status }) => [starts_at, status])).toEqual([
+      [new Date(NOW - DAY).toISOString(), "confirmed"],
+      [new Date(NOW + DAY).toISOString(), "cancelled"],
+    ])
+    expect(byStart[0]?.account).toBe("owner-1")
+    expect(byStart[1]?.excerpt).toMatch(/^Cancelled\./)
     const all = await searchAll(
       store,
       { provider: "telegram", account: "500" },
       { text: "offsite", limit: 20, only: ["events"] },
     )
-    expect(all.items.map(({ timestamp }) => timestamp)).toEqual([new Date(NOW - DAY).toISOString()])
+    const next = all.items.find(({ timestamp }) => timestamp === new Date(NOW + DAY).toISOString())
+    expect(next?.text).toMatch(/^Cancelled\./)
+    expect(all.items).toHaveLength(2)
     const upcoming = await store.calendar.events({ from: NOW })
     expect(upcoming.map(({ status }) => status)).toEqual(["cancelled"])
   })
 
-  it("is gone when Google sends it back cancelled before its time", async () => {
+  it("is found marked cancelled when Google sends it back cancelled before its time", async () => {
     const store = await calendarStore([entry("next", "Offsite", NOW + DAY)])
     await store.calendar.saveEntries(
       await firstCalendar(store),
@@ -385,7 +392,7 @@ describe("an event deleted in Google", () => {
       2,
     )
 
-    expect((await searchEvents(store, "offsite")).items).toEqual([])
+    expect((await searchEvents(store, "offsite")).items).toMatchObject([{ title: "Offsite", status: "cancelled" }])
   })
 })
 

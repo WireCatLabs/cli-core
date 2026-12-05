@@ -829,17 +829,23 @@ describe("catching up without --chat", () => {
   it("**rebuilds a changed chat before building a group never built**, within --max-chats, and names the rest", async () => {
     const { store, embeddings } = await withChats()
     await store.messages.saveMessages(account, "9", [message("120", "zebra")], { via: "live" })
-    expect(await embeddings.readiness({ model: "tiny" })).toMatchObject({ unbuiltGroups: 1 })
+    expect(await embeddings.readiness({ model: "tiny" })).toMatchObject({ unbuiltGroups: 2 })
     expect(await embeddings.readiness({ chat: "9", model: "tiny" })).not.toHaveProperty("unbuiltGroups")
 
     const first = await embeddings.refresh({ model: "tiny", maxChats: 1, embed: false })
     expect(first.built.map(({ chat }) => chat)).toEqual(["9"])
-    expect([first.embedded, first.left]).toEqual([[], [{ chat: "10", needs: "build" }]])
+    expect([first.embedded, first.left]).toEqual([
+      [],
+      [
+        { chat: "10", needs: "build" },
+        { chat: "11", needs: "build" },
+      ],
+    ])
 
     const second = await embeddings.refresh({ model: "tiny", embed: false })
-    expect([second.built.map(({ chat }) => chat), second.left]).toEqual([["10"], []])
+    expect([second.built.map(({ chat }) => chat), second.left]).toEqual([["10", "11"], []])
     const after = await embeddings.readiness({ model: "tiny" })
-    expect([after.chats.map(({ chat }) => chat), after.unbuiltGroups]).toEqual([["10", "9"], 0])
+    expect([after.chats.map(({ chat }) => chat).sort(), after.unbuiltGroups]).toEqual([["10", "11", "9"], 0])
     await store.close()
   })
 
@@ -850,10 +856,10 @@ describe("catching up without --chat", () => {
     expect(first).toMatchObject({
       model: "tiny",
       modelAvailable: true,
-      built: [{ chat: "10" }],
+      built: [{ chat: "10" }, { chat: "11" }],
       embedded: [
         { chat: "10", embedded: 1 },
-        { chat: "9", embedded: 1 },
+        { chat: "11", embedded: 1 },
       ],
       left: [{ chat: "9", needs: "embed" }],
     })
@@ -864,7 +870,11 @@ describe("catching up without --chat", () => {
       [{ chat: "9", model: "tiny", embedded: 2, skipped: 0 }],
       [],
     ])
-    expect((await embeddings.readiness({ model: "tiny" })).chats.map(({ state }) => state)).toEqual(["ready", "ready"])
+    expect((await embeddings.readiness({ model: "tiny" })).chats.map(({ state }) => state)).toEqual([
+      "ready",
+      "ready",
+      "ready",
+    ])
     expect((await embeddings.refresh({ model: "tiny" })).embedded).toEqual([])
     await store.close()
   })
@@ -883,6 +893,29 @@ describe("catching up without --chat", () => {
     await store.close()
   })
 
+  it("**builds a direct-message chat never built**, after the groups, so its messages are chunked", async () => {
+    const { store, embeddings, path } = await withChats()
+    await embeddings.refresh({ model: "tiny", threads: 1 })
+    const unchunked = (kind: string) =>
+      withDatabase(path, (run) =>
+        Number(
+          run(`SELECT count(*) AS n FROM messages m JOIN chats ch ON ch.id = m.chat_id
+            WHERE ch.kind = '${kind}' AND m.deleted_at IS NULL AND NOT EXISTS (
+              SELECT 1 FROM conversation_messages cm JOIN conversations cv ON cv.id = cm.conversation_id
+                JOIN conversation_state cs ON cs.chat_id = cv.chat_id AND cs.current_build = cv.build
+                JOIN chunks k ON k.chunkable_type = 'conversation' AND k.chunkable_id = cv.id
+              WHERE cm.message_id = m.id)`)[0]?.n,
+        ),
+      )
+    expect([await unchunked("dialog"), await unchunked("group")]).toEqual([0, 0])
+    expect((await embeddings.readiness({ model: "tiny" })).chats.map(({ state }) => state)).toEqual([
+      "ready",
+      "ready",
+      "ready",
+    ])
+    await store.close()
+  })
+
   it("refreshes only the chat named, even one never built", async () => {
     const { store, embeddings } = await withChats()
     const done = await embeddings.refresh({ chat: "11", model: "tiny", threads: 1 })
@@ -896,12 +929,13 @@ describe("catching up without --chat", () => {
     expect(done).toMatchObject({
       model: "embeddinggemma",
       modelAvailable: false,
-      built: [{ chat: "10" }],
+      built: [{ chat: "10" }, { chat: "11" }],
       embedded: [],
     })
     expect(done.left).toEqual([
       { chat: "9", needs: "embed" },
       { chat: "10", needs: "embed" },
+      { chat: "11", needs: "embed" },
     ])
     await expect(embeddings.refresh({ build: false })).rejects.toMatchObject({
       details: { reason: "model.not-downloaded", model: "embeddinggemma" },

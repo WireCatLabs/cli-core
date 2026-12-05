@@ -90,7 +90,7 @@ export interface EmbeddingsService {
   }): Promise<{ model: string; chats: ChatReadiness[]; unbuiltGroups?: number }>
   /**
    * Builds and embeds, on this machine, the chats that changed or were never built — one chat, or every built
-   * chat and every group chat never built — within the bounds. Never downloads a model.
+   * chat and every group or direct-message chat never built — within the bounds. Never downloads a model.
    */
   refresh(options: RefreshOptions): Promise<Refreshed>
 }

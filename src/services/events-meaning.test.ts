@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useProviders } from "../domain/providers.js"
 import type { TextModel } from "../embeddings/models.js"
 import type { EntryInput } from "../meetings/index.js"
+import { openCache } from "../store/open.js"
 import { type MessageStore, openStore } from "../store/store.js"
 import { searchEvents } from "./events-search.js"
 import { embedEvents } from "./notes-search.js"
@@ -63,8 +64,11 @@ const entry = (externalId: string, title: string, startsAt: number, extra: Parti
   ...extra,
 })
 
-const calendarStore = async (entries: EntryInput[]) => {
-  const store = await openStore({ path: join(mkdtempSync(join(tmpdir(), "events-")), "store.db"), now: () => NOW })
+const calendarStore = async (
+  entries: EntryInput[],
+  path = join(mkdtempSync(join(tmpdir(), "events-")), "store.db"),
+) => {
+  const store = await openStore({ path, now: () => NOW })
   opened.push(store)
   await store.accounts.registerProvider({ name: "google-calendar", kind: "events", aliases: ["gcal"], command: "gcal" })
   const accountId = await store.accounts.saveAccount(
@@ -234,5 +238,61 @@ describe("calendar events by meaning", () => {
 
     expect(found.events).toEqual({ by: "words and meaning" })
     expect(found.items.map(({ kind, foundBy }) => [kind, foundBy])).toEqual([["event", ["meaning"]]])
+  })
+
+  it("**embeds a cancelled event** and finds it by meaning, marked cancelled in events search and search all", async () => {
+    download()
+    const path = join(mkdtempSync(join(tmpdir(), "events-")), "store.db")
+    const store = await calendarStore([entry("a", "cat", NOW + DAY), entry("z", "zebra", NOW + DAY)], path)
+    const account = await store.accounts.storedAccount({ provider: "google-calendar", account: "owner-1" })
+    const [calendar] = await store.calendar.calendars(account.id)
+    await store.calendar.saveEntries(calendar?.id as number, [entry("a", "cat", NOW + DAY, { status: "cancelled" })], 2)
+
+    expect(await embedEvents(store, { threads: 1 })).toMatchObject({ embedded: 2, left: false })
+    const database = await openCache(path)
+    const missing = (status: string) =>
+      Number(
+        database
+          .prepare(
+            `SELECT count(*) AS n FROM events e WHERE coalesce(e.status, '') ${status} AND NOT EXISTS (
+              SELECT 1 FROM chunks k JOIN embeddings v ON v.content_hash = k.content_hash
+              WHERE k.chunkable_type = 'event' AND k.chunkable_id = e.id)`,
+          )
+          .get()?.n,
+      )
+    expect([missing("= 'cancelled'"), missing("<> 'cancelled'")]).toEqual([0, 0])
+    database.close()
+
+    const events = await searchEvents(store, "kitten")
+    expect(events.items[0]).toMatchObject({ title: "cat", status: "cancelled", found_by: ["meaning"] })
+    expect(events.items[0]?.excerpt).toMatch(/^Cancelled\./)
+    const all = await searchAll(
+      store,
+      { provider: "telegram", account: "500" },
+      { text: "kitten", limit: 10, only: ["events"] },
+    )
+    expect(all.items[0]).toMatchObject({ title: "cat", foundBy: ["meaning"] })
+    expect(all.items[0]?.text).toMatch(/^Cancelled\./)
+  })
+
+  it("indexes once the cancelled events a store indexed before they were searched", async () => {
+    download()
+    const path = join(mkdtempSync(join(tmpdir(), "events-")), "store.db")
+    const store = await calendarStore([entry("a", "cat", NOW + DAY)], path)
+    const account = await store.accounts.storedAccount({ provider: "google-calendar", account: "owner-1" })
+    const [calendar] = await store.calendar.calendars(account.id)
+    await store.calendar.saveEntries(calendar?.id as number, [entry("a", "cat", NOW + DAY, { status: "cancelled" })], 2)
+    await embedEvents(store, { threads: 1 })
+    const database = await openCache(path)
+    const chunks = () =>
+      Number(database.prepare("SELECT count(*) AS n FROM chunks WHERE chunkable_type = 'event'").get()?.n)
+    expect(chunks()).toBe(1)
+    database.prepare("DELETE FROM chunks WHERE chunkable_type = 'event'").run()
+    database.prepare("DELETE FROM search_index_state WHERE name = 'event_cancelled_indexed'").run()
+
+    expect(await embedEvents(store, { threads: 1 })).toMatchObject({ left: false })
+    expect(chunks()).toBe(1)
+    database.close()
+    expect((await searchEvents(store, "kitten")).items[0]).toMatchObject({ title: "cat", status: "cancelled" })
   })
 })

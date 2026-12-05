@@ -472,15 +472,19 @@ export const builtChats = (
       WHERE ch.account_id = ${accountPk} ${searchableOnly ? sql`AND ch.searchable = 1` : sql``} ORDER BY ch.external_id`,
   )
 
-/** Group chats of the account with stored messages and no build ever started, the newest message first. */
+/**
+ * Group and direct-message chats of the account with stored messages and no build ever started: the groups first,
+ * then the dialogs, each by newest message. Channels stay out: they would flood a run.
+ */
 export const unbuiltGroups = ({ orm }: StoreContext, accountPk: number): string[] =>
   orm
     .all<{ id: string }>(
       sql`SELECT ch.external_id AS id FROM chats ch
-        WHERE ch.account_id = ${accountPk} AND ch.kind = 'group'
+        WHERE ch.account_id = ${accountPk} AND ch.kind IN ('group', 'dialog')
           AND NOT EXISTS (SELECT 1 FROM conversation_state s WHERE s.chat_id = ch.id)
           AND EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = ch.id AND m.deleted_at IS NULL)
-        ORDER BY (SELECT max(m.sent_at) FROM messages m WHERE m.chat_id = ch.id) DESC, ch.external_id`,
+        ORDER BY ch.kind = 'group' DESC,
+          (SELECT max(m.sent_at) FROM messages m WHERE m.chat_id = ch.id) DESC, ch.external_id`,
     )
     .map(({ id }) => id)
 

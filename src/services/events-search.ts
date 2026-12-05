@@ -98,6 +98,10 @@ export const calendarAccounts = async (store: MessageStore): Promise<AccountKey[
     .filter(({ provider }) => holdsKind(provider, "events"))
     .map(({ provider, account }) => ({ provider, account }))
 
+// A search-all item carries no status, and an excerpt cut around the query may drop the text's own "Cancelled." lead.
+const cancelledLead = (status: string | null | undefined, text: string) =>
+  status === "cancelled" && !text.startsWith("Cancelled.") ? `Cancelled. ${text}` : text
+
 export const foundEvent = (
   hit: Omit<EventHit, "relevance">,
   query: string,
@@ -113,7 +117,10 @@ export const foundEvent = (
   status: hit.event.status ?? null,
   location: hit.event.location,
   ...(hit.url ? { url: hit.url } : {}),
-  excerpt: excerpt(hit.text || (hit.event.title ?? ""), query, 240, { whole: WHOLE_HIT_CHARS }),
+  excerpt: cancelledLead(
+    hit.event.status,
+    excerpt(hit.text || (hit.event.title ?? ""), query, 240, { whole: WHOLE_HIT_CHARS }),
+  ),
   occurrences: hit.occurrences,
   updated_at: new Date(hit.event.updatedAt).toISOString(),
   found_by: foundBy,

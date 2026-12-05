@@ -72,8 +72,7 @@ it("imports a repeating event as one event per occurrence on its date, and keeps
   expect(await on("2026-12-23")).toEqual([["Pontoon crew standup", "2026-12-23T08:30:00.000Z", "cancelled"]])
   expect(await on("2027-01-13")).toEqual([["Pontoon crew standup", "2027-01-13T08:30:00.000Z", "cancelled"]])
   expect(await on("2026-12-15")).toEqual([["Dredging contractor call", "2026-12-15T15:00:00.000Z", "cancelled"]])
-  // Search by words leaves a cancelled event out (EVENT_LIVE); the day's listing above is where it shows.
-  expect(await found(store, "dredging")).toEqual([])
+  expect(await found(store, "dredging")).toEqual([["event", "import", "calendar"]])
   expect(await found(store, "standup")).toEqual([["event", "import", "calendar"]])
 
   const past = [

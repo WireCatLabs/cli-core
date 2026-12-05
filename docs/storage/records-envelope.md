@@ -423,7 +423,8 @@ its first event, never synced. The entry's title is `title`, its time `started_a
 seconds; `all_day` reads the dates of `started_at` and `ended_at` (the end the first day after, as calendars write it;
 the next day when left out). `location`, `description` and `url` are the entry's. `rrule` stays in the record: the
 event is not repeated. `status` `tentative` or `cancelled` is the entry's and the event's; a cancelled event is kept,
-shown by `events list` with its status and left out of search by words, as a cancelled calendar event is. Events
+shown by `events list` with its status and found by search with its text led by "Cancelled.", as a cancelled calendar
+event is. Events
 with the same `recurrence_of` in one calendar are one event series, so search shows the series once; an event with
 `recurrence_of` and `original_start` is the same event as another calendar's copy of that occurrence. Each attendee and the organizer get a `related-to` link from the event (role `attendee`,
 `organizer`; one who is both is the organizer), read by `events list person:` and by the person's context. A change of

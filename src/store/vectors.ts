@@ -115,7 +115,7 @@ export interface AccountVectors {
     key: AccountKey,
     options: { chatId?: Id; model: string; searchableOnly?: boolean },
   ): Promise<StoredReadiness[]>
-  /** Group chats with stored messages whose conversations were never built, the newest message first. */
+  /** Group, then direct-message chats with stored messages whose conversations were never built. */
   unbuiltGroups(key: AccountKey): Promise<Id[]>
   /** Chats in scope embedded with another model and not with `model`, which a search with it cannot see. */
   embeddedOnlyElsewhere(key: AccountKey, options: { chatId?: Id; model: string }): Promise<Id[]>

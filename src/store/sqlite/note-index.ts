@@ -50,7 +50,7 @@ export interface Corpus {
 
 /** What an event `e` is searched by besides its title: the cleaned description, the place and the attendees' names. */
 export const EVENT_TEXT =
-  "trim(coalesce(e.description, '') || ' ' || coalesce(e.location, '') || ' ' || coalesce((" +
+  "trim(CASE WHEN e.status = 'cancelled' THEN 'Cancelled. ' ELSE '' END || coalesce(e.description, '') || ' ' || coalesce(e.location, '') || ' ' || coalesce((" +
   "SELECT group_concat(p.name, ' ') FROM calendar_entries ce JOIN calendar_entry_participants p ON p.entry_id = ce.id " +
   "WHERE ce.event_id = e.id AND ce.deleted_at IS NULL AND p.resource = 0 AND p.name IS NOT NULL), ''))"
 
@@ -86,10 +86,11 @@ export const searchableCopy = (event: string, account?: string): string =>
 
 /**
  * Whether an event `e` is searched at all: by words, by meaning and in `search all`. The one place that names what
- * is left out. An event no calendar holds (a Zoom meeting's own) is searched; a cancelled one is not.
+ * is left out. An event no calendar holds (a Zoom meeting's own) is searched. A cancelled one is searched too, its
+ * text led by "Cancelled.", so a question about a meeting that was called off finds it.
  */
 export const EVENT_LIVE =
-  "(e.deleted_at IS NULL AND coalesce(e.status, '') <> 'cancelled' AND " +
+  "(e.deleted_at IS NULL AND " +
   `(NOT EXISTS (SELECT 1 FROM calendar_entries ce WHERE ce.event_id = e.id) OR ${searchableCopy("e.id")}))`
 
 export const CORPORA = {
@@ -403,6 +404,24 @@ const readyWriter = (
         )
         .run(corpus.index),
     )
+  // Stores indexed when cancelled events were left out hold no words or chunks for them; a data row marks the
+  // one-time catch-up, so no migration.
+  if (
+    corpus.type === "event" &&
+    !database.prepare("SELECT 1 FROM search_index_state WHERE name = 'event_cancelled_indexed'").get()
+  )
+    write(database, () => {
+      database
+        .prepare(
+          "INSERT OR IGNORE INTO event_index_pending (indexable_type, id) SELECT 'event', id FROM events WHERE status = 'cancelled'",
+        )
+        .run()
+      database
+        .prepare(
+          "INSERT OR IGNORE INTO search_index_state (name, watermark, filled_through, terms_through, normalizer_version) VALUES ('event_cancelled_indexed', 0, 0, 0, 1)",
+        )
+        .run()
+    })
   const state = corpusIndexState(database, corpus)
   if (state.wanted === null) return undefined
   const stemmer = stemmerFor(savedStemmers(database) ?? DEFAULT_STEMMERS)

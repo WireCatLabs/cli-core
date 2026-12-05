@@ -93,7 +93,7 @@ export const foundConversations = (
     },
   })
 
-/** `conversations status`: each built chat with the model it was measured by; group chats never built are missing. */
+/** `conversations status`: each built chat with the model it was measured by; group and direct-message chats never built are missing. */
 export const readinessList = ({
   model,
   chats,
@@ -113,7 +113,7 @@ export const readinessList = ({
           missing: [
             {
               field: "items",
-              why: `${unbuiltGroups} group chat${unbuiltGroups === 1 ? " was" : "s were"} never built`,
+              why: `${unbuiltGroups} chat${unbuiltGroups === 1 ? " was" : "s were"} never built`,
               step: "conversations.build",
             },
           ],

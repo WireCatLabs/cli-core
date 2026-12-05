@@ -276,7 +276,7 @@ changed since the build or never built — each with the step that fixes it (`co
 
 **Catching up** (NEED-551 A). Without `--chat`, `conversations links rebuild` rebuilds every built chat that changed
 since its build (or whose rules are older), the oldest build first, then builds the group chats never built,
-the newest message first; `conversations embed` embeds the chunks left in every built chat. Each run does at
+then the direct-message chats (channels only when named), each the newest message first; `conversations embed` embeds the chunks left in every built chat. Each run does at
 most `--max-chats` chats (20) and embeds at most `--max-chunks` chunks (2,000, about a minute with e5-small);
 the next run goes on from there, and `left` in the JSON names what is still to do. `conversations search
 --catch-up` runs both, for its scope, before it searches; MCP `conversations_refresh` does the same, at most 500
