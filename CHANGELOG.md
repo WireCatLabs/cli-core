@@ -5,6 +5,41 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.14.6 — 05.12.2026
+
+### Added
+
+- **`embedMeetingTranscripts(store, options)` embeds every account's meeting transcripts in one bounded run.** It splits
+  only the transcripts that have no passages yet, in every account of the store (a Zoom import and a phone recorder's
+  transcripts alike), embeds their passages eight at a time, and stops at `maxChunks`, the deadline or the signal with
+  every saved batch kept. It answers `{ model, embedded, left }` as the notes and imported messages do, so a host's sync
+  counts meetings in what is left. `meetingVectors.rebuild` takes `unsplitOnly` for it.
+- **People are found by meaning.** `embedBusinessRecords` now also cuts one chunk per person (name, other names, where
+  they work, emails, phones, tags and notes about them) and embeds it, and the `people` lane of `search all` joins the
+  people nearest in meaning to those found by name, reporting how it searched in `personLane`. A removed person's
+  chunk and unused vector are dropped on the next run.
+
+### Fixed
+
+- **Cancelled calendar events are found by words and by meaning.** They were never cut into chunks, so a question
+  about a meeting that was called off found nothing. Their text now starts with "Cancelled.", `search events` gives
+  `status: "cancelled"`, and a `search all` item's text starts with "Cancelled.". An event deleted in Google before
+  its time is stored as cancelled, as Google reports it, so it is found the same way. A store indexed before this
+  version catches up once, on its next event index run, with no migration.
+- **Direct-message chats are built into conversations without `--chat`.** `conversations links rebuild`,
+  `conversations search --refresh` and every refresh built only group chats never built, so a Slack DM (and a
+  Telegram, WhatsApp or Max dialog) had no chunks unless named. They are now built after the groups, still within
+  `--max-chats`; channels are still built only when named. `conversations status` names them among the chats never
+  built.
+- **A meeting embedding run keeps its work when it runs out of time.** `meetings embed --yes` (and a CLI's own
+  `meetings embeddings` built on it) embedded its whole `--limit` in one batch and saved it at the end. A local model
+  holds the process while it embeds, so the 30 s deadline fired minutes late, the batch was dropped, and every rerun
+  started from nothing. It now saves every 32 passages, stops on its own between batches before the deadline with
+  `stopped: "deadline"` and `has_more`, and the next run continues. The command now gets a cooperative command's
+  deadline (5 minutes in a terminal) instead of 30 s.
+- **`images embed` stops before its deadline and keeps the pictures done.** It had the 30 s deadline of a one-shot
+  command; it now has 5 minutes, stops on its own before the end, and answers `more: true`.
+
 ## 3.14.5 — 05.12.2026
 
 ### Added
