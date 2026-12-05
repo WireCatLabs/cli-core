@@ -13,7 +13,7 @@
   { "cli": "pbx", "repo": "asterisk-cli" },
   { "cli": "beeline", "repo": "beeline-cli" },
   { "cli": "hubspot", "repo": "hubspot-cli" },
-  { "cli": "linear", "repo": "linear-cli" },
+  { "cli": "lnr", "repo": "linear-cli" },
   { "cli": "notion", "repo": "notion-cli" },
   { "cli": "slack", "repo": "slack-cli" },
   { "cli": "wordpress", "repo": "wordpress-cli" },
