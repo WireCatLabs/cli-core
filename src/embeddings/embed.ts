@@ -7,6 +7,7 @@ import { type EngineContext, meaningEngine } from "./engine.js"
 import type { TextModel } from "./models.js"
 import { openSession } from "./onnx-runtime.js"
 import type { Reranker } from "./rerank.js"
+import { loadTokenizer } from "./tokenizer-cache.js"
 
 export const textModelsDirectory = (env: NodeJS.ProcessEnv = process.env): string => sharedModelsDirectory("text", env)
 
@@ -178,12 +179,9 @@ export const loadModel = async (
   threads: number,
   engine: EngineContext = {},
 ) => {
-  const { Tokenizer } = await meaningEngine(engine)
+  const { Tokenizer, folders } = await meaningEngine(engine)
   const path = (name: string) => join(directory, model.id, name)
-  const tokenizer = new Tokenizer(
-    JSON.parse(readFileSync(path("tokenizer.json"), "utf8")),
-    JSON.parse(readFileSync(path("tokenizer_config.json"), "utf8")),
-  )
+  const tokenizer = loadTokenizer(Tokenizer, join(directory, model.id), folders.tokenizers)
   const { ort, session } = await openSession(
     readFileSync(path(model.onnx)),
     threads,
