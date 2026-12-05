@@ -4820,6 +4820,31 @@ describe("mcp config", () => {
     })
   })
 
+  it("names pnpm's package link, not the versioned store folder the script resolves to", () => {
+    const global = mkdtempSync(join(tmpdir(), "pnpm-global-"))
+    const stored = join(global, ".pnpm", "@wirecat+chat-cli@1.0.0_abc", "node_modules", "@wirecat", "chat-cli")
+    mkdirSync(join(stored, "dist", "bin"), { recursive: true })
+    writeFileSync(join(stored, "dist", "bin", "chat.js"), "")
+    mkdirSync(join(global, "node_modules", "@wirecat"), { recursive: true })
+    symlinkSync(stored, join(global, "node_modules", "@wirecat", "chat-cli"))
+    const scriptPath = join(stored, "dist", "bin", "chat.js")
+
+    const { config } = serverEntry(app, { profile: "work", execPath: "/usr/bin/node", scriptPath, env: {} })
+
+    expect(config).toMatchObject({
+      mcpServers: {
+        "chat-work": {
+          args: [
+            join(global, "node_modules", "@wirecat", "chat-cli", "dist", "bin", "chat.js"),
+            "work",
+            "mcp",
+            "serve",
+          ],
+        },
+      },
+    })
+  })
+
   it("refuses an entry that names no profile", () => {
     expect(() => serverEntry(app, { execPath: "/usr/bin/node", scriptPath: PNPM, env: {} })).toThrow(/one profile/)
   })
