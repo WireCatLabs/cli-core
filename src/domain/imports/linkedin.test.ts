@@ -82,7 +82,7 @@ describe("envelopeOfLinkedin", () => {
         line: 8,
         message: `${page("mira-kovac")} is a connection twice: the first row is kept`,
       },
-      { file: "messages.csv", line: 6, message: "the DATE yesterday is not a time: left out", unread: true },
+      { file: "messages.csv", line: 6, message: "the DATE yesterday is not a time: left out" },
       { file: "messages.csv", line: 7, message: "LinkedIn Member has no profile page: kept without a sender" },
       { file: "Invitations.csv", line: 3, message: "an invitation with no message: no record" },
       { file: "Rich Media", message: "not a table: not read" },

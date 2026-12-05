@@ -50,6 +50,7 @@ const UNDO: Record<number, string> = {
   87: "DROP TABLE system_events; DELETE FROM store_settings WHERE key = 'events_store_id';",
   88: "DROP TABLE recording_outcomes; DROP TABLE recording_rules;",
   89: "DROP TABLE notification_deliveries; DROP TABLE notifications; DROP TABLE notification_rules;",
+  90: "ALTER TABLE records DROP COLUMN units;",
   82:
     "DROP INDEX messages_by_sender_identity_id_outgoing_chat_id; " +
     "DROP INDEX messages_by_chat_id_outgoing_sender_identity_id; " +

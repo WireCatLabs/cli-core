@@ -12,7 +12,7 @@ import {
   type RelationshipNote,
   recordRelationshipsOver,
 } from "./record-relationships.js"
-import { type CompleteRun, recordSweepOver } from "./record-sweep.js"
+import { type CompleteRun, recordSweepOver, type Sweep } from "./record-sweep.js"
 import type { Flag, recordWritesOver } from "./record-writes.js"
 import { outsideRehearsal, read, write } from "./transaction.js"
 
@@ -21,6 +21,8 @@ export interface RunItem {
   index: number
   record: EnvelopeRecord
   errors?: IngestError[]
+  /** The parts of the source that list it (`CompleteRun`), added to those it was listed by before. */
+  units?: readonly string[]
 }
 
 export interface RunOptions {
@@ -36,10 +38,9 @@ export interface RunOptions {
    */
   onIssue?: (error: IngestError) => void
   /**
-   * The run holds every record of these types the source has for the account: after the last chunk, each one stored
-   * before `since` that it did not list is deleted as a sent `delete` is. A type is held, deleting nothing of it, when
-   * a record was refused or unread, or, beyond `allowDeletions`, when the run listed none of it or would delete more
-   * than half of ten or more.
+   * The run read these parts of the source whole: after the last chunk, a record whose every part is among them and
+   * none lists it anymore is deleted as a sent `delete` is. A part is held, dropping nothing, when a record from it
+   * was refused, or, beyond `allowDeletions`, when it listed nothing or would drop more than half of ten or more.
    */
   complete?: CompleteRun
 }
@@ -82,10 +83,8 @@ export interface RecordsRun {
   notices: IngestError[]
   /** A list stopped at `limit`. */
   truncated: boolean
-  /** A complete run only: how many of `deleted` were deleted because the run did not list them. */
-  unlisted?: number
-  /** A complete run only: for each type it deleted nothing of, why, and what lets it through. */
-  held?: string[]
+  /** A complete run only: what it deleted because no part lists it anymore, and each part's count. */
+  sweep?: Sweep
 }
 
 let runs = 0
@@ -113,7 +112,7 @@ export const recordRunOver = (context: StoreContext, writes: ReturnType<typeof r
     const notesTable = `records_run_${runs}_notes`
     database.exec(
       `CREATE TEMP TABLE ${table} (idx INTEGER NOT NULL, key TEXT NOT NULL UNIQUE, identity TEXT NOT NULL UNIQUE, ` +
-        "record_id INTEGER, flagged TEXT, unmatched TEXT, ignored TEXT)",
+        "record_id INTEGER, flagged TEXT, unmatched TEXT, ignored TEXT, units TEXT)",
     )
     database.exec(`CREATE INDEX temp.${table}_by_record ON ${table} (record_id)`)
     database.exec(`CREATE TEMP TABLE ${proposedTable} (ref TEXT PRIMARY KEY)`)
@@ -139,9 +138,21 @@ export const recordRunOver = (context: StoreContext, writes: ReturnType<typeof r
         else truncated = true
         if (onIssue) outsideRehearsal(() => onIssue(error))
       }
+      const refusedUnits = new Set<string>()
+      let carrying: readonly string[] = []
       const refused = (error: IngestError) => {
         counts.refused += 1
+        for (const unit of carrying) refusedUnits.add(unit)
         issue(error)
+      }
+      const unitsOf = database.prepare("SELECT units FROM records WHERE id = ?")
+      const setUnits = database.prepare("UPDATE records SET units = ? WHERE id = ?")
+      // Beside the record, not in its fields: a part that lists it too changes neither its fingerprint nor its time.
+      const addUnits = (id: number, units: readonly string[]) => {
+        const raw = unitsOf.get(id)?.units
+        const had = raw == null ? [] : (JSON.parse(String(raw)) as string[])
+        const all = [...new Set([...had, ...units])].sort()
+        if (raw == null || all.length !== had.length) setUnits.run(JSON.stringify(all), id)
       }
       const note = (one: RelationshipNote) => {
         if (noted.run(one.key).changes === 0) return
@@ -170,10 +181,11 @@ export const recordRunOver = (context: StoreContext, writes: ReturnType<typeof r
           const complete: number[] = []
           const written: number[] = []
           const changed: number[] = []
-          for (const { index, record, errors: before } of batch) {
+          for (const { index, record, errors: before, units = [] } of batch) {
+            carrying = units
             if (before?.length) {
-              counts.refused += 1
-              for (const error of before) issue(error)
+              refused(before[0] as IngestError)
+              for (const error of before.slice(1)) issue(error)
               continue
             }
             const identity = `${record.type}\0${record.external_id}`
@@ -203,15 +215,19 @@ export const recordRunOver = (context: StoreContext, writes: ReturnType<typeof r
               counts[done.status] += 1
               written.push(done.id)
               if (done.complete || done.status === "deleted") changed.push(done.id)
+              const listing = done.status !== "deleted" && units.length > 0
+              if (listing) addUnits(done.id, units)
               database
                 .prepare(
-                  `UPDATE temp.${table} SET record_id = ?, flagged = ?, unmatched = ?, ignored = ? WHERE key = ?`,
+                  `UPDATE temp.${table} SET record_id = ?, flagged = ?, unmatched = ?, ignored = ?, units = ? ` +
+                    "WHERE key = ?",
                 )
                 .run(
                   done.id,
                   done.flagged === undefined ? null : JSON.stringify(done.flagged),
                   done.unmatched === undefined ? null : JSON.stringify(done.unmatched),
                   done.ignored?.length ? JSON.stringify(done.ignored) : null,
+                  listing ? JSON.stringify(units) : null,
                   record.key,
                 )
               if (done.complete) complete.push(done.id)
@@ -253,9 +269,8 @@ export const recordRunOver = (context: StoreContext, writes: ReturnType<typeof r
         }
       }
       if (batch.length > 0) takeChunk(batch)
-      const sent = counts.deleted
-      const held = sweep?.(table, { refused: counts.refused, chunk, from: seen, take: takeChunk })
-      const swept = held && { unlisted: counts.deleted - sent, ...(held.length > 0 ? { held } : {}) }
+      carrying = []
+      const swept = sweep?.(table, { refused: refusedUnits, chunk, from: seen, take: takeChunk })
       return read(database, () => {
         // Read in pages by `idx` until the list is full: the driver offers no cursor, and a run may hold millions.
         const listed = <T>(from: string, where: string, of: (row: Row) => T | null, order = "run.idx"): T[] => {
@@ -327,7 +342,7 @@ export const recordRunOver = (context: StoreContext, writes: ReturnType<typeof r
           relationships: relationshipsOf(),
           notices: notices.sort((a, b) => a.pointer.localeCompare(b.pointer, "en", { numeric: true })),
           truncated,
-          ...swept,
+          ...(swept ? { sweep: swept } : {}),
         }
       })
     } finally {

@@ -188,24 +188,42 @@ without `ref`, `as` or `amount` keeps the fingerprint v1 stored, so an old file 
 
 ### A complete import
 
-A caller whose envelope is everything the source holds of some record types, as a full snapshot is, passes
-`complete: { types, since }` to `ingest`, `ingestLines` or `ingestLinkedin`. After the last chunk, each live record of
-the account and of those `types` that the envelope did not list is deleted as a sent `delete` is, its key in the
-receipt `unlisted:<type>:<external_id>`. The receipt's `unlisted` counts them, and they are in `deleted` too. A record
-listed again later is live again.
+One source can build one record from several of its parts. LinkedIn makes a person from a row of `Connections.csv`,
+from a message's sender or recipient, and from an invitation. So a record remembers the parts that listed it, in
+`records.units`, beside its fields: a new part changes neither its fingerprint nor its `updated_at`. Only
+`ingestLinkedin` names parts today. Its parts are the archive's file names, and a snapshot's domain is read as that
+file (`linkedinSnapshotFiles`), so an archive and a snapshot name the same parts.
+
+A caller whose files are one whole archive or snapshot, each file read to its end, passes `complete: { since }` to
+`ingestLinkedin`. The import reads which parts it got whole. After the last chunk, a record loses each part it got
+that no longer lists it. A record left with no part is deleted as a sent `delete` is, its key in the receipt
+`unlisted:<type>:<external_id>`. So:
+
+- **A part not in the files deletes nothing.** Its records keep it, and go only once a later import gets that part
+  and it no longer lists them.
+- **A record two parts listed stays while one of them still lists it.**
+- **A record no part ever named stays**: one another import wrote, and one stored before version 90 that no import
+  listed since.
+- **A deleted record stays deleted** until a part lists it again: then it is live again, with that part.
+- **A part cut short deletes what it lost**, within the guard below. The caller gives only whole files: `lnkd` gives
+  a snapshot only after it read it to LinkedIn's end with steady paging.
+- **A domain with no rows makes no file**, so its records stay until it has rows again.
 
 `since` is when the caller began to read the source, in milliseconds, not when the import began: a record another
 import created or changed after it is newer than the list, and stays. One that import found unchanged is not marked
 as seen, so it does not count as newer.
 
-Each type is checked on its own. A held type loses nothing, and `held` says why, one entry a type:
+The receipt's `sweep` holds `deleted`, also counted in `deleted`, and one entry for each part the import got: its
+records stored before (`stored`), those it listed now (`listed`), those it no longer lists (`unlisted`, also those
+another part keeps) and those deleted (`deleted`). A part is **held**, losing nothing, and its `held` says why, when:
 
-- a record of the envelope was refused, or a row could not be read (`unread`, which `ingestLinkedin` counts itself):
-  every type is held, whatever the count;
-- the envelope listed no record of the type, or more than half of its ten or more stored records would go, unless
-  `allowDeletions` (the caller's `sync --allow-deletions <count>`) covers the count.
+- a row of it could not be read (a message with no date that reads), or a record from it was refused, whatever the
+  count;
+- it listed nothing, or more than half of its ten or more stored records would go, unless `allowDeletions` (the
+  caller's `sync --allow-deletions <count>`) covers its `unlisted`.
 
-A dry run reports the sweep and writes nothing. A caller that read nothing at all does not call `ingest`.
+A row that never makes a record, as a draft or an invitation sent to an address, holds nothing. A dry run reports the
+sweep and writes nothing.
 
 ## Streaming
 

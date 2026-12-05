@@ -18,8 +18,6 @@ export interface ImportIssue {
   file: string
   line?: number
   message: string
-  /** The export holds a record here that could not be read: that it is missing does not mean it was deleted. */
-  unread?: true
 }
 
 export const linesOf = (text: string): string[] => text.replace(/^\uFEFF/, "").split(/\r\n|\r|\n/)
@@ -73,7 +71,6 @@ export const unpacked = (files: ExportFile[], issues: ImportIssue[] = []): Expor
       issues.push({
         file: file.name,
         message: `not a zip that can be read (${(error as Error).message}): nothing read`,
-        unread: true,
       })
       return []
     }

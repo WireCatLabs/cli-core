@@ -36,6 +36,8 @@ export {
   ingestVcard,
   ingestWhatsapp,
   jsonlLines,
+  type Sweep,
+  type SweptUnit,
 } from "./ingest.js"
 export {
   aliasHits,

@@ -346,6 +346,7 @@ export const MANIFEST: ManifestEntry[] = [
   { name: "20261203004853_version-87-system-events", version: 87, minCompatible: 79 },
   { name: "20261203020821_version-88-recording-rules", version: 88, minCompatible: 79 },
   { name: "20261203041237_version-89-notifications", version: 89, minCompatible: 79 },
+  { name: "20261205020756_version-90-record-units", version: 90, minCompatible: 79 },
 ]
 
 export const generatedMigrations = (

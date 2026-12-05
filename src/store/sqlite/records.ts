@@ -19,6 +19,7 @@ import { read, rehearse, write } from "./transaction.js"
 
 export type { FlaggedRecord, RecordsRun, RunItem, RunOptions, Unmatched } from "./record-run.js"
 export { waitingPointer } from "./record-run.js"
+export type { CompleteRun, Sweep, SweptUnit } from "./record-sweep.js"
 
 export interface RecordKey {
   provider: string

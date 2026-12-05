@@ -2530,5 +2530,11 @@ export const GENERATED: { name: string; statements: string[] }[] = [
       "CREATE INDEX `notifications_by_created_at` ON `notifications` (`created_at`);",
       "CREATE INDEX `notifications_by_rule_subject_created_at` ON `notifications` (`rule`,`subject`,`created_at`);"
     ]
+  },
+  {
+    "name": "20261205020756_version-90-record-units",
+    "statements": [
+      "ALTER TABLE `records` ADD `units` text;"
+    ]
   }
 ]

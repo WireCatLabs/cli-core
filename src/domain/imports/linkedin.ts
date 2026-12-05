@@ -124,6 +124,7 @@ const dayOf = (raw: string): string => {
 
 interface Person {
   url: string
+  units: Set<string>
   name?: string
   email?: string
   company?: string
@@ -146,9 +147,28 @@ const urlsOf = (raw: string) =>
  */
 export const envelopeOfLinkedin = (
   given: ExportFile[],
-  { provider, account, batchId }: LinkedinOptions,
+  options: LinkedinOptions,
 ): { envelope: RecordsEnvelope; issues: ImportIssue[] } => {
+  const { envelope, issues } = readLinkedinExport(given, options)
+  return { envelope, issues }
+}
+
+/** What a complete import needs beside the envelope: the files each record came from, and how each file was read. */
+export interface LinkedinUnits {
+  /** The files each record came from, by the record's key. */
+  of: Map<string, string[]>
+  /** The files read to their end with every row read. */
+  whole: string[]
+  /** The files read with rows that could not be read: what they no longer list may only be unread. */
+  unread: string[]
+}
+
+export const readLinkedinExport = (
+  given: ExportFile[],
+  { provider, account, batchId }: LinkedinOptions,
+): { envelope: RecordsEnvelope; issues: ImportIssue[]; units: LinkedinUnits } => {
   const issues: ImportIssue[] = []
+  const unreadFiles = new Set<string>()
   const opened = unpacked(given, issues)
   // An archive's files sit in a top folder named after the export day: ids leave it out, so a re-export is the same.
   const root = fileNamed(opened, FILES.CONNECTIONS)?.name.replace(/[^\\/]*$/, "") ?? ""
@@ -158,6 +178,7 @@ export const envelopeOfLinkedin = (
   const people = new Map<string, Person>()
   const organizations = new Map<string, EnvelopeRecord>()
   const messages: EnvelopeRecord[] = []
+  const messageUnits = new Map<string, string>()
   const documents: EnvelopeRecord[] = []
   const used = new Set<ExportFile>()
 
@@ -166,21 +187,28 @@ export const envelopeOfLinkedin = (
     if (!file) return undefined
     const read = tableOf(textOfFile(file), isHeader)
     if (!read) {
-      const message = `no header with ${needs}: kept as a document`
-      issues.push({ file: file.name, message, ...(mapped ? { unread: true } : {}) })
+      issues.push({ file: file.name, message: `no header with ${needs}: kept as a document` })
+      if (mapped) unreadFiles.add(file.name)
       return undefined
     }
     if (mapped) used.add(file)
     const report = (line: number | undefined, message: string) =>
       issues.push({ file: file.name, ...(line === undefined ? {} : { line }), message })
-    const unread = (line: number, message: string) => issues.push({ file: file.name, line, message, unread: true })
+    // A row that once made a record and no longer reads must not look like a record deleted at LinkedIn.
+    const unread = (line: number, message: string) => {
+      unreadFiles.add(file.name)
+      report(line, message)
+    }
     return { file: file.name, report, unread, ...read }
   }
 
-  const meet = (url: string, name: string | undefined) => {
+  const meet = (url: string, name: string | undefined, unit: string) => {
     const known = people.get(url)
-    if (!known) people.set(url, { url, ...(name ? { name } : {}) })
-    else if (!known.name && name) known.name = name
+    if (!known) people.set(url, { url, units: new Set([unit]), ...(name ? { name } : {}) })
+    else {
+      known.units.add(unit)
+      if (!known.name && name) known.name = name
+    }
   }
 
   const connections = table(FILES.CONNECTIONS, isConnectionsHeader, "First Name, Last Name and URL")
@@ -223,6 +251,7 @@ export const envelopeOfLinkedin = (
       }
       people.set(key, {
         url: key,
+        units: new Set([connections.file]),
         ...(name ? { name } : {}),
         ...(email ? { email } : {}),
         ...(company ? { company } : {}),
@@ -331,7 +360,7 @@ export const envelopeOfLinkedin = (
         report(
           `${from || "the sender"} has no profile page${rawSender ? ` (${rawSender})` : ""}: kept without a sender`,
         )
-      else if (!out) meet(sender, from || undefined)
+      else if (!out) meet(sender, from || undefined, messageFile.file)
       const rawUrls = urlsOf(cell(row, "recipient profile urls", "recipient profile url"))
       const names = cell(row, "to")
         .split(",")
@@ -344,13 +373,15 @@ export const envelopeOfLinkedin = (
           continue
         }
         recipients.push(url)
-        if (!owner.has(url)) meet(url, names.length === rawUrls.length ? names[index] || undefined : undefined)
+        if (!owner.has(url))
+          meet(url, names.length === rawUrls.length ? names[index] || undefined : undefined, messageFile.file)
       }
       const title = cell(row, "conversation title")
       const subject = cell(row, "subject")
       const body = cell(row, "content")
       const attachments = cell(row, "attachments")
       const id = uniqueId("linkedin-message:", [thread, sentAt, sender ?? from, subject, body])
+      messageUnits.set(`message:${id}`, messageFile.file)
       messages.push({
         key: `message:${id}`,
         type: "message",
@@ -386,15 +417,16 @@ export const envelopeOfLinkedin = (
       const other = out ? invitee : inviter
       const sentAt = instantOf(cell(row, "sent at"))
       if (other === undefined) {
-        invitations.unread(row.line, `the ${out ? "invitee" : "inviter"} has no profile page: left out`)
+        report(`the ${out ? "invitee" : "inviter"} has no profile page: left out`)
         continue
       }
       if (sentAt === undefined) {
         invitations.unread(row.line, `Sent At ${cell(row, "sent at") || "(empty)"} is not a time: left out`)
         continue
       }
-      meet(other, cell(row, out ? "to" : "from") || undefined)
+      meet(other, cell(row, out ? "to" : "from") || undefined, invitations.file)
       const id = uniqueId("linkedin-invitation:", [inviter ?? "", invitee ?? "", sentAt, note])
+      messageUnits.set(`message:${id}`, invitations.file)
       messages.push({
         key: `message:${id}`,
         type: "message",
@@ -470,6 +502,13 @@ export const envelopeOfLinkedin = (
       ...(relations.length ? { relations } : {}),
     }
   })
+  const of = new Map<string, string[]>()
+  // A company comes only from Connections.csv: a person met in a message has none.
+  for (const key of organizations.keys()) if (connections) of.set(key, [connections.file])
+  for (const person of people.values()) of.set(`person:${person.url}`, [...person.units])
+  for (const [key, unit] of messageUnits) of.set(key, [unit])
+  for (const document of documents) of.set(document.key, [String(document.fields?.title)])
+  const read = [...[...used].map((file) => file.name), ...documents.map((document) => String(document.fields?.title))]
   return {
     envelope: {
       schema_version: 1,
@@ -477,5 +516,10 @@ export const envelopeOfLinkedin = (
       records: [...organizations.values(), ...persons, ...messages, ...documents],
     },
     issues,
+    units: {
+      of,
+      whole: read.filter((unit) => !unreadFiles.has(unit)),
+      unread: read.filter((unit) => unreadFiles.has(unit)),
+    },
   }
 }

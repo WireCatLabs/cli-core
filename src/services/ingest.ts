@@ -2,7 +2,7 @@ import { createInterface } from "node:readline"
 import { envelopeOfIcs, type IcsEnvelopeOptions } from "../calendar/index.js"
 import type { ExportFile, ImportIssue } from "../domain/imports/files.js"
 import { envelopeOfGoogleContacts, type GoogleContactsOptions } from "../domain/imports/google-contacts.js"
-import { envelopeOfLinkedin, type LinkedinOptions } from "../domain/imports/linkedin.js"
+import { type LinkedinOptions, readLinkedinExport } from "../domain/imports/linkedin.js"
 import { envelopeOfWhatsapp, type WhatsappOptions } from "../domain/imports/whatsapp.js"
 import {
   type EnvelopeOptions,
@@ -18,13 +18,16 @@ import {
 } from "../domain/records.js"
 import { envelopeOfVcard, type VcardIssue, type VcardOptions } from "../domain/vcard.js"
 import {
+  type CompleteRun,
   type RecordsRun,
   type RelationshipCounts,
   type RunItem,
-  type RunOptions,
+  type Sweep,
   waitingPointer,
 } from "../store/index.js"
 import type { MessageStore } from "../store/store.js"
+
+export type { Sweep, SweptUnit } from "../store/index.js"
 
 export interface IngestOptions {
   /** The account the caller means; the envelope's `source.account` must be this one. */
@@ -35,8 +38,6 @@ export interface IngestOptions {
   chunk?: number
   /** Every refusal as it happens, also the ones past the receipt's 1000. It must not use the store (see `RunOptions`). */
   onIssue?: (issue: IngestError) => void
-  /** The envelope is all the source holds of these types: what it does not list is deleted (`RunOptions.complete`). */
-  complete?: RunOptions["complete"]
 }
 
 export type IngestLinesOptions = IngestOptions
@@ -82,10 +83,8 @@ export interface IngestReceipt {
   errors: IngestError[]
   /** A list stopped at 1000 entries; the counts are exact. */
   truncated: boolean
-  /** A complete import only: how many of `deleted` it deleted because the envelope did not list them. */
-  unlisted?: number
-  /** A complete import only: for each type it deleted nothing of, why, and what lets it through. */
-  held?: string[]
+  /** A complete import only (`ingestLinkedin`'s `complete`): what no part of the source lists anymore, per part. */
+  sweep?: Sweep
 }
 
 const emptyReceipt = (dryRun: boolean, errors: IngestError[]): IngestReceipt => ({
@@ -133,8 +132,7 @@ const receiptOf = (dryRun: boolean, source: EnvelopeSource, run: RecordsRun): In
   notices: run.notices,
   errors: run.errors,
   truncated: run.truncated,
-  ...(run.unlisted === undefined ? {} : { unlisted: run.unlisted }),
-  ...(run.held === undefined ? {} : { held: run.held }),
+  ...(run.sweep ? { sweep: run.sweep } : {}),
 })
 
 const itemOf = (record: unknown, index: number): RunItem => {
@@ -154,19 +152,28 @@ const refusedAll = (dryRun: boolean, errors: IngestError[], onIssue?: (issue: In
  * project is linked by an exact strong identifier, or made. What feeds money totals becomes a proposal: an import
  * never writes confirmed money.
  */
-export const ingest = async (
+export const ingest = (store: Pick<MessageStore, "records">, envelope: unknown, options: IngestOptions) =>
+  ingestFrom(store, envelope, options)
+
+/** `ingest`, with the parts of the source each record came from, for a converter that knows them. */
+const ingestFrom = async (
   store: Pick<MessageStore, "records">,
   envelope: unknown,
-  { account, dryRun = false, chunk = 1000, onIssue, complete }: IngestOptions,
+  { account, dryRun = false, chunk = 1000, onIssue }: IngestOptions,
+  { unitsOf, complete }: { unitsOf?: Map<string, string[]>; complete?: CompleteRun } = {},
 ): Promise<IngestReceipt> => {
   const broken = envelopeErrors(envelope, account)
   if (broken.length > 0) return refusedAll(dryRun, broken, onIssue)
   const { source, records, options } = envelope as RecordsEnvelope
-  const items = (records as unknown[]).map(itemOf)
+  const items = (records as unknown[]).map((record, index) => {
+    const item = itemOf(record, index)
+    const units = unitsOf?.get(item.record.key)
+    return units ? { ...item, units } : item
+  })
   return receiptOf(
     dryRun,
     source,
-    await store.records.run(source, items, { dryRun, chunk, options, onIssue, complete }),
+    await store.records.run(source, items, { dryRun, chunk, options, onIssue, ...(complete ? { complete } : {}) }),
   )
 }
 
@@ -182,7 +189,7 @@ export const jsonlLines = (stream: NodeJS.ReadableStream): AsyncIterable<string>
 export const ingestLines = async (
   store: Pick<MessageStore, "records">,
   lines: AsyncIterable<string>,
-  { account, dryRun = false, chunk = 1000, onIssue, complete }: IngestOptions,
+  { account, dryRun = false, chunk = 1000, onIssue }: IngestOptions,
 ): Promise<IngestReceipt> => {
   const iterator = lines[Symbol.asyncIterator]()
   let header: unknown = {}
@@ -205,17 +212,10 @@ export const ingestLines = async (
       index += 1
     }
   }
-  return receiptOf(
-    dryRun,
-    source,
-    await store.records.run(source, items(), { dryRun, chunk, options, onIssue, complete }),
-  )
+  return receiptOf(dryRun, source, await store.records.run(source, items(), { dryRun, chunk, options, onIssue }))
 }
 
-/** These converters do not tell a row they could not read from one they left out, so none of them may sweep. */
-type PartialIngestOptions = Omit<IngestOptions, "complete">
-
-export interface IngestVcardOptions extends PartialIngestOptions, Omit<VcardOptions, "account"> {}
+export interface IngestVcardOptions extends IngestOptions, Omit<VcardOptions, "account"> {}
 
 /**
  * A `.vcf` address book (`isVcard`) through `envelopeOfVcard`, then `ingest`: the receipt, and what the converter kept
@@ -235,7 +235,14 @@ export const ingestVcard = async (
   return { ...(await ingest(store, envelope, options)), vcard: issues }
 }
 
-export interface IngestLinkedinOptions extends IngestOptions, Omit<LinkedinOptions, "account"> {}
+export interface IngestLinkedinOptions extends IngestOptions, Omit<LinkedinOptions, "account"> {
+  /**
+   * The files are one whole archive or snapshot, every file read to its end. Each record keeps the files that listed
+   * it; one whose every file is here and lists it no more is deleted, and a file not given deletes nothing. A file cut
+   * short must not be given as complete: what it no longer lists would go, within the guard (`Sweep`).
+   */
+  complete?: Omit<CompleteRun, "units" | "unread">
+}
 
 /** A LinkedIn archive (its files or the zip, `isLinkedinArchive`) through `envelopeOfLinkedin`, then `ingest`. */
 export const ingestLinkedin = async (
@@ -243,16 +250,15 @@ export const ingestLinkedin = async (
   files: ExportFile[],
   { provider, batchId, complete, ...options }: IngestLinkedinOptions,
 ): Promise<IngestReceipt & { export: ImportIssue[] }> => {
-  const { envelope, issues } = envelopeOfLinkedin(files, { provider, account: options.account, batchId })
-  const unread = (complete?.unread ?? 0) + issues.filter((issue) => issue.unread).length
-  const receipt = await ingest(store, envelope, {
-    ...options,
-    ...(complete ? { complete: { ...complete, unread } } : {}),
+  const { envelope, issues, units } = readLinkedinExport(files, { provider, account: options.account, batchId })
+  const receipt = await ingestFrom(store, envelope, options, {
+    unitsOf: units.of,
+    ...(complete ? { complete: { ...complete, units: units.whole, unread: units.unread } } : {}),
   })
   return { ...receipt, export: issues }
 }
 
-export interface IngestGoogleContactsOptions extends PartialIngestOptions, Omit<GoogleContactsOptions, "account"> {}
+export interface IngestGoogleContactsOptions extends IngestOptions, Omit<GoogleContactsOptions, "account"> {}
 
 /** A Google Contacts CSV (`isGoogleContactsCsv`) through `envelopeOfGoogleContacts`, then `ingest`. */
 export const ingestGoogleContacts = async (
@@ -270,7 +276,7 @@ export const ingestGoogleContacts = async (
   return { ...(await ingest(store, envelope, options)), export: issues }
 }
 
-export interface IngestIcsOptions extends PartialIngestOptions, Omit<IcsEnvelopeOptions, "account"> {}
+export interface IngestIcsOptions extends IngestOptions, Omit<IcsEnvelopeOptions, "account"> {}
 
 /**
  * `.ics` calendars (one or several files, or a zip of them) through `envelopeOfIcs`, then `ingest`: the receipt, and
@@ -290,7 +296,7 @@ export const ingestIcs = async (
   return { ...(await ingest(store, envelope, options)), export: issues }
 }
 
-export interface IngestWhatsappOptions extends PartialIngestOptions, Omit<WhatsappOptions, "account"> {}
+export interface IngestWhatsappOptions extends IngestOptions, Omit<WhatsappOptions, "account"> {}
 
 /**
  * WhatsApp chat exports through `envelopeOfWhatsapp`, then `ingest`: the receipt, what the converter left out (notices,

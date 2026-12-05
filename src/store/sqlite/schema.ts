@@ -2699,6 +2699,7 @@ export const records = sqliteTable(
     updatedAt: integer("updated_at").notNull(),
     deletedAt: integer("deleted_at"),
     createdEntity: integer("created_entity").notNull().default(0),
+    units: text("units"),
   },
   (table) => [
     unique().on(table.accountId, table.type, table.externalId),

@@ -526,6 +526,7 @@ export type {
   StoredRecordingRule,
 } from "./sqlite/recording-rules.js"
 export {
+  type CompleteRun,
   type FlaggedRecord,
   type IncomingRelation,
   type MappedRecord,
@@ -537,6 +538,8 @@ export {
   type RunOptions,
   type SourceRecord,
   type SourceRecordRelation,
+  type Sweep,
+  type SweptUnit,
   type Unmatched,
   waitingPointer,
 } from "./sqlite/records.js"

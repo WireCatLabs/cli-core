@@ -30,6 +30,11 @@ export const recordTables = [
         notnull: true,
         note: "1 when this record created its entity: made by the import",
       }),
+      c("units", "text", {
+        note:
+          "JSON array: the parts of the source that listed it (a LinkedIn file or snapshot domain); a complete " +
+          "import deletes it once every one of them was read and none lists it. Null: never swept",
+      }),
     ],
     keys: ["UNIQUE (account_id, type, external_id)", "INDEX (account_id, batch_id)"],
   },
