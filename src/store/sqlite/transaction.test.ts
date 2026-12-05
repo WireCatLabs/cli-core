@@ -3,17 +3,19 @@ import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import type { CacheDatabase } from "../driver.js"
 import { MIGRATIONS, type Migration, migrate } from "../migrations.js"
 import { openCache } from "../open.js"
-import { read, write } from "./transaction.js"
+import { read, write, writeBatch } from "./transaction.js"
 
 const QUEUES = ["message_stems_pending", "mention_pending", "involvement_pending"] as const
 
 const opened: CacheDatabase[] = []
 afterEach(() => {
   for (const database of opened.splice(0)) database.close()
+  vi.restoreAllMocks()
+  vi.unstubAllEnvs()
 })
 
 const fresh = async (): Promise<CacheDatabase> => {
@@ -125,6 +127,52 @@ describe("write", () => {
     write(contended, () => saveMessage(database))
     expect(performance.now() - committed).toBeGreaterThanOrEqual(2)
     expect(count(database, "messages")).toBe(1)
+  })
+
+  it("**prints each write that holds the lock past `WIRECAT_LOCK_SLOW_MS`** with its parts, what it drained and its caller", async () => {
+    const database = await fresh()
+    const printed = vi.spyOn(process.stderr, "write").mockImplementation(() => true)
+    vi.stubEnv("WIRECAT_LOCK_SLOW_MS", "0")
+
+    const savesOne = () => write(database, () => saveMessage(database))
+    savesOne()
+    expect(() => writeBatch(database, () => database.exec("SELECT nothing FROM nowhere"))).toThrow()
+
+    const lines = printed.mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith("lock "))
+    expect(lines[0]).toMatch(
+      /^lock \d+ ms commit, body \d+ ms drain \d+ ms check \d+ ms commit \d+ ms, waited \d+ ms, drained stems 1, mentions 1, involvements \d+: savesOne /,
+    )
+    expect(lines[1]).toMatch(/^lock \d+ ms rollback, waited \d+ ms, \d+\.\d ms after the last commit: /)
+  })
+
+  it("prints nothing without `WIRECAT_LOCK_SLOW_MS`, or for a write shorter than it", async () => {
+    const database = await fresh()
+    const printed = vi.spyOn(process.stderr, "write").mockImplementation(() => true)
+
+    write(database, () => saveMessage(database))
+    vi.stubEnv("WIRECAT_LOCK_SLOW_MS", "60000")
+    write(database, () => saveMessage(database))
+
+    expect(printed.mock.calls.filter(([line]) => String(line).startsWith("lock "))).toEqual([])
+  })
+
+  it("says when a write gave up waiting for the lock another connection held", async () => {
+    const database = await fresh()
+    const holder = new DatabaseSync(String(database.prepare("PRAGMA database_list").get()?.file))
+    const printed = vi.spyOn(process.stderr, "write").mockImplementation(() => true)
+    vi.stubEnv("WIRECAT_LOCK_SLOW_MS", "0")
+    database.exec("PRAGMA busy_timeout = 20")
+    holder.exec("BEGIN IMMEDIATE")
+    try {
+      expect(() => write(database, () => saveMessage(database))).toThrow("database is locked")
+    } finally {
+      holder.exec("ROLLBACK")
+      holder.close()
+    }
+
+    expect(printed.mock.calls.map(([line]) => String(line))).toContainEqual(
+      expect.stringMatching(/^lock wait \d+ ms failed: /),
+    )
   })
 
   it("refuses to write inside a read, where nothing would drain", async () => {

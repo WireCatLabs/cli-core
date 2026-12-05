@@ -306,7 +306,13 @@ and the nesting depth is kept per connection. A statement that runs for every sa
 It also fails if the owner block of a meaning search stops finding the owner's chunks through the sender index. The
 store runs no `ANALYZE`, so an empty test store plans as a big one does; the test checks that this still holds.
 `WIRECAT_SQL_SLOW_MS=<ms>` prints each statement slower than that to stderr, with its time, rows and shape (values
-replaced by `?`).
+replaced by `?`). `WIRECAT_LOCK_SLOW_MS=<ms>` prints each write that held the write lock, or waited for it, that long: its parts (body,
+drain, check, commit), how long it waited for the lock, the gap since this connection's last commit, the rows it
+drained and its caller; a write that gave up waiting prints `lock wait … failed`. The commit part also counts an
+automatic WAL checkpoint, which SQLite runs after it has released the lock, so a long commit part may have kept no
+one waiting. Another process waits 5 s for the lock (`busy_timeout`), so a hold near that fails it.
+[`bench/store-lock-hold`](../../bench/store-lock-hold/run.ts) uses it to measure a large tracker sync against a second
+process ([cli-testing](https://github.com/WireCatLabs/cli-testing/tree/main/performance/store/lock-hold)).
 
 Opening a store also fills `messages.normalized_text` where it is missing, when at most
 5,000 of them wait (`BACKFILL_ON_OPEN`, about 40 ms); a larger file keeps working and waits for the

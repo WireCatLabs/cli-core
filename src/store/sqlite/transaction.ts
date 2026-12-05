@@ -9,7 +9,82 @@ import { drainInvolvementQueue } from "./involvement-queue.js"
 import { drainMentions } from "./mention-drain.js"
 import { drainStems, stemmerCache } from "./stems.js"
 
-type Connection = { depth: number; reading: boolean; stemmerFor: (stemmers: Stemmers) => Stemmer }
+type Connection = {
+  depth: number
+  reading: boolean
+  stemmerFor: (stemmers: Stemmers) => Stemmer
+  /** When this connection last released the write lock, for `WIRECAT_LOCK_SLOW_MS`. */
+  released?: number
+}
+
+type Drained = { stems: number; mentions: number; involvements: number }
+
+/** One outermost write's times, kept only while `WIRECAT_LOCK_SLOW_MS` is set. */
+type Hold = {
+  threshold: number
+  asked: number
+  /** When it got the lock; the parts of the write follow from here. */
+  began: number
+  /** The end of the last part timed; at the end, when it let the lock go. */
+  at: number
+  /** Since this connection last released the lock: a loop that leaves no gap starves another process. */
+  gap: number | undefined
+  phases: Record<string, number>
+  drained?: Drained
+}
+
+const holdOf = (connection: Connection): Hold | undefined => {
+  const threshold = Number(process.env.WIRECAT_LOCK_SLOW_MS)
+  if (!process.env.WIRECAT_LOCK_SLOW_MS || !Number.isFinite(threshold)) return undefined
+  const now = performance.now()
+  const gap = connection.released === undefined ? undefined : now - connection.released
+  return { threshold, asked: now, began: now, at: now, gap, phases: {} }
+}
+
+const lap = (hold: Hold | undefined, phase: string): void => {
+  if (!hold) return
+  const now = performance.now()
+  hold.phases[phase] = now - hold.at
+  hold.at = now
+}
+
+const callerOf = (stack: string | undefined): string =>
+  stack
+    ?.split("\n")
+    .slice(1)
+    .map((line) => line.trim().replace(/^at /, ""))
+    .find((line) => !/transaction\.[jt]s|node:internal/.test(line)) ?? "unknown"
+
+/**
+ * With `WIRECAT_LOCK_SLOW_MS` set, every write that held the lock, or waited for it, that long prints to stderr how
+ * long, in which part, who called it and what it drained, and a write that gave up waiting for the lock says so.
+ * Another process waits at most `busy_timeout` (5 s) for the lock, so one long hold, or a loop that leaves no gap after its last commit, fails
+ * that process with "database is locked". A diagnostic never fails the write it reports.
+ */
+const reportHold = (hold: Hold | undefined, outcome: "commit" | "rollback" | "busy"): void => {
+  if (!hold) return
+  try {
+    const took = outcome === "busy" ? performance.now() - hold.asked : hold.at - hold.began
+    // The wait counts too: a write that waited 3 s for another process and then held the lock for 10 ms names who
+    // was kept waiting, which a hold alone does not.
+    if (took < hold.threshold && hold.began - hold.asked < hold.threshold) return
+    const phases = Object.entries(hold.phases).map(([phase, ms]) => `${phase} ${ms.toFixed(0)} ms`)
+    const { drained } = hold
+    const parts =
+      outcome === "busy"
+        ? [`lock wait ${took.toFixed(0)} ms failed`]
+        : [
+            `lock ${took.toFixed(0)} ms ${outcome}`,
+            ...(phases.length ? [phases.join(" ")] : []),
+            `waited ${(hold.began - hold.asked).toFixed(0)} ms`,
+            ...(hold.gap === undefined ? [] : [`${hold.gap.toFixed(1)} ms after the last commit`]),
+            ...(drained
+              ? [`drained stems ${drained.stems}, mentions ${drained.mentions}, involvements ${drained.involvements}`]
+              : []),
+          ]
+    process.stderr.write(`${parts.join(", ")}: ${callerOf(new Error().stack)}\n`)
+  } catch {}
+}
 
 const rehearsal = new AsyncLocalStorage<CacheDatabase>()
 
@@ -98,21 +173,40 @@ const transact = <T>(database: CacheDatabase, body: () => T, drain: boolean, bef
   if (connection.reading) throw new Error("a store write cannot run inside a read")
   const outer = connection.depth === 0
   const name = `w${connection.depth + 1}`
-  const waited = outer && beginImmediate(database)
+  const hold = outer ? holdOf(connection) : undefined
+  let waited = false
+  try {
+    waited = outer && beginImmediate(database)
+  } catch (error) {
+    if (isBusy(error)) reportHold(hold, "busy")
+    throw error
+  }
+  if (hold) hold.began = hold.at = performance.now()
   if (outer) droppedWrites(database)
   else database.exec(`SAVEPOINT ${name}`)
   connection.depth += 1
   try {
     const result = body()
+    lap(hold, "body")
     if (outer && drain) {
-      drainStems(database, connection.stemmerFor)
-      drainMentions(database, Date.now())
-      drainInvolvementQueue(database)
+      const drained = {
+        stems: drainStems(database, connection.stemmerFor),
+        mentions: drainMentions(database, Date.now()),
+        involvements: drainInvolvementQueue(database),
+      }
+      if (hold) hold.drained = drained
+      lap(hold, "drain")
     }
     beforeCommit?.()
     if (outer) checkJournal(database)
+    lap(hold, "check")
     database.exec(outer ? "COMMIT" : `RELEASE ${name}`)
+    // Also counts an automatic WAL checkpoint, which SQLite runs inside this call but after it releases the lock
+    // (https://www.sqlite.org/c3ref/wal_hook.html): a long commit part may not have kept anyone waiting.
+    lap(hold, "commit")
     if (outer) committedWrites(database)
+    if (hold) connection.released = hold.at
+    reportHold(hold, "commit")
     // A write that had to wait has others waiting behind it, and its caller's next write would begin before they see
     // the lock free. Pausing only then costs an uncontended write nothing.
     if (outer && (waited || !drain)) letWaitersIn()
@@ -120,6 +214,11 @@ const transact = <T>(database: CacheDatabase, body: () => T, drain: boolean, bef
   } catch (error) {
     rollBack(database, outer ? "ROLLBACK" : `ROLLBACK TO ${name}; RELEASE ${name}`)
     if (outer) droppedWrites(database)
+    if (hold) {
+      hold.at = performance.now()
+      connection.released = hold.at
+    }
+    reportHold(hold, "rollback")
     throw error
   } finally {
     connection.depth -= 1
