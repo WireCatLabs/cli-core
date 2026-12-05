@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import type { CallToolResult } from "@modelcontextprotocol/server"
-import { mcpErrorResult } from "@wirecat/cli-base"
+import { CliError, errorObjectOf, mcpErrorResult } from "@wirecat/cli-base"
 import { flatten } from "@wirecat/cli-base/commands"
 import { skillResources } from "@wirecat/cli-base/skill"
 import type { ErrorObject } from "@wirecat/cli-base/standards"
@@ -93,18 +93,24 @@ export const createBotServer = (options: BotServerOptions) => {
     path: readonly string[],
     input: Record<string, unknown>,
     caller?: RunCaller,
+    signal?: AbortSignal,
   ): Promise<AgentAnswer> => {
+    // A call the client cancelled while it waited never starts: a send behind a slow read would still go out, and
+    // its answer would be thrown away, so a retry would send it twice.
     const next = queue.then(() =>
-      runCommandForAgent(program, path, path[0] === "config" ? { ...input, bot: true } : input, {
-        profile: settings.profile,
-        readOnly: readOnlyLockOf(bot.app, env) !== undefined,
-        env,
-        levels,
-        ...(options.keyOf ? { keyOf: options.keyOf } : {}),
-        authority,
-        ...(options.fetches ? { fetches: options.fetches } : {}),
-        ...(caller ? { caller } : {}),
-      }),
+      signal?.aborted
+        ? { error: errorObjectOf(new CliError("cancelled", `${path.join(" ")} was cancelled before it started`)) }
+        : runCommandForAgent(program, path, path[0] === "config" ? { ...input, bot: true } : input, {
+            profile: settings.profile,
+            readOnly: readOnlyLockOf(bot.app, env) !== undefined,
+            env,
+            levels,
+            ...(options.keyOf ? { keyOf: options.keyOf } : {}),
+            authority,
+            ...(options.fetches ? { fetches: options.fetches } : {}),
+            ...(caller ? { caller } : {}),
+            ...(signal ? { signal } : {}),
+          }),
     )
     queue = next.catch(() => undefined)
     return next
@@ -138,7 +144,7 @@ export const createBotServer = (options: BotServerOptions) => {
           input: tool.input,
           run: async (args, ctx) => {
             const caller = callerOf(ctx, `${command}_${tool.command.replaceAll(" ", "_")}`, callers)
-            const answer = await invoke(tool.path, args, caller)
+            const answer = await invoke(tool.path, args, caller, ctx?.mcpReq?.signal)
             return "error" in answer
               ? (mcpErrorResult(JSON.parse(agentJson(answer.error)) as ErrorObject) as CallToolResult)
               : answered(body(tool.command, answer.result))

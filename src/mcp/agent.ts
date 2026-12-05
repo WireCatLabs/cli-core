@@ -60,6 +60,8 @@ export interface AgentContext {
   environment?: Readonly<Record<string, unknown>>
   /** Who made the call (`callerOf`); the run records it rather than this server's environment. */
   caller?: RunCaller
+  /** The caller's cancellation: a run that is not cooperative stops on it, as it does on a terminal's Ctrl-C. */
+  signal?: AbortSignal
   /** The answer goes out lean (`agentView`): cli-core's own servers set it on a read. */
   view?: AgentViewOptions
 }
@@ -454,6 +456,8 @@ export const runCommandForAgent = async (
         ...ctx.environment,
         streams,
         tty: false,
+        // A client that gives up stops the run itself; the request's signal is the caller's word on it.
+        ...(ctx.signal ? { signal: ctx.signal } : {}),
         ...(ctx.env ? { env: ctx.env } : {}),
         stdin: Readable.from(stdin === undefined ? [] : [stdin]),
         answer: () => null,

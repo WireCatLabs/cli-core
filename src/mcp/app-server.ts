@@ -133,6 +133,7 @@ export const createAppServer = (command: Command, context: BaseContext, options:
             permissions: options.permissions,
             ref,
             environment: passed,
+            ...(ctx?.mcpReq?.signal ? { signal: ctx.mcpReq.signal } : {}),
             ...(one.writes ? {} : { view: {} }),
           })
           if ("error" in answer)

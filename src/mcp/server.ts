@@ -37,6 +37,7 @@ import { whileUnchanged } from "./current-settings.js"
 import type { HttpOptions } from "./http/serve.js"
 import { mcpHttpMarker } from "./http/state.js"
 import { instructions } from "./instructions.js"
+import { ConnectionLoan } from "./loan.js"
 import { registerPrompts } from "./prompts.js"
 import { registerResources } from "./resources.js"
 import { harmless, MessengerSession, type SessionOptions } from "./session.js"
@@ -257,22 +258,12 @@ export const createServer = (
     input: Record<string, unknown>,
     env: NodeJS.ProcessEnv,
     caller: RunCaller,
+    signal?: AbortSignal,
   ): Promise<AgentAnswer> =>
     new Promise<AgentAnswer>((resolve) => {
-      let finish: ((drop: boolean) => void) | undefined
-      let held: Promise<unknown> | undefined
-      const connection = () =>
-        new Promise<MessengerAdapter>((lend, refuse) => {
-          held = session.use(
-            `mcp ${one.command}`,
-            (adapter, release) =>
-              new Promise<void>((done) => {
-                finish = (drop) => void (drop ? release().finally(done) : done())
-                lend(adapter)
-              }),
-          )
-          held.catch(refuse)
-        })
+      // The call borrows the session's connection; it may end before that connection exists (see `ConnectionLoan`).
+      const loan = new ConnectionLoan(session, `mcp ${one.command}`)
+      const connection = () => new Promise<MessengerAdapter>((lend, refuse) => loan.take(lend, refuse))
       void runCommandForAgent(program, one.path, input, {
         profile: settings.profile,
         readOnly: readOnlyLockOf(app, env) !== undefined,
@@ -290,10 +281,10 @@ export const createServer = (
         connection,
         environment: agentEnvironment,
         caller,
+        ...(signal ? { signal } : {}),
         ...(one.writes ? {} : { view: {} }),
       }).then(async (answer) => {
-        finish?.("error" in answer && !harmless(answer.error.error.code))
-        await held?.catch(() => undefined)
+        await loan.end("error" in answer && !harmless(answer.error.error.code))
         resolve(answer)
       })
     })
@@ -310,7 +301,7 @@ export const createServer = (
     const next = queue.then(() =>
       signal?.aborted
         ? { error: errorObjectOf(new CliError("cancelled", `${one.command} was cancelled before it started`)) }
-        : invoke(one, input, env, caller),
+        : invoke(one, input, env, caller, signal),
     )
     queue = next.catch(() => undefined)
     return next
