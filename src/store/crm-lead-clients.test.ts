@@ -57,9 +57,26 @@ describe("a lead without a contact", () => {
     const database = await openCache(path)
     handles.push(database)
     const linked = database
-      .prepare("SELECT count(*) AS n FROM links WHERE from_type = 'lead' AND to_type = 'person' AND role = 'contact'")
+      .prepare(
+        "SELECT count(*) AS n FROM links WHERE from_type = 'lead' AND to_type = 'person' AND role = 'contact' " +
+          "AND deleted_at IS NULL",
+      )
       .get()
     expect(Number(linked?.n)).toBe(2)
+  })
+
+  it("gives up its phones when the CRM deletes it", async () => {
+    const store = await open()
+    await store.crm.saveItems(PORTAL, "lead", [lead("1", { contactName: "Ivan Petrov", contactPhones: [MOBILE] })])
+
+    await store.crm.remove(PORTAL, "lead", ["1"])
+
+    const database = await openCache(path)
+    handles.push(database)
+    const kept = database
+      .prepare("SELECT phone, json_extract(metadata, '$.phones') AS phones FROM identities WHERE external_id = ?")
+      .get("portal-a/lead/1")
+    expect(kept).toEqual({ phone: null, phones: null })
   })
 
   it("joins no call on a landline, which a whole office answers", async () => {

@@ -4,8 +4,9 @@
   carries a lead's own phones. A lead that names no contact and has a phone becomes an identity
   `<account>/lead/<id>`, named by `contactName`, on a person related to the lead with role `contact`. The people
   scan treats two leads on one number as one client asking again, not as a company's line, so a caller's mobile joins
-  all of them (scan rules 10: the next scan reads everything once). A landline still joins no one. Before, a client
-  who only ever left leads stayed a bare number on every call.
+  all of them (scan rules 10: the next scan reads everything once). A landline still joins no one. A lead the CRM
+  deleted, or that left the copy's users, gives up its phones. Before, a client who only ever left leads stayed a
+  bare number on every call.
 
 ### Fixed
 

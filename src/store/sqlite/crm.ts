@@ -24,7 +24,7 @@ import { type CrmActivityWrites, crmActivitiesOver, forgetActivitiesOn, type Sto
 import { type CrmActivityChunks, crmActivityChunksOver } from "./crm-activity-chunks.js"
 import { type CrmReads, crmReadsOver } from "./crm-changes.js"
 import { type CrmContactsRemoved, removeCrmContacts } from "./crm-contacts.js"
-import { hasOwnClient, leadClientsOf, listOf } from "./crm-lead-clients.js"
+import { forgetLeadPhones, hasOwnClient, leadClientsOf, listOf } from "./crm-lead-clients.js"
 import {
   type CrmSkipped,
   crmAccountPrefix,
@@ -97,7 +97,6 @@ interface CrmRef {
   id: string
 }
 
-/** Where a CRM person comes from; `lead` and `lead-person` are a lead's own client, by the lead's id. */
 type PersonList = "contact" | "user" | "lead"
 
 /** A relationship a CRM row reported whose other end is not stored yet; kept in the account's sync state. */
@@ -886,6 +885,7 @@ export const crmCopiesOver = (context: StoreContext, people: AccountPeople): Crm
     const mark = database.prepare(`UPDATE ${table} SET deleted_at = ? WHERE id = ?`)
     const at = now()
     for (const row of rows) mark.run(at, Number(row.id))
+    if (kind === "lead") forgetLeadPhones(database, key, rows, at)
     const accountId = findAccountPk(context, key)
     if (kind === "organization" && accountId !== undefined)
       forgetActivitiesOn(
