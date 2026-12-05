@@ -18,7 +18,8 @@ export const saveChatEvents = (
   )
   const held = database.prepare("SELECT id FROM chat_events WHERE chat_id = ? AND source_id = ?")
   const person = database.prepare("INSERT OR IGNORE INTO chat_event_people (chat_event_id, identity_id) VALUES (?, ?)")
-  const pk = ({ id, name }: { id: string; name: string | null }) => identityPk(context, accountKey, provider, id, name)
+  const pk = ({ id, name }: { id: string; name: string | null }) =>
+    identityPk(context, accountKey, provider, id, name, { nameFrom: "message" })
   for (const event of events) {
     const actor = event.by.id === null ? null : pk({ id: event.by.id, name: event.by.name })
     const at = toMs(event.timestamp) ?? now()

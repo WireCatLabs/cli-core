@@ -34,6 +34,11 @@ type Facts = Omit<PersonFacts, "id" | "name"> & {
   metadata?: IdentityInput["metadata"]
   /** The messenger's marks, given only by a full profile read (a member list): its name and username are then the whole truth. */
   marks?: Record<string, boolean>
+  /**
+   * The name is one message's word (its sender, a reaction, a vote, a meeting label), not the people list's or the
+   * profile's; `own message` when the owner may be the one named (their own message, a meeting participant).
+   */
+  nameFrom?: "message" | "own message"
 }
 
 interface Profile {
@@ -60,6 +65,9 @@ const contactsOf = ({ phones, emails }: Facts): string | undefined => {
   })
 }
 
+/** Marks an identity whose name came from the people list or a profile, so a message's name no longer replaces it. */
+const NAMED_BY_PROFILE = JSON.stringify({ nameFrom: "profile" })
+
 const flag = (value: boolean | null | undefined) => (value === undefined || value === null ? null : Number(value))
 
 const prepare = (orm: Orm) => ({
@@ -73,9 +81,12 @@ const prepare = (orm: Orm) => ({
       phone: identities.phone,
       updatedAt: identities.updatedAt,
       personId: identityLinks.personId,
+      profileNamed: sql<number>`coalesce(json_extract(${identities.metadata}, '$.nameFrom') = 'profile', 0)`,
+      onOwner: persons.owner,
     })
     .from(identities)
     .leftJoin(identityLinks, eq(identityLinks.identityId, identities.id))
+    .leftJoin(persons, eq(persons.id, identityLinks.personId))
     .where(
       and(
         eq(identities.provider, sql.placeholder("provider")),
@@ -103,6 +114,14 @@ const prepare = (orm: Orm) => ({
     .from(identityRevisions)
     .where(eq(identityRevisions.identityId, sql.placeholder("identityId")))
     .orderBy(desc(identityRevisions.createdAt), desc(identityRevisions.id))
+    .limit(1)
+    .prepare(),
+  ownAccount: orm
+    .select({ id: accounts.id })
+    .from(accounts)
+    .where(
+      and(eq(accounts.provider, sql.placeholder("provider")), eq(accounts.externalId, sql.placeholder("externalId"))),
+    )
     .limit(1)
     .prepare(),
 })
@@ -198,18 +217,63 @@ export const identityOf = (
   facts: Facts = {},
 ): number => saveIdentity(context, provider, nativeId, name, facts).pk
 
-const saveIdentity = (
-  { orm, now, database }: StoreContext,
+/** A single word (`Slava`) is shared by too many to keep from others, and the name rules never merge on one. */
+const isOwnersName = (database: CacheDatabase, name: string): boolean => {
+  const wanted = fold(name.trim())
+  if (!/\s/u.test(wanted)) return false
+  return database
+    .prepare(
+      "SELECT p.name FROM persons p WHERE p.owner = 1 AND p.name IS NOT NULL UNION SELECT i.name FROM persons p " +
+        "JOIN identity_links l ON l.person_id = p.id JOIN identities i ON i.id = l.identity_id " +
+        "WHERE p.owner = 1 AND i.name IS NOT NULL",
+    )
+    .all()
+    .some((row) => fold(String(row.name).trim()) === wanted)
+}
+
+/**
+ * A message's sender name is that one message's word, and a source can carry a stale or wrong one: it never replaces
+ * a name the people list or a profile gave, and never gives anyone but the owner the owner's own name.
+ */
+const messageNameHolds = (
+  { orm, database }: StoreContext,
   provider: Provider,
   nativeId: Id,
-  name: string | null,
+  name: string,
+  own: boolean,
+  found?: { profileNamed: number; onOwner: number | null },
+): boolean => {
+  if (found?.profileNamed) return false
+  if (own || found?.onOwner === 1) return true
+  if (statementsOf(orm).ownAccount.get({ provider, externalId: nativeId })) return true
+  return !isOwnersName(database, name)
+}
+
+const saveIdentity = (
+  context: StoreContext,
+  provider: Provider,
+  nativeId: Id,
+  given: string | null,
   facts: Facts,
   resolveLinks = true,
   associatePerson = true,
 ): SavedIdentity => {
+  const { orm, now, database } = context
   const found = statementsOf(orm).find.get({ provider, externalId: nativeId })
   const marks = facts.marks ? JSON.stringify(facts.marks) : undefined
+  const fromMessage = facts.nameFrom !== undefined
+  const refused =
+    fromMessage &&
+    given !== null &&
+    given !== found?.name &&
+    !messageNameHolds(context, provider, nativeId, given, facts.nameFrom === "own message", found)
+  const name = refused ? (found?.name ?? null) : given
+  const profileNamed = !fromMessage && name !== null
   if (found) {
+    if (profileNamed && !found.profileNamed)
+      database
+        .prepare("UPDATE identities SET metadata = json_patch(coalesce(metadata, '{}'), ?) WHERE id = ?")
+        .run(NAMED_BY_PROFILE, found.pk)
     if (associatePerson && found.personId === null) ensurePerson(orm, found.pk, found.name, now())
     const changed = {
       name: name ?? found.name,
@@ -257,9 +321,13 @@ const saveIdentity = (
         name,
         nameFolded: folded(name),
         metadata:
-          facts.metadata == null && contactsOf(facts) === undefined
+          facts.metadata == null && contactsOf(facts) === undefined && !profileNamed
             ? null
-            : JSON.stringify({ ...facts.metadata, ...JSON.parse(contactsOf(facts) ?? "{}") }),
+            : JSON.stringify({
+                ...facts.metadata,
+                ...JSON.parse(contactsOf(facts) ?? "{}"),
+                ...(profileNamed ? JSON.parse(NAMED_BY_PROFILE) : {}),
+              }),
         username: facts.username ?? null,
         bot: flag(facts.isBot),
         description: facts.description ?? null,
@@ -564,7 +632,8 @@ export const meetingIdentityPk = (context: StoreContext, accountId: number, iden
     identity.provider,
     identity.externalId,
     identity.name,
-    { metadata: identity.metadata, ...(phone ? { phone } : {}) },
+    // A meeting's label is one call's word, like a message's; a participant may be the owner, unmarked.
+    { metadata: identity.metadata, ...(phone ? { phone } : {}), nameFrom: "own message" },
     false,
     associatePerson,
   )

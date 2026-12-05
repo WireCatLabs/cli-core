@@ -540,7 +540,7 @@ describe("finding people and what they wrote", () => {
     const store = await seeded()
     await store.people.savePeople(BOT, [{ id: "7", name: "Seven", username: "seven", isBot: false }])
     await store.messages.saveMessages(BOT, "10", [said("g", "10", "7", "renamed", 7)], { via: "update" })
-    expect((await store.people.people("max-bot")).get("7")).toMatchObject({ name: "person 7", username: "seven" })
+    expect((await store.people.people("max-bot")).get("7")).toMatchObject({ name: "Seven", username: "seven" })
     expect(
       (await store.people.people("max-bot", { account: "1" }))
         .all()

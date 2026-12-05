@@ -2,6 +2,7 @@ import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
+import type { Message } from "../domain/models.js"
 import { IDENTITY_LINK_KIND } from "./identity-links.js"
 import { openCache } from "./open.js"
 import { storedPhone } from "./sqlite/person-matcher.js"
@@ -44,6 +45,80 @@ const makeOwner = async (uid: string) => {
 
 const ownerRefs = async (store: MessageStore) =>
   (await store.people.owner())?.identities.map(({ provider, id }) => `${provider}:${id}`).sort()
+
+describe("a name a message carries", () => {
+  const SLACK: AccountKey = { provider: "slack", account: "T1", scope: "work" }
+  const from = (id: string, senderId: string, senderName: string): Message => ({
+    id,
+    chatId: "C1",
+    senderId,
+    senderName,
+    timestamp: `2026-10-01T10:${id.padStart(2, "0")}:00.000Z`,
+    editedAt: null,
+    text: `note ${id}`,
+    outgoing: false,
+    attachments: [],
+    replyTo: null,
+    forwardedFrom: null,
+    reactions: null,
+  })
+  const nameOf = async (store: MessageStore, id: string) =>
+    (await store.people.personOf({ provider: "slack", id }))?.identities.find((one) => one.id === id)?.name
+
+  it("never replaces the people list's name, nor gives another person the owner's, so the scan merges no one", async () => {
+    const store = await open()
+    await store.people.savePeople(SLACK, [{ id: "U0", name: "Slava Ptsarev" }])
+    await makeOwner(await uidOf(store, "slack", "U0"))
+    await store.people.savePeople(SLACK, [{ id: "U1", name: "Pat Doe" }])
+
+    await store.messages.saveMessages(
+      SLACK,
+      "C1",
+      [
+        from("1", "U1", "Pat Doe"),
+        from("2", "U1", "Pat D (old)"),
+        from("3", "U2", "Slava Ptsarev"),
+        from("4", "U3", "Slava Ptsarev"),
+        from("5", "U1", "Slava Ptsarev"),
+      ],
+      { via: "history" },
+    )
+    const scan = await store.people.scanMatches({ full: true })
+
+    expect(await nameOf(store, "U1")).toBe("Pat Doe")
+    expect(await nameOf(store, "U2")).toBeNull()
+    expect(await nameOf(store, "U3")).toBeNull()
+    expect(scan.merged).toEqual([])
+    expect(await ownerRefs(store)).toEqual(["slack:U0"])
+    const database = await raw()
+    const revisions = database
+      .prepare(
+        "SELECT r.name FROM identity_revisions r JOIN identities i ON i.id = r.identity_id WHERE i.external_id = 'U1'",
+      )
+      .all()
+    expect(revisions.map(({ name }) => name)).not.toContain("Slava Ptsarev")
+  })
+
+  it("still renames an identity only messages ever named, and names the owner's own sender", async () => {
+    const store = await open()
+    await store.people.savePeople(SLACK, [{ id: "U0", name: "Slava Ptsarev" }])
+    await makeOwner(await uidOf(store, "slack", "U0"))
+
+    await store.messages.saveMessages(
+      SLACK,
+      "C1",
+      [
+        from("1", "U4", "Kim Lee"),
+        from("2", "U4", "Kim Park"),
+        { ...from("3", "U5", "Slava Ptsarev"), outgoing: true },
+      ],
+      { via: "history" },
+    )
+
+    expect(await nameOf(store, "U4")).toBe("Kim Park")
+    expect(await nameOf(store, "U5")).toBe("Slava Ptsarev")
+  })
+})
 
 describe("a stored phone", () => {
   it("is read as international bare digits only from a messenger, never from a CRM", () => {

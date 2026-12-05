@@ -182,6 +182,7 @@ export const upsertMessage = (
       : identityPk(context, accountKey, key.provider, message.senderId, message.senderName, {
           ...(message.senderUsername === undefined ? {} : { username: message.senderUsername }),
           ...(message.senderIsBot ? { isBot: true } : {}),
+          nameFrom: message.outgoing ? "own message" : "message",
         })
   const fields = fieldsOf(message, sender)
 
@@ -471,14 +472,10 @@ export const saveVote = (
   const { database, now } = context
   const statements = voteStatementsOf(database)
   if (statements.gone.get(chatKey, messageId)) return
-  const voter = identityPk(
-    context,
-    accountKey,
-    provider,
-    person.id,
-    person.name,
-    person.username ? { username: person.username } : {},
-  )
+  const voter = identityPk(context, accountKey, provider, person.id, person.name, {
+    ...(person.username ? { username: person.username } : {}),
+    nameFrom: "message",
+  })
   statements.upsert.run(chatKey, messageId, voter, JSON.stringify(answers), toMs(votedAt) ?? now(), now(), now())
 }
 
@@ -592,14 +589,10 @@ export const saveReaction = (
   const { database, now } = context
   const statements = reactionStatementsOf(database)
   if (statements.gone.get(chatKey, messageId)) return
-  const reactor = identityPk(
-    context,
-    accountKey,
-    provider,
-    person.id,
-    person.name,
-    person.username ? { username: person.username } : {},
-  )
+  const reactor = identityPk(context, accountKey, provider, person.id, person.name, {
+    ...(person.username ? { username: person.username } : {}),
+    nameFrom: own ? "own message" : "message",
+  })
   const at = toMs(reactedAt) ?? now()
   statements.upsert.run(chatKey, messageId, reactor, own ? 1 : 0, reaction, at, now(), now())
   writeDerivedReactions(context, chatKey, messageId)
