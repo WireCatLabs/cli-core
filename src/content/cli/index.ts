@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs"
-import { CliError } from "@wirecat/cli-base"
+import { basename } from "node:path"
+import { CliError, singleLine } from "@wirecat/cli-base"
 import { annotate, sharedCommand } from "@wirecat/cli-base/commands"
 import type { QueryRegistry } from "@wirecat/cli-base/query"
 import type { NextStep } from "@wirecat/cli-base/standards"
@@ -383,7 +384,8 @@ const addContentCommandsDefinition = (program: Command, options: ContentCommandO
   }
   const answered = (operationId: string, post: ContentPost | null, extra: Record<string, unknown> = {}) =>
     itemOf({ operation_id: operationId, ...(post ? { post: postBody(post) } : {}), ...extra })
-  const offMcp = options.writesOverMcp === false ? { mcp: false } : {}
+  // Over MCP `ask` acts as `allow` (WC-MCP-7): a post that is public at once and cannot be read back stays off it.
+  const offMcp = options.writesOverMcp === false || publishing ? { mcp: false } : {}
   const write = (name: string, description: string) =>
     answerEntity(
       annotate(posts.command(name), { effects: REMOTE_WRITE, offline: false, ...offMcp }),
@@ -392,13 +394,13 @@ const addContentCommandsDefinition = (program: Command, options: ContentCommandO
     ).description(description)
 
   const mountPublishing = (channel: ContentPublishing) => {
-    const contextOf = (run: ContentRun, command: Command): ContentPublishContext => {
+    const contextOf = (run: ContentRun, command: Command, detail?: () => string): ContentPublishContext => {
       if (!run.publishes) throw new CliError("configuration_error", "this profile cannot publish to its channel")
       return {
         store: run.store,
         account: run.account,
         writes: run.publishes(command),
-        ask: terminalAsker(command),
+        ask: terminalAsker(command, detail),
         now,
       }
     }
@@ -418,6 +420,7 @@ const addContentCommandsDefinition = (program: Command, options: ContentCommandO
         .option("--photo <file>", "an image file the post carries")
         .option("--photo-alt <text>", "the image described, for those who cannot see it")
     if (takes.has("video")) create.option("--video <file>", "a video file the post carries")
+    create.option("--at-time <time>", "not on this channel: a post goes out when it is created")
     type Typed = {
       textFile?: string
       visibility?: string
@@ -426,6 +429,7 @@ const addContentCommandsDefinition = (program: Command, options: ContentCommandO
       photo?: string
       photoAlt?: string
       video?: string
+      atTime?: string
     }
     example(
       create,
@@ -434,6 +438,12 @@ const addContentCommandsDefinition = (program: Command, options: ContentCommandO
     ).action(async (typed: Typed, command: Command) => {
       const refuse = (message: string, param: string) =>
         new CliError("validation_error", message, { reason: "content.attachment", param })
+      if (typed.atTime !== undefined)
+        throw new CliError(
+          "validation_error",
+          "this channel has no scheduling: posts create publishes at once; leave --at-time out",
+          { reason: "content.write-unsupported", param: "--at-time" },
+        )
       if ([typed.link, typed.photo, typed.video].filter((one) => one !== undefined).length > 1)
         throw refuse("a post carries one link, photo or video, not two", typed.video ? "--video" : "--photo")
       if (typed.title !== undefined && typed.link === undefined)
@@ -455,7 +465,17 @@ const addContentCommandsDefinition = (program: Command, options: ContentCommandO
           ...(media ? { media } : {}),
           ...(typed.visibility === undefined ? {} : { visibility: typed.visibility }),
         }
-        const done = await publishNow(contextOf(run, command), draft, channel)
+        const file = media ? `${media.kind === "image" ? "photo" : "video"} ${basename(media.path)}` : undefined
+        const detail = () =>
+          [
+            `visibility ${typed.visibility ?? channel.visibility[0]}`,
+            typed.link ? `link ${typed.link}` : file,
+            body?.trim() ? `text: ${body.trim().slice(0, 120)}` : undefined,
+          ]
+            .filter(Boolean)
+            .map((line) => `  ${singleLine(String(line))}`)
+            .join("\n")
+        const done = await publishNow(contextOf(run, command, detail), draft, channel)
         return answered(done.operationId, done.post)
       })
     })

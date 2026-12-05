@@ -36,7 +36,7 @@ afterEach(async () => {
 type Answer = { item: Record<string, unknown>; items: Record<string, unknown>[] }
 
 const mount = (root: Command, open: Parameters<typeof addContentCommands>[1]["open"]) =>
-  addContentCommands(root, { app: APP, open, publishes: CHANNEL, writesOverMcp: false, now: () => NOW })
+  addContentCommands(root, { app: APP, open, publishes: CHANNEL, now: () => NOW })
 
 const setup = async (permissions: Record<string, Level> = {}, extraEnv: Record<string, string> = {}) => {
   const home = mkdtempSync(join(tmpdir(), "content-publish-"))
@@ -50,7 +50,8 @@ const setup = async (permissions: Record<string, Level> = {}, extraEnv: Record<s
     writeFileSync(path, text)
     return path
   }
-  const cli = async (...args: string[]): Promise<Answer> => {
+  const questions: string[] = []
+  const run = async (args: string[], answer?: string) => {
     let data = ""
     const root = new Command("social")
       .exitOverride()
@@ -68,11 +69,26 @@ const setup = async (permissions: Record<string, Level> = {}, extraEnv: Record<s
         settings: () => ({ profile: "work", permissions, permissionSources: {} }),
       }),
     }))
-    provide(root, { streams: { data: (text: string) => (data += text), diagnostic: () => {} }, env } as never)
-    await root.parseAsync([...args, "--json"], { from: "user" })
-    return JSON.parse(data) as Answer
+    const asks =
+      answer === undefined
+        ? {}
+        : {
+            answer: async (question: string) => {
+              questions.push(question)
+              return answer
+            },
+          }
+    provide(root, {
+      streams: { data: (text: string) => (data += text), diagnostic: () => {} },
+      env,
+      ...asks,
+    } as never)
+    await root.parseAsync(answer === undefined ? [...args, "--json"] : args, { from: "user" })
+    return data
   }
-  return { cli, channel, store, env, file, files }
+  const cli = async (...args: string[]): Promise<Answer> => JSON.parse(await run(args)) as Answer
+  const answering = (answer: string, ...args: string[]) => run(args, answer)
+  return { cli, answering, questions, channel, store, env, file, files }
 }
 
 describe("a channel that publishes on create", () => {
@@ -107,8 +123,8 @@ describe("a channel that publishes on create", () => {
     await cli("posts", "create", "--video", video, "--yes")
     expect([...channel.posts.values()].map((one) => one.link ?? one.media)).toEqual([
       { url: "https://example.com/a", title: "A" },
-      { kind: "image", path: image, alt: "An example" },
-      { kind: "video", path: video },
+      { kind: "image", path: image, alt: "An example", externalId: "fake-social-file-2" },
+      { kind: "video", path: video, externalId: "fake-social-file-4" },
     ])
     const refused = [
       ["--photo", image, "--video", video],
@@ -125,7 +141,33 @@ describe("a channel that publishes on create", () => {
         code: "validation_error",
       })
     await expect(cli("posts", "create", "--yes")).rejects.toMatchObject({ details: { reason: "content.empty" } })
-    expect(channel.requests).toEqual(["publish", "publish", "publish"])
+    await expect(cli("posts", "create", "--text-file", text, "--at-time", "2027-01-01", "--yes")).rejects.toMatchObject(
+      { details: { reason: "content.write-unsupported", param: "--at-time" } },
+    )
+    expect(channel.requests).toEqual(["publish", "upload", "publish", "upload", "publish"])
+  })
+
+  it("an upload that fails publishes nothing and is a plain failure, never outcome_unknown", async () => {
+    const { cli, channel, file } = await setup()
+    channel.failNext(503)
+    await expect(
+      cli("posts", "create", "--text-file", file("post.md", "Example"), "--photo", file("a.png", "x"), "--yes"),
+    ).rejects.toMatchObject({ code: "provider_error", details: { sent: false } })
+    expect(channel.requests).toEqual(["upload"])
+  })
+
+  it("shows what goes out above the question, made terminal-safe, and a no sends nothing", async () => {
+    const { answering, questions, channel, file } = await setup()
+    const text = file("post.md", "Hello\u001b[2K world\nsecond line")
+    await expect(
+      answering("n", "posts", "create", "--text-file", text, "--link", "https://example.com/a", "--title", "A"),
+    ).rejects.toMatchObject({ code: "cancelled" })
+    expect(questions[0]).toContain("visibility connections")
+    expect(questions[0]).toContain("link https://example.com/a")
+    expect(questions[0]).toContain("text: Hello")
+    expect(questions[0]).not.toContain("\u001b")
+    expect(questions[0]).toMatch(/posts\.create/)
+    expect(channel.requests).toEqual([])
   })
 
   it("never sends a create twice: a lost answer or a 5xx is outcome_unknown, a 4xx a refusal, and the copy holds none", async () => {
@@ -199,7 +241,7 @@ describe("a channel that publishes on create", () => {
     expect(channel.requests).toEqual([])
   })
 
-  it("leaves every post write off MCP servers and keeps the copy's reads", () => {
+  it("leaves every post write off MCP servers, without being asked to, and keeps the copy's reads", () => {
     const root = new Command("social")
     mount(root, () => Promise.reject(new Error("not opened")))
     const tools = toolsFromCommands(describeProgram(root)).map(({ command }) => command)

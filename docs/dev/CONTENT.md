@@ -81,11 +81,12 @@ passed on any edit, and the copy may not know it yet. An update of a `lossy` pos
 Some social channels have no draft, no update and no read for the sign-in a CLI has: LinkedIn's member API publishes
 a post when it is created, deletes it for good, and refuses every read. Such a channel implements `ContentPublisher`
 (`src/content/writer.ts`) instead of a source and a writer: `publish(draft, options)` answers the post as the copy
-keeps it, `remove(id, options)` deletes it and answers a post already gone as deleted, and the optional `check(draft)`
-refuses what the channel cannot take before the owner is asked.
+keeps it, `remove(id, options)` deletes it and answers a post already gone as deleted, the optional `check(draft)`
+refuses what the channel cannot take before the owner is asked, and the optional `prepare(draft, options)` uploads the
+file after the owner said yes and before the create, so a failed upload publishes nothing and is never
+`outcome_unknown`.
 
-`addContentCommands(program, { app, open, publishes, writesOverMcp: false })` with `publishes: { visibility,
-attachments }` mounts only:
+`addContentCommands(program, { app, open, publishes })` with `publishes: { visibility, attachments }` mounts only:
 
 - `posts list` and `posts show`, from the copy. The copy holds what `publish` answered: a channel whose terms limit
   stored content answers a label in `excerpt` and no `body`. There is no `sync`, so a CLI may keep its own.
@@ -94,22 +95,25 @@ attachments }` mounts only:
   channel's own values, the first by default, so it is the narrowest. The files must be readable and outside the
   sign-in and state folders; the adapter reads and uploads them itself.
 - `posts delete <post> --allow-delete`: the channel has no trash, so the flag is required.
-- `posts update`, `posts publish` (with or without `--at-time`) and `posts unpublish`, which refuse with
-  `content.write-unsupported` and name what to do instead (WC-ARCH-18). They touch nothing and are off MCP.
+- `posts update`, `posts publish` (with or without `--at-time`), `posts unpublish` and `posts create --at-time`, which
+  refuse with `content.write-unsupported` and name what to do instead (WC-ARCH-18). They touch nothing.
 
 `posts create` checks `posts.create` and `posts.publish`, as the post is public at once; `posts delete` checks
 `posts.delete` and `posts.delete.force`. A CLI names both in `--dry-run` with `contentAlsoChecks(path, {
-publishesOnCreate: true })`, where each is a plain key, so a `deny` on either refuses. `writesOverMcp: false` keeps
-every post write off MCP servers (WC-CMD-21), so only a person at a terminal publishes.
+publishesOnCreate: true })`, where each is a plain key, so a `deny` on either refuses. Every post write of such a
+channel is off MCP servers (WC-CMD-21), since over MCP `ask` acts as `allow`: only a person at a terminal publishes.
+The question shows the visibility, the link or file, and the start of the text, terminal-safe. `writesOverMcp: false`
+takes the draft-first writes off MCP too.
 
 The create is sent once. The channel takes no idempotency key and cannot be read back, so a failure after the request
 left (a timeout, a dropped connection, a 5xx, 408, an answer that cannot be read) is `outcome_unknown`, never resent,
 and the answer says to look at the feed first (`mayHaveLanded`). A refusal the channel answered (another 4xx) or one
-that never left (`sent: false`, which an adapter sets when a file's upload fails before the post) stays as it is.
+that never left (`sent: false`) stays as it is.
 
 `contentPublishContract` and `fakeContentPublisher` (`/content/testing`) prove an adapter: a text post in one
-request, each attachment it takes, a second remove answered as deleted, and a lost answer or a 5xx that is not resent
-and reads as a post that may be out.
+request, each attachment it takes through `prepare`, an upload that fails before any create, a second remove answered
+as deleted, and a lost answer or a 5xx that is not resent and reads as a post that may be out. The deny of each key is
+proved on the built CLI by cli-testing's deny contract (WC-PERM-23).
 
 `<PREFIX>_TOKEN` signs in whichever profile runs. With several profiles on the computer (named in the configuration
 or signed in), every write of a CLI that is not a messenger (content, CRM, tracker, calendar and the `api` group) is

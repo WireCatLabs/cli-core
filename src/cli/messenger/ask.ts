@@ -56,10 +56,11 @@ export const answerOf = async (command: Command, question: string): Promise<stri
 /**
  * For a command a person typed: the flag says yes, or the terminal asks, or nobody can — and it is
  * refused. An agent's run over MCP goes ahead. Never asks under `--json` or `--jsonl`: a program reads those, and a harness that gives
- * an agent a terminal would otherwise wait for ever.
+ * an agent a terminal would otherwise wait for ever. `detail` is shown above the question: what will go out, which the
+ * journal's request never holds; the caller makes it terminal-safe.
  */
 export const terminalAsker =
-  (command: Command): Asker =>
+  (command: Command, detail?: () => string): Asker =>
   async (key, request) => {
     if (environmentOf(command).agent) return
     const flag = skipFlagFor(key)
@@ -71,9 +72,10 @@ export const terminalAsker =
     }>()
     if (flag === "--yes" ? given.yes === true : given.allowDangerous === true) return
     const machine = given.json === true || given.jsonl === true
+    const shown = detail ? `${detail()}\n` : ""
     const answer = machine
       ? null
-      : await (environmentOf(command).answer ?? fromTerminal)(`${what(key, request)} — go ahead? [y/N] `)
+      : await (environmentOf(command).answer ?? fromTerminal)(`${shown}${what(key, request)} — go ahead? [y/N] `)
     if (answer === null) {
       throw new CliError(
         "confirmation_required",

@@ -11,7 +11,7 @@ export interface FakeContentPublisher {
   readonly publisher: ContentPublisher
   /** The posts out on the channel now, by id, as they were sent. */
   readonly posts: Map<string, ContentDraft>
-  /** Each request that reached the channel, by verb: `publish`, `remove`. */
+  /** Each request that reached the channel, by verb: `upload`, `publish`, `remove`. */
   readonly requests: string[]
   /** The next publish goes out, and its answer is lost on the way back. */
   loseNextAnswer(): void
@@ -22,9 +22,9 @@ export interface FakeContentPublisher {
 const LABEL = 80
 
 /**
- * A channel that publishes on create, in memory, as LinkedIn's member posts behave: no read, no draft, a delete for
- * good that answers a post already gone as deleted, a link card that needs its title. Its answer keeps an 80-character
- * label, never the whole text.
+ * A channel that publishes on create, in memory, as LinkedIn's member posts behave: a file uploaded before the post,
+ * no read, no draft, a delete for good that answers a post already gone as deleted, a link card that needs its title.
+ * Its answer keeps an 80-character label, never the whole text.
  */
 export const fakeContentPublisher = (options: FakeContentPublisherOptions = {}): FakeContentPublisher => {
   const provider = options.provider ?? "fake-social"
@@ -51,6 +51,11 @@ export const fakeContentPublisher = (options: FakeContentPublisherOptions = {}):
           reason: "content.attachment",
           param: "--title",
         })
+    },
+    async prepare(draft) {
+      if (!draft.media) return draft
+      answered("upload")
+      return { ...draft, media: { ...draft.media, externalId: `${provider}-file-${requests.length}` } }
     },
     async publish(draft) {
       answered("publish")

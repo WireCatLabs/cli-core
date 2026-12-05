@@ -24,6 +24,8 @@ export interface ContentAttachment {
   kind: "image" | "video"
   path: string
   alt?: string
+  /** The channel's id for the file once `prepare` uploaded it. */
+  externalId?: string
 }
 
 /**
@@ -83,9 +85,13 @@ export interface ContentPublisher {
   /** Refuses a post the channel cannot take before the owner is asked: a link without the title its card needs. */
   check?(draft: ContentDraft): void
   /**
+   * Uploads the file a post carries, after the owner said yes and before the create, and answers the draft `publish`
+   * then takes (its `media.externalId` set). A failure here publishes nothing, so it is never `outcome_unknown`.
+   */
+  prepare?(draft: ContentDraft, options: ContentWriteOptions): Promise<ContentDraft>
+  /**
    * Publishes now and answers the post as the copy keeps it: its new id, `published`, its visibility. A channel whose
-   * terms limit what may be stored answers a label in `excerpt` and no `body`. A failure before the create request
-   * left, such as a file's upload, carries `sent: false`: otherwise a 5xx there reads as a post that may be out.
+   * terms limit what may be stored answers a label in `excerpt` and no `body`.
    */
   publish(draft: ContentDraft, options: ContentWriteOptions): Promise<ContentPost>
   /** Deletes for good. A post already gone answers as deleted: LinkedIn answers a second delete with 404. */

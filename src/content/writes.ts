@@ -79,11 +79,16 @@ const written = async <T>(
   operationId: string,
   act: (confirmed: readonly PermissionKey[]) => Promise<T>,
   next = SYNC_FIRST,
+  prepare?: (confirmed: readonly PermissionKey[]) => Promise<void>,
 ): Promise<T> => {
   try {
     const asked = askedKeys(context.writes, CONTENT_WRITE_DEFAULTS, [key, ...extra])
-    return await guardedWrite(guardOf(context, extra), { chatId: null, kind: "edit", key, operationId }, () =>
-      act(asked),
+    return await guardedWrite(
+      guardOf(context, extra),
+      { chatId: null, kind: "edit", key, operationId },
+      () => act(asked),
+      undefined,
+      prepare && (() => prepare(asked)),
     )
   } catch (error) {
     if (!isCliError(error) || error.code !== "outcome_unknown") throw error
@@ -112,8 +117,8 @@ const REFUSED = new Set([
  */
 export const mayHaveLanded = (error: unknown): boolean => {
   if (!isCliError(error)) return true
-  if (error.code === "outcome_unknown") return true
   if (error.details.sent === false) return false
+  if (error.code === "outcome_unknown") return true
   const status = error.details.status
   if (typeof status === "number") return status >= 500 || status === 408
   return !REFUSED.has(error.code)
@@ -345,8 +350,10 @@ export const publishNow = async (
   draft: ContentDraft,
   publishing: ContentPublishing,
 ): Promise<ContentWritten> => {
-  const ready = publishable(context, draft, publishing)
+  const { publisher } = context.writes
+  let ready = publishable(context, draft, publishing)
   const operationId = newOperationId()
+  const prepare = publisher.prepare
   const post = await written(
     context,
     "posts.create",
@@ -354,7 +361,7 @@ export const publishNow = async (
     operationId,
     async (confirmed) => {
       try {
-        return await context.writes.publisher.publish(ready, { operationId, confirmed })
+        return await publisher.publish(ready, { operationId, confirmed })
       } catch (error) {
         if (!mayHaveLanded(error) || (isCliError(error) && error.code === "outcome_unknown")) throw error
         const said = error instanceof Error ? error.message : String(error)
@@ -365,6 +372,17 @@ export const publishNow = async (
       }
     },
     FEED_FIRST,
+    prepare &&
+      (async (confirmed) => {
+        try {
+          ready = await prepare.call(publisher, ready, { operationId, confirmed })
+        } catch (error) {
+          if (isCliError(error)) throw error
+          throw new CliError("provider_error", `the file was not uploaded, and nothing was posted: ${String(error)}`, {
+            sent: false,
+          })
+        }
+      }),
   )
   return kept(context, post, operationId, "the post is out; posts delete cannot find it here")
 }

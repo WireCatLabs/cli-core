@@ -16,7 +16,7 @@ export interface ContentPublishFixture {
   /** Makes the next publish go out and its answer be lost, as a dropped connection does. */
   loseNextAnswer: () => void
   /** Answers the next request with this HTTP status, as the channel's server would. */
-  failNext?: (status: number) => void
+  failNext: (status: number) => void
   /** How many requests reached the channel so far. */
   requests: () => number
 }
@@ -71,8 +71,23 @@ export const contentPublishContract = (
       ]
       for (const draft of drafts) {
         publisher.check?.(draft)
-        assert.equal((await publisher.publish(draft, operation())).status, "published")
+        const ready = publisher.prepare ? await publisher.prepare(draft, operation()) : draft
+        if (draft.media) assert.equal(ready.media?.path, draft.media.path, "prepare keeps the file it uploaded")
+        assert.equal((await publisher.publish(ready, operation())).status, "published")
       }
+    },
+  },
+  {
+    name: "a file's upload fails before any post is created, so a retry cannot post twice",
+    async run() {
+      const { publisher, visibility, files, failNext, requests } = await make()
+      const path = files?.image ?? files?.video
+      if (!path || !publisher.prepare) return
+      const kind = files?.image ? ("image" as const) : ("video" as const)
+      failNext(503)
+      const before = requests()
+      await failure(async () => publisher.prepare?.({ body: BODY, visibility, media: { kind, path } }, operation()))
+      assert.equal(requests() - before, 1, "the upload alone, no create")
     },
   },
   {
@@ -99,7 +114,6 @@ export const contentPublishContract = (
     name: "a 5xx on publish may have landed and is not resent; a 4xx refusal did not land",
     async run() {
       const { publisher, visibility, failNext, requests } = await make()
-      if (!failNext) return
       failNext(503)
       const before = requests()
       const unknown = await failure(() => publisher.publish({ body: BODY, visibility }, operation()))
