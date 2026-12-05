@@ -50,6 +50,7 @@ export {
   type ContentFilter,
   type ContentHit,
   type ContentItem,
+  type ContentNearest,
   type ContentPerson,
   type ContentRevision,
   type ContentSearch,

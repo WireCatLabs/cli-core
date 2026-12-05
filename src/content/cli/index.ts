@@ -23,12 +23,15 @@ import {
 } from "../../cli/list-query.js"
 import { terminalAsker } from "../../cli/messenger/ask.js"
 import { plansPreview } from "../../cli/preview-plan.js"
+import { commandAt, nextStep, rootOf } from "../../cli/steps.js"
 import { CONTENT_KINDS, type ContentPost, POST_STATUSES, POST_TYPES, type PostStatus } from "../../domain/content.js"
 import { aheadOf } from "../../domain/moment.js"
+import { chosenTextModel } from "../../embeddings/models.js"
 import { count, text } from "../../entities/fields.js"
 import type { AppIdentity } from "../../ports/app.js"
 import { typedWordsQuery } from "../../search/words-query.js"
 import { refusedPlace } from "../../sends/upload.js"
+import { searchContent } from "../../services/search-all-content.js"
 import type { ContentFilter, ContentItem } from "../../store/sqlite/content.js"
 import type { MessageStore } from "../../store/store.js"
 import type { AccountKey } from "../../store/types.js"
@@ -77,7 +80,7 @@ export interface ContentCommandOptions {
   writes?: boolean
   /**
    * A channel that publishes on create, deletes for good and reads nothing back, over a `ContentPublisher`: `posts
-   * list|show` from the copy, `posts create|delete`, and `posts update|publish|unpublish` that refuse with the reason.
+   * list|show|search` from the copy, `posts create|delete`, and `posts update|publish|unpublish` that refuse with the reason.
    * No `sync` and no other read, so a CLI may keep its own `sync`. Not with `writes`.
    */
   publishes?: ContentPublishing
@@ -542,46 +545,75 @@ const addContentCommandsDefinition = (program: Command, options: ContentCommandO
       })
   }
 
-  if (publishing) {
-    mountPublishing(publishing)
-    return
-  }
-
   example(
     paging(
       answerEntity(annotate(posts.command("search"), { effects: LOCAL_READ }), "content_hit", contentView)
-        .description("find posts in the copy by the words of their title and text")
+        .description(
+          "find posts in the copy by the words of their title and text, and by meaning once wcat sync built their vectors",
+        )
         .argument(
           "<words...>",
-          'every word must match, or any with OR; "a phrase", -word to leave posts out; three letters start words',
+          'every word must match, or any with OR; "a phrase", -word to leave posts out; three letters start words; a question finds what holds some of its words',
         )
+        .option("--exact", "words as written: no other forms, no nearest spellings, no meaning")
         .allowUnknownOption(),
     ),
     "posts search 'pricing -draft'",
-  ).action(async (words: string[], opts: { limit: number; page: number }, command: Command) => {
+    'posts search "how do we price the team plan?"',
+  ).action(async (words: string[], opts: { limit: number; page: number; exact?: boolean }, command: Command) => {
+    const text = words.join(" ")
     const query = typedWordsQuery(
-      words.join(" "),
+      text,
       'posts are found by the words of their title and text: words, "phrases", OR and -word',
       { command: "posts search" },
     )
+    const { env } = environmentOf(command)
+    const download = commandAt(rootOf(command), "models download") !== undefined
     await within(command, true, async (run) => {
-      const found = await run.store.content.find({
-        ...query,
+      const found = await searchContent(run.store, {
+        text,
+        words: query,
         accounts: [run.account],
         limit: opts.limit,
         offset: (opts.page - 1) * opts.limit,
+        ...(opts.exact ? { exact: true } : {}),
+        // A CLI without `models download` names wcat's, which also builds the vectors.
+        command: download ? options.app.command : "wcat",
+        ...(env ? { env } : {}),
       })
+      // The vectors are built by wcat's sync, not by this CLI: a publishing channel has no sync of its own.
+      const noVectors = found.meaningReason === "content.no-vectors" || found.meaningReason === "model.not-downloaded"
+      const why =
+        found.meaningSkipped === undefined || opts.exact
+          ? undefined
+          : `found by words only: ${found.meaningSkipped}` +
+            (noVectors ? "; `wcat sync` builds the vectors that find posts by meaning" : "")
+      if (why) outputFor(command).renderer.note(why)
+      const next: NextStep[] =
+        download && found.meaningReason === "model.not-downloaded"
+          ? [nextStep("models.download", { args: { model: chosenTextModel(env).id } })]
+          : []
       return listOf("posts search", {
         items: found.items.map((hit) =>
-          viewOf({ ...hit.item, record: { ...hit.item.record, body: undefined } }, { excerpt: hit.excerpt }),
+          viewOf(
+            { ...hit.item, record: { ...hit.item.record, body: undefined } },
+            { excerpt: hit.excerpt, found_by: hit.foundBy },
+          ),
         ),
         limit: opts.limit,
         page: opts.page,
         has_more: found.hasMore,
         args: { words },
+        ...(why ? { missing: [{ field: "found_by", why }] } : {}),
+        ...(next.length ? { next } : {}),
       })
     })
   })
+
+  if (publishing) {
+    mountPublishing(publishing)
+    return
+  }
 
   for (const [kind, plural, what] of [
     ["author", "users", "the source's users who write, each with the person the store knows by the same e-mail"],
@@ -774,7 +806,7 @@ const addContentCommandsDefinition = (program: Command, options: ContentCommandO
 
 /**
  * The content commands: `sync`, `channels list`, `posts list|show|search|stats`, `users list`, `tags list`, and with
- * `writes` `posts create|update|publish|unpublish|delete`. With `publishes`, only `posts list|show|create|delete`
+ * `writes` `posts create|update|publish|unpublish|delete`. With `publishes`, only `posts list|show|search|create|delete`
  * and the refusals of `posts update|publish|unpublish`.
  */
 export const addContentCommands = honoursDryRun(sharedCommand(addContentCommandsDefinition))

@@ -192,8 +192,9 @@ export interface SearchAllFound {
   notes?: { by: "words" | "words and meaning"; meaningSkipped?: string }
   /** How calendar events were searched, when they were. */
   events?: { by: "words" | "words and meaning"; meaningSkipped?: string }
-  /** How memories were searched, when they were. */
+  /** How memories, and content posts and pages, were searched, when they were. */
   memories?: { by: "words" | "words and meaning"; meaningSkipped?: string }
+  posts?: { by: "words" | "words and meaning"; meaningSkipped?: string }
   /** How the owner's tasks were searched, when they were; `tasks` is left to callers that list tasks beside hits. */
   taskLane?: { by: "words" | "words and meaning"; meaningSkipped?: string }
   /** How people were searched, when they were; `people` is left to callers that list people beside hits. */
@@ -500,7 +501,7 @@ export const searchAll = async (
   let hasMore = false
   let notes: SearchAllFound["notes"]
   let events: SearchAllFound["events"]
-  const lanes: Pick<SearchAllFound, "memories" | "taskLane" | "personLane"> = {}
+  const lanes: Pick<SearchAllFound, "memories" | "taskLane" | "personLane" | "posts"> = {}
   let business: SearchAllFound["business"]
   let tracker: SearchAllFound["tracker"]
   let crm: SearchAllFound["crm"]
@@ -892,8 +893,7 @@ export const searchAll = async (
           })
           hasMore ||= found.hasMore
           for (const [ref, cosine] of found.cosines ?? []) cosines.set(ref, cosine)
-          const lane = found.meaning && quickly(found.meaning.by, found.meaning.meaningSkipped)
-          if (lane) lanes[resource === "tasks" ? "taskLane" : resource === "people" ? "personLane" : "memories"] = lane
+          if (found.report) lanes[found.report.field] = quickly(found.report.by, found.report.meaningSkipped)
           lists.push(found.items)
           for (const { provider, account } of found.read) accounts.push({ resource, provider, account })
         } else if (resource === "meetings") {

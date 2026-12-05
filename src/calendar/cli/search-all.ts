@@ -102,6 +102,7 @@ export const addSearchAll = (searches: Command, { within, app, zone, example }: 
         if (found.notes?.meaningSkipped) note(`notes by words only: ${found.notes.meaningSkipped}`)
         if (found.events?.meaningSkipped) note(`events by words only: ${found.events.meaningSkipped}`)
         if (found.memories?.meaningSkipped) note(`memories by words only: ${found.memories.meaningSkipped}`)
+        if (found.posts?.meaningSkipped) note(`posts by words only: ${found.posts.meaningSkipped}`)
         const again = {
           query: words.join(" "),
           ...(opts.only === undefined ? {} : { only: opts.only.join(",") }),

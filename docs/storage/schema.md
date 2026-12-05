@@ -3344,7 +3344,7 @@ Pieces of a longer text, the unit that gets an embedding: ranges of a document, 
 | Column | Type | Constraints | References | Meaning |
 |---|---|---|---|---|
 | `id` | integer | PK |  |  |
-| `chunkable_type` | text | not null |  | `document`, `email_thread`, `attachment`, `note`, `memory`, `conversation`, `meeting_transcript`, `meeting_summary`, `event`, `tracker_item` (`tracker_items.id`: an issue, a project or a comment) |
+| `chunkable_type` | text | not null |  | `document`, `email_thread`, `attachment`, `note`, `memory`, `conversation`, `meeting_transcript`, `meeting_summary`, `event`, `tracker_item` (`tracker_items.id`: an issue, a project or a comment), `content_post` (`content_posts.id`: a post or a page) |
 | `chunkable_id` | integer | not null |  | the row in the `chunkable_type` table |
 | `position` | integer | not null |  | order within its parent, from 0 |
 | `start_offset` | integer | not null |  | where the piece starts in the parent's text, in characters |

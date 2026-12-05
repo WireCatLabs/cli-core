@@ -6,6 +6,7 @@ import type { MessageStore } from "../store/store.js"
 import { type MemoriesQuery, searchMemoriesQuery } from "./memories-search.js"
 import { nearestBusinessRecords } from "./records-meaning.js"
 import type { SearchAllRecordItem } from "./search-all.js"
+import { postsLane } from "./search-all-content.js"
 import { fusedLane, meaningWordsOf, QUICK_WORDS_ONLY } from "./search-all-rank.js"
 
 /** The lanes of records the owner keeps in the store itself, held by no account: `--source` names none of them. */
@@ -14,6 +15,8 @@ export type RecordLane = (typeof RECORD_LANES)[number]
 
 export const isRecordLane = (resource: string): resource is RecordLane =>
   (RECORD_LANES as readonly string[]).includes(resource)
+
+const LANE_REPORT = { tasks: "taskLane", people: "personLane", posts: "posts", memories: "memories" } as const
 
 /** Where a record of the owner's own store is found: no import made it. */
 const OWN = { provider: "wirecat", account: INTERNAL_NOTES }
@@ -26,6 +29,8 @@ export interface RecordLaneFound {
   cosines?: Map<string, number>
   /** How the lane was searched, when it can search by meaning. */
   meaning?: { by: "words" | "words and meaning"; meaningSkipped?: string }
+  /** `meaning`, with the field of `search all`'s answer that reports it, when the lane has one. */
+  report?: NonNullable<RecordLaneFound["meaning"]> & { field: (typeof LANE_REPORT)[keyof typeof LANE_REPORT] }
 }
 
 interface Words {
@@ -91,10 +96,15 @@ const plain = (text: string) => text.replace(/\s+/gu, " ").trim().slice(0, 240)
 
 /**
  * One lane of records the owner keeps: people by name, username or alias; tags, topics and wcat's projects by name or
- * alias; organizations by name; content posts by their words; memories as `search memories` finds them, by words and,
- * outside quick and exact, by meaning.
+ * alias; organizations by name; content posts and memories by words and, outside quick and exact, by meaning.
  */
-export const searchRecordLane = async (
+export const searchRecordLane = async (...args: Parameters<typeof recordLane>): Promise<RecordLaneFound> => {
+  const found = await recordLane(...args)
+  const field = LANE_REPORT[args[1] as keyof typeof LANE_REPORT]
+  return found.meaning && field ? { ...found, report: { ...found.meaning, field } } : found
+}
+
+const recordLane = async (
   store: MessageStore,
   lane: RecordLane,
   {
@@ -236,32 +246,28 @@ export const searchRecordLane = async (
       read: [OWN],
     }
   }
-  const found = await store.content.find({
-    words: words.words,
-    ...(words.anyWord ? { anyWord: true } : {}),
-    ...(options.quick ? { respell: false } : {}),
-    limit: window,
+  const cosines = new Map<string, number>()
+  const found = await postsLane(store, {
+    text,
+    words,
+    depth: window,
+    cosines,
+    ...(options.quick ? { quick: true } : {}),
+    ...(options.exact ? { exact: true } : {}),
+    ...(options.embedders === undefined ? {} : { embedders: options.embedders }),
+    ...(options.command === undefined ? {} : { command: options.command }),
+    ...(options.env === undefined ? {} : { env: options.env }),
   })
+  const items = found.items.slice(0, window)
   const read = new Map<string, { provider: string; account: string }>()
-  for (const { account } of found.items) read.set(`${account.provider}\u0000${account.account}`, account)
+  for (const { provider, account } of items) read.set(`${provider}\u0000${account}`, { provider, account })
   return {
-    items: found.items.map(({ account, item, excerpt }) => {
-      const post = item.record
-      const at = post.updatedAt ?? post.publishedAt ?? item.syncedAt
-      return {
-        kind: "post",
-        ref: `content:${account.provider}/${account.account}/post/${post.externalId}`,
-        provider: account.provider,
-        account: account.account,
-        ...(post.url ? { url: post.url } : {}),
-        title: post.title ?? null,
-        timestamp: new Date(at).toISOString(),
-        text: plain(excerpt),
-        foundBy: ["words"],
-      }
-    }),
-    hasMore: found.hasMore,
+    items,
+    hasMore: found.hasMore || found.items.length > window,
     read: [...read.values()],
+    cosines,
+    // A store with no post found and none by meaning has nothing to say of posts: most stores hold none.
+    ...(items.length || found.meaning.by === "words and meaning" ? { meaning: found.meaning } : {}),
   }
 }
 

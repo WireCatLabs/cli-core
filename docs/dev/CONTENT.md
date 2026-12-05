@@ -59,6 +59,20 @@ and `posts stats <post>` (the metric readings). `posts list` narrows by query fi
 refused with `content.text-twice`), `--description` (the excerpt), `--slug` and `--tags <ids>`
 (comma-separated, replacing the post's tags and categories).
 
+`posts search` finds posts by the words of their title and text (`-word`, `"a phrase"`, `OR`; a question by any of
+its words), and by meaning once their vectors are built, the two lists fused by rank (`searchContent`, the same lane
+as the posts of `search all`). Each hit says `found_by`. `--exact`, and a page past the first 500 posts, search words only. Without vectors or without
+the model it says why in `missing`, and that `wcat sync` builds the vectors.
+
+## Posts by meaning
+
+A post's title and text are cut into chunks (`chunks.chunkable_type = 'content_post'`, `src/store/sqlite/content-chunks.ts`)
+when `save` stores new text, and a post marked deleted loses them. `embedContent(store, options)` embeds the chunks
+of every content account with the chosen local text model, as notes are embedded, after `refreshChunks` drops the
+chunks of posts gone and cuts those of posts saved before posts had chunks. Nothing in a content CLI calls it: it is meant
+for wcat's sync, for WordPress and for a channel that publishes on create alike. `nearestContent` answers the posts nearest
+to plain words; with no vector yet it is `not_found` with reason `content.no-vectors`.
+
 ## Writes and permissions
 
 `addContentCommands(program, { app, open, writes: true })` adds `posts create|update|publish|unpublish|delete`;
@@ -90,8 +104,10 @@ file after the owner said yes and before the create, so a failed upload publishe
 `addContentCommands(program, { app, open, publishes })` with `publishes: { visibility, visibilityRequired?,
 attachments }` mounts only:
 
-- `posts list` and `posts show`, from the copy. The copy holds what `publish` answered: a channel whose terms limit
-  stored content answers a label in `excerpt` and no `body`. There is no `sync`, so a CLI may keep its own.
+- `posts list`, `posts show` and `posts search`, from the copy. The copy holds what `publish` answered: a channel
+  whose terms limit stored content answers a label in `excerpt` and no `body`: search reads the title and the body
+  only, so such a post is found by its title alone, which it rarely has. There is no `sync`, so a CLI may keep its
+  own.
 - `posts create (--text <text> | --text-file <path>) [--visibility <who>] [--link <link> --title <title> | --photo
   <file> [--photo-alt <text>] | --video <file>]`. The text comes from one of the two flags, never both
   (`content.text-twice`); a post with no text needs a link or a file (`content.empty`). One attachment at most, of the

@@ -307,6 +307,7 @@ describe("a channel that publishes on create", () => {
       "delete",
       "list",
       "publish",
+      "search",
       "show",
       "unpublish",
       "update",
@@ -326,7 +327,7 @@ describe("a channel that publishes on create", () => {
     const root = new Command("social")
     mount(root, () => Promise.reject(new Error("not opened")))
     const tools = toolsFromCommands(describeProgram(root)).map(({ command }) => command)
-    expect(tools.sort()).toEqual(["posts list", "posts show"])
+    expect(tools.sort()).toEqual(["posts list", "posts search", "posts show"])
   })
 })
 

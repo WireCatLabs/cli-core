@@ -1039,7 +1039,7 @@ const NEW = {
         id(),
         ...poly(
           "chunkable",
-          "`document`, `email_thread`, `attachment`, `note`, `memory`, `conversation`, `meeting_transcript`, `meeting_summary`, `event`, `tracker_item` (`tracker_items.id`: an issue, a project or a comment)",
+          "`document`, `email_thread`, `attachment`, `note`, `memory`, `conversation`, `meeting_transcript`, `meeting_summary`, `event`, `tracker_item` (`tracker_items.id`: an issue, a project or a comment), `content_post` (`content_posts.id`: a post or a page)",
         ),
         c("position", "integer", { notnull: true }),
         c("start_offset", "integer", {
