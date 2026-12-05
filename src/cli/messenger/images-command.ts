@@ -1,5 +1,7 @@
 import { annotate } from "@wirecat/cli-base/commands"
 import { Command } from "commander"
+import { deadlineMargin } from "../../background/budget.js"
+import { environmentOf } from "../context.js"
 import { FETCH } from "../effects.js"
 import { itemOf, renderAnswer, snakeKeys } from "../envelope.js"
 import { positiveCount } from "../paging.js"
@@ -19,6 +21,8 @@ export const imagesCommand = (messenger: Messenger): Command => {
     output: { entity: "image_embedding" },
     effects: FETCH,
     offline: false,
+    // A hundred pictures with their downloads take longer than 30 s; it stops before the deadline and keeps them.
+    cooperative: true,
     examples: [`${messenger.app.command} images embed`, `${messenger.app.command} images embed --limit 500`],
   })
     .summary("compute a vector for each stored picture that has none; resumes where it stopped")
@@ -39,8 +43,16 @@ export const imagesCommand = (messenger: Messenger): Command => {
       refuseLocalWrite(context, messenger.app.command, "conversations.embeddings")
       const controller = new AbortController()
       context.track({ close: async () => controller.abort() })
+      const { deadline, signal } = environmentOf(this)
+      signal?.addEventListener("abort", () => controller.abort(), { once: true })
+      const ends = deadline?.()
       const done = await context.withServices((services) =>
-        services.pictures.embed({ ...(chat === undefined ? {} : { chat }), limit, signal: controller.signal }),
+        services.pictures.embed({
+          ...(chat === undefined ? {} : { chat }),
+          limit,
+          signal: controller.signal,
+          ...(ends ? { until: ends.endsAt - deadlineMargin(ends) } : {}),
+        }),
       )
       if (context.format === "pretty") {
         context.streams.data(

@@ -1,4 +1,5 @@
 import { CliError } from "@wirecat/cli-base"
+import { type Deadline, deadlineMargin } from "../background/budget.js"
 import type { MeetingHitSearchRequest } from "../meetings/index.js"
 import type { MessageStore } from "../store/store.js"
 import type { ModelChoice } from "./embeddings.js"
@@ -30,7 +31,12 @@ export interface MeetingEmbeddingOptions extends MeetingModelOptions {
   maxTextBytes?: number
   yes?: boolean
   signal?: AbortSignal
+  /** The run's deadline: generation stops between batches before it, keeps what it saved, and answers `stopped`. */
+  deadline?: Deadline
 }
+
+/** Passages embedded and saved together; a smaller batch loses less to a stop and costs little more. */
+export const MEETING_BATCH = 32
 
 type Combined = Awaited<ReturnType<typeof import("./meeting-combined.js").searchMeetingsCombined>>
 
@@ -212,11 +218,31 @@ export const meetingMeaning = (
         // Passages that already have a vector are never offered again, so the next run takes the next batch.
         const rebuild = await splitAll(input)
         checkCancelled(input.signal)
-        const result = await api.applyMeetingEmbedding(store.meetingVectors, accountId, embedder, {
-          maxChunks: input.limit,
-          ...budget(input),
-        })
-        return { ...result, applied: true, model: descriptor, rebuild }
+        // A local model blocks the event loop while it embeds, so a deadline timer fires only between batches:
+        // each batch is saved on its own, and a stop keeps every batch already done for the next run.
+        const limit = input.limit ?? 100
+        const until = input.deadline ? input.deadline.endsAt - deadlineMargin(input.deadline) : Number.POSITIVE_INFINITY
+        let saved = 0
+        let skipped = 0
+        let slowest = 0
+        let afterHash: string | undefined
+        for (;;) {
+          const started = Date.now()
+          const batch = await api.applyMeetingEmbedding(store.meetingVectors, accountId, embedder, {
+            maxChunks: Math.min(MEETING_BATCH, limit - saved - skipped),
+            ...(afterHash === undefined ? {} : { afterHash }),
+            ...budget(input),
+          })
+          slowest = Math.max(slowest, Date.now() - started)
+          saved += batch.saved
+          skipped += batch.skipped
+          const { saved: _saved, skipped: _skipped, ...last } = batch
+          const done = { ...last, saved, skipped, applied: true, model: descriptor, rebuild }
+          if (!batch.hasMore || batch.nextHash === undefined || saved + skipped >= limit) return done
+          const stopped = input.signal?.aborted ? "cancelled" : Date.now() + slowest >= until ? "deadline" : undefined
+          if (stopped) return { ...done, stopped }
+          afterHash = batch.nextHash
+        }
       } finally {
         await embedder.close()
       }
