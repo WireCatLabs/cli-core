@@ -548,6 +548,7 @@ export const conversationsCommand = (messenger: Messenger): Command => {
       annotate(conversations.command("rebuild"), {
         output: { entity: "conversation_preparation" },
         effects: LOCAL_WRITE,
+        cooperative: true,
         examples: [`${messenger.app.command} conversations rebuild --max-chats 5`],
       }),
     )
@@ -563,10 +564,14 @@ export const conversationsCommand = (messenger: Messenger): Command => {
     const options = this.optsWithGlobals<{ chat?: string } & BoundOptions>()
     const context = messengerContext(this, messenger)
     refuseLocalWrite(context, messenger.app.command, EMBED_KEY)
+    const { deadline, signal } = environmentOf(this)
+    const ends = deadline?.()
     const refreshed = await context.withServices((services) =>
       services.embeddings.refresh({
         ...(options.chat === undefined ? {} : { chat: options.chat }),
         ...bounds(options),
+        check: () => signal?.throwIfAborted(),
+        ...(ends ? { until: ends.endsAt - deadlineMargin(ends) } : {}),
         progress: (note) => context.renderer.note(note),
       }),
     )

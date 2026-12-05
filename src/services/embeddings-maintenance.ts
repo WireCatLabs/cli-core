@@ -454,7 +454,9 @@ export const embeddingsMaintenance = (
         const { chats, unbuilt } = await scan()
         const queue = [...chats.filter(needsBuild).map(({ chat }) => chat), ...unbuilt].slice(0, maxChats)
         const conversations = conversationsService(deps)
+        const stop = outOfTime(until)
         for (const id of queue) {
+          if (stop()) break
           try {
             check?.()
             const one = await conversations.build(id, { maxMessages, check })

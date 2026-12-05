@@ -4496,6 +4496,28 @@ describe("the shared read commands", () => {
     expect(related.stderr.join("\n")).toContain("conversations embed --chat 7")
   })
 
+  it("**`conversations rebuild` stops before its deadline** and names what is left, instead of failing at it", async () => {
+    const root = mkdtempSync(join(tmpdir(), "messenger-"))
+    const env = {
+      CHAT_PROFILE: "default",
+      CHAT_STATE_DIR: join(root, "state"),
+      CHAT_CONFIG_DIR: join(root, "config"),
+      MESSAGING_STORE: join(root, "m.db"),
+      WIRECAT_STATE_DIR: join(root, "cache"),
+    }
+    await call(["chats", "list", "--json"], async () => fake, env)
+    await call(["messages", "context", "Book", "2", "--json"], async () => fake, env)
+    const never = async (): Promise<MessengerAdapter> => {
+      throw new Error("a rebuild reads the store alone")
+    }
+    // Shorter than the margin a command keeps before its deadline, so no chat fits.
+    const short = await call(["conversations", "rebuild", "--timeout", "3s", "--json"], never, env)
+    expect(short.code).toBe(0)
+    expect(JSON.parse(short.stdout[0] ?? "").item).toMatchObject({ built: [], left: [{ chat: "7", needs: "build" }] })
+    const full = await call(["conversations", "rebuild", "--json"], never, env)
+    expect(JSON.parse(full.stdout[0] ?? "").item).toMatchObject({ built: [{ chat: "7" }] })
+  })
+
   it("**catches up every changed chat** with build, embed and search --catch-up, on this machine only", async () => {
     const root = mkdtempSync(join(tmpdir(), "messenger-"))
     const env = {

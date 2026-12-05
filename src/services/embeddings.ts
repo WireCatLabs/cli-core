@@ -98,7 +98,7 @@ export interface EmbeddingsService {
 export interface RefreshOptions {
   maxMessages?: number
   check?: () => void
-  /** Epoch ms: embedding stops before a batch that would end later, and `left` names the rest. */
+  /** Epoch ms: building and embedding stop before a chat or batch that would end later; `left` names the rest. */
   until?: number
   chat?: string
   /** A local model id; a remote model is only ever chosen per chat, with the owner's yes. */

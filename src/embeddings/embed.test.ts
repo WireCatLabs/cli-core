@@ -48,6 +48,19 @@ describe("openEmbedder", () => {
       await embedder.close()
     }
   })
+
+  it("**lets a timer run between texts**, so a deadline or a signal acts during a long batch", async () => {
+    const embedder = await openEmbedder(tiny, fileURLToPath(new URL("./fixtures", import.meta.url)), { threads: 1 })
+    try {
+      const order: string[] = []
+      setTimeout(() => order.push("timer"), 0)
+      await embedder.embed(["cat", "cat dog", "dog", "fish dog", "cat fish"], "passage")
+      order.push("embedded")
+      expect(order).toEqual(["timer", "embedded"])
+    } finally {
+      await embedder.close()
+    }
+  })
 })
 
 describe("warmEmbedders", () => {

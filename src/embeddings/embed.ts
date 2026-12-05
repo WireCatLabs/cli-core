@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs"
 import { availableParallelism } from "node:os"
 import { basename, join } from "node:path"
+import { setImmediate } from "node:timers/promises"
 import { filesPresent, sharedModelsDirectory } from "../speech/install.js"
 import { type EngineContext, meaningEngine } from "./engine.js"
 import type { TextModel } from "./models.js"
@@ -223,7 +224,12 @@ export const openEmbedder = async (
     model,
     embed: async (texts, kind) => {
       const vectors: Float32Array[] = []
-      for (const text of texts) vectors.push(await one(`${model.prefix[kind]}${text}`))
+      for (const text of texts) {
+        vectors.push(await one(`${model.prefix[kind]}${text}`))
+        // session.run settles without giving the event loop a turn: a 1,500-message rebuild held it for 270 s, and
+        // no deadline, Ctrl-C or SIGTERM could act until it ended (slack-cli exited 9 once, after finishing).
+        await setImmediate()
+      }
       return vectors
     },
     close: () => session.release(),
