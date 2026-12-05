@@ -119,3 +119,45 @@ it("stops at its deadline with the batches before it saved, and the next run goe
     .get()
   expect(unembedded).toEqual({ n: 0 })
 })
+
+it("ends a page when many long transcripts pass the read budget together, and the next page goes on", async () => {
+  const { store, sql } = await recordsFixture(handles)
+  const zoom = { provider: "zoom", account: "zm-profile:zm" }
+  const line = `${"invented words of a long call ".repeat(30)}\n`
+  for (let index = 0; index < 5; index++)
+    await meeting(
+      store,
+      zoom,
+      `long-${index}`,
+      Array.from({ length: 1000 }, (_, row) => `${index} ${row} ${line}`),
+    )
+
+  expect(await embedMeetingTranscripts(store, { threads: 1, maxChunks: 2 })).toMatchObject({ embedded: 2, left: true })
+  expect(
+    sql()
+      .prepare(
+        `SELECT count(*) AS n FROM meeting_transcripts t WHERE NOT EXISTS
+          (SELECT 1 FROM chunks k WHERE k.chunkable_type = 'meeting_transcript' AND k.chunkable_id = t.id)`,
+      )
+      .get(),
+  ).toEqual({ n: 0 })
+})
+
+it("leaves out a transcript over the read budget on its own, counts it and embeds the rest", async () => {
+  const { store } = await recordsFixture(handles)
+  const zoom = { provider: "zoom", account: "zm-profile:zm" }
+  await meeting(
+    store,
+    zoom,
+    "endless",
+    Array.from({ length: 10_001 }, (_, row) => `cue ${row}`),
+  )
+  await meeting(store, zoom, "short", ["cat dog"])
+
+  expect(await embedMeetingTranscripts(store, { threads: 1 })).toEqual({
+    model: "e5-small",
+    embedded: 1,
+    left: false,
+    tooLong: 1,
+  })
+})

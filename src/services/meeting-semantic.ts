@@ -181,7 +181,7 @@ export const applyMeetingEmbedding = async (
   if (
     typeof page.hasMore !== "boolean" ||
     (page.nextHash !== undefined && !/^[0-9a-f]{64}$/.test(page.nextHash)) ||
-    (page.hasMore && (page.items.length === 0 || page.nextHash === undefined))
+    (page.hasMore && page.nextHash === undefined)
   )
     throw new CliError("invalid_response", "Meeting chunk page cannot advance")
   if (page.items.length > maxChunks || page.items.length * model.dims * 4 > maxVectorBytes)

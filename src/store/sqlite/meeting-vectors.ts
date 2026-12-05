@@ -30,13 +30,19 @@ export interface MeetingVectors {
     rows: { hash: string; vector: Float32Array }[],
     input: Scope,
   ): Promise<{ saved: number; skipped: number }>
-  rebuild(
-    input: Scope & TextBudget & { afterTranscriptId?: number; limit?: number; unsplitOnly?: boolean },
-  ): Promise<{ transcripts: number; chunks: number; hasMore: boolean; nextTranscriptId?: number }>
+  rebuild(input: Scope & TextBudget & { afterTranscriptId?: number; limit?: number; unsplitOnly?: boolean }): Promise<{
+    transcripts: number
+    chunks: number
+    /** Transcripts over the text budget on their own: left unsplit, with any chunks they had kept. */
+    skipped?: number
+    hasMore: boolean
+    nextTranscriptId?: number
+  }>
+  /** A page ends early when its transcripts' text would pass the budget; a passage whose transcript alone does is skipped. */
   chunksToEmbed(
     model: string,
     input: Scope & TextBudget & { afterHash?: string; limit: number },
-  ): Promise<{ items: { hash: string; text: string }[]; hasMore: boolean; nextHash?: string }>
+  ): Promise<{ items: { hash: string; text: string }[]; hasMore: boolean; nextHash?: string; skipped?: number }>
   nearest(
     model: string,
     query: Float32Array,
@@ -90,6 +96,14 @@ const modelOf = (model: string) => {
 const missing = (): never => {
   throw new CliError("not_found", "Current transcript not found")
 }
+const sizeOf = (context: StoreContext, transcriptId: number) => {
+  const preflight = context.database
+    .prepare(
+      "SELECT count(*) AS n, coalesce(sum(coalesce(length(CAST(text AS BLOB)),0) + coalesce(length(CAST(speaker_name AS BLOB)),0) + 3),0) AS bytes FROM meeting_transcript_rows WHERE meeting_transcript_id=?",
+    )
+    .get(transcriptId)
+  return { rows: Number(preflight?.n ?? 0), bytes: Number(preflight?.bytes ?? 0) }
+}
 const textOf = (
   context: StoreContext,
   accountId: number,
@@ -105,12 +119,8 @@ const textOf = (
         "SELECT m.id AS meeting_id FROM meeting_transcripts t JOIN meetings m ON m.id=t.meeting_id WHERE t.id=? AND m.account_id=? AND m.deleted_at IS NULL AND t.deleted_at IS NULL AND t.superseded_at IS NULL",
       )
       .get(transcriptId, accountId) ?? missing()
-  const preflight = context.database
-    .prepare(
-      "SELECT count(*) AS n, coalesce(sum(coalesce(length(CAST(text AS BLOB)),0) + coalesce(length(CAST(speaker_name AS BLOB)),0) + 3),0) AS bytes FROM meeting_transcript_rows WHERE meeting_transcript_id=?",
-    )
-    .get(transcriptId)
-  if (Number(preflight?.n ?? 0) > maxRows || Number(preflight?.bytes ?? 0) > maxBytes)
+  const size = sizeOf(context, transcriptId)
+  if (size.rows > maxRows || size.bytes > maxBytes)
     throw new CliError("validation_error", "Transcript exceeds the vector text read budget")
   signal?.throwIfAborted()
   const rows = context.database
@@ -136,21 +146,42 @@ const textOf = (
       end: text.length,
     })
   }
-  return { text, positions, meetingId: Number(parent.meeting_id), readBytes: Number(preflight?.bytes ?? 0) }
+  return { text, positions, meetingId: Number(parent.meeting_id), readBytes: size.bytes }
 }
+type Loaded = ReturnType<typeof textOf>
+/**
+ * Reads transcripts within one operation's text budget. `tryLoad` answers "full" for a transcript that would fit alone
+ * but not in what the operation has left, so a page ends there and the next goes on, and "too-long" for one over
+ * the budget on its own, so a split or embed leaves it out instead of failing every run on it.
+ */
 const textLoader = (context: StoreContext, input: Scope & TextBudget) => {
-  let remaining = limitOf(input.maxTextBytes ?? 4 * 1024 * 1024, "maxTextBytes", 64 * 1024 * 1024)
-  const loaded = new Map<number, ReturnType<typeof textOf>>()
-  return (id: number) => {
-    const existing = loaded.get(id)
-    if (existing) return existing
-    if (remaining <= 0)
-      throw new CliError("validation_error", "Vector operation exceeds its aggregate text read budget")
+  const maxRows = limitOf(input.maxRows ?? 10000, "maxRows", 100000)
+  const total = limitOf(input.maxTextBytes ?? 4 * 1024 * 1024, "maxTextBytes", 64 * 1024 * 1024)
+  let remaining = total
+  const loaded = new Map<number, Loaded>()
+  const take = (id: number) => {
     const document = textOf(context, input.accountId, id, { ...input, maxTextBytes: remaining }, input.signal)
     remaining -= document.readBytes
     loaded.set(id, document)
     return document
   }
+  const tryLoad = (id: number): Loaded | "full" | "too-long" => {
+    const existing = loaded.get(id)
+    if (existing) return existing
+    const size = sizeOf(context, id)
+    if (size.rows > maxRows || size.bytes > total) return "too-long"
+    if (size.bytes > remaining) return "full"
+    return take(id)
+  }
+  const load = (id: number) => {
+    const document = tryLoad(id)
+    if (document === "full")
+      throw new CliError("validation_error", "Vector operation exceeds its aggregate text read budget")
+    if (document === "too-long")
+      throw new CliError("validation_error", "Transcript exceeds the vector text read budget")
+    return document
+  }
+  return Object.assign(load, { tryLoad })
 }
 const chunkText = (
   context: StoreContext,
@@ -158,7 +189,7 @@ const chunkText = (
   row: Record<string, unknown>,
   budget: TextBudget,
   signal?: AbortSignal,
-  loaded?: ReturnType<typeof textOf>,
+  loaded?: Loaded,
 ) => {
   const document = loaded ?? textOf(context, accountId, Number(row.chunkable_id), budget, signal)
   const start = Number(row.start_offset),
@@ -224,12 +255,18 @@ export const meetingVectorsOver = (context: StoreContext): MeetingVectors => ({
             " ORDER BY t.id LIMIT ?",
         )
         .all(input.accountId, input.afterTranscriptId ?? 0, limit + 1)
-      const selected = found.slice(0, limit)
       const load = textLoader(context, input)
-      const prepared = selected.map((row) => ({
-        row,
-        text: load(Number(row.id)),
-      }))
+      const prepared: { row: Record<string, unknown>; text: Loaded }[] = []
+      let handled = 0
+      let skipped = 0
+      for (const row of found.slice(0, limit)) {
+        const text = load.tryLoad(Number(row.id))
+        if (text === "full") break
+        handled++
+        if (text === "too-long") skipped++
+        else prepared.push({ row, text })
+      }
+      const selected = found.slice(0, handled)
       let count = 0
       const released: string[] = []
       for (const { row, text } of prepared) {
@@ -274,10 +311,11 @@ export const meetingVectorsOver = (context: StoreContext): MeetingVectors => ({
         released.push(String(hash))
       dropUnusedVectors(context.database, released)
       input.signal?.throwIfAborted()
-      const hasMore = found.length > limit
+      const hasMore = found.length > handled
       return {
-        transcripts: selected.length,
+        transcripts: selected.length - skipped,
         chunks: count,
+        ...(skipped ? { skipped } : {}),
         hasMore,
         ...(hasMore ? { nextTranscriptId: Number(selected.at(-1)?.id) } : {}),
       }
@@ -296,13 +334,28 @@ export const meetingVectorsOver = (context: StoreContext): MeetingVectors => ({
         )
         .all(input.accountId, input.afterHash ?? "", model, limit + 1)
       const load = textLoader(context, input)
-      const items = rows.slice(0, limit).map((row) => ({
-        hash: String(row.content_hash),
-        text: chunkText(context, input.accountId, row, input, input.signal, load(Number(row.chunkable_id))).text,
-      }))
+      const items: { hash: string; text: string }[] = []
+      let handled = 0
+      let skipped = 0
+      for (const row of rows.slice(0, limit)) {
+        const document = load.tryLoad(Number(row.chunkable_id))
+        if (document === "full") break
+        handled++
+        if (document === "too-long") skipped++
+        else
+          items.push({
+            hash: String(row.content_hash),
+            text: chunkText(context, input.accountId, row, input, input.signal, document).text,
+          })
+      }
       input.signal?.throwIfAborted()
-      const hasMore = rows.length > limit
-      return { items, hasMore, ...(hasMore ? { nextHash: items.at(-1)?.hash } : {}) }
+      const hasMore = rows.length > handled
+      return {
+        items,
+        hasMore,
+        ...(hasMore ? { nextHash: String(rows[handled - 1]?.content_hash) } : {}),
+        ...(skipped ? { skipped } : {}),
+      }
     })
   },
   async nearest(model, query, input) {

@@ -83,13 +83,16 @@ describe("meeting transcript vectors", () => {
       await store.close()
     }
   })
-  it("rejects oversize input before replacing any chunk set and validates scope/cancellation/dimensions", async () => {
+  it("leaves an oversize transcript unsplit with its chunk set kept and validates scope/cancellation/dimensions", async () => {
     const { store, accountId, path } = await fixture()
     try {
       await store.meetingVectors.rebuild({ accountId })
       const before = await store.meetingVectors.status({ accountId, model: "invented-model" })
-      await expect(store.meetingVectors.rebuild({ accountId, maxTextBytes: 1 })).rejects.toMatchObject({
-        code: "validation_error",
+      expect(await store.meetingVectors.rebuild({ accountId, maxTextBytes: 1 })).toMatchObject({
+        transcripts: 0,
+        chunks: 0,
+        skipped: 1,
+        hasMore: false,
       })
       expect(await store.meetingVectors.status({ accountId, model: "invented-model" })).toEqual(before)
       await expect(store.meetingVectors.rebuild({ accountId, signal: AbortSignal.abort() })).rejects.toBeDefined()
@@ -148,14 +151,14 @@ it("rolls back model results when cancellation arrives during the write transact
   }
 })
 
-it("rejects aggregate text budgets and stale chunks before exposing mismatched evidence", async () => {
+it("pages by the aggregate text budget and rejects stale chunks before exposing mismatched evidence", async () => {
   const { store, accountId, input, path } = await fixture()
   try {
     await store.meetingVectors.rebuild({ accountId })
     const current = await store.meetingVectors.chunksToEmbed("invented-model", { accountId, limit: 10 })
-    await expect(
-      store.meetingVectors.chunksToEmbed("invented-model", { accountId, limit: 10, maxTextBytes: 1 }),
-    ).rejects.toMatchObject({ code: "validation_error" })
+    expect(
+      await store.meetingVectors.chunksToEmbed("invented-model", { accountId, limit: 10, maxTextBytes: 1 }),
+    ).toEqual({ items: [], hasMore: false, skipped: current.items.length })
     await expect(
       store.meetingVectors.chunksToEmbed("invented-model", { accountId, limit: 10, afterHash: "bad" }),
     ).rejects.toMatchObject({ code: "validation_error" })
@@ -188,8 +191,10 @@ it("rejects aggregate text budgets and stale chunks before exposing mismatched e
     ).toContain("Invented changed text")
     input.meeting.externalId = "second-invented-occurrence"
     await store.meetings.saveMeeting(input)
-    await expect(store.meetingVectors.rebuild({ accountId, maxTextBytes: 100 })).rejects.toMatchObject({
-      code: "validation_error",
+    expect(await store.meetingVectors.rebuild({ accountId, maxTextBytes: 100 })).toMatchObject({
+      transcripts: 1,
+      skipped: 1,
+      hasMore: false,
     })
   } finally {
     await store.close()

@@ -108,7 +108,7 @@ describe("explicit meeting semantic services", () => {
     ).rejects.toMatchObject({ code: "invalid_response" })
     expect(saveCurrent).not.toHaveBeenCalled()
   })
-  it("rejects invalid query/limits and text/vector budgets before model execution", async () => {
+  it("rejects invalid query/limits and vector budgets, and skips text over its budget, before model execution", async () => {
     const { store, accountId } = await fixture()
     await store.meetingVectors.rebuild({ accountId })
     const embed = vi.fn(async (texts: string[]) => texts.map(() => new Float32Array([1, 0, 0])))
@@ -122,9 +122,10 @@ describe("explicit meeting semantic services", () => {
     await expect(
       applyMeetingEmbedding(store.meetingVectors, accountId, model, { maxVectorBytes: 1 }),
     ).rejects.toMatchObject({ code: "validation_error" })
-    await expect(
-      applyMeetingEmbedding(store.meetingVectors, accountId, model, { maxTextBytes: 1 }),
-    ).rejects.toMatchObject({ code: "validation_error" })
+    expect(await applyMeetingEmbedding(store.meetingVectors, accountId, model, { maxTextBytes: 1 })).toMatchObject({
+      saved: 0,
+      hasMore: false,
+    })
     expect(embed).not.toHaveBeenCalled()
   })
   it("preserves an acknowledged write if cancellation arrives immediately after commit", async () => {

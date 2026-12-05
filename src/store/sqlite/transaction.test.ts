@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import type { CacheDatabase } from "../driver.js"
 import { MIGRATIONS, type Migration, migrate } from "../migrations.js"
 import { openCache } from "../open.js"
-import { read, write, writeBatch } from "./transaction.js"
+import { callerOf, read, write, writeBatch } from "./transaction.js"
 
 const QUEUES = ["message_stems_pending", "mention_pending", "involvement_pending"] as const
 
@@ -173,6 +173,37 @@ describe("write", () => {
     expect(printed.mock.calls.map(([line]) => String(line))).toContainEqual(
       expect.stringMatching(/^lock wait \d+ ms failed: /),
     )
+  })
+
+  it("names a slow write's callers a few frames up, not the store's own lock machinery", async () => {
+    const database = await fresh()
+    const printed = vi.spyOn(process.stderr, "write").mockImplementation(() => true)
+    vi.stubEnv("WIRECAT_LOCK_SLOW_MS", "0")
+    const storeMethod = () => writeBatch(database, () => saveMessage(database))
+    const syncStep = () => storeMethod()
+    syncStep()
+
+    const line = printed.mock.calls.map(([text]) => String(text)).find((text) => text.startsWith("lock "))
+    expect(line).toMatch(/: storeMethod .* < syncStep /)
+    expect(line).not.toMatch(/\b(reportHold|transact|writeBatch) \(/)
+  })
+
+  it("reads a bundled build's stack, where every frame is in one file", () => {
+    const bundle = "/usr/lib/node_modules/@wirecat/wirecat/dist/bundle/index-B0i4FTtQ.js"
+    const stack = [
+      "Error",
+      `    at Object.rebuild (${bundle}:52011:14)`,
+      "    at process.processTicksAndRejections (node:internal/process/task_queues:105:5)",
+      `    at async embedMeetingTranscripts (${bundle}:61200:22)`,
+      `    at async attempt (${bundle}:90010:9)`,
+      `    at async Command.<anonymous> (${bundle}:90120:11)`,
+      `    at async main (${bundle}:99000:3)`,
+    ].join("\n")
+    expect(callerOf(stack)).toBe(
+      `Object.rebuild (${bundle}:52011:14) < async embedMeetingTranscripts (${bundle}:61200:22) < ` +
+        `async attempt (${bundle}:90010:9) < async Command.<anonymous> (${bundle}:90120:11)`,
+    )
+    expect(callerOf(undefined)).toBe("unknown")
   })
 
   it("refuses to write inside a read, where nothing would drain", async () => {

@@ -31,14 +31,15 @@ type Hold = {
   gap: number | undefined
   phases: Record<string, number>
   drained?: Drained
+  stack: string | undefined
 }
 
-const holdOf = (connection: Connection): Hold | undefined => {
+const holdOf = (connection: Connection, stack: string | undefined): Hold | undefined => {
   const threshold = Number(process.env.WIRECAT_LOCK_SLOW_MS)
   if (!process.env.WIRECAT_LOCK_SLOW_MS || !Number.isFinite(threshold)) return undefined
   const now = performance.now()
   const gap = connection.released === undefined ? undefined : now - connection.released
-  return { threshold, asked: now, began: now, at: now, gap, phases: {} }
+  return { threshold, asked: now, began: now, at: now, gap, phases: {}, stack }
 }
 
 const lap = (hold: Hold | undefined, phase: string): void => {
@@ -48,12 +49,30 @@ const lap = (hold: Hold | undefined, phase: string): void => {
   hold.at = now
 }
 
-const callerOf = (stack: string | undefined): string =>
-  stack
-    ?.split("\n")
+/** Frames a slow write names: its caller and the few above it, so a wrapper such as a store method's still leads to the command. */
+const CALLER_FRAMES = 4
+
+/**
+ * The stack below `write` or `writeBatch`, cut by function reference rather than by file or name: a bundle puts
+ * every module in one `index-*.js` and may rename `write` to `write2`, and then a filter by either printed
+ * `reportHold` itself.
+ */
+const stackBelow = (entry: (...args: never[]) => unknown): string | undefined => {
+  if (!process.env.WIRECAT_LOCK_SLOW_MS) return undefined
+  const target: { stack?: string } = {}
+  Error.captureStackTrace(target, entry)
+  return target.stack
+}
+
+export const callerOf = (stack: string | undefined): string => {
+  const frames = (stack ?? "")
+    .split("\n")
     .slice(1)
     .map((line) => line.trim().replace(/^at /, ""))
-    .find((line) => !/transaction\.[jt]s|node:internal/.test(line)) ?? "unknown"
+    .filter((line) => line && !line.includes("node:internal"))
+    .slice(0, CALLER_FRAMES)
+  return frames.length ? frames.join(" < ") : "unknown"
+}
 
 /**
  * With `WIRECAT_LOCK_SLOW_MS` set, every write that held the lock, or waited for it, that long prints to stderr how
@@ -82,7 +101,7 @@ const reportHold = (hold: Hold | undefined, outcome: "commit" | "rollback" | "bu
               ? [`drained stems ${drained.stems}, mentions ${drained.mentions}, involvements ${drained.involvements}`]
               : []),
           ]
-    process.stderr.write(`${parts.join(", ")}: ${callerOf(new Error().stack)}\n`)
+    process.stderr.write(`${parts.join(", ")}: ${callerOf(hold.stack)}\n`)
   } catch {}
 }
 
@@ -150,7 +169,7 @@ export const write = <T>(
   database: CacheDatabase,
   body: () => T,
   { beforeCommit }: { beforeCommit?: () => void } = {},
-) => transact(database, body, true, beforeCommit)
+) => transact(database, body, true, stackBelow(write), beforeCommit)
 
 /**
  * A write to tables that queue no derived work, in a loop that budgets its lock time or reports what it did: a fill,
@@ -158,7 +177,8 @@ export const write = <T>(
  * the next `write`. The outermost pauses 2 ms after it commits: a loop that begins again at once leaves another
  * process's `write` a gap of microseconds, and it misses that gap until its 5 s wait runs out.
  */
-export const writeBatch = <T>(database: CacheDatabase, body: () => T): T => transact(database, body, false)
+export const writeBatch = <T>(database: CacheDatabase, body: () => T): T =>
+  transact(database, body, false, stackBelow(writeBatch))
 
 const BATCH_PAUSE_MS = 2
 
@@ -168,12 +188,18 @@ const BATCH_PAUSE_MS = 2
  */
 export const letWaitersIn = (): void => void Atomics.wait(pause, 0, 0, BATCH_PAUSE_MS)
 
-const transact = <T>(database: CacheDatabase, body: () => T, drain: boolean, beforeCommit?: () => void): T => {
+const transact = <T>(
+  database: CacheDatabase,
+  body: () => T,
+  drain: boolean,
+  stack: string | undefined,
+  beforeCommit?: () => void,
+): T => {
   const connection = connectionOf(database)
   if (connection.reading) throw new Error("a store write cannot run inside a read")
   const outer = connection.depth === 0
   const name = `w${connection.depth + 1}`
-  const hold = outer ? holdOf(connection) : undefined
+  const hold = outer ? holdOf(connection, stack) : undefined
   let waited = false
   try {
     waited = outer && beginImmediate(database)

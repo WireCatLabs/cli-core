@@ -154,6 +154,8 @@ export interface NotesEmbedded {
   stopped?: "deadline" | "cancelled"
   /** After a stop: the chunks still without a vector, when the store can count them. */
   remaining?: number
+  /** Records left out because one alone is over the text read budget (a very long meeting transcript). */
+  tooLong?: number
   /** What the owner's enrichment did first; absent when it is off. */
   /** The run, or `failed` with no counts when enrichment threw before it could count. */
   enrichment?:
