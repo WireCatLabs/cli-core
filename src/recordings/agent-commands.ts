@@ -11,7 +11,7 @@ import type { MessageStore } from "../store/store.js"
 import { type RecordingsOptions, ruleOf, withStore } from "./command-support.js"
 import type { RuleBody } from "./rule.js"
 import { outputSource } from "./runner.js"
-import { parseOutput, storedOutput } from "./steps.js"
+import { agentMayWrite, parseOutput, storedOutput } from "./steps.js"
 
 /**
  * `recordings update`: the owner's agent writes a step the rule left to it. A store-only write that fills one pending
@@ -31,7 +31,7 @@ export const addAgentCommands = (
   )
     .summary("write the answer of a step a rule leaves to your agent")
     .description(
-      'write the answer of a step whose model is "agent", while it waits: recordings show prints its prompt and the shape it takes (text, or the note or tasks JSON). The next run goes on with the later steps and the places. It changes no rule or prompt',
+      'write the answer of a step left to your agent (model "agent", or "default" while no AI model is set), while it waits: recordings show prints its prompt and the shape it takes (text, or the note or tasks JSON). The next run goes on with the later steps and the places. It changes no rule or prompt',
     )
     .argument("<ref>", "the recording's meeting ref, as recordings list prints it")
     .argument("<rule>", "the rule's name or id")
@@ -50,7 +50,7 @@ export const addAgentCommands = (
         const row = store.recordingOutcomes
           .latest(rule.id, recording.key)
           .find((one) => one.kind === "step" && one.what === stepId)
-        if (step?.model !== "agent" || row?.status !== "pending")
+        if (!agentMayWrite(step) || row?.status !== "pending")
           throw new CliError(
             "conflict",
             `step ${stepId} of rule ${rule.name} does not wait for an agent on ${ref}; ${app.command} recordings show ${ref} lists the steps that do`,

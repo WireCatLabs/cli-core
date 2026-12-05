@@ -217,7 +217,7 @@ describe("recordings rules: what the CRM's CLI takes", () => {
 
 describe("recordings rules", () => {
   it("saves a rule with the default limits, lists it, shows it in full and removes it", async () => {
-    const { run, item, items, file } = await fixture()
+    const { run, item, items, file, lines } = await fixture()
     await run("recordings", "rules", "create", "sales calls", "--file", file("rule.json", RULE))
 
     expect(item()).toMatchObject({
@@ -235,6 +235,13 @@ describe("recordings rules", () => {
       ask_first: false,
       steps: [{ id: "summary", model: "default" }, { id: "todo" }],
     })
+    expect(item().writers).toMatchObject([
+      { step: "summary", writer: "agent" },
+      { step: "todo", writer: "agent" },
+    ])
+    expect(lines).toContain(
+      "step summary: your agent writes it (no AI model is set; for a model instead: fixture models ai set <provider> --model <model>)",
+    )
     await run("recordings", "rules", "list", "enabled:true")
     expect(items().map((one) => one.name)).toEqual(["sales calls"])
     await run("recordings", "rules", "list", "enabled:false")
@@ -337,6 +344,20 @@ describe("recordings rules", () => {
           },
         ],
       }),
+    )
+    const bare = await failure(
+      "recordings",
+      "rules",
+      "create",
+      "y",
+      "--file",
+      file("bare.json", {
+        ...RULE,
+        steps: [{ id: "summary", prompt: "call-summary", output: "note", model: "gpt-4o" }],
+      }),
+    )
+    expect(bare.message).toContain(
+      '- steps.0.model: is "default" (the shared AI model, or your agent while none is set), "agent", or a model with its provider, such as {"provider": "openai", "model": "<model id>"}.',
     )
     expect(keyed.message).toContain("no user, password or key in it")
     expect(JSON.stringify([keyed.message, keyed.details])).not.toContain("secret")

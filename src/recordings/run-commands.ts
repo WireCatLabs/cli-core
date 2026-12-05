@@ -47,7 +47,7 @@ import { failureError, failureText, lastMidnight, recordingRef } from "./failure
 import { providerSummaryOf, sourcesOf, subjectOf, transcriptOf } from "./recording-view.js"
 import { type RuleBody, raiseLimitCommand, ruleArgument } from "./rule.js"
 import { askModel, matching, modelOf, type RuleRun, type RunnerDeps, requestOf, runRule, takenOf } from "./runner.js"
-import { modelName, type StepOutput } from "./steps.js"
+import { agentWrites, modelName, type StepOutput, stepWriter } from "./steps.js"
 
 const JOB = "recordings"
 const EVERY_MINUTES = 15
@@ -329,7 +329,7 @@ export const addRunCommands = (
           .map(async (rule) => {
             const body = rule.body as RuleBody
             const refusal = body.steps
-              .filter((step) => step.model !== "agent" && step.provider_summary !== "only")
+              .filter((step) => !agentWrites(step, deps) && step.provider_summary !== "only")
               .map((step) => modelOf(step, deps).refusal)
               .find((one) => one !== undefined)
             return {
@@ -414,7 +414,7 @@ export const addRunCommands = (
   )
     .summary("what a rule would do with stored recordings; saves and sends nothing")
     .description(
-      "what a rule would do with stored recordings: which it takes, whether each has a transcript, about how many tokens, and for one recording the whole prompt. Nothing is saved, and no model is called without --draft. Owner only",
+      "what a rule would do with stored recordings: who writes each step (a model, or your agent when no AI model is set), which recordings it takes, whether each has a transcript, about how many tokens, and for one recording the whole prompt. Nothing is saved, and no model is called without --draft. Owner only",
     )
     .argument("<rule>", "the rule's name or id")
     .option("--meeting <id>", "only this recording, with the whole prompt: its ref from recordings list")
@@ -442,6 +442,8 @@ export const addRunCommands = (
           const deps = depsOf(this, store, given.yes)
           const rule = ruleOf(store, ref, app)
           const body = rule.body as RuleBody
+          const writers = body.steps.map((step) => stepWriter(step, deps, app.command))
+          for (const one of writers) options.diagnostic(one.says)
           if (given.meeting === undefined) {
             const queue = await matching(deps, rule, { since: sinceOf(given.since) as number, again: true })
             const found = []
@@ -450,7 +452,7 @@ export const addRunCommands = (
               if (!subject) continue
               let tokens = 0
               for (const step of body.steps)
-                if (step.model !== "agent" && !(step.provider_summary && providerSummaryOf(subject)))
+                if (!agentWrites(step, deps) && !(step.provider_summary && providerSummaryOf(subject)))
                   tokens += (await requestOf(store, rule, step, subject, {})).tokens
               found.push({
                 ref: recordingRef(one.recording),
@@ -461,6 +463,7 @@ export const addRunCommands = (
             }
             return {
               rule: rule.name,
+              writers,
               recordings: found,
               tokens: found.reduce((sum, one) => sum + one.tokens, 0),
               untrusted: ["recordings.title"],
@@ -472,8 +475,8 @@ export const addRunCommands = (
           const steps = []
           for (const step of body.steps) {
             const request = await requestOf(store, rule, step, subject, outputs)
-            const { setting, refusal } =
-              step.model === "agent" ? { setting: undefined, refusal: undefined } : modelOf(step, deps)
+            const byAgent = agentWrites(step, deps)
+            const { setting, refusal } = byAgent ? { setting: undefined, refusal: undefined } : modelOf(step, deps)
             let output: StepOutput | { problem: string } | null = null
             const summary = step.provider_summary ? providerSummaryOf(subject) : undefined
             if (given.draft && summary) output = { shape: "text", text: summary.overview ?? summary.content ?? "" }
@@ -481,7 +484,7 @@ export const addRunCommands = (
               output = {
                 problem: step.provider_summary === "only" ? "there is no summary yet" : "there is no transcript",
               }
-            else if (given.draft && step.model !== "agent") {
+            else if (given.draft && !byAgent) {
               if (refusal)
                 throw new CliError("permission_error", `${refusal.message}: ${refusal.why}. Fix: ${refusal.fix}`, {
                   reason: refusal.reason,
@@ -500,7 +503,8 @@ export const addRunCommands = (
             if (output && !("problem" in output)) outputs[step.id] = output
             steps.push({
               step: step.id,
-              model: setting ? modelName(setting) : step.model === "agent" ? "agent" : null,
+              model: setting ? modelName(setting) : byAgent ? "agent" : null,
+              writer: byAgent ? "agent" : "model",
               tokens: request.tokens,
               prompt: request.prompt,
               output,

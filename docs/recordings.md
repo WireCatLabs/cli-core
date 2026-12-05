@@ -35,7 +35,7 @@ search finds it, and is sent to each CRM, Notion page or folder the rule names (
 | `match` | `kind` (call, meeting, any), `direction` (in, out, any), `min_seconds`, `outcome` (Asterisk and Bitrix24), `client` (`has_phone`, `tags`, `deal_stage`), `participants`, `title_contains`; all must match |
 | `trigger` | `on`: `new` (default), `schedule` with `at` (HH:MM, this computer's local time), or `manual` |
 | `transcribe` | `when_missing` (default true) and `wait_hours` (default 24) for a provider's transcript |
-| `steps` | `id`, `prompt` (a prompt's name), `model` (`default`, `agent`, or `{provider, base_url, model}`; the key stays in the keyring), `output` (`text`, `note`, `tasks`), `provider_summary` (`use` or `only`), `max_chars` |
+| `steps` | `id`, `prompt` (a prompt's name), `model` (`default`, the shared AI model, or your agent while none is set; `agent`; or `{provider, base_url, model}`, the key stays in the keyring), `output` (`text`, `note`, `tasks`), `provider_summary` (`use` or `only`), `max_chars` |
 | `deliver` | `wirecat` (default); `crm` (HubSpot, Attio, Bitrix24, amoCRM) with `comment` and `tasks` steps; `notion` with `parent` or `into`; `folder` with a full path and `format` (`markdown`, `obsidian`) |
 | `limits` | per run: `recordings_per_run` (20), `tokens_per_run` (60,000); per day: `tokens_per_day` (1,000,000) |
 | `ask_first` | false by default; true makes every delivery but WireCat wait for the owner |
@@ -110,7 +110,18 @@ Every failure of a run has these four lines, and the same as data in `details`: 
 
 ### Steps your agent writes
 
-A step with `"model": "agent"` calls no model. The run marks it `pending` and keeps the prompt it would have sent.
+A step with `"model": "agent"` calls no model. A step with `"model": "default"` (or no `model`) does the same while no
+shared AI model is set: an API key is optional, and without one your own agent writes the step. Once you set a model
+with `wcat models ai set <provider> --model <model>`, the next run calls it instead. A step with its own
+`{provider, model}` never goes to the agent: a missing or wrong model there stops the run and says how to fix it.
+
+`rules show` and `rules test` print who writes each step, for example:
+
+```text
+step note: your agent writes it (no AI model is set; for a model instead: wcat models ai set <provider> --model <model>)
+```
+
+The run marks such a step `pending` and keeps the prompt it would have sent.
 Your agent (Claude Code, Codex) reads that prompt in `show` and writes the answer:
 
 ```sh

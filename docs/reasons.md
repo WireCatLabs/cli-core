@@ -538,7 +538,7 @@ headings.
 | `recordings.limit-reached` | `rate_limited` | a limit of the rule, per run or per day, stopped it | `rule`, `recording`, `step`, `why`, `fix`, `next`, `desktop`, `limit` |
 | `recordings.model-failed` | `invalid_response` | the step's model gave no answer | `rule`, `recording`, `step`, `why`, `fix`, `next`, `desktop`, `limit` |
 | `recordings.model-not-allowed` | `permission_error` | local only or chat sending stops the step's model | `rule`, `recording`, `step`, `why`, `fix`, `next`, `desktop`, `limit` |
-| `recordings.model-not-set` | `configuration_error` | a step uses the shared AI model, and none is chosen | `rule`, `recording`, `step`, `why`, `fix`, `next`, `desktop`, `limit` |
+| `recordings.model-not-set` | `configuration_error` | a step's model cannot be read or used | `rule`, `recording`, `step`, `why`, `fix`, `next`, `desktop`, `limit` |
 | `recordings.no-sources` | `validation_error` | the recording rule names no source, so it would never run | `rule`, `problems`, `fix` |
 | `recordings.no-summary` | `not_found` | the step needs the provider's own summary, and there is none | `rule`, `recording`, `step`, `why`, `fix`, `next`, `desktop`, `limit` |
 | `recordings.no-transcript` | `not_found` | the recording has no transcript | `rule`, `recording`, `step`, `why`, `fix`, `next`, `desktop`, `limit` |

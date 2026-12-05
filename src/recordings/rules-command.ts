@@ -27,6 +27,7 @@ import { refuseBadPrompt } from "./prompt-templates.js"
 import { builtInPrompt, isPromptName, PROMPT_CHANNEL, promptExists, promptKey } from "./prompts.js"
 import { isRuleName, parseRuleBody, type RuleBody, type RuleProblem, ruleArgument, ruleProblems } from "./rule.js"
 import { addRunCommands } from "./run-commands.js"
+import { stepWriter } from "./steps.js"
 
 export type { RecordingsOptions } from "./command-support.js"
 
@@ -258,17 +259,22 @@ export const recordingsCommand = (app: AppIdentity, options: RecordingsOptions):
     examples: [`${app.command} recordings rules show "sales calls"`],
   })
     .summary("one rule in full, with the defaults it gets")
-    .description("one rule in full, as it runs: every field, the defaults filled in")
+    .description(
+      'one rule in full, as it runs: every field, the defaults filled in, and who writes each step: its model, or your agent (model "agent", or "default" while no AI model is set)',
+    )
     .argument("<rule>", "the rule's name or id")
     .action(async function (this: Command, ref: string) {
+      const env = options.env()
       const item = await withStore(
-        options.env(),
+        env,
         (store) => {
           const rule = ruleOf(store, ref, app)
-          return { ...shown(rule), body: rule.body }
+          const writers = (rule.body as RuleBody).steps.map((step) => stepWriter(step, { env }, app.command))
+          return { ...shown(rule), writers, body: rule.body }
         },
         { readOnly: true },
       )
+      for (const one of item.writers) options.diagnostic(one.says)
       options.output(itemOf(item), this)
     })
 

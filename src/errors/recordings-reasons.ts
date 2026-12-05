@@ -26,7 +26,7 @@ export const RECORDINGS: Entry[] = [
   ["recordings.recording-not-found", "not_found", "there is no stored call or meeting with that ref"],
   ["recordings.busy", "conflict", "another run is processing recordings now"],
   ["recordings.limit-reached", "rate_limited", "a limit of the rule, per run or per day, stopped it"],
-  ["recordings.model-not-set", "configuration_error", "a step uses the shared AI model, and none is chosen"],
+  ["recordings.model-not-set", "configuration_error", "a step's model cannot be read or used"],
   ["recordings.model-not-allowed", "permission_error", "local only or chat sending stops the step's model"],
   ["recordings.model-failed", "invalid_response", "the step's model gave no answer"],
   ["recordings.answer-invalid", "invalid_response", "the model's answer does not fit the step's output"],

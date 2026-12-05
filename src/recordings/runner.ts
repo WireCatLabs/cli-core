@@ -25,6 +25,7 @@ import { destinationName, type RuleBody, type RuleDestination, type RuleStep, ru
 import { canTranscribe, transcribeAtSource, transcribeCommand } from "./source-cli.js"
 import {
   ANSWER_TOKENS,
+  agentWrites,
   modelHost,
   modelName,
   parseOutput,
@@ -433,7 +434,7 @@ export const runRule = async (
         }),
       )
     })
-    if (step.model === "agent") {
+    if (agentWrites(step, deps)) {
       // The agent reads what a model would have been given, so its answer follows the same prompt.
       if (earlier?.status !== "pending")
         outcomes.add({
@@ -447,7 +448,10 @@ export const runRule = async (
         failureOf(subject, step.id, {
           reason: "recordings.agent-pending",
           message: "it waits for your agent",
-          why: "the step is written by your own agent, not by a model WireCat calls",
+          why:
+            step.model === "agent"
+              ? "the step is written by your own agent, not by a model WireCat calls"
+              : `no AI model is set, so your own agent writes the step; for a model instead: ${command} models ai set <provider> --model <model>`,
           fix: `your agent reads the prompt in ${command} recordings show ${recordingRef(recording)}, then writes the answer: ${command} recordings update ${recordingRef(recording)} ${name} ${step.id} --file <answer>`,
           next: "the rule goes on in the first run after the agent wrote it",
         }),

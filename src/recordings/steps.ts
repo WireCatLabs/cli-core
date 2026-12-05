@@ -115,5 +115,56 @@ export const stepModel = (step: RuleStep, deps: Pick<AiCallDeps, "env">): AiSett
   return aiSettingOf({ provider, model, baseUrl })
 }
 
+/**
+ * Whether the owner's agent writes the step: the rule says so, or the step takes the shared AI model and none is
+ * chosen. A shared setting that cannot be read is not "none": that stays a refusal the owner fixes.
+ */
+export const agentWrites = (step: RuleStep, deps: Pick<AiCallDeps, "env">): boolean => {
+  if (step.model === "agent") return true
+  if (step.model !== "default") return false
+  try {
+    return stepModel(step, deps) === undefined
+  } catch {
+    return false
+  }
+}
+
+/** Whether a pending step may be written by an agent: the rule never named a model of its own for it. */
+export const agentMayWrite = (step: RuleStep | undefined): step is RuleStep =>
+  step !== undefined && typeof step.model !== "object"
+
+export interface StepWriter {
+  step: string
+  writer: "agent" | "model"
+  model: string | null
+  says: string
+}
+
+/** Who writes a step, with one line for the owner, such as "step note: your agent writes it (no AI model is set)". */
+export const stepWriter = (step: RuleStep, deps: Pick<AiCallDeps, "env">, command: string): StepWriter => {
+  const at = `step ${step.id}`
+  if (agentWrites(step, deps))
+    return {
+      step: step.id,
+      writer: "agent",
+      model: "agent",
+      says:
+        step.model === "agent"
+          ? `${at}: your agent writes it`
+          : `${at}: your agent writes it (no AI model is set; for a model instead: ${command} models ai set <provider> --model <model>)`,
+    }
+  try {
+    const name = modelName(stepModel(step, deps) as AiSetting)
+    return { step: step.id, writer: "model", model: name, says: `${at}: ${name} writes it` }
+  } catch (error) {
+    return {
+      step: step.id,
+      writer: "model",
+      model: null,
+      says: `${at}: its model cannot be used: ${(error as Error).message}`,
+    }
+  }
+}
+
 export const modelName = (setting: AiSetting) => `${setting.provider}/${setting.model}`
 export const modelHost = (setting: AiSetting) => new URL(aiBaseUrl(setting)).host

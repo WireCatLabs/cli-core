@@ -6,6 +6,7 @@ import type { MessageStore } from "../store/store.js"
 import { withStore } from "./command-support.js"
 import { recordingRef } from "./failures.js"
 import { type RuleBody, ruleArgument } from "./rule.js"
+import { agentMayWrite } from "./steps.js"
 
 /**
  * One step a rule left to the owner's agent, with what a model would have been given, the command that saves it and
@@ -33,7 +34,7 @@ export const stepsWaitingFor = (store: MessageStore, app: AppIdentity, harness?:
   for (const row of store.recordingOutcomes.pendingSteps()) {
     const rule = store.recordingRules.get(row.ruleId)
     const step = (rule?.body as RuleBody | undefined)?.steps.find((one) => one.id === row.what)
-    if (!rule || step?.model !== "agent") continue
+    if (!rule || !agentMayWrite(step)) continue
     if (agent !== undefined && step.agent !== undefined && step.agent !== agent) continue
     const recording = store.recordingOutcomes.recording(
       row.meetingId === null ? { key: row.recordingKey } : { meetingId: row.meetingId },

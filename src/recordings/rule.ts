@@ -46,23 +46,26 @@ const count = (max: number) => {
 const profile = v.pipe(v.string(), v.regex(PROFILE, "is not a profile name"))
 const stepRef = v.pipe(v.string(), v.regex(ID, "is not a step id"))
 
-const MODEL = v.union([
-  v.picklist(["default", "agent"]),
-  v.strictObject({
-    provider: v.picklist(["openai", "anthropic", "ollama"]),
-    base_url: v.optional(
-      v.pipe(
-        v.string(),
-        v.url("is not a web address"),
-        v.check(
-          safeAddress,
-          "is https, or http on this computer only, with no user, password or key in it; the key stays in the keyring",
+const MODEL = v.union(
+  [
+    v.picklist(["default", "agent"]),
+    v.strictObject({
+      provider: v.picklist(["openai", "anthropic", "ollama"]),
+      base_url: v.optional(
+        v.pipe(
+          v.string(),
+          v.url("is not a web address"),
+          v.check(
+            safeAddress,
+            "is https, or http on this computer only, with no user, password or key in it; the key stays in the keyring",
+          ),
         ),
       ),
-    ),
-    model: v.pipe(v.string(), v.minLength(1)),
-  }),
-])
+      model: v.pipe(v.string(), v.minLength(1)),
+    }),
+  ],
+  'is "default" (the shared AI model, or your agent while none is set), "agent", or a model with its provider, such as {"provider": "openai", "model": "<model id>"}',
+)
 
 const STEP = v.strictObject({
   id: v.pipe(v.string(), v.regex(ID, "is lower-case letters, digits and dashes, at most 32")),

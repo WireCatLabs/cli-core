@@ -374,9 +374,63 @@ describe("recordings rules run", () => {
     })
     writeChatSending(env, "denied")
     expect((await failure("rules", "run", "sales calls", "--yes")).details.reason).toBe("recordings.model-not-allowed")
+    expect(asked).toHaveLength(0)
+  })
+
+  it("leaves a step on the shared model to the owner's agent while no AI model is set, and calls one once set", async () => {
+    const { root, env, call, run, rule, asked, lines, logOf, failure } = await fixture()
     writeAiSetting(aiSettingPath(env), undefined)
-    await rule(RULE, "shared")
-    expect((await failure("rules", "run", "shared")).details.reason).toBe("recordings.model-not-set")
+    await rule({ ...RULE, steps: [{ id: "summary", prompt: "call-summary", output: "text" }] })
+    const ref = await call("a")
+    expect((await run("rules", "test", "sales calls")).item?.writers).toEqual([
+      expect.objectContaining({ step: "summary", writer: "agent", model: "agent" }),
+    ])
+    expect(lines).toContain(
+      "step summary: your agent writes it (no AI model is set; for a model instead: fixture models ai set <provider> --model <model>)",
+    )
+    await run("rules", "run")
+    expect(asked).toHaveLength(0)
+    expect((await run("list", "status:pending")).items).toEqual([
+      expect.objectContaining({ ref, steps: { summary: "pending" } }),
+    ])
+    expect((await logOf(ref)).find((one) => one.what === "summary")?.output).toMatchObject({ shape: "text" })
+    expect((await run("status")).item).toMatchObject({ agent: { steps_waiting: 1 }, rules: [{ problem: null }] })
+
+    const answer = join(root, "answer.txt")
+    writeFileSync(answer, "Asked for a quote.")
+    env.CLAUDECODE = "1"
+    expect((await run("update", ref, "sales calls", "summary", "--file", answer)).item).toMatchObject({
+      status: "done",
+      model: "claude-code",
+    })
+    delete env.CLAUDECODE
+
+    writeAiSetting(
+      aiSettingPath(env),
+      aiSettingOf({ provider: "openai", model: "synthetic", baseUrl: "http://127.0.0.1:9/v1" }),
+    )
+    const next = await call("b")
+    await run("rules", "run")
+    expect(asked).toHaveLength(1)
+    expect((await run("list")).items).toEqual(
+      expect.arrayContaining([expect.objectContaining({ ref: next, status: "done", steps: { summary: "done" } })]),
+    )
+
+    writeFileSync(aiSettingPath(env), JSON.stringify({ ai: { provider: "nope", model: "m" } }))
+    await call("c")
+    expect((await failure("rules", "run")).details.reason).toBe("recordings.model-not-set")
+  })
+
+  it("keeps a step with its own model away from the agent when that model cannot be used", async () => {
+    const { env, call, run, rule, failure, asked } = await fixture()
+    writeAiSetting(aiSettingPath(env), undefined)
+    const own = { provider: "openai", model: "m" }
+    await rule({ ...RULE, steps: [{ id: "summary", prompt: "call-summary", output: "note", model: own }] })
+    await call("a")
+    const error = await failure("rules", "run", "sales calls")
+    expect(error.details.reason).not.toBe("recordings.agent-pending")
+    expect(error.message).toContain("Fix: ")
+    expect((await run("list", "status:pending")).items).toEqual([])
     expect(asked).toHaveLength(0)
   })
 
