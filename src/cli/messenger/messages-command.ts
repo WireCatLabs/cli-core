@@ -2,6 +2,7 @@ import { CliError } from "@wirecat/cli-base"
 import { annotate } from "@wirecat/cli-base/commands"
 import { Command } from "commander"
 import { isLocator, parseLocator } from "../../domain/locator.js"
+import { isImportedProvider } from "../../domain/providers.js"
 import { renderMessages } from "../../render/messages.js"
 import { renderThreadLinks } from "../../render/thread-context.js"
 import { chatCoverage } from "../../services/chat-coverage.js"
@@ -77,7 +78,12 @@ export const messagesCommand = (messenger: Messenger): Command => {
     .option("--cursor <cursor>", "go on from where the last page stopped; page.next gives it")
     .option(...TRANSCRIBE_OPTION)
     .option(...MODEL_OPTION)
-    .addHelpText("after", "To mark a chat read, use `chats mark-read <chat>`. The other side sees it.")
+    .addHelpText(
+      "after",
+      isImportedProvider(messenger.provider)
+        ? ""
+        : "To mark a chat read, use `chats mark-read <chat>`. The other side sees it.",
+    )
     .action(async function (this: Command, chat: string, query: string[]) {
       const context = messengerContext(this, messenger)
       const { cursor, transcribe, model } = this.opts<{

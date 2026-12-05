@@ -14,6 +14,7 @@ import type {
   Provider,
   Reactor,
 } from "../../domain/models.js"
+import { isImportedProvider } from "../../domain/providers.js"
 import type { WarmEmbedders } from "../../embeddings/embed.js"
 import { storeKeyOf } from "../../ports/app.js"
 import type { MessengerAdapter } from "../../ports/messenger.js"
@@ -690,6 +691,11 @@ const unrecorded = (
   }
   const words = `${messenger.app.command} ${asFirstWord(profile)}`
   const setup = rootOf(command).commands.some((one) => one.name() === "setup") ? `\`${words}setup\`` : undefined
+  if (isImportedProvider(messenger.provider))
+    return new CliError(
+      "not_found",
+      `nothing recorded for profile "${profile}" yet — run \`${words}sync\` once to fill the local store`,
+    )
   if (messenger.history === "store")
     return new CliError(
       "not_found",
@@ -713,7 +719,8 @@ const warnUnserved = async (
   { env, renderer }: Pick<BaseContext, "env" | "renderer">,
   store: MessageStore,
 ) => {
-  if (servingProfiles(messenger.app, env).includes(profile)) return
+  // An import-only provider has no serve to keep it current: its CLI's sync is the only writer.
+  if (isImportedProvider(messenger.provider) || servingProfiles(messenger.app, env).includes(profile)) return
   const account = recalledAccount(messenger.app, messenger.provider, profile, env)
   if (!account) return
   const newest = (await store.chats.chatStats(account))

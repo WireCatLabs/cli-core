@@ -1,4 +1,5 @@
 import { CliError } from "@wirecat/cli-base"
+import { isImportedProvider } from "../domain/providers.js"
 import type { WarmEmbedders } from "../embeddings/embed.js"
 import { isCliFailure, sqliteCode } from "../errors/failures.js"
 import type { AppIdentity } from "../ports/app.js"
@@ -121,7 +122,9 @@ export const fromStore = (deps: Pick<ServiceDeps, "offline" | "reads">): boolean
 
 /** What a store-mode read answers for a chat the store holds nothing of. */
 export const nothingStored = (messenger: MessengerTraits): string =>
-  `nothing stored for this chat yet — keep \`${typedCommand(messenger.app.command, "serve")}\` running`
+  isImportedProvider(messenger.provider)
+    ? `nothing stored for this chat yet — run \`${typedCommand(messenger.app.command, "sync")}\` to copy it`
+    : `nothing stored for this chat yet — keep \`${typedCommand(messenger.app.command, "serve")}\` running`
 
 export const OFFLINE =
   "--offline answers only from what is kept locally: `chats list|show`, `messages list|show|context|download`, `contacts list|show` and `review`"

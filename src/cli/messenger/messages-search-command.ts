@@ -2,6 +2,7 @@ import { CliError } from "@wirecat/cli-base"
 import { annotate } from "@wirecat/cli-base/commands"
 import { Command } from "commander"
 import { parseLocator } from "../../domain/locator.js"
+import { isImportedProvider } from "../../domain/providers.js"
 import { syncsOneChat } from "../../ports/traits.js"
 import { renderMessages } from "../../render/messages.js"
 import { renderThreadLinks } from "../../render/thread-context.js"
@@ -36,7 +37,9 @@ export const messagesSearchCommand = (messenger: Messenger): Command => {
     .description(
       messenger.serverSearch
         ? `search messenger messages in the local store and on the messenger's server (--backend); the server's finds are shown, never stored (messages sync --query stores them)${syncing}; --discover searches the archive only`
-        : `search messenger messages in the local store — what was read, fetched or kept by serve${syncing}; --discover searches the archive only`,
+        : isImportedProvider(messenger.provider)
+          ? `search messenger messages in the local store — what sync copied; --discover searches the archive only`
+          : `search messenger messages in the local store — what was read, fetched or kept by serve${syncing}; --discover searches the archive only`,
     )
     .argument(
       "[query...]",
@@ -68,11 +71,17 @@ export const messagesSearchCommand = (messenger: Messenger): Command => {
           ? `Search reads the local archive: a chat never fetched is not searched. The answer's coverage says what was
 searched and coverage.next names one chat that would improve it. A sync downloads from the owner's account, so
 offer \`${messenger.app.command} messages sync <chat>\` and run it only once the owner approves.`
-          : `Search reads the local archive: what \`${messenger.app.command} serve\` has kept since the account was linked.
+          : isImportedProvider(messenger.provider)
+            ? `Search reads the local archive: what \`${messenger.app.command} sync\` copied. Run sync again to add new messages.`
+            : `Search reads the local archive: what \`${messenger.app.command} serve\` has kept since the account was linked.
 Keep serve running so new messages are searchable.`
-      } Notes are
+      }${
+        isImportedProvider(messenger.provider)
+          ? ""
+          : ` Notes are
 \`${messenger.app.command} search notes\`, messages and notes at once \`${messenger.app.command} search all\`; for mail,
-the mail CLI: \`mail <profile> search messages\`.
+the mail CLI: \`mail <profile> search messages\`.`
+      }
 A bare word looks in message text, voice transcripts, file names and file text. text:, transcript:,
 content: (the text of files) and filename: (their names) narrow it to one —
 \`${messenger.app.command} search messages 'content:invoice'\`. chat: narrows it to one chat; has:voice, has:file and

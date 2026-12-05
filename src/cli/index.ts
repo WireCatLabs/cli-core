@@ -591,6 +591,7 @@ export {
   type StoredMessages,
 } from "./messenger/context.js"
 export { DOCTOR_DEEP_OPTION, damageNotes } from "./messenger/doctor-command.js"
+export type { ImportedSource } from "./messenger/imported-reads.js"
 export { COMMAND_NEEDS } from "./messenger/lacks.js"
 export { httpTokenFile, type McpEnvironment, type McpHost, serverEntry } from "./messenger/mcp-command.js"
 export { type MessageItem, messageItem, type ReadMessage } from "./messenger/message-items.js"
@@ -795,6 +796,7 @@ export {
   generatedApiCommand,
   guideCommand,
   imagesCommand,
+  importedReadCommands,
   inboxCommand,
   markReadCommand,
   mcpCommand,
