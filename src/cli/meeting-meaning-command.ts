@@ -11,6 +11,7 @@ import {
 } from "../meetings/cli/index.js"
 import { meetingHitsList } from "../meetings/index.js"
 import type { MeetingEmbeddingOptions, MeetingMeaning } from "../services/meeting-meaning.js"
+import { environmentOf } from "./context.js"
 import { FETCH } from "./effects.js"
 import { type Body, itemOf, listOf } from "./envelope.js"
 
@@ -205,11 +206,18 @@ export const addMeetingEmbeddingCommand = (program: Command, deps: MeetingEmbedd
           throw new CliError("validation_error", "a remote --base-url needs its own --model")
         if (flags.baseUrl !== undefined && offline(command))
           throw new CliError("configuration_error", "remote embeddings require network access; remove --offline")
-        const options = { ...flags, model: flags.model ?? deps.defaultModel(), signal: deps.signal() }
+        const deadline = environmentOf(command).deadline?.()
+        const options = {
+          ...flags,
+          model: flags.model ?? deps.defaultModel(),
+          signal: deps.signal(),
+          ...(deadline ? { deadline } : {}),
+        }
         const body = itemOf(await (await deps.meaning()).generate(options))
         if (options.yes && deps.receipt) await deps.receipt(body, command)
         else deps.output(body, command)
       }),
-    { origin: "handwritten", effects: FETCH, examples: deps.examples },
+    // A local model takes minutes for a big batch; it stops between batches before the deadline and keeps them.
+    { origin: "handwritten", effects: FETCH, cooperative: true, examples: deps.examples },
   )
 }

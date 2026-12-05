@@ -138,11 +138,14 @@ export const picturesService = (deps: ServiceDeps) => {
       limit,
       pauseMs = 250,
       signal,
+      until = Number.POSITIVE_INFINITY,
     }: {
       chat?: string
       limit: number
       pauseMs?: number
       signal?: AbortSignal
+      /** When to stop on its own, before the run's deadline; the pictures done are saved and `more` is set. */
+      until?: number
     }): Promise<PicturesEmbedded> => {
       if (!deps.pictures) throw new CliError("validation_error", PICTURES_OFF)
       const store = await deps.store()
@@ -158,8 +161,9 @@ export const picturesService = (deps: ServiceDeps) => {
       }
       let after = 0
       let seen = 0
+      let late = false
       try {
-        while (seen < limit) {
+        while (seen < limit && !late) {
           const page = await store.vectors.picturesToEmbed(account, {
             ...(chatId === undefined ? {} : { chatId }),
             after,
@@ -169,6 +173,10 @@ export const picturesService = (deps: ServiceDeps) => {
           let downloaded: { message: Id; files: Promise<RemoteFile[]> } | undefined
           for (const picture of page) {
             if (signal?.aborted) throw new CliError("cancelled", "picture embedding cancelled")
+            if (Date.now() >= until) {
+              late = true
+              break
+            }
             after = picture.attachmentPk
             seen += 1
             const files = () => {
@@ -214,7 +222,7 @@ export const picturesService = (deps: ServiceDeps) => {
           }
         }
         result.more =
-          seen >= limit &&
+          (seen >= limit || late) &&
           (
             await store.vectors.picturesToEmbed(account, {
               after,
