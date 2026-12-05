@@ -50,7 +50,7 @@ const DATE_MORE = ["started date", "fecha operación", "fecha operacion", "f. op
 const AMOUNT = ["amount", "transaction amount", "value", "importe", "cantidad"]
 const DEBIT = ["paid out", "debit", "debits", "withdrawal", "withdrawals", "money out", "debit amount", "cargo"]
 const CREDIT = ["paid in", "credit", "credits", "deposit", "deposits", "money in", "credit amount", "abono"]
-const DESCRIPTION = ["description", "details", "transaction description", "narrative", "memo", "concepto", "detail"]
+const DESCRIPTION = ["description", "details", "transaction description", "narrative", "concepto", "detail"]
 const COUNTERPARTY = ["payee", "counterparty", "counterparty name", "merchant", "merchant name", "beneficiary", "name"]
 const REFERENCE = ["reference", "ref", "transaction reference", "payment reference", "referencia"]
 const CURRENCY = ["currency", "ccy", "moneda", "divisa"]
@@ -398,7 +398,7 @@ const ofxStatement = (
       continue
     }
     const name = value("NAME") ?? payee
-    const memo = value("MEMO")
+    const note = value("MEMO")
     const foreign = first(one, "CURRENCY")
     const own = foreign?.values.get("CURSYM")?.toUpperCase()
     const rate = Number(foreign?.values.get("CURRATE")?.replace(",", "."))
@@ -408,7 +408,7 @@ const ofxStatement = (
       report(`transaction ${fitId} is in ${own} with no rate to ${currency} (CURRATE): left out`)
       continue
     }
-    const words = [name, memo, converted === undefined ? undefined : `${money.amount} ${own}`]
+    const words = [name, note, converted === undefined ? undefined : `${money.amount} ${own}`]
     transactions.push(
       transactionOf(
         walletId,
