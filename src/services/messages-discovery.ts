@@ -60,8 +60,13 @@ export type MeaningRanked = (AccountKey & { chatId: Id; id: Id; score: number })
 /** Why meaning was not searched, and the step that would make it searchable. */
 export interface MeaningSkipped {
   reason: string
-  /** Absent when the model itself failed: nothing the owner runs would fix it. */
-  step?: "models.download" | "conversations.rebuild"
+  /**
+   * Absent when the model itself failed: nothing the owner runs would fix it. `wcat.sync` for messages of an
+   * import-only provider: no messenger CLI syncs them, so only wcat's sync gives them vectors.
+   */
+  step?: "models.download" | "conversations.rebuild" | "wcat.sync"
+  /** Every account searched is an import-only provider's: after a download, `wcat sync` embeds them. */
+  imported?: true
   model: string
 }
 

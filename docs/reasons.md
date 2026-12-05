@@ -94,6 +94,7 @@ headings.
 | `content.empty` | `validation_error` | a write names no field to set |  |
 | `content.get-unsupported` | `configuration_error` | the source cannot read one post, author or term by its id |  |
 | `content.lossy-body` | `validation_error` | the post's text holds blocks or embeds Markdown does not keep; --replace-body |  |
+| `content.no-vectors` | `not_found` | no post is embedded with the model yet; wcat sync builds them |  |
 | `content.schedule-past` | `validation_error` | a post is scheduled for a time to come, not one that passed |  |
 | `content.text-twice` | `validation_error` | the text is given twice: --text or --text-file, one of the two |  |
 | `content.unlisted-held` | `validation_error` | a content id list would mark too much deleted, the sign-in read only part, or the site moved; nothing was |  |

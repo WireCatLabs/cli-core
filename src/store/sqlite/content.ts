@@ -14,11 +14,23 @@ import type { CacheDatabase } from "../driver.js"
 import { fold, normalize } from "../normalize.js"
 import type { AccountKey } from "../types.js"
 import { accountPk, findAccountPk } from "./accounts.js"
+import {
+  CHUNKED_POST,
+  chunkedPostOf,
+  contentChunksLeft,
+  contentChunksToEmbed,
+  contentChunkWriter,
+  contentEmbedded,
+  dropContentChunks,
+  nearestContentPosts,
+  refreshContentChunks,
+} from "./content-chunks.js"
 import { excerptOf, matchOf } from "./crm-files.js"
 import type { StoreContext } from "./open.js"
 import { respelledWords } from "./respelled-query.js"
 import { addTags, ensureTag } from "./tags.js"
 import { write } from "./transaction.js"
+import { dropUnusedVectors } from "./vector-index.js"
 import { SOURCE_WORDS } from "./words.js"
 
 /** One stored record with what the store keeps beside it. */
@@ -124,6 +136,33 @@ export interface ContentStore {
   /** Every reading of a post's numbers, the newest first. */
   metrics(key: AccountKey, post: string, limit?: number): Promise<ContentMetric[]>
   people(key: AccountKey, authors: readonly string[]): Promise<ContentPerson[]>
+  /**
+   * Before embedding: drops the chunks of posts gone from the source, and cuts those of live posts saved before posts
+   * were searched by meaning. `save` and `markDeleted` keep the rest in step.
+   */
+  refreshChunks(options?: { until?: () => boolean }): Promise<{ dropped: number; added: number; left: boolean }>
+  /** Live posts' chunks with no vector of `model`, by hash from `after`, with their text. */
+  chunksToEmbed(model: string, options: { after?: string; limit: number }): Promise<{ hash: string; text: string }[]>
+  /** How many chunks `chunksToEmbed` would still give, at most. */
+  chunksLeft(model: string): Promise<number>
+  /** Whether a live post of these accounts (absent: every content account's) has a vector of `model`. */
+  embedded(model: string, accounts?: readonly AccountKey[]): Promise<boolean>
+  /**
+   * Live posts of these accounts (absent: every content account's) nearest in meaning to `query`, each by its best
+   * chunk, best first.
+   */
+  nearest(
+    model: string,
+    query: Float32Array,
+    options: { limit: number; accounts?: readonly AccountKey[] },
+  ): Promise<ContentNearest[]>
+}
+
+/** A post found by meaning: the cosine of its nearest chunk. */
+export interface ContentNearest {
+  account: AccountKey
+  item: ContentItem<"post">
+  score: number
 }
 
 const MOST = 500
@@ -227,6 +266,7 @@ export const contentStoreOver = (context: StoreContext): ContentStore => {
     if (ids.length) addTags(context, { type: "post", id: postId }, ids, "file")
   }
 
+  let chunker: { cut: ReturnType<typeof contentChunkWriter>; read: ReturnType<CacheDatabase["prepare"]> } | undefined
   const savePost = (accountId: number, record: ContentPost, before: Row | undefined, now: number, reason: string) => {
     const merged = {
       ...(before ? (JSON.parse(String(before.data)) as object) : {}),
@@ -269,7 +309,14 @@ export const contentStoreOver = (context: StoreContext): ContentStore => {
         JSON.stringify(merged),
         now,
       )
-    tagPost(accountId, Number(row?.id), merged.terms ?? [])
+    const id = Number(row?.id)
+    tagPost(accountId, id, merged.terms ?? [])
+    // Most posts of a sync come back with the text they had; their chunks stay.
+    if (before && before.deleted_at == null && before.title === title && (before.body ?? null) === body) return
+    chunker ??= { cut: contentChunkWriter(database), read: database.prepare(CHUNKED_POST) }
+    const post = chunker.read.get(id)
+    const freed = post && chunker.cut(chunkedPostOf(post), now)
+    if (freed) dropUnusedVectors(database, freed.released)
   }
 
   const save = <K extends ContentKind>(
@@ -340,6 +387,7 @@ export const contentStoreOver = (context: StoreContext): ContentStore => {
       database
         .prepare("DELETE FROM taggings WHERE taggable_type = 'post' AND taggable_id = ? AND source = 'file'")
         .run(Number(row.id))
+      dropContentChunks(database, [Number(row.id)])
     }
     database
       .prepare(`UPDATE ${TABLE[kind]} SET deleted_at = ? WHERE id = ? AND account_id = ?`)
@@ -441,6 +489,20 @@ export const contentStoreOver = (context: StoreContext): ContentStore => {
       hasMore: rows.length > most,
     }
   }
+
+  const accountIdsOf = (accounts: readonly AccountKey[] | undefined): { id: number; key: AccountKey }[] =>
+    accounts === undefined
+      ? database
+          .prepare(
+            "SELECT a.id, a.provider, a.external_id AS account FROM accounts a " +
+              "WHERE EXISTS (SELECT 1 FROM content_posts t WHERE t.account_id = a.id) ORDER BY a.id",
+          )
+          .all()
+          .map((row) => ({ id: Number(row.id), key: { provider: String(row.provider), account: String(row.account) } }))
+      : accounts.flatMap((one) => {
+          const id = findAccountPk(context, one)
+          return id === undefined ? [] : [{ id, key: { provider: one.provider, account: one.account } }]
+        })
 
   const postId = (key: AccountKey, post: string): number | undefined => {
     const accountId = findAccountPk(context, key)
@@ -608,6 +670,27 @@ export const contentStoreOver = (context: StoreContext): ContentStore => {
           person: `person:${String(row.person)}`,
           name: row.name == null ? null : String(row.name),
         }))
+    },
+    refreshChunks: async ({ until } = {}) => refreshContentChunks(database, context.now(), until),
+    chunksToEmbed: async (model, options) => contentChunksToEmbed(database, model, options, context.now()),
+    chunksLeft: async (model) => contentChunksLeft(database, model),
+    embedded: async (model, accounts) =>
+      contentEmbedded(
+        database,
+        model,
+        accountIdsOf(accounts).map(({ id }) => id),
+      ),
+    nearest: async (model, query, { limit, accounts }) => {
+      const post = database.prepare("SELECT * FROM content_posts WHERE id = ?")
+      return accountIdsOf(accounts)
+        .flatMap(({ id, key }) =>
+          nearestContentPosts(database, model, query, { accountId: id, limit }).flatMap(({ owner, score }) => {
+            const row = post.get(owner)
+            return row ? [{ account: key, item: itemOf("post", row), score }] : []
+          }),
+        )
+        .sort((a, b) => b.score - a.score)
+        .slice(0, limit)
     },
   }
 }

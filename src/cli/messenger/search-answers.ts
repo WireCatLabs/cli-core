@@ -221,24 +221,36 @@ export const coverageGaps = (
 const messageMeaningGap = (meaning: MeaningSkipped | undefined, field: string) => {
   const next: NextStep[] = []
   if (!meaning) return { next, missing: [] }
-  if (meaning.step === "models.download") next.push(nextStep("models.download", { args: { model: meaning.model } }))
+  // An import-only provider's CLI has neither command: wcat downloads the model and embeds the messages, and another
+  // tool's command is no step of this CLI, so the reason names it.
+  const own = meaning.step !== "wcat.sync" && !meaning.imported
+  if (own && meaning.step === "models.download")
+    next.push(nextStep("models.download", { args: { model: meaning.model } }))
   if (meaning.step === "conversations.rebuild") next.push(nextStep("conversations.rebuild", { args: {} }))
+  const why = own
+    ? `searched by words only: ${meaning.reason}`
+    : `searched by words only: ${meaning.reason}; ${
+        meaning.step === "models.download" ? `\`wcat models download ${meaning.model}\`, then ` : ""
+      }\`wcat sync\` gives imported messages their vectors`
   return {
     next,
-    missing: [
-      { field, why: `searched by words only: ${meaning.reason}`, ...(meaning.step ? { step: meaning.step } : {}) },
-    ],
+    missing: [{ field, why, ...(own && meaning.step ? { step: meaning.step } : {}) }],
   }
 }
 
 /** The pretty note for messages searched by words only, with the command that would add meaning. */
 export const meaningNote = (meaning: MeaningSkipped, command: string): string => {
+  const embed = meaning.imported
+    ? "`wcat sync` gives imported messages their vectors"
+    : `\`${command} conversations rebuild\` gives messages their vectors`
   const step =
     meaning.step === "models.download"
-      ? ` — \`${command} models download ${meaning.model}\`, then \`${command} conversations rebuild\` gives messages their vectors`
+      ? ` — \`${meaning.imported ? "wcat" : command} models download ${meaning.model}\`, then ${embed}`
       : meaning.step === "conversations.rebuild"
-        ? ` — \`${command} conversations rebuild\` gives messages their vectors, a batch a run`
-        : ""
+        ? ` — ${embed}, a batch a run`
+        : meaning.step === "wcat.sync"
+          ? " — `wcat sync` gives imported messages their vectors"
+          : ""
   return `meaning search not used: ${meaning.reason}${step}`
 }
 
@@ -598,6 +610,9 @@ export const allAnswer = (
       ...(found.memories?.meaningSkipped === undefined || exact
         ? []
         : [{ field: "found_by", why: `memories by words only: ${found.memories.meaningSkipped}` }]),
+      ...(found.posts?.meaningSkipped === undefined || exact
+        ? []
+        : [{ field: "found_by", why: `posts by words only: ${found.posts.meaningSkipped}` }]),
       ...messages.missing,
       ...archive.missing,
       ...limited.missing,

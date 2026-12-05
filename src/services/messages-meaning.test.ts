@@ -67,6 +67,7 @@ vi.mock("../embeddings/embed.js", async (original) => {
 })
 
 const account = { provider: "test", account: "1" }
+const OWN_ACCOUNT = account
 const stores: MessageStore[] = []
 
 const message = (id: string, text: string, chatId = "9"): Message => ({
@@ -93,7 +94,7 @@ const download = () => {
   )
 }
 
-const setUp = async () => {
+const setUp = async (account = OWN_ACCOUNT) => {
   const path = join(mkdtempSync(join(tmpdir(), "discover-meaning-")), "m.db")
   const store = await openStore({ path })
   stores.push(store)
@@ -156,6 +157,13 @@ describe("discovery by meaning", () => {
     const { discover } = await setUp()
 
     expect((await discover("cat")).meaningSkipped).toMatchObject({ step: "conversations.rebuild" })
+  })
+
+  it("names wcat's sync and download for messages of an import-only provider, which no messenger CLI embeds", async () => {
+    const { discover } = await setUp({ provider: "linkedin", account: "member-1" })
+    expect((await discover("cat")).meaningSkipped).toMatchObject({ step: "models.download", imported: true })
+    download()
+    expect((await discover("cat")).meaningSkipped).toMatchObject({ step: "wcat.sync" })
   })
 
   it("**finds a message in other words** once the rebuild gave messages vectors, fused with the word hits", async () => {

@@ -215,7 +215,10 @@ export const stopsAt = (deadline: Deadline | undefined) =>
 
 export const embedChunks = async (
   store: MessageStore,
-  source: Pick<MessageStore["notes"] | MessageStore["calendar"] | MessageStore["tracker"], "chunksToEmbed"> & {
+  source: Pick<
+    MessageStore["notes"] | MessageStore["calendar"] | MessageStore["tracker"] | MessageStore["content"],
+    "chunksToEmbed"
+  > & {
     chunksLeft?(model: string): Promise<number>
   },
   {

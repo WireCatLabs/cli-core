@@ -141,6 +141,7 @@ const allCommand = (messenger: Messenger): Command => {
       if (found.events?.meaningSkipped) context.renderer.note(`events by words only: ${found.events.meaningSkipped}`)
       if (found.memories?.meaningSkipped)
         context.renderer.note(`memories by words only: ${found.memories.meaningSkipped}`)
+      if (found.posts?.meaningSkipped) context.renderer.note(`posts by words only: ${found.posts.meaningSkipped}`)
       if (found.messages?.meaningSkipped)
         context.renderer.note(`messages: ${meaningNote(found.messages.meaningSkipped, messenger.app.command)}`)
       const again = {

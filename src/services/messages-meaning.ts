@@ -1,5 +1,6 @@
 import { CliError } from "@wirecat/cli-base"
 import { parseLucene } from "@wirecat/cli-base/query"
+import { isImportedProvider } from "../domain/providers.js"
 import type { Embedder } from "../embeddings/embed.js"
 import { meaningWords } from "../search/lucene/meaning-parts.js"
 import { validateFields } from "../search/lucene/registry.js"
@@ -9,7 +10,7 @@ import type { AccountKey } from "../store/store.js"
 import type { ServiceDeps } from "./deps.js"
 import { embeddingTarget, type ModelDeps, withEmbedder } from "./embeddings-maintenance.js"
 import { meaningModel } from "./meaning-model.js"
-import { MEANING_DEPTH, type MeaningLane, type MeaningRanked } from "./messages-discovery.js"
+import { MEANING_DEPTH, type MeaningLane, type MeaningRanked, type MeaningSkipped } from "./messages-discovery.js"
 import { plainWords } from "./pictures.js"
 
 // The text notes embed: `search all` compares cosines across sources, so all must embed one text (IDEA-249).
@@ -34,10 +35,15 @@ export const meaningLane =
   async (question, accounts, shared, within) => {
     const store = await deps.store()
     const target = embeddingTarget(deps, await meaningModel(store, deps.env))
-    const skipped = (reason: string, step?: "models.download" | "conversations.rebuild") => ({
+    const skipped = (reason: string, step?: MeaningSkipped["step"]) => ({
       skipped: { reason, model: target.id, ...(step ? { step } : {}) },
     })
-    if (!target.installed) return skipped(`${target.id} is not downloaded`, "models.download")
+    const embedStep = (of: readonly AccountKey[]): MeaningSkipped["step"] =>
+      of.length > 0 && of.every(({ provider }) => isImportedProvider(provider)) ? "wcat.sync" : "conversations.rebuild"
+    if (!target.installed)
+      return embedStep(accounts) === "wcat.sync"
+        ? { skipped: { ...skipped(`${target.id} is not downloaded`, "models.download").skipped, imported: true } }
+        : skipped(`${target.id} is not downloaded`, "models.download")
     const ready: AccountKey[] = []
     const without: AccountKey[] = []
     // Mail keeps its vectors by thread, not by message: its accounts are read through the mail store.
@@ -51,7 +57,7 @@ export const meaningLane =
       if (id !== undefined) mail.set(one, Number(id))
       else ((await store.vectors.hasMessageVectors(one, target.key)) ? ready : without).push(one)
     }
-    if (ready.length === 0 && mail.size === 0) return skipped("no message has a vector yet", "conversations.rebuild")
+    if (ready.length === 0 && mail.size === 0) return skipped("no message has a vector yet", embedStep(without))
     const words = meaningText(question)
     try {
       const ranked: MeaningRanked = []
@@ -83,7 +89,7 @@ export const meaningLane =
         else await withEmbedder(deps, target, target.id, {}, lookUp)
       }
       if (ranked.length === 0 && without.length === accounts.length)
-        return skipped("no message has a vector yet", "conversations.rebuild")
+        return skipped("no message has a vector yet", embedStep(without))
       return {
         model: target.id,
         ranked: ranked.sort((a, b) => b.score - a.score).slice(0, MEANING_DEPTH),
@@ -91,7 +97,7 @@ export const meaningLane =
           ? {
               partly: skipped(
                 `${without.map(({ provider, account }) => `${provider}:${account}`).join(", ")} has no message vectors yet`,
-                "conversations.rebuild",
+                embedStep(without),
               ).skipped,
             }
           : {}),
