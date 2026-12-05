@@ -63,9 +63,8 @@ export const downloadTextModel = async (
   const engine = { env, progress, retry: modelRetry(model.id, undefined) }
   await nativeRuntime({ env, progress }, engine.retry)
   progress(`${model.id}: loading it once to check it works`)
-  // The files just downloaded, not a worker's copy.
-  const { openLocalEmbedder } = await import("../embeddings/embed.js")
-  const embedder = await openLocalEmbedder(model, directory, { engine })
+  const { openEmbedder } = await import("../embeddings/embed.js")
+  const embedder = await openEmbedder(model, directory, { engine })
   try {
     const [vector] = await embedder.embed(["check"], "query")
     if (vector?.length !== model.dims)
