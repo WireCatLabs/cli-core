@@ -138,7 +138,7 @@ describe("payments, statement lines and tasks by meaning", () => {
     )
 
     expect(found.business).toEqual({ by: "words and meaning" })
-    expect(found.tasks).toEqual({ by: "words and meaning" })
+    expect(found.taskLane).toEqual({ by: "words and meaning" })
     const best = (kind: string) => found.items.find((item) => item.kind === kind)
     expect(best("task")).toMatchObject({ title: "cat", foundBy: ["meaning"] })
     expect(best("payment")).toMatchObject({ foundBy: ["meaning"] })

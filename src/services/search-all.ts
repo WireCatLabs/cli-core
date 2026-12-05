@@ -194,8 +194,8 @@ export interface SearchAllFound {
   events?: { by: "words" | "words and meaning"; meaningSkipped?: string }
   /** How memories were searched, when they were. */
   memories?: { by: "words" | "words and meaning"; meaningSkipped?: string }
-  /** How the owner's tasks were searched, when they were. */
-  tasks?: { by: "words" | "words and meaning"; meaningSkipped?: string }
+  /** How the owner's tasks were searched, when they were; `tasks` is left to callers that list tasks beside hits. */
+  taskLane?: { by: "words" | "words and meaning"; meaningSkipped?: string }
   /** How payments and bank statement lines were searched, when they were; other business rows by words only. */
   business?: { by: "words" | "words and meaning"; meaningSkipped?: string }
   /** How issues, projects and comments were searched, when they were; never by meaning with `exact`. */
@@ -499,7 +499,7 @@ export const searchAll = async (
   let notes: SearchAllFound["notes"]
   let events: SearchAllFound["events"]
   let memories: SearchAllFound["memories"]
-  let tasks: SearchAllFound["tasks"]
+  let taskLane: SearchAllFound["taskLane"]
   let business: SearchAllFound["business"]
   let tracker: SearchAllFound["tracker"]
   let crm: SearchAllFound["crm"]
@@ -891,7 +891,7 @@ export const searchAll = async (
           })
           hasMore ||= found.hasMore
           for (const [ref, cosine] of found.cosines ?? []) cosines.set(ref, cosine)
-          if (found.meaning && resource === "tasks") tasks = quickly(found.meaning.by, found.meaning.meaningSkipped)
+          if (found.meaning && resource === "tasks") taskLane = quickly(found.meaning.by, found.meaning.meaningSkipped)
           else if (found.meaning) memories = quickly(found.meaning.by, found.meaning.meaningSkipped)
           lists.push(found.items)
           for (const { provider, account } of found.read) accounts.push({ resource, provider, account })
@@ -1013,7 +1013,7 @@ export const searchAll = async (
     ...(notes === undefined ? {} : { notes }),
     ...(events === undefined ? {} : { events }),
     ...(memories === undefined ? {} : { memories }),
-    ...(tasks === undefined ? {} : { tasks }),
+    ...(taskLane === undefined ? {} : { taskLane }),
     ...(business === undefined ? {} : { business }),
     ...(tracker === undefined ? {} : { tracker }),
     ...(crm === undefined ? {} : { crm }),
