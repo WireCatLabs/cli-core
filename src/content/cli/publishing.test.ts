@@ -1,6 +1,7 @@
 import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { CliError } from "@wirecat/cli-base"
 import { describeProgram } from "@wirecat/cli-base/commands"
 import { Command } from "commander"
 import { afterEach, describe, expect, it } from "vitest"
@@ -150,6 +151,13 @@ describe("a channel that publishes on create", () => {
   it("an upload that fails publishes nothing and is a plain failure, never outcome_unknown", async () => {
     const { cli, channel, file } = await setup()
     channel.failNext(503)
+    await expect(
+      cli("posts", "create", "--text-file", file("post.md", "Example"), "--photo", file("a.png", "x"), "--yes"),
+    ).rejects.toMatchObject({ code: "provider_error", details: { sent: false } })
+    expect(channel.requests).toEqual(["upload"])
+    channel.publisher.prepare = async () => {
+      throw new CliError("outcome_unknown", "the upload got no answer")
+    }
     await expect(
       cli("posts", "create", "--text-file", file("post.md", "Example"), "--photo", file("a.png", "x"), "--yes"),
     ).rejects.toMatchObject({ code: "provider_error", details: { sent: false } })

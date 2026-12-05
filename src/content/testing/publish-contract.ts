@@ -82,11 +82,15 @@ export const contentPublishContract = (
     async run() {
       const { publisher, visibility, files, failNext, requests } = await make()
       const path = files?.image ?? files?.video
-      if (!path || !publisher.prepare) return
+      if (!path) return
+      assert.ok(publisher.prepare, "a channel that takes files uploads them in prepare, before the create")
       const kind = files?.image ? ("image" as const) : ("video" as const)
       failNext(503)
       const before = requests()
-      await failure(async () => publisher.prepare?.({ body: BODY, visibility, media: { kind, path } }, operation()))
+      const error = await failure(async () =>
+        publisher.prepare?.({ body: BODY, visibility, media: { kind, path } }, operation()),
+      )
+      assert.ok(isCliError(error), "a CliError")
       assert.equal(requests() - before, 1, "the upload alone, no create")
     },
   },

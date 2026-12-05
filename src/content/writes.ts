@@ -377,10 +377,13 @@ export const publishNow = async (
         try {
           ready = await prepare.call(publisher, ready, { operationId, confirmed })
         } catch (error) {
-          if (isCliError(error)) throw error
-          throw new CliError("provider_error", `the file was not uploaded, and nothing was posted: ${String(error)}`, {
-            sent: false,
-          })
+          // An upload with no answer is unknown only for the file; the post itself never left.
+          const said = error instanceof Error ? error.message : String(error)
+          throw new CliError(
+            isCliError(error) && error.code !== "outcome_unknown" ? error.code : "provider_error",
+            isCliError(error) ? said : `the file was not uploaded, and nothing was posted: ${said}`,
+            { ...(isCliError(error) ? error.details : {}), sent: false },
+          )
         }
       }),
   )
