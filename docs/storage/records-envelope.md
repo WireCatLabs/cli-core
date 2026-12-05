@@ -438,8 +438,9 @@ folder or zip (`ExportFile`: `{ name, text }` or `{ name, bytes }`; a `.zip` is 
 files inflated, and one that cannot be read is an issue) and gives `{ envelope, issues }`. Nothing is dropped quietly:
 every row or file left out or read otherwise than it says is an `ImportIssue` (`{ file, line?, message }`, the line from
 1). `detectExport(files)` names the kind by file names and shape only (`linkedin`, `google-contacts`, `vcard`, `ics`,
-`whatsapp`), never by sending content anywhere; `undefined` when none fits. `ingestLinkedin`, `ingestGoogleContacts`,
-`ingestIcs` and `ingestWhatsapp` convert and import in one call, their receipt with the reader's issues under `export`.
+`whatsapp`, `calls`, `statement`), never by sending content anywhere; `undefined` when none fits. `ingestLinkedin`,
+`ingestGoogleContacts`, `ingestIcs`, `ingestWhatsapp`, `ingestCallLog` and `ingestStatements` convert and import in
+one call, their receipt with the reader's issues under `export`.
 All are meant for an import account (`--account import:linkedin`, or `linkedin:<member urn>` for a LinkedIn CLI's
 snapshot): messages and documents are taken only under an import-only provider.
 
@@ -570,6 +571,57 @@ that holds `_chat.txt` and the media. Files that are not `.txt` are not read, co
   and no file is read as a notice, so a real message written that way is lost with it; an Android notice with `: ` in it
   reads as a message from the words before it. Reactions, replies' quotes, edits and deletions are not in the export. A
   `.txt` holds no message ids, so a later export with an edited message is a new message beside the old one.
+
+### Call log
+
+`envelopeOfCallLog(input, { provider, account, batchId, dateOrder?, timeZone?, region? })`, also returning the
+`timeZone` a CSV's times were read in. Input is SMS Backup & Restore's calls backup (`calls-<date>.xml`, a `<calls>`
+root of `<call …/>` elements,
+[the app's field list](https://www.synctech.com.au/sms-backup-restore/fields-in-xml-backup-files/)), a call log CSV
+as backup apps write it (`Name,Number,Date,Time,Duration,Type`; a number, a date, a duration and a type column, by
+any of their usual names), several of them, or a zip.
+
+- One `event` of kind `call` per call: `direction`, `phone` as written (read to E.164 with `region` as § Matching
+  says), `name` (SMS Backup & Restore's `(Unknown)` left out), `started_at`, `duration` in seconds (`h:mm:ss` read
+  too; 0 for a missed call). `external_id` is `call:<the number's digits>:<start in ms>`, so an overlapping backup is
+  `unchanged`.
+- **Call types.** Android's ([`CallLog.Calls.TYPE`](https://developer.android.com/reference/android/provider/CallLog.Calls#TYPE)):
+  1 in, 2 out, 3 missed; 4 voicemail, 5 rejected, 6 blocked and 7 answered on another device are `missed` with that
+  word in `description`. A CSV's `Incoming`, `Outgoing`, `Missed`, `Rejected`, `Blocked`, `Voicemail` read the same.
+  Another type is an issue, the call left out.
+- **Times.** The XML's `date` is milliseconds since 1970, no zone needed. A CSV's date and time are read in `timeZone`
+  (the machine's when left out); its day and month order from the dates of every CSV of the input, else `dateOrder`,
+  else the CSV is refused, as WhatsApp's are.
+- **Lost.** A call from a hidden number (`-1`, `-2`, `-3` or empty): the store keeps a call by its number, so it is
+  counted in one issue per file. The SIM, post-dial digits and presentation are not kept. An `<smses>` backup is named
+  as such and not read.
+
+### Bank and card statements
+
+`envelopeOfStatements(input, { provider, account, batchId, currency?, dateOrder? })`. Input is OFX (1.x SGML and 2.x
+XML, [the OFX specification](https://www.ofx.net/downloads.html); Quicken's QFX and QuickBooks' QBO are OFX 1.x), a
+CSV statement, several of them, or a zip. Transactions are money: each is a proposal for the owner's review
+(`review: proposal`), as a `transaction` sheet's are.
+
+- **OFX.** A `wallet` per `STMTRS` (`bank`; `card` for `ACCTTYPE` `CREDITLINE`) and `CCSTMTRS` (`card`):
+  `external_id` a hash of `BANKID` and `ACCTID`, `currency` its `CURDEF`, `institution` the `FI`'s `ORG`,
+  `number_hint` the last four characters of `ACCTID` (never the whole number). A `transaction` per `STMTTRN`:
+  `external_id` the wallet's and the `FITID`, `direction` from `TRNAMT`'s sign and `amount` without it, `booked_date`
+  the `DTPOSTED` day as the bank wrote it (its time and zone not read, so the day never moves), `date` the `DTUSER`
+  day when given, `counterparty_name` `NAME` (or `PAYEE`'s), `description` `NAME / MEMO`, `reference` `REFNUM`, else
+  `CHECKNUM`, else `SRVRTID`. A line in another `CURRENCY` is converted with its `CURRATE`, the original amount kept in
+  the description. A line repeated by an overlapping download is one record.
+- **CSV.** A date, a description and an amount column (or paid out and paid in columns), by their usual English and
+  Spanish names, separated by `,`, `;` or tabs, after any preamble. One `wallet` per import account (`external_id`
+  `statement`, named after the account): a CSV names no account, so two accounts go into two import accounts.
+  Amounts read `1,450.00`, `1.450,00`, `-12.50`, `(12.50)`, `12.50 DR`; the decimal mark is read from the file, and
+  one that uses both is refused. The currency comes from a currency column, else `currency`, else the file is
+  refused. Day and month order as the call log's. `external_id` is a hash of the day, direction, amount, currency,
+  description, counterparty and reference, with the place among identical lines of the file, so two equal coffees
+  of one day stay two and the same file again is `unchanged`.
+- **Lost.** Balances, the bank's transaction type (`SO`, `DEB`), categories. A CSV line with no amount, both paid out
+  and paid in, or no date is an issue. A CSV with no counterparty column gives none: it is never guessed from the
+  description.
 
 ## Phone data: SMS, calls, contacts
 

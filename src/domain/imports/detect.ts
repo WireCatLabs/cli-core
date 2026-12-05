@@ -1,11 +1,16 @@
 import { isVcard } from "../vcard.js"
+import { isCallLogCsv, isCallLogXml } from "./calllog.js"
 import { type ExportFile, hasExtension, textOfFile, unpacked } from "./files.js"
 import { isGoogleContactsCsv } from "./google-contacts.js"
 import { isLinkedinArchive } from "./linkedin.js"
+import { isOfx, isStatementCsv } from "./statement.js"
 import { isWhatsappChat } from "./whatsapp.js"
 
 /** @experimental */
-export type ExportKind = "linkedin" | "google-contacts" | "vcard" | "ics" | "whatsapp"
+export type ExportKind = "linkedin" | "google-contacts" | "vcard" | "ics" | "whatsapp" | "calls" | "statement"
+
+const isCallLog = (text: string) => isCallLogXml(text) || isCallLogCsv(text)
+const isStatement = (text: string) => isOfx(text) || isStatementCsv(text)
 
 /** Whether a text is an iCalendar file. @experimental */
 export const isIcs = (text: string): boolean => /^\uFEFF?\s*BEGIN:VCALENDAR\b/i.test(text)
@@ -23,6 +28,17 @@ const KINDS: { kind: ExportKind; test: (files: ExportFile[]) => boolean }[] = [
   { kind: "linkedin", test: isLinkedinArchive },
   { kind: "google-contacts", test: (files) => single(files, isGoogleContactsCsv) },
   { kind: "vcard", test: (files) => single(files, isVcard) },
+  {
+    kind: "calls",
+    test: (files) => single(files, isCallLog) || some(files, "xml", isCallLogXml) || some(files, "csv", isCallLogCsv),
+  },
+  {
+    kind: "statement",
+    test: (files) =>
+      single(files, isStatement) ||
+      ["ofx", "qfx", "qbo"].some((one) => some(files, one, isOfx)) ||
+      some(files, "csv", isStatementCsv),
+  },
   { kind: "whatsapp", test: (files) => single(files, isWhatsappChat) || some(files, "txt", isWhatsappChat) },
   { kind: "ics", test: (files) => single(files, isIcs) || some(files, "ics", isIcs) },
 ]

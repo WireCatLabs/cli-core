@@ -49,11 +49,12 @@ const isZip = (file: ExportFile) =>
   (file.text === undefined && file.bytes?.[0] === 0x50 && file.bytes[1] === 0x4b && file.bytes[2] === 0x03)
 
 /** What an export reader reads: anything else in a zip is listed by name and never inflated. */
-const READ = /\.(csv|vcf|ics|txt|json)$/i
+const READ = /\.(csv|vcf|ics|txt|json|xml|ofx|qfx|qbo)$/i
 
 /**
  * The files with each zip opened into the files it holds; a folder inside an archive stays part of the name. A file
  * that is not text (`Rich Media/photo.jpg`) keeps only its name; a zip that cannot be read is an issue.
+ * @experimental
  */
 export const unpacked = (files: ExportFile[], issues: ImportIssue[] = []): ExportFile[] =>
   files.flatMap((file) => {
@@ -103,9 +104,12 @@ export interface Table {
   cell: (row: { cells: string[] }, ...names: string[]) => string
 }
 
-/** A comma-separated file whose header is the first row `isHeader` accepts: rows before it (a preamble) are left out. */
-export const tableOf = (text: string, isHeader: (cells: string[]) => boolean): Table | undefined => {
-  const all = csvRows(text, ",")
+/**
+ * A comma-separated file (or `separator`-separated) whose header is the first row `isHeader` accepts: rows before it (a
+ * preamble) are left out.
+ */
+export const tableOf = (text: string, isHeader: (cells: string[]) => boolean, separator = ","): Table | undefined => {
+  const all = csvRows(text, separator)
   const at = all.findIndex(({ cells }) => isHeader(cells.map((one) => one.trim().toLowerCase())))
   if (at < 0) return undefined
   const header = (all[at]?.cells ?? []).map((one) => one.trim().toLowerCase())
@@ -124,6 +128,7 @@ export const tableOf = (text: string, isHeader: (cells: string[]) => boolean): T
 
 /**
  * The text of each file `keep` takes, a zip's entries named `<zip>/<entry>`; the files it leaves are listed by name.
+ * @experimental
  */
 export const textsOf = (
   input: string | readonly ExportFile[],

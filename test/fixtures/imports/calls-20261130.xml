@@ -1,0 +1,11 @@
+<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+<!--File Created By SMS Backup & Restore v10.20.002 on 30/11/2026 21:14:07-->
+<calls count="7" backup_set="5c1f0e64-7a2b-4c1d-9b8e-3f6a1d2c0b11" backup_date="1796073247000" type="full">
+  <call number="+447700900311" duration="184" date="1795950000000" type="1" presentation="1" subscription_id="1" post_dial_digits="" subscription_component_name="com.android.phone/com.android.services.telephony.TelephonyConnectionService" readable_date="29 Nov 2026 10:20:00" contact_name="Orla Pennick" />
+  <call number="+447700900422" duration="62" date="1795957200000" type="2" presentation="1" subscription_id="1" post_dial_digits="" readable_date="29 Nov 2026 12:20:00" contact_name="Bram &amp; Wen Hollis" />
+  <call number="07700900533" duration="0" date="1795964400000" type="3" presentation="1" subscription_id="1" post_dial_digits="" readable_date="29 Nov 2026 14:20:00" contact_name="(Unknown)" />
+  <call number="+447700900311" duration="0" date="1795971600000" type="5" presentation="1" subscription_id="1" post_dial_digits="" readable_date="29 Nov 2026 16:20:00" contact_name="Orla Pennick" />
+  <call number="" duration="0" date="1795978800000" type="1" presentation="2" subscription_id="1" post_dial_digits="" readable_date="29 Nov 2026 18:20:00" contact_name="(Unknown)" />
+  <call number="+447700900644" duration="31" date="1795986000000" type="4" presentation="1" subscription_id="1" post_dial_digits="" readable_date="29 Nov 2026 20:20:00" contact_name="Tamsin Lowry" />
+  <call number="+447700900755" duration="45" date="1795993200000" type="9" presentation="1" subscription_id="1" post_dial_digits="" readable_date="29 Nov 2026 22:20:00" contact_name="Ned Corrie" />
+</calls>

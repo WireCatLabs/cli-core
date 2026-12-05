@@ -1,8 +1,10 @@
 import { createInterface } from "node:readline"
 import { envelopeOfIcs, type IcsEnvelopeOptions } from "../calendar/index.js"
+import { type CallLogOptions, envelopeOfCallLog } from "../domain/imports/calllog.js"
 import type { ExportFile, ImportIssue } from "../domain/imports/files.js"
 import { envelopeOfGoogleContacts, type GoogleContactsOptions } from "../domain/imports/google-contacts.js"
 import { type LinkedinOptions, readLinkedinExport } from "../domain/imports/linkedin.js"
+import { envelopeOfStatements, type StatementOptions } from "../domain/imports/statement.js"
 import { envelopeOfWhatsapp, type WhatsappOptions } from "../domain/imports/whatsapp.js"
 import {
   type EnvelopeOptions,
@@ -321,4 +323,51 @@ export const ingestWhatsapp = async (
     ...(region === undefined ? {} : { region }),
   })
   return { ...(await ingest(store, envelope, options)), export: issues, timeZone: zone }
+}
+
+export interface IngestCallLogOptions extends IngestOptions, Omit<CallLogOptions, "account"> {}
+
+/**
+ * A phone's call log (SMS Backup & Restore's calls XML, a call log CSV, or a zip of them) through `envelopeOfCallLog`,
+ * then `ingest`: the receipt, what the converter left out, and the zone a CSV's times were read in.
+ */
+export const ingestCallLog = async (
+  store: Pick<MessageStore, "records">,
+  input: string | readonly ExportFile[],
+  { provider, batchId, dateOrder, timeZone, region, ...options }: IngestCallLogOptions,
+): Promise<IngestReceipt & { export: ImportIssue[]; timeZone: string }> => {
+  const {
+    envelope,
+    issues,
+    timeZone: zone,
+  } = envelopeOfCallLog(input, {
+    provider,
+    account: options.account,
+    batchId,
+    ...(dateOrder === undefined ? {} : { dateOrder }),
+    ...(timeZone === undefined ? {} : { timeZone }),
+    ...(region === undefined ? {} : { region }),
+  })
+  return { ...(await ingest(store, envelope, options)), export: issues, timeZone: zone }
+}
+
+export interface IngestStatementsOptions extends IngestOptions, Omit<StatementOptions, "account"> {}
+
+/**
+ * Bank and card statements (OFX, QFX, QBO or CSV, or a zip of them) through `envelopeOfStatements`, then `ingest`:
+ * the receipt and what the converter left out. Their transactions wait for the owner's review, as any money does.
+ */
+export const ingestStatements = async (
+  store: Pick<MessageStore, "records">,
+  input: string | readonly ExportFile[],
+  { provider, batchId, currency, dateOrder, ...options }: IngestStatementsOptions,
+): Promise<IngestReceipt & { export: ImportIssue[] }> => {
+  const { envelope, issues } = envelopeOfStatements(input, {
+    provider,
+    account: options.account,
+    batchId,
+    ...(currency === undefined ? {} : { currency }),
+    ...(dateOrder === undefined ? {} : { dateOrder }),
+  })
+  return { ...(await ingest(store, envelope, options)), export: issues }
 }

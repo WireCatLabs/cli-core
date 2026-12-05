@@ -1,4 +1,3 @@
-import { zonedMoment } from "@wirecat/cli-base/query"
 import { e164Of, type PhoneCountry } from "../phones.js"
 import type { EnvelopeRecord, RecordRelation, RecordsEnvelope } from "../records.js"
 import { hashed } from "../vcard.js"
@@ -12,9 +11,9 @@ import {
   linesOf,
   textsOf,
 } from "./files.js"
+import { type DateOrder, instantOf } from "./wall-time.js"
 
-/** @experimental */
-export type DateOrder = "dmy" | "mdy"
+export type { DateOrder }
 
 /** @experimental */
 export interface WhatsappOptions {
@@ -104,31 +103,6 @@ const wallOf = (entry: Entry, order: DateOrder): string | { error: string } => {
     return bad
   const seconds = entry.second === undefined ? "" : `:${entry.second}`
   return `${year}-${pad(month)}-${pad(day)}T${pad(hour)}:${pad(entry.minute)}${seconds}`
-}
-
-const offsetAt = (instant: number, zone: string) => {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: zone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(instant)
-  const part = (type: string) => Number(parts.find((one) => one.type === type)?.value ?? 0)
-  return Date.UTC(part("year"), part("month") - 1, part("day"), part("hour"), part("minute"), part("second")) - instant
-}
-
-/** The instant of a wall time in `zone`; one a clock change skips or repeats is read at the zone's first offset. */
-const instantOf = (wall: string, zone: string): { at: number; shifted: boolean } => {
-  try {
-    return { at: zonedMoment(wall, zone, { start: 0, end: wall.length }), shifted: false }
-  } catch {
-    const utc = Date.parse(`${wall}Z`)
-    return { at: utc - offsetAt(utc - offsetAt(utc, zone), zone), shifted: true }
-  }
 }
 
 const folded = (name: string) => name.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim()

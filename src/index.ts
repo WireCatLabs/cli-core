@@ -74,8 +74,14 @@ export {
   type TextSpan,
   validateFormattedText,
 } from "./domain/formatting.js"
+export {
+  type CallLogOptions,
+  envelopeOfCallLog,
+  isCallLogCsv,
+  isCallLogXml,
+} from "./domain/imports/calllog.js"
 export { detectExport, type ExportKind, isIcs } from "./domain/imports/detect.js"
-export type { ExportFile, ImportIssue } from "./domain/imports/files.js"
+export { type ExportFile, type ImportIssue, textsOf, unpacked } from "./domain/imports/files.js"
 export {
   envelopeOfGoogleContacts,
   type GoogleContactsOptions,
@@ -88,6 +94,12 @@ export {
   type LinkedinSnapshotPage,
   linkedinSnapshotFiles,
 } from "./domain/imports/linkedin.js"
+export {
+  envelopeOfStatements,
+  isOfx,
+  isStatementCsv,
+  type StatementOptions,
+} from "./domain/imports/statement.js"
 export { type DateOrder, envelopeOfWhatsapp, isWhatsappChat, type WhatsappOptions } from "./domain/imports/whatsapp.js"
 export {
   DEFAULT_LINK_CONFIG,
