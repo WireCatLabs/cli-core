@@ -11,6 +11,7 @@ import { guardedWrite } from "../sends/guarded.js"
 import { keyedGuard } from "../sends/keyed-guard.js"
 import type { Level, PermissionKey } from "../sends/permissions.js"
 import { levelFor } from "../sends/permissions.js"
+import { refuseSharedToken } from "../sends/profile-writes.js"
 import { newOperationId } from "../sends/send-id.js"
 import { refusedPlace } from "../sends/upload.js"
 import { type ApiCommandInput, apiPathOf, generatedApiCommand } from "./bot/api.js"
@@ -505,7 +506,8 @@ const serviceApiCore = (options: ServiceApiOptions) => {
     request: HttpApiRequest,
     confirmed: readonly PermissionKey[] = [],
   ) => {
-    const { run } = baseContext(command, configuration.resolveSettings)
+    const { run, env, settings } = baseContext(command, configuration.resolveSettings)
+    refuseSharedToken(app, env, settings.configuredProfiles)
     const operationId = newOperationId()
     const guard = guardOf(command, extra, confirmed, keyOf(operation))
     const guarded = { chatId: null, kind: "edit" as const, key: keyOf(operation), operationId }

@@ -3,6 +3,7 @@ import { QUERY_REASONS } from "@wirecat/cli-base/query"
 import type { ErrorReason } from "@wirecat/cli-base/standards"
 import { defineReasons } from "@wirecat/cli-base/standards"
 import { CHAT_SENDING_ASK_DETAILS } from "../models/chat-sending.js"
+import { CONTENT } from "./content-reasons.js"
 import { RECORDINGS, RECORDINGS_DETAILS } from "./recordings-reasons.js"
 import { type Entry, SFTP, validation } from "./sftp-reasons.js"
 import { STORE, STORE_MIGRATION } from "./store-reasons.js"
@@ -33,6 +34,11 @@ const SIGN_IN: Entry[] = [
   ["session.missing", "authentication_error", "this profile is not signed in: no saved sign-in or API token"],
   ["session.unreadable", "configuration_error", "the profile's stored secrets cannot be read; sign in again"],
   ["session.owner", "validation_error", "an owner name is letters, digits, dot, dash and underscore"],
+  [
+    "session.shared-token",
+    "configuration_error",
+    "<PREFIX>_TOKEN signs in every profile, and several are here: a write could go out as the wrong account",
+  ],
   ["oauth.locked", "provider_unavailable", "another process holds this sign-in's lock"],
   ["oauth.no-response", "outcome_unknown", "the token request did not finish"],
   ["oauth.unavailable", "provider_unavailable", "the provider's token endpoint is unavailable"],
@@ -614,17 +620,7 @@ const OTHERS: Entry[] = [
     "permission_error",
     "the sign-in cannot read this kind of the tracker; the copy has none of it",
   ],
-  validation(
-    "content.unlisted-held",
-    "a content id list would mark too much deleted, the sign-in read only part, or the site moved; nothing was",
-  ),
-  validation("content.conflict", "the post changed at the source since the last sync; sync, then write again"),
-  validation("content.lossy-body", "the post's text holds blocks or embeds Markdown does not keep; --replace-body"),
-  validation("content.schedule-past", "a post is scheduled for a time to come, not one that passed"),
-  validation("content.already-published", "a published post cannot be scheduled; unpublish it first"),
-  validation("content.empty", "a write names no field to set"),
-  ["content.get-unsupported", "configuration_error", "the source cannot read one post, author or term by its id"],
-  validation("content.write-unsupported", "the source does not take this write, such as a deletion past the trash"),
+  ...CONTENT,
   validation(
     "crm.narrowing-held",
     "the default scope mine would mark most of a kind's stored rows deleted; none is, until the owner sets the scope",

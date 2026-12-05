@@ -32,13 +32,17 @@ import type { MessageStore } from "../../store/store.js"
 import type { AccountKey } from "../../store/types.js"
 import type { ContentSource } from "../source.js"
 import { syncContent } from "../sync.js"
-import type { ContentFields } from "../writer.js"
+import type { ContentAttachment, ContentDraft, ContentFields, ContentPublishing } from "../writer.js"
 import {
+  type ContentPublishContext,
+  type ContentPublishes,
   type ContentWriteContext,
   type ContentWrites,
   createPost,
   deletePost,
+  publishNow,
   publishPost,
+  removePost,
   schedulePost,
   unpublishPost,
   updatePost,
@@ -48,11 +52,16 @@ import {
 export interface ContentRun {
   account: AccountKey
   store: MessageStore
-  /** The source, built on first use: a command that only reads the store never reads the sign-in. */
-  source: () => ContentSource
+  /**
+   * The source, built on first use: a command that only reads the store never reads the sign-in. A channel that
+   * publishes on create has none.
+   */
+  source?: () => ContentSource
   /** The writer and the profile's levels, built on first use; absent, the profile cannot write. */
   /** The writes of the invoking command: a manifest writer sends through `serviceApiWriter` bound to it. */
   writes?: (command: Command) => ContentWrites
+  /** The publisher and the profile's levels, for a channel that publishes on create (`publishes`). */
+  publishes?: (command: Command) => ContentPublishes
   env?: NodeJS.ProcessEnv
   close?: () => Promise<void>
 }
@@ -61,8 +70,16 @@ export interface ContentCommandOptions {
   app: AppIdentity
   /** Opens the selected profile for one command; `readOnly` when the command only reads the store. */
   open: (command: Command, access: { readOnly: boolean }) => Promise<ContentRun>
-  /** Mounts `posts create|update|publish|schedule|unpublish|delete`. */
+  /** Mounts `posts create|update|publish|schedule|unpublish|delete` over a draft-first `ContentWriter`. */
   writes?: boolean
+  /**
+   * A channel that publishes on create, deletes for good and reads nothing back, over a `ContentPublisher`: `posts
+   * list|show` from the copy, `posts create|delete`, and `posts update|publish|unpublish` that refuse with the reason.
+   * No `sync` and no other read, so a CLI may keep its own `sync`. Not with `writes`.
+   */
+  publishes?: ContentPublishing
+  /** Keeps the write commands off MCP servers, so only a person at a terminal runs them (WC-CMD-21). */
+  writesOverMcp?: false
   now?: () => number
 }
 
@@ -166,104 +183,127 @@ const addContentCommandsDefinition = (program: Command, options: ContentCommandO
     command
       .option("--limit <n>", `rows per page, 1–${MOST}`, integer(MOST), 50)
       .option("--page <n>", "which page, starting at 1", integer(1_000_000), 1)
+  const publishing = options.publishes
+  if (publishing && options.writes)
+    throw new Error("addContentCommands takes writes or publishes, not both: a channel has drafts or it has none")
+  const sourceOf = (run: ContentRun): ContentSource => {
+    if (!run.source) throw new CliError("configuration_error", "this profile has no source to read")
+    return run.source()
+  }
 
-  example(
-    answerEntity(
-      annotate(program.command("sync"), { effects: FETCH, offline: false, cooperative: true, partial: true }),
-      "content_sync",
-      contentSync,
-    ).description(
-      "bring the copy of your posts up to date: channels, authors, tags and categories, and posts that changed since " +
-        "the last sync, or everything with --rescan. Once a day it also finds what the site deleted for good; trash " +
-        "stays a status. A site whose address changed, or a sign-in that sees only part, marks nothing deleted",
-    ),
-    "sync",
-    "sync --rescan",
-  )
-    .option("--rescan", "list everything again, every id too, dropping a round in progress")
-    .addOption(allowDeletionsOption())
-    .option("--max-pages <pages>", "at most this many requests to the source in this run", integer(100_000))
-    .action(async (opts: { maxPages?: number; rescan?: boolean; allowDeletions?: number }, command: Command) => {
-      const { signal } = environmentOf(command)
-      await within(command, false, async (run) => {
-        const report = await syncContent(run.source(), run.store, run.account, {
-          now: now(),
-          budget: runBudgetOf(command, opts.maxPages),
-          ...(signal ? { signal } : {}),
-          ...(opts.rescan ? { rescan: true } : {}),
-          ...(opts.allowDeletions ? { allowDeletions: opts.allowDeletions } : {}),
-        })
-        const failed = report.synced.filter((one) => one.error !== undefined)
-        const next: NextStep[] | undefined =
-          report.state === "partial" && report.progress.steps > 0
-            ? [
-                {
-                  kind: "command",
-                  step: "content.sync",
-                  command: "sync",
-                  args: opts.maxPages === undefined ? {} : { max_pages: opts.maxPages },
-                  why: failed.length
-                    ? "a kind failed to sync; running sync again retries it"
-                    : "the sync stopped before its end; running it again goes on from there",
-                  safe_to_auto_execute: true,
-                },
-              ]
-            : undefined
-        const issues = [
-          ...failed.map((one) => ({
-            code: "provider_error" as const,
-            reason: "sync.partial",
-            source: `content:${one.kind}`,
-          })),
-          ...report.synced
-            .filter((one) => one.pass === "held")
-            .map((one) => ({
-              code: "validation_error" as const,
-              reason: "content.unlisted-held",
+  if (!publishing) {
+    example(
+      answerEntity(
+        annotate(program.command("sync"), { effects: FETCH, offline: false, cooperative: true, partial: true }),
+        "content_sync",
+        contentSync,
+      ).description(
+        "bring the copy of your posts up to date: channels, authors, tags and categories, and posts that changed since " +
+          "the last sync, or everything with --rescan. Once a day it also finds what the site deleted for good; trash " +
+          "stays a status. A site whose address changed, or a sign-in that sees only part, marks nothing deleted",
+      ),
+      "sync",
+      "sync --rescan",
+    )
+      .option("--rescan", "list everything again, every id too, dropping a round in progress")
+      .addOption(allowDeletionsOption())
+      .option("--max-pages <pages>", "at most this many requests to the source in this run", integer(100_000))
+      .action(async (opts: { maxPages?: number; rescan?: boolean; allowDeletions?: number }, command: Command) => {
+        const { signal } = environmentOf(command)
+        await within(command, false, async (run) => {
+          const report = await syncContent(sourceOf(run), run.store, run.account, {
+            now: now(),
+            budget: runBudgetOf(command, opts.maxPages),
+            ...(signal ? { signal } : {}),
+            ...(opts.rescan ? { rescan: true } : {}),
+            ...(opts.allowDeletions ? { allowDeletions: opts.allowDeletions } : {}),
+          })
+          const failed = report.synced.filter((one) => one.error !== undefined)
+          const next: NextStep[] | undefined =
+            report.state === "partial" && report.progress.steps > 0
+              ? [
+                  {
+                    kind: "command",
+                    step: "content.sync",
+                    command: "sync",
+                    args: opts.maxPages === undefined ? {} : { max_pages: opts.maxPages },
+                    why: failed.length
+                      ? "a kind failed to sync; running sync again retries it"
+                      : "the sync stopped before its end; running it again goes on from there",
+                    safe_to_auto_execute: true,
+                  },
+                ]
+              : undefined
+          const issues = [
+            ...failed.map((one) => ({
+              code: "provider_error" as const,
+              reason: "sync.partial",
               source: `content:${one.kind}`,
             })),
-        ]
-        return itemOf(report, {
-          ...(report.state === "partial" || issues.length
-            ? { meta: { complete: false, ...(issues.length ? { issues } : {}) } }
-            : {}),
-          ...(next ? { next } : {}),
+            ...report.synced
+              .filter((one) => one.pass === "held")
+              .map((one) => ({
+                code: "validation_error" as const,
+                reason: "content.unlisted-held",
+                source: `content:${one.kind}`,
+              })),
+          ]
+          return itemOf(report, {
+            ...(report.state === "partial" || issues.length
+              ? { meta: { complete: false, ...(issues.length ? { issues } : {}) } }
+              : {}),
+            ...(next ? { next } : {}),
+          })
         })
       })
-    })
 
-  const channels = annotate(program.command("channels"), { effects: NO_EFFECTS }).description(
-    "the sites and social accounts this profile publishes on",
-  )
-  example(
-    withQuery(
-      answerEntity(annotate(channels.command("list"), { effects: LOCAL_READ }), "content_channel", channelView),
-      CHANNELS_QUERY,
-    ).description("the channels copied by the last sync"),
-    "channels list",
-  ).action(async (words: string[], _opts: unknown, command: Command) => {
-    listQuery(typedQuery(words), CHANNELS_QUERY, "channels list")
-    await within(command, true, async (run) => {
-      const items = (await run.store.content.channels(run.account)).map((one) => ({
-        ...Object.fromEntries(Object.entries(one).map(([name, value]) => [snake(name), value])),
-        untrusted: ["name", "handle"],
-      }))
-      return listOf("channels list", { items, limit: items.length, page: 1, has_more: false })
+    const channels = annotate(program.command("channels"), { effects: NO_EFFECTS }).description(
+      "the sites and social accounts this profile publishes on",
+    )
+    example(
+      withQuery(
+        answerEntity(annotate(channels.command("list"), { effects: LOCAL_READ }), "content_channel", channelView),
+        CHANNELS_QUERY,
+      ).description("the channels copied by the last sync"),
+      "channels list",
+    ).action(async (words: string[], _opts: unknown, command: Command) => {
+      listQuery(typedQuery(words), CHANNELS_QUERY, "channels list")
+      await within(command, true, async (run) => {
+        const items = (await run.store.content.channels(run.account)).map((one) => ({
+          ...Object.fromEntries(Object.entries(one).map(([name, value]) => [snake(name), value])),
+          untrusted: ["name", "handle"],
+        }))
+        return listOf("channels list", { items, limit: items.length, page: 1, has_more: false })
+      })
     })
-  })
+  }
 
   const posts = annotate(program.command("posts"), { effects: NO_EFFECTS }).description(
-    "posts and pages as last synced, with their text as Markdown",
+    publishing
+      ? "the posts this profile published here, from its own copy: the channel cannot be read back"
+      : "posts and pages as last synced, with their text as Markdown",
   )
+  const notInCopy = (id: string) =>
+    new CliError(
+      "not_found",
+      publishing
+        ? `no post ${id} in this profile's copy; posts list shows the posts published from here`
+        : `no post ${id} in the copy; run sync, then try again`,
+    )
   example(
     paging(
       withQuery(
         answerEntity(annotate(posts.command("list"), { effects: LOCAL_READ }), "content_post", contentView),
         POSTS_QUERY,
-      ).description("posts copied from the source, newest change first; run sync to bring them up to date"),
+      ).description(
+        publishing
+          ? "posts published from this profile, newest first"
+          : "posts copied from the source, newest change first; run sync to bring them up to date",
+      ),
     ),
-    "posts list status:draft",
-    "posts list type:page published:>=2026-01-01",
+    ...(publishing
+      ? ["posts list", "posts list published:>=2026-12-01"]
+      : ["posts list status:draft", "posts list type:page published:>=2026-01-01"]),
   ).action(async (words: string[], opts: { limit: number; page: number }, command: Command) => {
     const lists = nativeTermLists(listQuery(typedQuery(words), POSTS_QUERY, "posts list"), "posts list", ["status"])
     const published = timeBounds(lists.get("published")?.[0])
@@ -305,7 +345,7 @@ const addContentCommandsDefinition = (program: Command, options: ContentCommandO
   ).action(async (id: string, _opts: unknown, command: Command) => {
     await within(command, true, async (run) => {
       const found = await run.store.content.get(run.account, "post", id)
-      if (!found) throw new CliError("not_found", `no post ${id} in the copy; run sync, then try again`)
+      if (!found) throw notInCopy(id)
       const named = async (kind: "author" | "term", ids: readonly string[] = []) =>
         (await Promise.all(ids.map((one) => run.store.content.get(run.account, kind, one)))).flatMap((one) =>
           one ? [{ external_id: one.record.externalId, name: one.record.name }] : [],
@@ -333,6 +373,128 @@ const addContentCommandsDefinition = (program: Command, options: ContentCommandO
       )
     })
   })
+  const bodyOf = (run: ContentRun, path: string | undefined): string | undefined => {
+    if (path === undefined) return undefined
+    if (path !== "-" && refusedPlace(path, options.app, run.env ?? process.env))
+      throw new CliError("validation_error", `--text-file may not read ${path}: it holds sign-ins or state`, {
+        param: "--text-file",
+      })
+    return readFileSync(path === "-" ? 0 : path, "utf8")
+  }
+  const answered = (operationId: string, post: ContentPost | null, extra: Record<string, unknown> = {}) =>
+    itemOf({ operation_id: operationId, ...(post ? { post: postBody(post) } : {}), ...extra })
+  const offMcp = options.writesOverMcp === false ? { mcp: false } : {}
+  const write = (name: string, description: string) =>
+    answerEntity(
+      annotate(posts.command(name), { effects: REMOTE_WRITE, offline: false, ...offMcp }),
+      "content_write",
+      contentWrite,
+    ).description(description)
+
+  const mountPublishing = (channel: ContentPublishing) => {
+    const contextOf = (run: ContentRun, command: Command): ContentPublishContext => {
+      if (!run.publishes) throw new CliError("configuration_error", "this profile cannot publish to its channel")
+      return {
+        store: run.store,
+        account: run.account,
+        writes: run.publishes(command),
+        ask: terminalAsker(command),
+        now,
+      }
+    }
+    const takes = new Set(channel.attachments)
+    const create = write("create", "publish a new post now: the channel keeps no draft and cannot be read back")
+      .option("--text-file <path>", "the post's text, from a file, or - for stdin")
+      .option(
+        "--visibility <who>",
+        `who sees it: ${channel.visibility.join(" or ")}; ${channel.visibility[0]} when left out`,
+      )
+    if (takes.has("link"))
+      create
+        .option("--link <link>", "an address the post shares; the card shows only what is sent")
+        .option("--title <title>", "the title of the link's card")
+    if (takes.has("image"))
+      create
+        .option("--photo <file>", "an image file the post carries")
+        .option("--photo-alt <text>", "the image described, for those who cannot see it")
+    if (takes.has("video")) create.option("--video <file>", "a video file the post carries")
+    type Typed = {
+      textFile?: string
+      visibility?: string
+      link?: string
+      title?: string
+      photo?: string
+      photoAlt?: string
+      video?: string
+    }
+    example(
+      create,
+      "posts create --text-file post.md",
+      "posts create --text-file post.md --photo chart.png --photo-alt 'Sales by month' --visibility public",
+    ).action(async (typed: Typed, command: Command) => {
+      const refuse = (message: string, param: string) =>
+        new CliError("validation_error", message, { reason: "content.attachment", param })
+      if ([typed.link, typed.photo, typed.video].filter((one) => one !== undefined).length > 1)
+        throw refuse("a post carries one link, photo or video, not two", typed.video ? "--video" : "--photo")
+      if (typed.title !== undefined && typed.link === undefined)
+        throw refuse("--title is the link card's title and needs --link", "--title")
+      if (typed.photoAlt !== undefined && typed.photo === undefined)
+        throw refuse("--photo-alt describes the photo and needs --photo", "--photo-alt")
+      await within(command, false, async (run) => {
+        const body = bodyOf(run, typed.textFile)
+        const media: ContentAttachment | undefined = typed.photo
+          ? { kind: "image", path: typed.photo, ...(typed.photoAlt === undefined ? {} : { alt: typed.photoAlt }) }
+          : typed.video
+            ? { kind: "video", path: typed.video }
+            : undefined
+        const draft: ContentDraft = {
+          ...(body === undefined ? {} : { body }),
+          ...(typed.link === undefined
+            ? {}
+            : { link: { url: typed.link, ...(typed.title === undefined ? {} : { title: typed.title }) } }),
+          ...(media ? { media } : {}),
+          ...(typed.visibility === undefined ? {} : { visibility: typed.visibility }),
+        }
+        const done = await publishNow(contextOf(run, command), draft, channel)
+        return answered(done.operationId, done.post)
+      })
+    })
+    example(
+      write("delete", "delete a post this profile published, for good: the channel has no trash")
+        .argument("<post>", "the post's id, as posts list shows it")
+        .option(
+          "--allow-delete",
+          "say the delete is for good, as nobody gets the post back; checks posts.delete.force",
+        ),
+      "posts delete 1001 --allow-delete",
+    ).action(async (id: string, opts: { allowDelete?: boolean }, command: Command) => {
+      await within(command, false, async (run) => {
+        const done = await removePost(contextOf(run, command), id, opts.allowDelete ? { force: true } : {})
+        return answered(done.operationId, null, { deleted: done.deleted })
+      })
+    })
+    for (const [name, why] of [
+      ["update", "a post on this channel cannot change once it is out; delete it and publish a new one"],
+      ["publish", "posts create publishes at once on this channel: there is no draft to publish and no --at-time"],
+      ["unpublish", "this channel has no draft to take a post back to; posts delete --allow-delete deletes it"],
+    ] as const)
+      example(
+        annotate(posts.command(name), { effects: NO_EFFECTS, mcp: false })
+          .description(`not on this channel: ${why}`)
+          .argument("[post]", "the post's id")
+          .allowUnknownOption()
+          .allowExcessArguments(),
+        `posts ${name} 1001`,
+      ).action(() => {
+        throw new CliError("validation_error", why, { reason: "content.write-unsupported" })
+      })
+  }
+
+  if (publishing) {
+    mountPublishing(publishing)
+    return
+  }
+
   example(
     paging(
       answerEntity(annotate(posts.command("search"), { effects: LOCAL_READ }), "content_hit", contentView)
@@ -445,22 +607,6 @@ const addContentCommandsDefinition = (program: Command, options: ContentCommandO
       now,
     }
   }
-  const bodyOf = (run: ContentRun, path: string | undefined): string | undefined => {
-    if (path === undefined) return undefined
-    if (path !== "-" && refusedPlace(path, options.app, run.env ?? process.env))
-      throw new CliError("validation_error", `--text-file may not read ${path}: it holds sign-ins or state`, {
-        param: "--text-file",
-      })
-    return readFileSync(path === "-" ? 0 : path, "utf8")
-  }
-  const answered = (operationId: string, post: ContentPost | null, extra: Record<string, unknown> = {}) =>
-    itemOf({ operation_id: operationId, ...(post ? { post: postBody(post) } : {}), ...extra })
-  const write = (name: string, description: string) =>
-    answerEntity(
-      annotate(posts.command(name), { effects: REMOTE_WRITE, offline: false }),
-      "content_write",
-      contentWrite,
-    ).description(description)
   const fields = (command: Command) =>
     command
       .option("--title <title>", "the post's title")
@@ -569,6 +715,7 @@ const addContentCommandsDefinition = (program: Command, options: ContentCommandO
 
 /**
  * The content commands: `sync`, `channels list`, `posts list|show|search|stats`, `users list`, `tags list`, and with
- * `writes` `posts create|update|publish|unpublish|delete`.
+ * `writes` `posts create|update|publish|unpublish|delete`. With `publishes`, only `posts list|show|create|delete`
+ * and the refusals of `posts update|publish|unpublish`.
  */
 export const addContentCommands = honoursDryRun(sharedCommand(addContentCommandsDefinition))

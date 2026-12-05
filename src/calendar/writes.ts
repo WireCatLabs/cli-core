@@ -8,6 +8,7 @@ import { type Asker, type GuardSettings, guardFor, type SendGuard } from "../sen
 import { guardedWrite } from "../sends/guarded.js"
 import { keyedGuard } from "../sends/keyed-guard.js"
 import { DEFAULT_PERMISSIONS, levelFor, type PermissionKey } from "../sends/permissions.js"
+import { refuseSharedToken } from "../sends/profile-writes.js"
 import { newOperationId } from "../sends/send-id.js"
 import { isFeedCalendar } from "./feeds.js"
 import { readIcs } from "./ics.js"
@@ -31,7 +32,7 @@ export interface CalendarWrites {
   writer: CalendarWriter
   app: AppIdentity
   /** The profile's levels, read on every write so a config change applies at once. */
-  settings: () => GuardSettings
+  settings: () => GuardSettings & { configuredProfiles?: readonly string[] }
   /**
    * Keys a write must also pass beyond its command path, so denying them cannot be bypassed through the shared
    * commands: gcal names its generated API's (`api.calendar.events.insert`).
@@ -182,6 +183,7 @@ const checkConference = (
 const writeGuard = (context: WriteContext, extra: readonly PermissionKey[]): SendGuard => {
   const settings = context.writes.settings()
   const defaults = { ...DEFAULT_PERMISSIONS, ...CALENDAR_WRITE_DEFAULTS, ...settings.permissionDefaults }
+  refuseSharedToken(context.writes.app, context.writes.env ?? process.env, settings.configuredProfiles)
   return keyedGuard(
     (ask) =>
       guardFor(

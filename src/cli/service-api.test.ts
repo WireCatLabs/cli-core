@@ -9,6 +9,7 @@ import * as v from "valibot"
 import { describe, expect, it } from "vitest"
 import { outputFor } from "./context.js"
 import { itemOf, renderAnswer } from "./envelope.js"
+import { rememberAccount } from "./messenger/accounts.js"
 import { commandPermissions } from "./permission-keys.js"
 import { createProgram, run } from "./program.js"
 import { type ServiceApiOptions, serviceApiPermissions, serviceApiWriter } from "./service-api.js"
@@ -1107,6 +1108,21 @@ describe("the shared service api group", () => {
     const refused = await cli("work", "api", "patch-page", "--page-id", "p1", "--body-file", inside, "--json")
     expect(refused.error).toMatchObject({ code: "validation_error" })
     expect(sent).toEqual([])
+  })
+
+  it("**refuses a write under PAGES_TOKEN when several profiles are here**, and still reads", async () => {
+    const { cli, env, sent } = fixture({ api: "allow" })
+    Object.assign(env, { PAGES_TOKEN: "synthetic-token" })
+    rememberAccount(app, "home", "member-2", env)
+    const refused = await cli("work", "api", "patch-page", "--page-id", "p1", "--body", "{}", "--json")
+    expect(refused.error).toMatchObject({
+      code: "configuration_error",
+      message: expect.stringContaining("PAGES_TOKEN"),
+    })
+    expect(refused.error?.message).not.toContain("synthetic-token")
+    expect(sent).toEqual([])
+    expect((await cli("work", "api", "retrieve-a-page", "--page-id", "p1", "--json")).code).toBe(0)
+    expect(sent.map((one) => one.method)).toEqual(["GET"])
   })
 })
 

@@ -1,4 +1,6 @@
-import type { AppIdentity } from "../ports/app.js"
+import { CliError } from "@wirecat/cli-base"
+import { type AppIdentity, envName } from "../ports/app.js"
+import { profilesHere } from "../ports/profiles.js"
 import type { Warn } from "../runs/events.js"
 import { type Asker, type GuardSettings, guardFor, type SendGuard } from "./guard.js"
 import { keyedGuard } from "./keyed-guard.js"
@@ -11,9 +13,32 @@ export interface ProfileWrites {
    * The profile's levels, read on every write so a config change applies at once. A service limits its own rate, so
    * `sendsPerHour` is not read: the guard is there for the levels and the journal.
    */
-  settings: () => Omit<GuardSettings, "sendsPerHour"> & Partial<Pick<GuardSettings, "sendsPerHour">>
+  settings: () => Omit<GuardSettings, "sendsPerHour"> &
+    Partial<Pick<GuardSettings, "sendsPerHour">> & { configuredProfiles?: readonly string[] }
   env?: NodeJS.ProcessEnv
   warn?: Warn
+}
+
+/**
+ * `<PREFIX>_TOKEN` signs in whichever profile runs. With several profiles here, a write under one could go out as
+ * another's account, so it is refused; nothing picks the account for the owner. Only the variable's name is said.
+ */
+export const refuseSharedToken = (
+  app: AppIdentity,
+  env: NodeJS.ProcessEnv,
+  configured: readonly string[] = [],
+): void => {
+  const variable = envName(app, "TOKEN")
+  if (!env[variable]) return
+  const profiles = profilesHere(app, configured, env)
+  if (profiles.length < 2) return
+  throw new CliError(
+    "configuration_error",
+    `${variable} is set and signs in every profile, and this computer has ${profiles.length} (${profiles.join(", ")}): ` +
+      `a write could go out as another account than the profile you named. Unset ${variable} and sign each ` +
+      `profile in with \`${app.command} <profile> session start\`, or keep one profile`,
+    { reason: "session.shared-token", profiles },
+  )
 }
 
 const levelsOf = (writes: ProfileWrites, defaults: Readonly<Record<PermissionKey, Level>>) => {
@@ -29,6 +54,7 @@ export const profileWriteGuard = (
   extra: readonly PermissionKey[],
 ): SendGuard => {
   const { settings, defaults } = levelsOf(writes, builtIn)
+  refuseSharedToken(writes.app, writes.env ?? process.env, settings.configuredProfiles)
   return keyedGuard(
     (asker) =>
       guardFor(

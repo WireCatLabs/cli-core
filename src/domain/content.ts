@@ -88,6 +88,8 @@ export interface ContentPost extends ContentRecord {
   /** Terms' ids. */
   terms?: string[]
   media?: ContentMedia[]
+  /** Who may see it, in the channel's own words (`connections`, `public`); a blog post has none. */
+  visibility?: string | null
   /** The post this one is a part of: one text sent to several social channels. */
   parent?: string | null
   /** The source's own mark of this version, sent back with a write so a change made elsewhere is not overwritten. */

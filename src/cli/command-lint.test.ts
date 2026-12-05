@@ -6,6 +6,7 @@ import { captureStreams } from "@wirecat/cli-base"
 import { annotate, metaOf } from "@wirecat/cli-base/commands"
 import { Command } from "commander"
 import { expect, it } from "vitest"
+import { addContentCommands } from "../content/cli/index.js"
 import { ENTITIES } from "../entities/index.js"
 import { recordingsCommand } from "../recordings/rules-command.js"
 import { sharedProgram } from "../testing/shared-program.js"
@@ -303,6 +304,51 @@ it("a tracker host's commands, its writes too, pass the command lint with no ove
       },
     },
     ["--allow-stale", "--baseline", relative(process.cwd(), trackerBaseline())],
+  )
+
+  expect(`${lint.stdout}${lint.stderr}`).toMatch(/lint: ok/)
+  expect(lint.status).toBe(0)
+})
+
+/**
+ * cli-base's vocabulary has no word yet for who sees a post, a video file or a photo's alt text; only a host that
+ * publishes on create mounts them, so only its lint carries them in the baseline until the vocabulary does.
+ */
+const socialBaseline = () => {
+  const folder = mkdtempSync(join(tmpdir(), "command-lint-baseline-"))
+  cpSync("lint/baseline", folder, { recursive: true })
+  const file = join(folder, "option-role.json")
+  const words = ["posts create --photo-alt", "posts create --video", "posts create --visibility"]
+  writeFileSync(file, JSON.stringify([...(JSON.parse(readFileSync(file, "utf8")) as string[]), ...words]))
+  return folder
+}
+
+it("a social channel's content commands, publishing on create, pass the command lint with no overrides", async () => {
+  const refuse = async (): Promise<never> => {
+    throw new Error("not read in a lint")
+  }
+  const app = {
+    command: "social",
+    appName: "social-cli",
+    envPrefix: "SOCIAL",
+    description: "synthetic",
+    version: "1.0.0",
+  }
+  const lint = await lintOf(
+    {
+      app,
+      commands: () => {
+        const holder = new Command("social").addCommand(commandsCommand(app))
+        addContentCommands(holder, {
+          app,
+          open: refuse,
+          publishes: { visibility: ["connections", "public"], attachments: ["link", "image", "video"] },
+          writesOverMcp: false,
+        })
+        return [...holder.commands, runsCommand(app)]
+      },
+    },
+    ["--allow-stale", "--baseline", relative(process.cwd(), socialBaseline())],
   )
 
   expect(`${lint.stdout}${lint.stderr}`).toMatch(/lint: ok/)

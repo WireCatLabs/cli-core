@@ -1,0 +1,301 @@
+import { mkdtempSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { describeProgram } from "@wirecat/cli-base/commands"
+import { Command } from "commander"
+import { afterEach, describe, expect, it } from "vitest"
+import { provide } from "../../cli/context.js"
+import { rememberAccount } from "../../cli/messenger/accounts.js"
+import { commandPermissions } from "../../cli/permission-keys.js"
+import { preview } from "../../cli/preview.js"
+import { toolsFromCommands } from "../../mcp/agent.js"
+import type { AppIdentity } from "../../ports/app.js"
+import type { Level } from "../../sends/permissions.js"
+import { type MessageStore, openStore } from "../../store/store.js"
+import { fakeContentPublisher, fakeContentSource } from "../testing/index.js"
+import { CONTENT_WRITE_DEFAULTS, CONTENT_WRITE_KEYS, type ContentPublishing, contentAlsoChecks } from "../writer.js"
+import { createPost } from "../writes.js"
+import { addContentCommands } from "./index.js"
+
+const APP: AppIdentity = {
+  command: "social",
+  appName: "example-social-cli",
+  envPrefix: "SOCIAL",
+  description: "synthetic",
+  version: "1.0.0",
+}
+const ACCOUNT = { provider: "fake-social", account: "member-1" }
+const NOW = Date.UTC(2026, 11, 5)
+const CHANNEL: ContentPublishing = { visibility: ["connections", "public"], attachments: ["link", "image", "video"] }
+
+const opened: MessageStore[] = []
+afterEach(async () => {
+  for (const store of opened.splice(0)) await store.close()
+})
+
+type Answer = { item: Record<string, unknown>; items: Record<string, unknown>[] }
+
+const mount = (root: Command, open: Parameters<typeof addContentCommands>[1]["open"]) =>
+  addContentCommands(root, { app: APP, open, publishes: CHANNEL, writesOverMcp: false, now: () => NOW })
+
+const setup = async (permissions: Record<string, Level> = {}, extraEnv: Record<string, string> = {}) => {
+  const home = mkdtempSync(join(tmpdir(), "content-publish-"))
+  const store = await openStore({ path: join(home, "store.db") })
+  opened.push(store)
+  const channel = fakeContentPublisher({ clock: () => NOW })
+  const env = { HOME: home, XDG_DATA_HOME: home, XDG_STATE_HOME: home, SOCIAL_STATE_DIR: home, ...extraEnv }
+  const files = mkdtempSync(join(tmpdir(), "content-files-"))
+  const file = (name: string, text: string) => {
+    const path = join(files, name)
+    writeFileSync(path, text)
+    return path
+  }
+  const cli = async (...args: string[]): Promise<Answer> => {
+    let data = ""
+    const root = new Command("social")
+      .exitOverride()
+      .configureOutput({ writeErr: () => undefined, writeOut: () => undefined })
+      .option("--json")
+      .option("--yes")
+    mount(root, async () => ({
+      account: ACCOUNT,
+      store,
+      env,
+      publishes: () => ({
+        publisher: channel.publisher,
+        app: APP,
+        env,
+        settings: () => ({ profile: "work", permissions, permissionSources: {} }),
+      }),
+    }))
+    provide(root, { streams: { data: (text: string) => (data += text), diagnostic: () => {} }, env } as never)
+    await root.parseAsync([...args, "--json"], { from: "user" })
+    return JSON.parse(data) as Answer
+  }
+  return { cli, channel, store, env, file, files }
+}
+
+describe("a channel that publishes on create", () => {
+  it("publishes once at the narrowest visibility, keeps the channel's answer, and lists it from the copy", async () => {
+    const { cli, channel, file } = await setup()
+    const text = file("post.md", "Version 2 is out (finally) #release")
+    const made = (await cli("posts", "create", "--text-file", text, "--yes")).item as {
+      operation_id: string
+      post: { external_id: string; status: string; visibility: string; excerpt: string }
+    }
+    expect(made.post).toMatchObject({ status: "published", visibility: "connections" })
+    expect(made.operation_id).toBeTruthy()
+    expect(channel.requests).toEqual(["publish"])
+    expect(channel.posts.get(made.post.external_id)).toMatchObject({ body: "Version 2 is out (finally) #release" })
+    const listed = (await cli("posts", "list")).items
+    expect(listed.map((one) => one.external_id)).toEqual([made.post.external_id])
+    expect((await cli("posts", "show", made.post.external_id)).item).toMatchObject({
+      visibility: "connections",
+      excerpt: "Version 2 is out (finally) #release",
+    })
+    await cli("posts", "create", "--text-file", text, "--visibility", "public", "--yes")
+    expect([...channel.posts.values()].map((one) => one.visibility)).toEqual(["connections", "public"])
+  })
+
+  it("carries one link, image or video, and refuses a wrong mix before the question", async () => {
+    const { cli, channel, file, files } = await setup()
+    const text = file("post.md", "Example")
+    const image = file("a.png", "not really a picture")
+    const video = file("a.mp4", "not really a video")
+    await cli("posts", "create", "--text-file", text, "--link", "https://example.com/a", "--title", "A", "--yes")
+    await cli("posts", "create", "--text-file", text, "--photo", image, "--photo-alt", "An example", "--yes")
+    await cli("posts", "create", "--video", video, "--yes")
+    expect([...channel.posts.values()].map((one) => one.link ?? one.media)).toEqual([
+      { url: "https://example.com/a", title: "A" },
+      { kind: "image", path: image, alt: "An example" },
+      { kind: "video", path: video },
+    ])
+    const refused = [
+      ["--photo", image, "--video", video],
+      ["--link", "https://example.com/a", "--photo", image],
+      ["--title", "A"],
+      ["--photo-alt", "An example"],
+      ["--photo", join(files, "missing.png")],
+      ["--link", "ftp://example.com/a", "--title", "A"],
+      ["--link", "https://example.com/a"],
+      ["--visibility", "everyone"],
+    ]
+    for (const args of refused)
+      await expect(cli("posts", "create", "--text-file", text, ...args, "--yes")).rejects.toMatchObject({
+        code: "validation_error",
+      })
+    await expect(cli("posts", "create", "--yes")).rejects.toMatchObject({ details: { reason: "content.empty" } })
+    expect(channel.requests).toEqual(["publish", "publish", "publish"])
+  })
+
+  it("never sends a create twice: a lost answer or a 5xx is outcome_unknown, a 4xx a refusal, and the copy holds none", async () => {
+    const { cli, channel, file } = await setup()
+    const text = file("post.md", "Example")
+    channel.loseNextAnswer()
+    await expect(cli("posts", "create", "--text-file", text, "--yes")).rejects.toMatchObject({
+      code: "outcome_unknown",
+      message: expect.stringMatching(/feed/),
+    })
+    channel.failNext(503)
+    await expect(cli("posts", "create", "--text-file", text, "--yes")).rejects.toMatchObject({
+      code: "outcome_unknown",
+    })
+    channel.failNext(422)
+    await expect(cli("posts", "create", "--text-file", text, "--yes")).rejects.toMatchObject({
+      code: "validation_error",
+    })
+    expect(channel.requests).toEqual(["publish", "publish", "publish"])
+    expect((await cli("posts", "list")).items).toEqual([])
+  })
+
+  it("deletes for good only with --allow-delete; the copy marks it deleted, and a post gone answers as deleted", async () => {
+    const { cli, channel, file } = await setup()
+    const id = (
+      (await cli("posts", "create", "--text-file", file("post.md", "Example"), "--yes")).item as {
+        post: { external_id: string }
+      }
+    ).post.external_id
+    await expect(cli("posts", "delete", id, "--yes")).rejects.toMatchObject({
+      details: { reason: "content.write-unsupported", param: "--allow-delete" },
+    })
+    expect((await cli("posts", "delete", id, "--allow-delete", "--yes")).item).toMatchObject({ deleted: true })
+    expect(channel.posts.size).toBe(0)
+    expect((await cli("posts", "show", id)).item).toMatchObject({ deleted: true })
+    await expect(cli("posts", "delete", id, "--allow-delete", "--yes")).rejects.toMatchObject({ code: "not_found" })
+    expect(channel.requests).toEqual(["publish", "remove"])
+  })
+
+  it("refuses update, publish --at-time and unpublish with the reason, and mounts no sync or remote read", async () => {
+    const { cli, channel } = await setup()
+    for (const args of [
+      ["update", "1", "--title", "A"],
+      ["publish", "1", "--at-time", "2027-01-01T09:00:00Z"],
+      ["unpublish", "1"],
+    ])
+      await expect(cli("posts", ...args)).rejects.toMatchObject({
+        code: "validation_error",
+        details: { reason: "content.write-unsupported" },
+      })
+    const root = new Command("social")
+    mount(root, () => Promise.reject(new Error("not opened")))
+    expect(root.commands.map((one) => one.name())).toEqual(["posts"])
+    expect(root.commands[0]?.commands.map((one) => one.name()).sort()).toEqual([
+      "create",
+      "delete",
+      "list",
+      "publish",
+      "show",
+      "unpublish",
+      "update",
+    ])
+    expect(channel.requests).toEqual([])
+  })
+
+  it("asks: no terminal and no --yes is confirmation_required, and nothing is sent", async () => {
+    const { cli, channel, file } = await setup()
+    await expect(cli("posts", "create", "--text-file", file("post.md", "Example"))).rejects.toMatchObject({
+      code: "confirmation_required",
+    })
+    expect(channel.requests).toEqual([])
+  })
+
+  it("leaves every post write off MCP servers and keeps the copy's reads", () => {
+    const root = new Command("social")
+    mount(root, () => Promise.reject(new Error("not opened")))
+    const tools = toolsFromCommands(describeProgram(root)).map(({ command }) => command)
+    expect(tools.sort()).toEqual(["posts list", "posts show"])
+  })
+})
+
+describe("the keys of a create that publishes", () => {
+  const permissions = commandPermissions({
+    extra: [...CONTENT_WRITE_KEYS],
+    alsoChecks: (path) => contentAlsoChecks(path, { publishesOnCreate: true }),
+    defaults: CONTENT_WRITE_DEFAULTS,
+  })
+  const commandOf = (verb: string) => {
+    const root = new Command("social")
+    mount(root, () => Promise.reject(new Error("not opened")))
+    const found = root.commands[0]?.commands.find((one) => one.name() === verb)
+    if (!found) throw new Error(`no posts ${verb}`)
+    return found
+  }
+  const previewed = (verb: string, levels: Record<string, Level> = {}) =>
+    preview(
+      commandOf(verb),
+      { permissions: levels, permissionSources: {}, profile: "work" } as never,
+      "social",
+      permissions,
+    )
+
+  it("--dry-run names posts.create with posts.publish, and posts.delete with posts.delete.force, all checked", () => {
+    expect(previewed("create").permission).toMatchObject({
+      key: "posts.create",
+      also: [{ key: "posts.publish", level: "ask" }],
+    })
+    expect(previewed("delete").permission).toMatchObject({
+      key: "posts.delete",
+      also: [{ key: "posts.delete.force", level: "ask" }],
+    })
+    expect(JSON.stringify(previewed("create").permission)).not.toContain("when")
+  })
+
+  it("deny on each key refuses its command with permission_error, in the preview and in the run, sending nothing", async () => {
+    for (const [verb, key] of [
+      ["create", "posts.create"],
+      ["create", "posts.publish"],
+      ["delete", "posts.delete"],
+      ["delete", "posts.delete.force"],
+    ] as const) {
+      expect(() => previewed(verb, { [key]: "deny" })).toThrow(expect.objectContaining({ code: "permission_error" }))
+      const { cli, channel, store, file } = await setup({ [key]: "deny" })
+      await store.content.save(ACCOUNT, "post", [{ externalId: "made-1", status: "published" }], NOW)
+      const args =
+        verb === "create"
+          ? ["posts", "create", "--text-file", file("post.md", "Example"), "--yes"]
+          : ["posts", "delete", "made-1", "--allow-delete", "--yes"]
+      await expect(cli(...args)).rejects.toMatchObject({ code: "permission_error" })
+      expect(channel.requests).toEqual([])
+    }
+  })
+})
+
+describe("SOCIAL_TOKEN with several profiles here", () => {
+  it("refuses a write, names the variable and never its value, and lets one profile write", async () => {
+    const { cli, channel, env, file } = await setup({}, { SOCIAL_TOKEN: "synthetic-token-value" })
+    const text = file("post.md", "Example")
+    rememberAccount(APP, "work", "member-1", env)
+    await cli("posts", "create", "--text-file", text, "--yes")
+    rememberAccount(APP, "home", "member-2", env)
+    const refused = cli("posts", "create", "--text-file", text, "--yes")
+    await expect(refused).rejects.toMatchObject({
+      code: "configuration_error",
+      details: { reason: "session.shared-token", profiles: ["home", "work"] },
+      message: expect.stringContaining("SOCIAL_TOKEN"),
+    })
+    await expect(refused).rejects.not.toMatchObject({ message: expect.stringContaining("synthetic-token-value") })
+    expect(channel.requests).toEqual(["publish"])
+  })
+})
+
+describe("a draft-first writer", () => {
+  it("is refused a link, a file and a visibility instead of dropping them", async () => {
+    const store = await openStore({ path: join(mkdtempSync(join(tmpdir(), "content-draft-")), "store.db") })
+    opened.push(store)
+    const source = fakeContentSource({ rows: {}, clock: () => NOW })
+    const context = {
+      store,
+      account: ACCOUNT,
+      ask: async () => {},
+      writes: {
+        writer: source.writer,
+        app: APP,
+        settings: () => ({ profile: "work", permissions: {}, permissionSources: {} }),
+      },
+    }
+    await expect(createPost(context, { body: "Example", visibility: "public" })).rejects.toMatchObject({
+      details: { reason: "content.write-unsupported" },
+    })
+    expect(source.requests).toEqual([])
+  })
+})

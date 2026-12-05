@@ -89,12 +89,14 @@ headings.
 | `config.unreadable` | `configuration_error` | the config file cannot be read |  |
 | `config.unrepairable` | `configuration_error` | the settings file's damage has more than one reading; nothing was changed, so it is fixed by hand |  |
 | `content.already-published` | `validation_error` | a published post cannot be scheduled; unpublish it first |  |
+| `content.attachment` | `validation_error` | a post carries one link, image or video, each a readable address or file |  |
 | `content.conflict` | `validation_error` | the post changed at the source since the last sync; sync, then write again |  |
 | `content.empty` | `validation_error` | a write names no field to set |  |
 | `content.get-unsupported` | `configuration_error` | the source cannot read one post, author or term by its id |  |
 | `content.lossy-body` | `validation_error` | the post's text holds blocks or embeds Markdown does not keep; --replace-body |  |
 | `content.schedule-past` | `validation_error` | a post is scheduled for a time to come, not one that passed |  |
 | `content.unlisted-held` | `validation_error` | a content id list would mark too much deleted, the sign-in read only part, or the site moved; nothing was |  |
+| `content.visibility` | `validation_error` | the visibility is not one the channel offers; details.param names the flag |  |
 | `content.write-unsupported` | `validation_error` | the source does not take this write, such as a deletion past the trash |  |
 | `context.read-budget` | `validation_error` | the selected context reads exceed their text or request allowance |  |
 | `contract.field` | `validation_error` | a field of the contract is not valid |  |
@@ -599,6 +601,7 @@ headings.
 | `session.duplicate` | `conflict` | another profile here already signs in to this account as this user |  |
 | `session.missing` | `authentication_error` | this profile is not signed in: no saved sign-in or API token |  |
 | `session.owner` | `validation_error` | an owner name is letters, digits, dot, dash and underscore |  |
+| `session.shared-token` | `configuration_error` | <PREFIX>_TOKEN signs in every profile, and several are here: a write could go out as the wrong account |  |
 | `session.unreadable` | `configuration_error` | the profile's stored secrets cannot be read; sign in again |  |
 | `sftp.auth-missing` | `configuration_error` | an SFTP connection needs a password or a private key |  |
 | `sftp.closed` | `validation_error` | the SFTP connection was closed before the operation |  |

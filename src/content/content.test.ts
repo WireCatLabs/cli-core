@@ -1,14 +1,16 @@
-import { mkdtempSync } from "node:fs"
+import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import type { MessageStore } from "../store/store.js"
 import { openStore } from "../store/store.js"
 import {
+  contentPublishContract,
   contentSourceContract,
   contentSyncContract,
   contentWriteContract,
   exampleContentRows,
+  fakeContentPublisher,
   fakeContentSource,
 } from "./testing/index.js"
 
@@ -63,6 +65,25 @@ describe("contentWriteContract over the fake blog", () => {
       loseNextAnswer: () => source.loseNextAnswer(),
       requests: () => source.requests.length,
       changeElsewhere: (id) => source.touch("post", id),
+    }
+  }))
+    it(name, run)
+})
+
+describe("contentPublishContract over the fake social channel", () => {
+  for (const { name, run } of contentPublishContract(() => {
+    const folder = mkdtempSync(join(tmpdir(), "content-files-"))
+    writeFileSync(join(folder, "a.png"), "not really a picture")
+    writeFileSync(join(folder, "a.mp4"), "not really a video")
+    const channel = fakeContentPublisher()
+    return {
+      publisher: channel.publisher,
+      visibility: "connections",
+      files: { image: join(folder, "a.png"), video: join(folder, "a.mp4") },
+      link: { url: "https://example.com/post", title: "Example" },
+      loseNextAnswer: () => channel.loseNextAnswer(),
+      failNext: (status) => channel.failNext(status),
+      requests: () => channel.requests.length,
     }
   }))
     it(name, run)

@@ -1,4 +1,6 @@
 export { type ContentManifestFake, type ContentManifestFakeOptions, contentManifestFake } from "./manifest-fake.js"
+export { type ContentPublishFixture, contentPublishContract } from "./publish-contract.js"
+export { type FakeContentPublisher, type FakeContentPublisherOptions, fakeContentPublisher } from "./publisher.js"
 export {
   exampleContentRows,
   type FakeContentRows,
