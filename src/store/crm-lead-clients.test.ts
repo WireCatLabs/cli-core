@@ -79,6 +79,36 @@ describe("a lead without a contact", () => {
     expect(kept).toEqual({ phone: null, phones: null })
   })
 
+  it("joins leads from one mobile only under one name, or none: two names there are a secretary's line", async () => {
+    const store = await open()
+    await callFrom(store, MOBILE)
+    await store.crm.saveItems(PORTAL, "lead", [
+      lead("1", { contactName: "Ivan Petrov", contactPhones: [MOBILE] }),
+      lead("2", { contactName: "Olga Smirnova", contactPhones: [MOBILE] }),
+    ])
+
+    const scan = await store.people.scanMatches()
+
+    expect(scan.merged).toEqual([])
+    expect((await personOf(store, `phone:${MOBILE}`))?.name).toBeNull()
+  })
+
+  it("joins a client's call to all of their leads, however many there are", async () => {
+    const store = await open()
+    await callFrom(store, MOBILE)
+    const leads = ["1", "2", "3", "4", "5", "6", "7"].map((id) =>
+      lead(id, { contactName: id === "7" ? null : "Ivan Petrov", contactPhones: [MOBILE] }),
+    )
+    await store.crm.saveItems(PORTAL, "lead", leads)
+
+    await store.people.scanMatches()
+
+    const caller = await personOf(store, `phone:${MOBILE}`)
+    expect(caller?.name).toBe("Ivan Petrov")
+    for (const { externalId } of leads)
+      expect((await personOf(store, `portal-a/lead/${externalId}`))?.uid).toBe(caller?.uid)
+  })
+
   it("joins no call on a landline, which a whole office answers", async () => {
     const store = await open()
     await callFrom(store, LANDLINE)
