@@ -445,7 +445,8 @@ export const oauthSessionCommand = upkeepCommand((options: OAuthSessionOptions):
       }
       streams.diagnostic(`Waiting for ${service}...\n`)
     }
-    const deadline = context.environment.deadline?.()
+    // Read inside `run()`: only the running command's deadline exists, and the code shown must not outlive it.
+    const endsBy = () => context.environment.deadline?.()?.endsAt
     const { scopes } = await context
       .run((events) =>
         device
@@ -453,7 +454,7 @@ export const oauthSessionCommand = upkeepCommand((options: OAuthSessionOptions):
               scopes: asked,
               show: showCode,
               ...(context.environment.sleep ? { sleep: context.environment.sleep } : {}),
-              ...(deadline ? { endsBy: deadline.endsAt } : {}),
+              ...(endsBy() === undefined ? {} : { endsBy: endsBy() as number }),
               accept: accept(events),
             })
           : keeper.signIn({

@@ -176,6 +176,18 @@ describe("oauthSessionCommand with a device sign-in", () => {
     expect(status.json.item).toMatchObject({ state: "saved", refresh_expires_at: expect.any(String) })
   })
 
+  it("shows and waits only as long as the run's --timeout, and names it when that ends the wait", async () => {
+    const { cli } = setup({ polls: ["pending"] })
+    const before = Date.now()
+    // Shorter than the 5 s poll interval, so the wait ends before the first poll and the test waits for nothing.
+    const ended = await cli(["personal", "session", "start", "--json", "--timeout", "3s"])
+    const shown = Date.parse(String(ended.steps.find((step) => step.event === "pairing_code")?.expires_at))
+    expect(shown).toBeLessThanOrEqual(Date.now() + 3_000)
+    expect(shown).toBeGreaterThanOrEqual(before)
+    expect(ended.error).toMatchObject({ reason: "oauth.timeout" })
+    expect(String(ended.error?.message)).toContain("--timeout")
+  })
+
   it("at a terminal shows the code before the page, and opens the page on Enter", async () => {
     const { cli, server, opened, stdin } = setup({ polls: ["pending", "approved"] }, { tty: true })
     stdin.write("\n")
