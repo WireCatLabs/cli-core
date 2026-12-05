@@ -5,7 +5,8 @@ import { about, count, reference, text, time, untrusted } from "./fields.js"
 
 /**
  * One result of `search all`: a message, a mail, a note, a calendar event, a phone call, a meeting passage, a deal, a lead, the text
- * of a downloaded CRM file, a tracker's issue, project or issue comment, or an invoice, payment, order, contract,
+ * of a downloaded CRM file, a tracker's issue, project or issue comment, a code host's change (a pull request), review,
+ * change comment or release, or an invoice, payment, order, contract,
  * subscription, product or wallet; a person, a tag, a topic, one of wcat's own projects, an organization, a memory, a
  * content post or a task.
  */
@@ -24,6 +25,10 @@ export const hit = v.strictObject({
     "issue",
     "project",
     "issue_comment",
+    "change",
+    "review",
+    "code_comment",
+    "release",
     ...BUSINESS_KINDS,
     "person",
     "tag",

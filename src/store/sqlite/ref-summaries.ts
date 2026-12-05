@@ -211,6 +211,33 @@ const READERS = {
       })} FROM w JOIN accounts a ON a.provider = w.k1 AND a.external_id = w.k2 ` +
       "JOIN tracker_items x ON x.account_id = a.id AND x.kind = w.k3 AND x.external_id = w.k4",
   },
+  // A review or a change comment is titled by its change, as `search all` titles their hits; a revision or a ref has no
+  // reader yet, so it reads as unavailable.
+  code: {
+    kind: "code",
+    sql: (body) =>
+      `${select({
+        title:
+          "CASE WHEN p.id IS NOT NULL THEN r.full_name || '#' || p.number || ' ' || p.title " +
+          "WHEN rl.id IS NOT NULL THEN r.full_name || ' ' || coalesce(rl.name, rl.tag_name) ELSE r.full_name END",
+        at:
+          "coalesce(rv.submitted_at, cm.external_updated_at, cm.external_created_at, ch.external_updated_at, " +
+          "rl.published_at, r.external_updated_at)",
+        provider: "a.provider",
+        account: "a.external_id",
+        deleted: "coalesce(ch.deleted_at, rv.deleted_at, cm.deleted_at, rl.deleted_at, r.deleted_at)",
+        body: bodyOr(body, "coalesce(rv.body, cm.body, ch.body, rl.body, r.description)"),
+      })} FROM w JOIN accounts a ON a.provider = w.k1 AND a.external_id = w.k2 ` +
+      "JOIN code_repositories r ON r.account_id = a.id AND r.external_id = w.k4 " +
+      "LEFT JOIN code_changes ch ON w.k3 = 'change' AND ch.repository_id = r.id AND ch.external_id = w.k5 " +
+      "LEFT JOIN code_reviews rv ON w.k3 = 'review' AND rv.account_id = a.id AND rv.external_id = w.k5 " +
+      "LEFT JOIN code_comments cm ON w.k3 = cm.kind || '-comment' AND cm.repository_id = r.id " +
+      "AND cm.external_id = w.k5 " +
+      "LEFT JOIN code_releases rl ON w.k3 = 'release' AND rl.repository_id = r.id AND rl.external_id = w.k5 " +
+      "LEFT JOIN code_changes p ON p.id = coalesce(ch.id, rv.change_id, " +
+      "CASE WHEN cm.commentable_type = 'code_change' THEN cm.commentable_id END) " +
+      "WHERE w.k3 = 'repository' OR coalesce(ch.id, rv.id, cm.id, rl.id) IS NOT NULL",
+  },
   meeting: {
     kind: "meeting",
     sql: (body) =>
@@ -392,6 +419,11 @@ const route = (reference: Reference): { reader: ReaderName; keys: SqlValue[] } |
       return { reader: "task", keys: [reference.id] }
     case "tracker":
       return { reader: "tracker", keys: [reference.provider, reference.account, reference.kind, reference.id] }
+    case "code":
+      return {
+        reader: "code",
+        keys: [reference.provider, reference.account, reference.kind, reference.repository, reference.id],
+      }
     case "entity":
       return undefined
     case "folder": {
@@ -460,7 +492,7 @@ const runReader = (
 const toolOf = (provider: string | null) => (provider === null ? null : (providerNamed(provider)?.command ?? null))
 
 const refOfAccount = (reference: Reference): { provider: string | null; account: string | null } =>
-  reference.type === "message" || reference.type === "chat" || reference.type === "tracker"
+  reference.type === "message" || reference.type === "chat" || reference.type === "tracker" || reference.type === "code"
     ? { provider: reference.provider, account: reference.account }
     : reference.type === "contact"
       ? { provider: reference.provider, account: null }
@@ -515,7 +547,8 @@ const titleOf = (kind: RefSummaryKind, reference: Reference, found: Found): stri
 
 const inOf = (kind: RefSummaryKind, found: Found): string | null =>
   found.holder ??
-  ((kind === "chat" || kind === "contact" || kind === "document" || kind === "tracker") && found.provider !== null
+  ((kind === "chat" || kind === "contact" || kind === "document" || kind === "tracker" || kind === "code") &&
+  found.provider !== null
     ? providerLabel(found.provider)
     : null)
 

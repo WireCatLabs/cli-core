@@ -351,6 +351,7 @@ const READS: Record<Kind, string> = {
   events: "calendar events — no search reads them yet",
   crm: "CRM deals and leads — search all reads them",
   tracker: "a tracker's issues, projects and comments — search all reads them",
+  code: "a code host's pull requests, reviews, comments and releases — search all reads them",
 }
 
 /**

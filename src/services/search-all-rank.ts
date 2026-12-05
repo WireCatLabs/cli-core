@@ -78,6 +78,35 @@ export const fusedLane = (
   return [...fused.values()].sort((a, b) => b.score - a.score).map(({ item }) => item)
 }
 
+/**
+ * One hit per item, best first: the copies other sign-ins hold of one item (`items` maps a hit's ref to the item, for a
+ * provider whose ids name one item across its accounts) join the best-placed one, which names every account and takes
+ * the best cosine and every way any was found.
+ */
+export const oneHitPerItem = (
+  ordered: SearchAllRecordItem[],
+  cosines: Map<string, number>,
+  items: Map<string, string>,
+): SearchAllRecordItem[] => {
+  const kept = new Map<string, SearchAllRecordItem>()
+  for (const hit of ordered) {
+    const key = items.get(hit.ref) ?? hit.ref
+    const held = kept.get(key)
+    if (!held) {
+      kept.set(key, hit)
+      continue
+    }
+    held.accounts = [...(held.accounts ?? [held.account]), hit.account]
+    held.foundBy = (["words", "meaning"] as const).filter((by) =>
+      [held, hit].some(({ foundBy }) => foundBy.includes(by)),
+    )
+    const cosine = cosines.get(hit.ref)
+    if (cosine !== undefined && cosine > (cosines.get(held.ref) ?? Number.NEGATIVE_INFINITY))
+      cosines.set(held.ref, cosine)
+  }
+  return [...kept.values()]
+}
+
 /** Passages of one meeting share its `ref`, the reference evidence cites; each is still a hit of its own. */
 const hitKey = (item: SearchAllItem): string =>
   item.kind === "meeting" ? `${item.ref}\u0000${item.scope}\u0000${item.id}` : item.ref

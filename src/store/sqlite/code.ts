@@ -15,6 +15,14 @@ import type { CacheDatabase } from "../driver.js"
 import type { AccountKey } from "../types.js"
 import { accountPk, findAccountPk } from "./accounts.js"
 import {
+  type CodeDiscussion,
+  type CodeReleaseView,
+  codeDiscussion,
+  codeParentChange,
+  codeRelease,
+} from "./code-discussion.js"
+import { type CodeHit, type CodeSearch, findCode } from "./code-find.js"
+import {
   type CodeRoundEnd,
   finishCodeRound,
   queueReviews,
@@ -52,7 +60,16 @@ import type { StoreContext } from "./open.js"
 import { syncStateOf, writeState } from "./sync.js"
 import { read, write } from "./transaction.js"
 
-export type { CodeQueued, CodeQueueFilter, CodeRoundEnd, CodeTask }
+export type {
+  CodeDiscussion,
+  CodeHit,
+  CodeQueued,
+  CodeQueueFilter,
+  CodeReleaseView,
+  CodeRoundEnd,
+  CodeSearch,
+  CodeTask,
+}
 
 export type CodeRepositoryStatus = "active" | "inaccessible" | "out-of-scope"
 
@@ -255,6 +272,21 @@ export interface CodeStore {
   changeParts(key: AccountKey, repository: string, numberOrId: string): Promise<CodeChangeParts | undefined>
   /** By its number in the repository (`431`, `#431`) or the provider's id. */
   change(key: AccountKey, repository: string, numberOrId: string): Promise<CodeStored<CodeChange> | undefined>
+  /**
+   * Live changes, reviews, change comments and releases of active repositories by their words; words only, no
+   * meaning yet. `capped`: an index offered more rows than are read for one search.
+   */
+  find(search: CodeSearch): Promise<{ items: CodeHit[]; hasMore: boolean; capped?: true }>
+  /** What was said on a change (`CodeStored.id` from `change`): its author, live reviews and comments. */
+  discussion(key: AccountKey, change: number): Promise<CodeDiscussion | undefined>
+  /** The id of the change a review or a change comment is on, in the repository (its external id). */
+  parentChange(
+    key: AccountKey,
+    repository: string,
+    item: { review: string } | { comment: string; kind: CodeComment["kind"] },
+  ): Promise<string | undefined>
+  /** A release by its id in the repository (its external id), deleted ones too. */
+  release(key: AccountKey, repository: string, id: string): Promise<CodeReleaseView | undefined>
 }
 
 type Row = Record<string, unknown>
@@ -404,6 +436,20 @@ export const codeStoreOver = (context: StoreContext): CodeStore => {
   }
 
   return {
+    find: (search) => findCode(context, search),
+    discussion: async (key, change) =>
+      reading(
+        key,
+        (accountId) =>
+          database.prepare("SELECT 1 FROM code_changes WHERE id = ? AND account_id = ?").get(change, accountId)
+            ? codeDiscussion(database, change)
+            : undefined,
+        undefined,
+      ),
+    parentChange: async (key, repository, item) =>
+      reading(key, (accountId) => codeParentChange(database, accountId, repository, item), undefined),
+    release: async (key, repository, id) =>
+      reading(key, (accountId) => codeRelease(database, accountId, repository, id), undefined),
     save: async (key, stream, repository, records, now, state = {}) =>
       writing(key, (account) => {
         const changed = saveCodeRecords(database, account, stream, repository, records, now)

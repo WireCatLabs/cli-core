@@ -23,6 +23,7 @@ export {
   forbiddenCodeField,
   withoutForbiddenCodeFields,
 } from "../domain/code.js"
+export { addCodeCommands, type CodeCommandOptions, type CodeRun } from "./cli/index.js"
 export type {
   CodeCallContext,
   CodeChanges,

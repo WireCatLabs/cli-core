@@ -397,6 +397,11 @@ const ALL_HIT_UNTRUSTED: Record<HitItem["kind"], string[] | undefined> = {
   issue: ["title", "excerpt", "sender_name"],
   project: ["title", "excerpt"],
   issue_comment: ["title", "excerpt", "sender_name"],
+  // A pull request and what is said on it: written by whoever the repository lets in.
+  change: ["title", "excerpt", "sender_name"],
+  review: ["title", "excerpt", "sender_name"],
+  code_comment: ["title", "excerpt", "sender_name"],
+  release: ["title", "excerpt", "sender_name"],
   ...BUSINESS_UNTRUSTED,
   // A person's name and contact come from their own messages and address books.
   person: ["title", "excerpt"],
