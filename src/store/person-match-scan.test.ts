@@ -603,7 +603,8 @@ describe("scores on one scale (NEED-2529)", () => {
 describe("a meeting guest's typed address", () => {
   it("is proposed for the one person who has it, and the owner's confirm moves only the guest", async () => {
     const store = await open()
-    await store.people.savePeople(WORK, [{ id: "contact/20", name: "Alice Example", email: "alice@example.com" }])
+    // Another name than the guest's: one first and last name alone joins two people (the 2026-12-03 ruling).
+    await store.people.savePeople(WORK, [{ id: "contact/20", name: "Alice Contact", email: "alice@example.com" }])
     const meeting = sampleMeeting()
     meeting.meeting.accountId = await store.accounts.saveAccount({ provider: "zoom", account: "me" }, { name: null })
     await store.meetings.saveMeeting(meeting)

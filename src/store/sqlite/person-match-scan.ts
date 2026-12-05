@@ -28,7 +28,7 @@ const MOST_SHARING = 6
 const CURSOR = "people.scan"
 
 /** Raised when a rule changes what a pass finds in values nobody touched: the next pass then reads everything once. */
-const RULES = 9
+const RULES = 10
 
 /**
  * A shared mailbox says little alone, so its proposal is scored by what else the two people have in common.
@@ -67,8 +67,17 @@ export const phonePairJoins = (phone: string, holders: Holder[]): boolean =>
  * Holders that each come from a different source are one human seen by each of them (their CRM card, their
  * WhatsApp, their call), not people on one line, however many person rows they still are.
  */
-export const oneHolderPerSource = (holders: Holder[]): boolean =>
-  new Set(holders.map(({ list }) => list)).size === holders.length
+export const oneHolderPerSource = (holders: Holder[]): boolean => {
+  const lists = holders.map(({ list }) => list)
+  const counted = lists.filter((list, at) => !isLeadList(list) || lists.indexOf(list) === at)
+  return new Set(counted).size === counted.length
+}
+
+/**
+ * A CRM's leads without a contact, `<account>/lead/<id>`: one client asks again and again from one number, so two of
+ * its leads on one number are that client, not a company's line.
+ */
+const isLeadList = (list: string): boolean => list.endsWith("/lead/")
 
 /** Safe option until the owner rules: an address more than two people have is shared, so it proposes. */
 const addressGroupJoins = (people: number): boolean => people <= 2
@@ -97,7 +106,13 @@ export const sharedLine = (context: StoreContext, holders: Holder[]): boolean =>
   if (holders.some(({ company }) => company)) return true
   const seen = new Map<string, number>()
   for (const { identity, provider, list } of holders) {
-    if (provider === "email" || provider === "phone" || BARE_INTERNATIONAL_PROVIDERS.includes(provider)) continue
+    if (
+      provider === "email" ||
+      provider === "phone" ||
+      BARE_INTERNATIONAL_PROVIDERS.includes(provider) ||
+      isLeadList(list)
+    )
+      continue
     const person = personOf(context, identity)
     const before = seen.get(list)
     if (before !== undefined && person !== undefined && before !== person) return true

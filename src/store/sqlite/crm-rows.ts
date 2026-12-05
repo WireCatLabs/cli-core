@@ -68,7 +68,7 @@ export const PERSON_RECORD = "crm.person"
 export const crmIdentityId = (
   key: AccountKey,
   externalId: string,
-  type: "contact" | "user" | "handle" | "person" = "contact",
+  type: "contact" | "user" | "handle" | "person" | "lead" = "contact",
 ): string => `${idPart(key.account)}/${type}/${idPart(externalId)}`
 
 /**
