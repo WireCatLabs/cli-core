@@ -38,6 +38,7 @@ import { importAccounts, notesScopeOf, searchNotes } from "./notes-search.js"
 import { searchBusiness } from "./search-all-business.js"
 import { type CodeHitKind, codeLane } from "./search-all-code.js"
 import { type MeetingAccountCoverage, type MeetingSearchItem, meetingLane } from "./search-all-meetings.js"
+import { newerFirst } from "./search-all-newer.js"
 import { type HeldPeriods, heldPeriodsOf } from "./search-all-periods.js"
 import {
   type Named,
@@ -962,7 +963,7 @@ export const searchAll = async (
         command: [command, "store migrate"].filter(Boolean).join(" "),
       }
     : undefined
-  const merged = oneList(await withMeetingDocuments(store, lists, meetingAccountsRead), cosines, !discover)
+  const merged = newerFirst(oneList(await withMeetingDocuments(store, lists, meetingAccountsRead), cosines, !discover))
   const found = new Map(merged.map((item) => [item.ref, item]))
   const top = personHits.map((item) => found.get(item.ref) ?? item)
   const refs = new Set(top.map(({ ref }) => ref))
