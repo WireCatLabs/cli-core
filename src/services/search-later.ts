@@ -1,10 +1,14 @@
 import { normalize } from "../store/normalize.js"
 import type { LaterIndex, LaterRow } from "../store/store.js"
 
-/** A record written after a hit that may correct it: the next message in its chat, or one sharing its rare terms. */
+/**
+ * A record written after a hit that may correct it: the next message in its chat, the last mail of its thread, the
+ * newest document under its title, or one sharing its rare terms.
+ */
 export interface LaterItem {
   ref: string
-  kind: LaterRow["kind"]
+  /** A mail is a `message` here, as its `msg:` ref says: the hit's output schema names these two kinds. */
+  kind: "message" | "document"
   timestamp: string
   excerpt: string
 }
@@ -49,6 +53,24 @@ export const laterTerms = (text: string): Set<string> =>
 
 const DAY_MS = 86_400_000
 
+/** A title this short ("Notes", "Plan") names many unrelated documents, not one thing kept in versions. */
+const SAME_TITLE_WORDS = 3
+
+/**
+ * The newest record that is the anchor itself, rewritten: the last mail of its thread, or the newest document under
+ * its title. A reply or a new version can come months later, so no 30-day window: latest wins. Agents answered from
+ * an older record while a newer one on the same matter existed (wcat-3.10.31-failures, 2026-12-05), and `later` read
+ * no mail at all.
+ */
+const newestOfSame = async (index: LaterIndex, anchor: LaterRow, now: number): Promise<LaterRow | undefined> => {
+  const window = { after: anchor.at, until: now }
+  if (anchor.kind === "mail" && anchor.thread !== undefined)
+    return await index.newestOfSame({ thread: anchor.thread, ...window })
+  const title = anchor.kind === "document" ? anchor.title?.trim() : undefined
+  if (title && tokens(title).length >= SAME_TITLE_WORDS) return await index.newestOfSame({ title, ...window })
+  return undefined
+}
+
 /**
  * The later records of one hit, oldest first: at most one next message in its chat, and records sharing
  * two rare terms with it, or one held by at most two records. One words lookup and one chat lookup at most.
@@ -79,12 +101,17 @@ const laterOf = async (
   const next = inChat.find((row) => !skip.has(row.ref))
   const rows = new Map(byWords.filter((row) => !skip.has(row.ref) && related(row)).map((row) => [row.ref, row]))
   if (next) rows.set(next.ref, next)
-  return [...rows.values()]
+  const same = await newestOfSame(index, anchor, now)
+  const kept = [...rows.values()].sort((a, b) => a.at - b.at)
+  const picked =
+    same && !skip.has(same.ref)
+      ? [same, ...kept.filter(({ ref }) => ref !== same.ref).slice(0, LATER_ITEMS - 1)]
+      : kept.slice(0, LATER_ITEMS)
+  return picked
     .sort((a, b) => a.at - b.at)
-    .slice(0, LATER_ITEMS)
     .map((row) => ({
       ref: row.ref,
-      kind: row.kind,
+      kind: row.kind === "document" ? "document" : "message",
       timestamp: new Date(row.at).toISOString(),
       excerpt: row.text.replace(/\s+/gu, " ").trim().slice(0, EXCERPT_CHARS),
     }))

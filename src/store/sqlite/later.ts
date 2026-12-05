@@ -1,15 +1,20 @@
 import { withoutFrontMatter } from "../../documents/front-matter.js"
 import { formatLocator, isLocator, parseLocator } from "../../domain/locator.js"
 import type { CacheDatabase, SqlValue } from "../driver.js"
+import { normalize } from "../normalize.js"
 
-/** A message or a document `search all --later` reads: the hit itself, or a record written after it. */
+/** A message, a mail or a document `search all --later` reads: the hit itself, or a record written after it. */
 export interface LaterRow {
   ref: string
-  kind: "message" | "document"
+  kind: "message" | "mail" | "document"
   at: number
   text: string
   /** A message's chat, so the next message in it can be told apart. */
   chat?: number
+  /** A mail's thread, so a newer mail in it can be found however late it came. */
+  thread?: number
+  /** A document's title, so a newer copy under the same title can be found. */
+  title?: string
 }
 
 /** Each method is one SQL statement. @experimental */
@@ -18,45 +23,62 @@ export interface LaterIndex {
   anchors(refs: readonly string[]): Promise<Map<string, LaterRow>>
   /** How many records of every words index hold each word, from the indexes' vocabularies. */
   docs(words: readonly string[]): Promise<Map<string, number>>
-  /** Messages and documents after `after` up to `until` holding any of `terms`, oldest first. */
+  /** Messages, mail and documents after `after` up to `until` holding any of `terms`, oldest first. */
   newer(asked: { terms: readonly string[]; after: number; until: number; limit: number }): Promise<LaterRow[]>
   /** The messages of `chat` after `after` up to `until`, oldest first. */
   nextInChat(asked: { chat: number; after: number; until: number; limit: number }): Promise<LaterRow[]>
+  /**
+   * The newest record after `after` up to `until` that is the same thing as the anchor: a mail of its thread, or a
+   * document under its title (`title`, compared without case).
+   */
+  newestOfSame(asked: { thread?: number; title?: string; after: number; until: number }): Promise<LaterRow | undefined>
 }
 
 const WORD_TABLES = ["message_words", "document_words", "note_words", "email_words"] as const
 const DOCUMENT_AT = "coalesce(d.external_updated_at, d.updated_at)"
+const MAIL_AT = "coalesce(e.sent_at, e.received_at)"
 const MESSAGES =
   "SELECT 'message' AS kind, m.id, m.sent_at AS at, m.text, m.chat_id AS chat, m.external_id AS message, " +
-  "c.external_id AS chat_ref, a.provider, a.external_id AS account FROM messages m " +
+  "c.external_id AS chat_ref, a.provider, a.external_id AS account, NULL AS thread, NULL AS title FROM messages m " +
   "JOIN chats c ON c.id = m.chat_id JOIN accounts a ON a.id = m.account_id"
+const MAILS =
+  `SELECT 'mail' AS kind, e.id, ${MAIL_AT} AS at, ` +
+  "coalesce(e.subject, '') || char(10) || coalesce(e.body_text, e.snippet, '') AS text, NULL AS chat, " +
+  "e.external_id AS message, t.external_id AS chat_ref, a.provider, a.external_id AS account, " +
+  "e.email_thread_id AS thread, NULL AS title FROM emails e " +
+  "JOIN email_threads t ON t.id = e.email_thread_id JOIN accounts a ON a.id = e.account_id"
 const DOCUMENTS =
   `SELECT 'document' AS kind, d.id, ${DOCUMENT_AT} AS at, d.body AS text, NULL AS chat, NULL AS message, ` +
-  "NULL AS chat_ref, NULL AS provider, NULL AS account FROM documents d"
+  "NULL AS chat_ref, NULL AS provider, NULL AS account, NULL AS thread, d.title AS title FROM documents d"
+
+/** A document search shows: not deleted, not a folder, not a catalog entry switched off. */
+const LIVE_DOCUMENT =
+  "d.deleted_at IS NULL AND d.kind <> 'folder' AND coalesce(json_extract(d.metadata, '$.catalog.active'), 1) = 1"
+
+const titleWords = (title: string) => (normalize(title).match(/[\p{L}\p{N}]+/gu) ?? []).join(" ")
 
 const phraseOf = (term: string) => `"${term.replaceAll('"', '""')}"`
 const marks = (n: number) => Array.from({ length: n }, () => "?").join(", ")
 
-const rowOf = (row: Record<string, unknown>): LaterRow =>
-  row.kind === "message"
-    ? {
-        ref: formatLocator({
-          provider: String(row.provider),
-          account: String(row.account),
-          chat: String(row.chat_ref),
-          message: String(row.message),
-        }),
-        kind: "message",
-        at: Number(row.at),
-        text: String(row.text ?? ""),
-        chat: Number(row.chat),
-      }
-    : {
-        ref: `document:${row.id}`,
-        kind: "document",
-        at: Number(row.at),
-        text: withoutFrontMatter(String(row.text ?? "")),
-      }
+const rowOf = (row: Record<string, unknown>): LaterRow => {
+  if (row.kind === "document")
+    return {
+      ref: `document:${row.id}`,
+      kind: "document",
+      at: Number(row.at),
+      text: withoutFrontMatter(String(row.text ?? "")),
+      ...(row.title == null ? {} : { title: String(row.title) }),
+    }
+  const ref = formatLocator({
+    provider: String(row.provider),
+    account: String(row.account),
+    chat: String(row.chat_ref),
+    message: String(row.message),
+  })
+  return row.kind === "mail"
+    ? { ref, kind: "mail", at: Number(row.at), text: String(row.text ?? ""), thread: Number(row.thread) }
+    : { ref, kind: "message", at: Number(row.at), text: String(row.text ?? ""), chat: Number(row.chat) }
+}
 
 export const laterIndexOver = (database: CacheDatabase): LaterIndex => ({
   anchors: async (refs) => {
@@ -71,6 +93,11 @@ export const laterIndexOver = (database: CacheDatabase): LaterIndex => ({
           "AND w.message = m.external_id WHERE m.deleted_at IS NULL",
       )
       for (const at of messages) values.push(at.provider, at.account, at.chat, at.message)
+      // A mail's ref has a message's shape; the same `w` finds it among the emails.
+      parts.push(
+        `${MAILS} JOIN w ON w.provider = a.provider AND w.account = a.external_id AND w.chat = t.external_id ` +
+          "AND w.message = e.external_id WHERE e.deleted_at IS NULL",
+      )
     }
     if (documents.length) {
       parts.push(`${DOCUMENTS} WHERE d.id IN (${marks(documents.length)}) AND d.deleted_at IS NULL`)
@@ -102,11 +129,37 @@ export const laterIndexOver = (database: CacheDatabase): LaterIndex => ({
       .prepare(
         `SELECT * FROM (${MESSAGES} WHERE m.id IN (SELECT rowid FROM message_words WHERE message_words MATCH ?) ` +
           "AND m.sent_at > ? AND m.sent_at <= ? AND m.deleted_at IS NULL UNION ALL " +
+          `${MAILS} WHERE e.id IN (SELECT rowid FROM email_words WHERE email_words MATCH ?) ` +
+          `AND ${MAIL_AT} > ? AND ${MAIL_AT} <= ? AND e.deleted_at IS NULL AND coalesce(e.draft, 0) = 0 UNION ALL ` +
           `${DOCUMENTS} WHERE d.id IN (SELECT rowid FROM document_words WHERE document_words MATCH ?) ` +
           `AND ${DOCUMENT_AT} > ? AND ${DOCUMENT_AT} <= ? AND d.deleted_at IS NULL) ORDER BY at, id LIMIT ?`,
       )
-      .all(match, after, until, match, after, until, limit)
+      .all(match, after, until, match, after, until, match, after, until, limit)
       .map(rowOf)
+  },
+  newestOfSame: async ({ thread, title, after, until }) => {
+    if (thread !== undefined) {
+      const row = database
+        .prepare(
+          `${MAILS} WHERE e.email_thread_id = ? AND ${MAIL_AT} > ? AND ${MAIL_AT} <= ? AND e.deleted_at IS NULL ` +
+            `AND t.deleted_at IS NULL AND coalesce(e.draft, 0) = 0 ORDER BY ${MAIL_AT} DESC, e.id DESC LIMIT 1`,
+        )
+        .get(thread, after, until)
+      return row ? rowOf(row) : undefined
+    }
+    if (title === undefined) return undefined
+    // Titles are compared as search reads them, in any script and spacing, which SQL's lower() cannot do; only the
+    // titles of documents written in the window are read.
+    const wanted = titleWords(title)
+    const newest = database
+      .prepare(
+        `SELECT d.id, d.title FROM documents d WHERE ${DOCUMENT_AT} > ? AND ${DOCUMENT_AT} <= ? AND ${LIVE_DOCUMENT} ` +
+          `AND d.title IS NOT NULL ORDER BY ${DOCUMENT_AT} DESC, d.id DESC`,
+      )
+      .all(after, until)
+      .find((row) => titleWords(String(row.title)) === wanted)
+    const row = newest ? database.prepare(`${DOCUMENTS} WHERE d.id = ?`).get(Number(newest.id)) : undefined
+    return row ? rowOf(row) : undefined
   },
   nextInChat: async ({ chat, after, until, limit }) =>
     database
