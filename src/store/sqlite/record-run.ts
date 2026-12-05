@@ -39,8 +39,9 @@ export interface RunOptions {
   onIssue?: (error: IngestError) => void
   /**
    * The run read these parts of the source whole: after the last chunk, a record whose every part is among them and
-   * none lists it anymore is deleted as a sent `delete` is. A part is held, dropping nothing, when a record from it
-   * was refused, or, beyond `allowDeletions`, when it listed nothing or would drop more than half of ten or more.
+   * none lists it anymore is deleted as a sent `delete` is; a record the run refused is not. Beyond `allowDeletions`,
+   * a part is held, dropping nothing, when it had unread rows, listed nothing or would drop more than half of ten or
+   * more.
    */
   complete?: CompleteRun
 }
@@ -138,13 +139,11 @@ export const recordRunOver = (context: StoreContext, writes: ReturnType<typeof r
         else truncated = true
         if (onIssue) outsideRehearsal(() => onIssue(error))
       }
-      const refusedUnits = new Set<string>()
-      let carrying: readonly string[] = []
       const refused = (error: IngestError) => {
         counts.refused += 1
-        for (const unit of carrying) refusedUnits.add(unit)
         issue(error)
       }
+      const refusedBefore = new Set<string>()
       const unitsOf = database.prepare("SELECT units FROM records WHERE id = ?")
       const setUnits = database.prepare("UPDATE records SET units = ? WHERE id = ?")
       // Beside the record, not in its fields: a part that lists it too changes neither its fingerprint nor its time.
@@ -182,10 +181,12 @@ export const recordRunOver = (context: StoreContext, writes: ReturnType<typeof r
           const written: number[] = []
           const changed: number[] = []
           for (const { index, record, errors: before, units = [] } of batch) {
-            carrying = units
             if (before?.length) {
-              refused(before[0] as IngestError)
-              for (const error of before.slice(1)) issue(error)
+              counts.refused += 1
+              for (const error of before) issue(error)
+              // A record the sweep must not take for one its source dropped: it was listed, just not read.
+              if (typeof record?.type === "string" && typeof record.external_id === "string")
+                refusedBefore.add(`${record.type}\0${record.external_id}`)
               continue
             }
             const identity = `${record.type}\0${record.external_id}`
@@ -269,8 +270,7 @@ export const recordRunOver = (context: StoreContext, writes: ReturnType<typeof r
         }
       }
       if (batch.length > 0) takeChunk(batch)
-      carrying = []
-      const swept = sweep?.(table, { refused: refusedUnits, chunk, from: seen, take: takeChunk })
+      const swept = sweep?.(table, { refused: refusedBefore, chunk, from: seen, take: takeChunk })
       return read(database, () => {
         // Read in pages by `idx` until the list is full: the driver offers no cursor, and a run may hold millions.
         const listed = <T>(from: string, where: string, of: (row: Row) => T | null, order = "run.idx"): T[] => {

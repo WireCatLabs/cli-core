@@ -2874,7 +2874,7 @@ What a source said about one of its records (a payment row of a sheet, a deal of
 | `updated_at` | integer | not null |  | when this row last changed here |
 | `deleted_at` | integer |  |  | gone at the source; sync never hard-deletes |
 | `created_entity` | integer | not null |  | 1 when this record created its entity: made by the import |
-| `units` | text |  |  | JSON array: the parts of the source that listed it (a LinkedIn file or snapshot domain); a complete import deletes it once every one of them was read and none lists it. Null: never swept |
+| `units` | text |  |  | JSON array: the parts of the source that listed it (a LinkedIn file or snapshot domain). A complete import deletes it once every one of them was read and none lists it. Null: never swept |
 
 *Keys and indexes:* `UNIQUE (account_id, type, external_id)`, `INDEX (account_id, batch_id)`, `INDEX (entity_type, entity_id)`
 

@@ -224,35 +224,57 @@ describe("a complete import holds a part", () => {
     expect(await live()).toHaveLength(100)
   })
 
-  it("from which a record was refused, whatever the count, and only that part", async () => {
+  it("with rows that could not be read, until allowDeletions covers it", async () => {
+    const { run, live } = await fixture()
+    await run(listedBy("A", ["a1", "a2", "a3"]), { units: ["A"] })
+
+    const receipt = await run(["a1@A"], { units: [], unread: ["A"], allowDeletions: 1 })
+    expect(receipt.sweep?.units[0]?.held).toContain("could not be read")
+    expect(await live()).toEqual(["a1", "a2", "a3"])
+    await run(["a1@A"], { units: [], unread: ["A"], allowDeletions: 2 })
+    expect(await live()).toEqual(["a1"])
+  })
+})
+
+describe("a complete import never deletes a record it took but could not write", () => {
+  it("refused before the store, though the part that listed it before dropped it", async () => {
     const { store, now, live } = await fixture()
-    const both = itemsOf([...listedBy("A", ["a1", "a2"]), ...listedBy("B", ["b1", "b2"])])
-    await store.records.run(SOURCE, both, { complete: { units: ["A", "B"], since: now() } })
+    await store.records.run(SOURCE, itemsOf(["r@B", "b@B", "a@A"]), { complete: { units: ["A", "B"], since: now() } })
 
     const broken: RunItem = {
+      ...(itemsOf(["r@A"])[0] as RunItem),
       index: 2,
-      record: upsert("person", "bad", {}),
-      units: ["A"],
       errors: [{ pointer: "/records/2", code: "record.invalid", message: "not a record" }],
     }
-    const receipt = await store.records.run(SOURCE, [...itemsOf(["a1@A", "b1@B"]), broken], {
-      complete: { units: ["A", "B"], since: now(), allowDeletions: 100 },
+    const receipt = await store.records.run(SOURCE, [...itemsOf(["a@A", "b@B"]), broken], {
+      complete: { units: ["A", "B"], since: now() },
     })
-    expect(receipt.refused).toBe(1)
-    expect(receipt.sweep?.units.map(({ unit, held }) => [unit, held === undefined])).toEqual([
-      ["A", false],
-      ["B", true],
-    ])
-    expect(await live()).toEqual(["a1", "a2", "b1"])
+    expect(receipt).toMatchObject({ refused: 1, deleted: 0, sweep: { deleted: 0 } })
+    expect(await live()).toEqual(["a", "b", "r"])
   })
 
-  it("with rows that could not be read", async () => {
-    const { run, live } = await fixture()
-    await run(listedBy("A", ["a1", "a2"]), { units: ["A"] })
+  it("refused by the store, and reports only what it deleted", async () => {
+    const { store, now, live } = await fixture()
+    const at = (revision: number): RunItem => ({
+      index: 0,
+      record: upsert("person", "r", { name: "R" }, { revision }),
+      units: ["A"],
+    })
+    await store.records.run(SOURCE, [at(5), ...itemsOf(["a@A"])], { complete: { units: ["A"], since: now() } })
 
-    const receipt = await run(["a1@A"], { units: [], unread: ["A"], allowDeletions: 100 })
-    expect(receipt.sweep?.units[0]?.held).toContain("could not be read")
-    expect(await live()).toEqual(["a1", "a2"])
+    const receipt = await store.records.run(SOURCE, [at(1), ...itemsOf(["b@A"])], {
+      complete: { units: ["A"], since: now() },
+    })
+    expect(receipt).toMatchObject({ refused: 1, deleted: 1, sweep: { deleted: 1 } })
+    expect(await live()).toEqual(["b", "r"])
+  })
+
+  it("listed by a caller that named no part", async () => {
+    const { store, now, live } = await fixture()
+    await store.records.run(SOURCE, itemsOf(["a@A", "b@A"]), { complete: { units: ["A"], since: now() } })
+
+    await store.records.run(SOURCE, itemsOf(["a@A", "b"]), { complete: { units: ["A"], since: now() } })
+    expect(await live()).toEqual(["a", "b"])
   })
 })
 
@@ -376,6 +398,15 @@ describe("a complete LinkedIn snapshot", () => {
     const receipt = await sync([...without(pages, "INBOX"), broken])
     expect(receipt.sweep?.units.find(({ unit }) => unit === "messages.csv")?.held).toContain("could not be read")
     expect(await counts()).toEqual({ person: 94, organization: 39, message: 56 })
+  })
+
+  it("holds a file that lost more than half of its records, while the other files still sweep", async () => {
+    const { sync, counts } = await linkedin()
+    await sync(snapshot())
+
+    const receipt = await sync(snapshot({ connections: 15, invitations: 14 }))
+    expect(receipt.sweep?.units.find(({ unit }) => unit === "Connections.csv")?.held).toContain("--allow-deletions 50")
+    expect(await counts()).toEqual({ ...FULL, person: 94, message: 55 })
   })
 
   it("is not held by an invitation sent to an address, which never makes a record", async () => {

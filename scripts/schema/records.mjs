@@ -32,7 +32,7 @@ export const recordTables = [
       }),
       c("units", "text", {
         note:
-          "JSON array: the parts of the source that listed it (a LinkedIn file or snapshot domain); a complete " +
+          "JSON array: the parts of the source that listed it (a LinkedIn file or snapshot domain). A complete " +
           "import deletes it once every one of them was read and none lists it. Null: never swept",
       }),
     ],
