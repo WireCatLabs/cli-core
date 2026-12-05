@@ -269,6 +269,18 @@ describe("a complete import never deletes a record it took but could not write",
     expect(await live()).toEqual(["b", "r"])
   })
 
+  it("refused for a key another record of the run holds", async () => {
+    const { store, now, live } = await fixture()
+    await store.records.run(SOURCE, itemsOf(["r@B", "b@B", "a@A"]), { complete: { units: ["A", "B"], since: now() } })
+
+    const [b, r] = itemsOf(["b@B", "r@A"]).map((item) => ({ ...item, record: { ...item.record, key: "k" } }))
+    const receipt = await store.records.run(SOURCE, [...itemsOf(["a@A"]), b as RunItem, r as RunItem], {
+      complete: { units: ["A", "B"], since: now() },
+    })
+    expect(receipt).toMatchObject({ refused: 1, deleted: 0 })
+    expect(await live()).toEqual(["a", "b", "r"])
+  })
+
   it("listed by a caller that named no part", async () => {
     const { store, now, live } = await fixture()
     await store.records.run(SOURCE, itemsOf(["a@A", "b@A"]), { complete: { units: ["A"], since: now() } })

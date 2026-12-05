@@ -12,7 +12,7 @@ import { read, write } from "./transaction.js"
 export interface CompleteRun {
   /** The parts this run read whole. A part cut short must not be here: what it no longer lists would go. */
   units: readonly string[]
-  /** Parts read with rows the caller could not read: held unless `allowDeletions` covers them, a lost row being no deletion. */
+  /** Parts read with rows the caller could not read. A lost row is no deletion, so each is held unless `allowDeletions` covers it. */
   unread?: readonly string[]
   /** When the caller began to read the source, in ms: a record another import wrote since then stays. */
   since: number

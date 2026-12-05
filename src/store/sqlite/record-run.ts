@@ -191,6 +191,7 @@ export const recordRunOver = (context: StoreContext, writes: ReturnType<typeof r
             }
             const identity = `${record.type}\0${record.external_id}`
             if (database.prepare(`SELECT 1 FROM temp.${table} WHERE key = ?`).get(record.key)) {
+              refusedBefore.add(identity)
               refused({
                 pointer: pointerOf("records", index, "key"),
                 code: "record.duplicate-key",
