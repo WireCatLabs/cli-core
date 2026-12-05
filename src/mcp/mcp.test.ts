@@ -4820,6 +4820,54 @@ describe("mcp config", () => {
     })
   })
 
+  it("names nvm's Node and a script inside it by the stable link, when the link leads to that Node", () => {
+    const nvm = join(mkdtempSync(join(tmpdir(), "home-nvm-")), ".nvm", "versions", "node")
+    const node = join(nvm, "v24.19.0")
+    const script = join(node, "lib", "node_modules", "@wirecat", "chat-cli", "dist", "bin", "chat.js")
+    for (const version of ["v24.19.0", "v22.0.0"]) {
+      mkdirSync(join(nvm, version, "bin"), { recursive: true })
+      writeFileSync(join(nvm, version, "bin", "node"), "")
+    }
+    mkdirSync(dirname(script), { recursive: true })
+    writeFileSync(script, "")
+    const home = mkdtempSync(join(tmpdir(), "home-"))
+    const link = join(home, ".local", "share", "wirecat", "node")
+    mkdirSync(dirname(link), { recursive: true })
+    symlinkSync(node, link)
+
+    const entry = serverEntry(app, {
+      profile: "work",
+      execPath: join(node, "bin", "node"),
+      scriptPath: script,
+      env: { HOME: home },
+    })
+
+    expect(entry.config).toMatchObject({
+      mcpServers: {
+        "chat-work": {
+          command: join(link, "bin", "node"),
+          args: [
+            join(link, "lib", "node_modules", "@wirecat", "chat-cli", "dist", "bin", "chat.js"),
+            "work",
+            "mcp",
+            "serve",
+          ],
+        },
+      },
+    })
+    expect(entry.nodeBound).toBe(false)
+    const other = serverEntry(app, {
+      profile: "work",
+      execPath: join(nvm, "v22.0.0", "bin", "node"),
+      scriptPath: PNPM,
+      env: { HOME: home },
+    })
+    expect(other.config).toMatchObject({
+      mcpServers: { "chat-work": { command: join(nvm, "v22.0.0", "bin", "node") } },
+    })
+    expect(other.nodeBound).toBe(true)
+  })
+
   it("names pnpm's package link, not the versioned store folder the script resolves to", () => {
     const global = mkdtempSync(join(tmpdir(), "pnpm-global-"))
     const stored = join(global, ".pnpm", "@wirecat+chat-cli@1.0.0_abc", "node_modules", "@wirecat", "chat-cli")

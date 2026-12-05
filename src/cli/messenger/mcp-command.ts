@@ -8,7 +8,7 @@ import { annotate, describeProgram } from "@wirecat/cli-base/commands"
 import { installerOf } from "@wirecat/cli-base/update"
 import { Command } from "commander"
 import { ATTACHMENT_LIMIT_ENV } from "../../attachments/limits.js"
-import { type ServerSystem, stablePackagePath } from "../../background/system.js"
+import { type ServerSystem, stablePackagePath, stablePaths } from "../../background/system.js"
 import { mcpUrlOf, portOf, publicUrlOf } from "../../http/public-url.js"
 import type { HttpOptions } from "../../mcp/http/serve.js"
 import { httpLockFile } from "../../mcp/http/state.js"
@@ -733,12 +733,15 @@ export const serverEntry = (
     "XDG_RUNTIME_DIR",
   ]
   const directories = Object.fromEntries(names.flatMap((name) => (env[name] ? [[name, env[name]]] : [])))
+  // A client keeps this entry across upgrades, as systemd keeps a unit: pnpm's versioned store folder and nvm's
+  // versioned Node folder would not outlive the next upgrade, so both go through their stable links.
+  const stable = stablePaths(env.HOME, execPath)
+  const command = stable(execPath)
   const server = {
     type: "stdio",
-    command: execPath,
+    command,
     args: [
-      // A client keeps this entry across upgrades; pnpm's versioned store folder would not outlive the next one.
-      stablePackagePath(scriptPath),
+      stable(stablePackagePath(scriptPath)),
       ...(profile === undefined ? [] : [profile]),
       "mcp",
       "serve",
@@ -750,6 +753,6 @@ export const serverEntry = (
   return {
     config: { mcpServers: { [serverName(app, profile, profiles)]: server } },
     /** The path belongs to one Node version of a version manager; switching Node breaks the entry. */
-    nodeBound: VERSION_MANAGER.test(execPath),
+    nodeBound: VERSION_MANAGER.test(command),
   }
 }
