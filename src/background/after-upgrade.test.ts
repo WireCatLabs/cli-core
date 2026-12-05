@@ -224,6 +224,16 @@ describe("stdio MCP sessions", () => {
     ).toEqual({ checked: true, sessions: [{ pid: 11, version: null }] })
   })
 
+  it("lists a session started from pnpm's package link, which the install repointed at the new version", () => {
+    const link = "/pnpm/global/5/node_modules/@synthetic/app"
+    const fromLink = {
+      ...system([{ pid: 21, words: ["node", `${link}/dist/bin/app.js`, "personal", "mcp", "serve"] }]),
+    }
+    fromLink.packageLink = link
+
+    expect(staleMcpSessions(fromLink)).toEqual({ checked: true, sessions: [{ pid: 21, version: null }] })
+  })
+
   it("says it could not check rather than claiming none", () => {
     expect(staleMcpSessions(system(undefined))).toMatchObject({ checked: false, sessions: [] })
     expect(staleMcpSessions(system([], null))).toMatchObject({ checked: false, sessions: [] })

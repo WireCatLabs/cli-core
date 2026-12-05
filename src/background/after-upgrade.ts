@@ -6,6 +6,7 @@ import { resolvePaths } from "@wirecat/cli-base"
 import { type HttpLock, httpLaunchFile, mcpHttpMarker, readHttpLaunch, readHttpLock } from "../mcp/http/state.js"
 import type { AppIdentity } from "../ports/app.js"
 import { alive, carries } from "./processes.js"
+import { stablePackagePath } from "./system.js"
 import { readableLog, tail } from "./units.js"
 
 /** One running HTTP MCP server, and what `upgrade` did with it. */
@@ -49,6 +50,11 @@ export interface AfterUpgradeSystem {
   processes: () => ProcessLine[] | undefined
   /** The folder of the package this process runs from; `undefined` when it does not run from one. */
   packageRoot: string | undefined
+  /**
+   * pnpm's link to `packageRoot`, taken before the install repoints it. An MCP entry names the link, so a session
+   * started from it before the upgrade runs the old code though its command line names no version.
+   */
+  packageLink?: string | undefined
 }
 
 // 250 ms apart: 15 s for the old server to stop, 30 s for the new one to listen, as `mcp server start` waits.
@@ -149,6 +155,7 @@ export const thisSystem = (packageName: string, command: string): AfterUpgradeSy
     real = script ? realpathSync(script) : undefined
   } catch {}
   const packageRoot = real ? packageRootOf(packageName, real) : undefined
+  const packageLink = packageRoot ? stablePackagePath(packageRoot) : undefined
   return {
     platform: process.platform,
     alive,
@@ -169,6 +176,7 @@ export const thisSystem = (packageName: string, command: string): AfterUpgradeSy
     pause: () => sleep(250),
     processes: () => listProcesses(process.platform),
     packageRoot,
+    ...(packageLink !== packageRoot ? { packageLink } : {}),
   }
 }
 
@@ -296,6 +304,7 @@ export const isStdioMcp = (line: string[], root: string, platform: NodeJS.Platfo
 
 export const staleMcpSessions = (system: AfterUpgradeSystem): StaleSessions => {
   const root = system.packageRoot
+  const link = system.packageLink
   if (root === undefined)
     return { checked: false, sessions: [], reason: "this process does not run from an installed package" }
   const lines = system.processes()
@@ -304,7 +313,12 @@ export const staleMcpSessions = (system: AfterUpgradeSystem): StaleSessions => {
   return {
     checked: true,
     sessions: lines
-      .filter((line) => line.pid !== process.pid && isStdioMcp(line.words, root, system.platform))
+      .filter(
+        (line) =>
+          line.pid !== process.pid &&
+          (isStdioMcp(line.words, root, system.platform) ||
+            (link !== undefined && isStdioMcp(line.words, link, system.platform))),
+      )
       .map((line) => ({ pid: line.pid, version: null })),
   }
 }
