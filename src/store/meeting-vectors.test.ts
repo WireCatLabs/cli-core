@@ -201,6 +201,46 @@ it("pages by the aggregate text budget and rejects stale chunks before exposing 
   }
 })
 
+it("ends a page of passages where the next transcript would pass the text budget, and the cursor goes on", async () => {
+  const { store, accountId, input, path } = await fixture()
+  try {
+    input.meeting.externalId = "second-invented-occurrence"
+    input.transcripts[0].rows[0].text = "Bob Sample will send the invoice. ".repeat(100)
+    await store.meetings.saveMeeting(input)
+    await store.meetingVectors.rebuild({ accountId })
+    const db = await openCache(path)
+    const sizes = db
+      .prepare(
+        "SELECT sum(coalesce(length(CAST(text AS BLOB)),0) + coalesce(length(CAST(speaker_name AS BLOB)),0) + 3) AS bytes FROM meeting_transcript_rows GROUP BY meeting_transcript_id",
+      )
+      .all()
+      .map((row) => Number(row.bytes))
+    db.close()
+    const maxTextBytes = Math.max(...sizes)
+    const paged: string[] = []
+    let pages = 0
+    let afterHash: string | undefined
+    for (;;) {
+      const page = await store.meetingVectors.chunksToEmbed("invented-model", {
+        accountId,
+        limit: 10,
+        maxTextBytes,
+        ...(afterHash === undefined ? {} : { afterHash }),
+      })
+      pages++
+      expect(page.items.length).toBeGreaterThan(0)
+      paged.push(...page.items.map(({ hash }) => hash))
+      if (!page.hasMore) break
+      afterHash = page.nextHash
+    }
+    const all = await store.meetingVectors.chunksToEmbed("invented-model", { accountId, limit: 10 })
+    expect(pages).toBeGreaterThan(1)
+    expect(paged).toEqual(all.items.map(({ hash }) => hash))
+  } finally {
+    await store.close()
+  }
+})
+
 it("atomically revalidates parent scope after model work and acknowledges cached, duplicate and inactive hashes", async () => {
   const { store, accountId, foreignId, input } = await fixture()
   try {

@@ -38,7 +38,10 @@ export interface MeetingVectors {
     hasMore: boolean
     nextTranscriptId?: number
   }>
-  /** A page ends early when its transcripts' text would pass the budget; a passage whose transcript alone does is skipped. */
+  /**
+   * A page ends early when its transcripts' text would pass the budget; a passage whose transcript alone does is
+   * skipped, and `skipped` counts passages.
+   */
   chunksToEmbed(
     model: string,
     input: Scope & TextBudget & { afterHash?: string; limit: number },
@@ -110,6 +113,7 @@ const textOf = (
   transcriptId: number,
   budget: TextBudget,
   signal?: AbortSignal,
+  measured?: ReturnType<typeof sizeOf>,
 ) => {
   const maxRows = limitOf(budget.maxRows ?? 10000, "maxRows", 100000)
   const maxBytes = limitOf(budget.maxTextBytes ?? 4 * 1024 * 1024, "maxTextBytes", 64 * 1024 * 1024)
@@ -119,7 +123,7 @@ const textOf = (
         "SELECT m.id AS meeting_id FROM meeting_transcripts t JOIN meetings m ON m.id=t.meeting_id WHERE t.id=? AND m.account_id=? AND m.deleted_at IS NULL AND t.deleted_at IS NULL AND t.superseded_at IS NULL",
       )
       .get(transcriptId, accountId) ?? missing()
-  const size = sizeOf(context, transcriptId)
+  const size = measured ?? sizeOf(context, transcriptId)
   if (size.rows > maxRows || size.bytes > maxBytes)
     throw new CliError("validation_error", "Transcript exceeds the vector text read budget")
   signal?.throwIfAborted()
@@ -158,20 +162,20 @@ const textLoader = (context: StoreContext, input: Scope & TextBudget) => {
   const maxRows = limitOf(input.maxRows ?? 10000, "maxRows", 100000)
   const total = limitOf(input.maxTextBytes ?? 4 * 1024 * 1024, "maxTextBytes", 64 * 1024 * 1024)
   let remaining = total
-  const loaded = new Map<number, Loaded>()
-  const take = (id: number) => {
-    const document = textOf(context, input.accountId, id, { ...input, maxTextBytes: remaining }, input.signal)
-    remaining -= document.readBytes
-    loaded.set(id, document)
-    return document
-  }
+  const loaded = new Map<number, Loaded | "too-long">()
   const tryLoad = (id: number): Loaded | "full" | "too-long" => {
     const existing = loaded.get(id)
     if (existing) return existing
     const size = sizeOf(context, id)
-    if (size.rows > maxRows || size.bytes > total) return "too-long"
+    if (size.rows > maxRows || size.bytes > total) {
+      loaded.set(id, "too-long")
+      return "too-long"
+    }
     if (size.bytes > remaining) return "full"
-    return take(id)
+    const document = textOf(context, input.accountId, id, { ...input, maxTextBytes: remaining }, input.signal, size)
+    remaining -= document.readBytes
+    loaded.set(id, document)
+    return document
   }
   const load = (id: number) => {
     const document = tryLoad(id)
@@ -353,7 +357,7 @@ export const meetingVectorsOver = (context: StoreContext): MeetingVectors => ({
       return {
         items,
         hasMore,
-        ...(hasMore ? { nextHash: String(rows[handled - 1]?.content_hash) } : {}),
+        ...(hasMore && handled > 0 ? { nextHash: String(rows[handled - 1]?.content_hash) } : {}),
         ...(skipped ? { skipped } : {}),
       }
     })
@@ -466,9 +470,15 @@ export const meetingVectorsOver = (context: StoreContext): MeetingVectors => ({
       }
       const load = textLoader(context, input)
       const meeting = context.database.prepare("SELECT title,started_at FROM meetings WHERE id=?")
-      const items = best.map(({ row, score }) => {
+      // A search over many long meetings would pass the text budget; it answers the passages that fit, marked incomplete.
+      const items = best.flatMap(({ row, score }) => {
         input.signal?.throwIfAborted()
-        const text = chunkText(context, input.accountId, row, input, input.signal, load(Number(row.chunkable_id)))
+        const document = load.tryLoad(Number(row.chunkable_id))
+        if (document === "full" || document === "too-long") {
+          complete = false
+          return []
+        }
+        const text = chunkText(context, input.accountId, row, input, input.signal, document)
         const about = meeting.get(text.meetingId)
         return {
           title: about?.title == null ? null : String(about.title),
