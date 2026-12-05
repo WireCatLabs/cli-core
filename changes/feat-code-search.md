@@ -13,3 +13,9 @@
 - **`addCodeCommands`** (`@experimental`) mounts a code host's read commands under its own word for a change:
   `<pulls> search <words…>` and `<pulls> show <owner/name#n | code: ref>`, the change with its reviews and comments
   as last synced. `open` takes the `TrackerRun` the CLI already has.
+
+### Changed — may break callers
+
+- **`KINDS`, `Reference` and `search all`'s resources gain `code`.** A `Record<Kind, …>`, a `Record<SearchedResource,
+  …>` or an exhaustive `switch` on `Reference["type"]` needs a `code` entry to compile (cli-template's interview kit
+  has one). A CLI that pins its reviewed `search all` choices sees `code` among them and reviews it once.
