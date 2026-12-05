@@ -60,6 +60,16 @@ it("reports creation, correction and historical replay from the same atomic appe
     supersededTranscripts: 0,
   })
   expect((await store.meetings.appendTranscripts(input)).transcripts).toHaveLength(2)
+  expect(await store.meetings.appendTranscriptsWithReceipt({ ...input, now: 3000, latest: true })).toMatchObject({
+    created: false,
+    insertedTranscripts: 1,
+    replayedTranscripts: 0,
+    supersededTranscripts: 1,
+  })
+  const live = (await store.meetings.appendTranscriptsWithReceipt({ ...input, now: 4000, latest: true })).meeting
+  expect(live.transcripts.filter(({ transcript }) => transcript.supersededAt === null)).toMatchObject([
+    { transcript: { contentHash: "original-AliceExample", createdAt: 3000 } },
+  ])
 })
 it("returns standard typed receipt errors without changing legacy append error identity", async () => {
   const path = join(mkdtempSync(join(tmpdir(), "meeting-test-append-errors-")), "fixture.db")

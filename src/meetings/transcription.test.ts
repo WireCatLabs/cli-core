@@ -338,4 +338,27 @@ describe("local meeting transcription", () => {
       fixture.store.appendTranscriptsWithReceipt.mock.calls.map((call) => call[0].transcripts[0]?.language),
     ).toEqual(["ru", "ru"])
   })
+
+  it("a run that labels the speakers as an older run did makes that transcript live again", async () => {
+    const labelled = (first: string, second: string) => [
+      { startMs: 1000, endMs: 2000, text: "Example greeting", speaker: first },
+      { startMs: 16_000, endMs: 17_000, text: "Example answer", speaker: second },
+    ]
+    const fixture = await setup()
+    const runs = [labelled("Channel 2", "Channel 1"), labelled("Manager", "Client"), labelled("Channel 2", "Channel 1")]
+    for (const segments of runs) {
+      fixture.source.segments.mockImplementation(async function* () {
+        yield* segments
+      })
+      await transcribeMeeting(fixture.source, fixture.store, target, { apply: true })
+    }
+    const details = (await fixture.native.meetings({ accountId: target.accountId })).find(
+      ({ externalId }) => externalId === target.externalId,
+    )
+    const live = (await fixture.native.meeting(details?.id ?? 0))?.transcripts.filter(
+      ({ transcript }) =>
+        transcript.source === "local/example-engine/example-model" && transcript.supersededAt === null,
+    )
+    expect(live?.map(({ rows }) => rows.map(({ speakerName }) => speakerName))).toEqual([["Channel 2", "Channel 1"]])
+  })
 })

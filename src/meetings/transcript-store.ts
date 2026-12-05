@@ -11,14 +11,19 @@ export interface TranscriptAppend {
   create?: { title: string | null; startedAt: number; timezone: string | null }
   transcripts: UnlinkedTranscriptInput[]
   now: number
+  /**
+   * Set by a caller whose fresh result must win, such as a local re-transcription: only the live version counts as a
+   * replay, so a result equal to a superseded version becomes live again. A provider's resend leaves it unset.
+   */
+  latest?: boolean
 }
 
 /** Optional adapter capability; the existing MeetingStore contract does not require it. */
 export interface MeetingTranscriptStore {
   /**
    * Atomic source/hash append preserving meeting fields and unrelated parts. Historical replays
-   * never reactivate superseded versions. Missing or deleted targets reject with not_found unless
-   * create supplies a new occurrence; deleted occurrences are never recreated.
+   * never reactivate superseded versions, unless the append is `latest`. Missing or deleted targets
+   * reject with not_found unless create supplies a new occurrence; deleted occurrences are never recreated.
    */
   appendTranscripts(input: TranscriptAppend): Promise<MeetingDetails>
 }

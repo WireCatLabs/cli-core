@@ -107,6 +107,7 @@ export const memoryMeetingStore = (): MeetingStore & MeetingTranscriptStore => {
         })),
         () => null,
         copied.now,
+        copied.latest === true,
       )
       state = draft
       return structuredClone(details)
@@ -376,12 +377,16 @@ const saveTranscripts = (
   transcripts: NonNullable<MeetingSave["transcripts"]>,
   participantId: (position: number | null) => number | null,
   now: number,
+  latest = false,
 ): void => {
   for (const { rows, ...transcript } of transcripts) {
     if (
       transcript.contentHash !== null &&
       details.transcripts.some(
-        (t) => t.transcript.source === transcript.source && t.transcript.contentHash === transcript.contentHash,
+        (t) =>
+          t.transcript.source === transcript.source &&
+          t.transcript.contentHash === transcript.contentHash &&
+          !(latest && t.transcript.supersededAt !== null),
       )
     )
       continue

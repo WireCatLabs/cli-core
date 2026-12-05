@@ -543,10 +543,13 @@ const saveTranscripts = (
   transcripts: NonNullable<MeetingSave["transcripts"]>,
   participantId: (position: number | null) => number | null,
   now: number,
+  latest = false,
 ): { insertedTranscripts: number; replayedTranscripts: number; supersededTranscripts: number } => {
   const counts = { insertedTranscripts: 0, replayedTranscripts: 0, supersededTranscripts: 0 }
   const sameContent = database.prepare(
-    "SELECT 1 FROM meeting_transcripts WHERE meeting_id = ? AND source = ? AND content_hash = ?",
+    `SELECT 1 FROM meeting_transcripts WHERE meeting_id = ? AND source = ? AND content_hash = ?${
+      latest ? " AND superseded_at IS NULL" : ""
+    }`,
   )
   const supersede = database.prepare(
     `UPDATE meeting_transcripts SET superseded_at = ?, updated_at = ?
@@ -666,6 +669,7 @@ const append = (context: StoreContext, input: TranscriptAppend): TranscriptAppen
       })),
       () => null,
       input.now,
+      input.latest === true,
     )
     return { meeting: details(database, meetingId) as MeetingDetails, created: !existing, ...counts }
   })

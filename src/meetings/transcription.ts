@@ -204,6 +204,7 @@ export const transcribeMeeting = async (
       accountId,
       externalId,
       now,
+      latest: true,
       transcripts: [
         {
           ...(REMOTE_ENGINES.has(media.recognition.engine)

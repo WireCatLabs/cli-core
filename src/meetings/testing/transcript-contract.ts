@@ -98,6 +98,16 @@ export const meetingTranscriptStoreContract = (
       assert.equal(changed.transcripts.at(-1)?.rows[0]?.text, "Corrected example")
       const historicalReplay = await store.appendTranscripts(request([transcript("asset-one")]))
       assert.deepEqual(historicalReplay, changed)
+      const latest = await store.appendTranscripts({ ...request([transcript("asset-one")]), now: 8000, latest: true })
+      const assetOne = latest.transcripts.filter((item) => item.transcript.source === "asset-one")
+      assert.deepEqual(
+        assetOne.map(({ transcript }) => [transcript.contentHash, transcript.supersededAt]),
+        [
+          [transcript("asset-one").contentHash, 7000],
+          ["corrected-hash", 8000],
+          [transcript("asset-one").contentHash, null],
+        ],
+      )
     }),
     test("matching UUIDs remain isolated across accounts and deleted targets stay deleted", async (store) => {
       const original = sampleMeeting()
