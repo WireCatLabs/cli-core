@@ -384,6 +384,27 @@ takes 7–14 ms of it. A child whose server is killed sees its input close and e
 Vectors are not kept in memory: `embed` and `build` run in other processes, and a copy in the server
 would go stale.
 
+### In a one-shot command
+
+Opening the ONNX session costs a one-shot `search all` 0.3–1.0 s of its ~3.45 s (embeddinggemma, measured
+2026-12-05), and a loaded session cannot be saved to disk. So the first command that embeds a query starts a
+worker that keeps the model open (`src/embeddings/embed-worker.ts`, started by path from `worker.ts`), and still
+embeds in-process itself. Later commands ask the worker over a Unix socket and open no session.
+
+- **Where.** `$XDG_RUNTIME_DIR/wirecat/embed-<hash>.sock` (folder 0700, socket and lock 0600). The hash covers the
+  cli-core version, the model, its folder, its files' sizes and times, the engines, the runtime folder and the thread
+  count, so a worker answers only callers that would load the same session; a changed model file names a new one.
+  The lock holds the worker's pid, version and model key.
+- **What.** One request a connection: `{version, key, kind, texts}` in, one line of vectors out. The worker holds
+  the model only, never a store, so every store and profile shares it. Only queries go to it: a sync's passages
+  embed in-process and never start one, or its batches would queue the searches behind them.
+- **When it ends.** After 10 minutes without a request, on a request for another version or key, and on SIGTERM.
+  It removes its socket and lock first.
+- **When it is not used.** No `XDG_RUNTIME_DIR` (macOS, Windows, the benchmark jail), a folder that is not private,
+  no worker, a dead one, one that does not connect in 200 ms or answer in 2 s, or an answer that is not unit vectors
+  of the right count and length: the command loads the model itself, as before. `WIRECAT_EMBED_WORKER=0` turns it
+  off; under vitest it is off unless a test sets `WIRECAT_EMBED_WORKER=1`.
+
 ### Measured at 100k messages
 
 One group chat of 100,000 synthetic messages in three languages, 42,417 chunks, a 24-thread laptop
@@ -407,6 +428,7 @@ and the MCP search took 1.4 s.
 | cutting chunks, their text and hash | `src/conversations/chunks.ts` |
 | the model list | `src/embeddings/models.ts` |
 | running a model: in this thread, or kept warm in a child process | `src/embeddings/embed.ts`, `process.ts`, `child.ts` |
+| the warm embedding worker for one-shot commands | `src/embeddings/embed-worker.ts`, `worker.ts` |
 | download, with sha256, into the shared folder | `src/cli/messenger/models-command.ts`, through `src/speech/install.ts` |
 | an API model | `src/embeddings/remote.ts` |
 | embed, status, readiness, refresh, clear | `src/services/embeddings-maintenance.ts` |

@@ -27,9 +27,9 @@ if (problems.length > 0) {
 }
 console.log(`dist/bundle: ${chunks.length} files for ./preload`)
 
-// src/embeddings/process.ts spawns child.js by its path.
+// src/embeddings/process.ts spawns child.js by its path, and src/embeddings/embed-worker.ts worker.js.
 const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { bin?: Record<string, string> }
-const started = ["dist/embeddings/child.js", ...Object.values(manifest.bin ?? {})].sort()
+const started = ["dist/embeddings/child.js", "dist/embeddings/worker.js", ...Object.values(manifest.bin ?? {})].sort()
 const { metafile } = await build({
   absWorkingDir: root,
   entryPoints: started,

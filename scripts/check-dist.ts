@@ -2,7 +2,7 @@
  * The built package opens the store through bundled Drizzle, never through `node_modules`, where
  * `drizzle-orm` is only a development dependency. Run after `pnpm build`, under Node and under Bun.
  */
-import { readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { checkBundle } from "./check-bundle.ts"
 import { checkBundledLibraries } from "./check-bundled-libraries.ts"
@@ -138,6 +138,40 @@ const late = await apart.embed(["fish"], "query").then(
 )
 if (!late.startsWith("the embedding process stopped")) throw new Error(`a closed embedding process ${late}`)
 console.log("dist: the embedding process answers, and refuses once closed")
+
+// The warm embedding worker is started from dist/embeddings/worker.js, detached.
+{
+  const worker = await import(join(root, "embeddings/embed-worker.js"))
+  const { meaningFolders } = await import(join(root, "embeddings/engine.js"))
+  const { openLocalEmbedder } = await import(join(root, "embeddings/embed.js"))
+  const fixtures = join(root, "../src/embeddings/fixtures")
+  const env = { ...process.env, XDG_RUNTIME_DIR: scratch("embed-worker-dist-"), WIRECAT_EMBED_WORKER: "1" }
+  const folder = worker.embedWorker(env)
+  const setup = worker.workerSetup(tiny, fixtures, 1, await meaningFolders({}), env, 60_000)
+  if (!folder || !setup) throw new Error("the embedding worker has no place in a private XDG_RUNTIME_DIR")
+  const place = worker.placeOf(folder, setup.key)
+  worker.startWorker(place, setup, env)
+  const ask = (texts: string[], key = setup.key) =>
+    worker.askWorker(place.socket, { version: setup.version, key, kind: "query", texts })
+  let reply: unknown
+  for (let look = 0; look < 100 && reply === undefined; look++) {
+    reply = await ask(["fish"])
+    if (reply === undefined) await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+  const local = await openLocalEmbedder(tiny, fixtures, { threads: 1 })
+  const [here] = await local.embed(["fish"], "query")
+  await local.close()
+  const [there] = worker.vectorsOf(reply, 1, tiny.dims) ?? []
+  if (!there || Array.from(there).join(" ") !== Array.from(here as Float32Array).join(" "))
+    throw new Error(`the embedding worker answered ${JSON.stringify(reply)}, not the in-process vector`)
+  const mismatch = (await ask([], "another key")) as { mismatch?: boolean } | undefined
+  if (mismatch?.mismatch !== true) throw new Error("the embedding worker took a request for another model")
+  for (let look = 0; look < 50 && existsSync(place.lock); look++)
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  if (existsSync(place.lock) || existsSync(place.socket))
+    throw new Error("the embedding worker left its lock or socket")
+  console.log("dist: the embedding worker starts detached, gives the in-process vector, and leaves on a mismatch")
+}
 
 const speech = await import("@wirecat/cli-core")
 const speechCache = join(scratch("speech-export-dist-"), "common")

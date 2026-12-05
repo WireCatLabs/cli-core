@@ -70,7 +70,7 @@ export const relayPath = (lockPath: string): string => {
 }
 
 /** Owner-only, or nothing: a directory someone else made, or others can enter, is not ours to listen in. */
-const privateDirectory = (dir: string) => {
+export const privateDirectory = (dir: string) => {
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   const stat = lstatSync(dir)
   const mine = process.getuid === undefined || stat.uid === process.getuid()

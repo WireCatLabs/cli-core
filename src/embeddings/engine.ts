@@ -89,9 +89,13 @@ export const meaningEngineAt = (folders: MeaningFolders): Promise<MeaningEngine>
   return found
 }
 
+/** Where the engines are, installed first when they are not yet, without loading them. */
+export const meaningFolders = async (context: EngineContext = {}): Promise<MeaningFolders> =>
+  context.folders ?? (await locate(context))
+
 /** The engines installed, with no question, when they are not yet, then loaded; a failure is `model.engine-missing`. */
 export const meaningEngine = async (context: EngineContext = {}): Promise<MeaningEngine> =>
-  meaningEngineAt(context.folders ?? (await locate(context)))
+  meaningEngineAt(await meaningFolders(context))
 
 /** The command that downloads `model` again, and with it the engines, in a CLI named `command` or in any. */
 export const modelRetry = (model: string, command: string | undefined, words = "models download"): string =>
