@@ -79,13 +79,17 @@ export const explainLong = (command: Command): void => {
   const option = longOption(command)
   const limit = `${kind === "resumable" ? "15 min" : "5 min"}, or the shared \`${LONG_TIMEOUT_SECTION}\``
   const lines = {
-    cooperative: `it stops by itself before it, keeps what it did and says so; run it again to go on`,
-    resumable: `it stops by itself before it, keeps what it fetched and answers partial, with the command that goes on`,
-    indivisible: `it stops; what it finished is kept, so run it again to go on. An agent that cannot wait is told it started, and \`runs show <id>\` follows it`,
+    cooperative: "it stops by itself before it, keeps what it did and says so; run it again to go on",
+    resumable: "it stops by itself before it, keeps what it fetched and answers partial, with the command that goes on",
+    indivisible: "it stops; what it finished is kept, so run it again to go on",
   }
+  const mcp =
+    kind === "indivisible"
+      ? "over MCP an agent that cannot poll a task is told after 20 s that it started, and `runs show <id>` follows it"
+      : "over MCP 45 s while the client waits on the answer"
   command.addHelpText(
     "after",
-    `\nCan take minutes${option ? ` with ${option}` : ""}. Its limit is --timeout, else ${limit}; over MCP 45 s while the ` +
-      `client waits on the answer. At the limit ${lines[kind]}.`,
+    `\nCan take minutes${option ? ` with ${option}` : ""}. Its limit is --timeout, else ${limit}; ${mcp}. ` +
+      `At the limit ${lines[kind]}.`,
   )
 }

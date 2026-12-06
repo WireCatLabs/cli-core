@@ -40,7 +40,7 @@ import { mcpHttpMarker } from "./http/state.js"
 import { instructions } from "./instructions.js"
 import { ConnectionLoan } from "./loan.js"
 import { registerPrompts } from "./prompts.js"
-import { callQueue } from "./queue.js"
+import { callQueue, outsideQueue } from "./queue.js"
 import { registerResources } from "./resources.js"
 import { harmless, MessengerSession, type SessionOptions } from "./session.js"
 import { answeredWire } from "./stdio-wire.js"
@@ -344,11 +344,13 @@ export const createServer = (
   ): Promise<AgentAnswer> =>
     // A call the client cancelled while it waited never starts: a send behind a slow read would still go out, and
     // its answer would be thrown away, so a retry would send it twice.
-    queue.run(one.command, async (settled) =>
-      signal?.aborted
-        ? { error: errorObjectOf(new CliError("cancelled", `${one.command} was cancelled before it started`)) }
-        : invoke(one, input, env, caller, signal, settled, how),
-    )
+    outsideQueue(one.path)
+      ? invoke(one, input, env, caller, signal, () => {}, how)
+      : queue.run(one.command, async (settled) =>
+          signal?.aborted
+            ? { error: errorObjectOf(new CliError("cancelled", `${one.command} was cancelled before it started`)) }
+            : invoke(one, input, env, caller, signal, settled, how),
+        )
 
   const asCommand = (one: AgentTool, source: CallerSource): McpCommand => ({
     title: one.title,

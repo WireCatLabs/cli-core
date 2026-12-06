@@ -18,6 +18,7 @@ import { openCache, ownerLanguages } from "../store/index.js"
 import { commandsCommand } from "./commands-command.js"
 import { configCommand } from "./config-command.js"
 import { changesAuthorityAt } from "./effects.js"
+import { readLongTimeout } from "./long-timeout.js"
 import { run } from "./program.js"
 import { settingsFor } from "./settings.js"
 
@@ -192,6 +193,47 @@ describe("config", () => {
       from: "default",
       scope: "store",
     })
+  })
+
+  it("**long_command_timeout is shared by every CLI and the owner's**: a duration, kept beside the AI model", async () => {
+    const tool = { ...app, messenger: false }
+    const own = settingsFor(tool)
+    const root = mkdtempSync(join(tmpdir(), "config-"))
+    const env = {
+      CHAT_CONFIG_DIR: join(root, "config"),
+      CHAT_STATE_DIR: join(root, "state"),
+      MESSAGING_STORE: join(root, "w.db"),
+    }
+    const call = async (extra: NodeJS.ProcessEnv, ...argv: string[]) => {
+      const streams = captureStreams()
+      const code = await run(
+        ["work", "config", ...argv, "--json"],
+        { app: tool, commands: () => [configCommand(tool, own)] },
+        { streams, tty: false, env: { ...env, ...extra } },
+      )
+      return { code, item: streams.stdout[0] ? JSON.parse(streams.stdout[0]).item : undefined, stderr: streams.stderr }
+    }
+    const row = async () =>
+      ((await call({}, "show")).item.store_settings as { setting: string }[]).find(
+        (one) => one.setting === "long_command_timeout",
+      )
+
+    expect(await row()).toMatchObject({ value: null, from: "default", scope: "shared" })
+    const set = await call({}, "set", "long_command_timeout", "20m")
+    expect(set.code, set.stderr.join("\n")).toBe(0)
+    expect(set.item).toMatchObject({ scope: "shared", setting: "long_command_timeout", value: "20m" })
+    expect(readLongTimeout(env)).toBe(20 * 60_000)
+    expect(await row()).toMatchObject({ value: "20m", from: "shared config" })
+
+    const refused = await call({}, "set", "long_command_timeout", "abc")
+    expect(refused.code).toBe(2)
+    expect(readLongTimeout(env)).toBe(20 * 60_000)
+    const agent = await call({ AI_AGENT: "hermes-agent" }, "set", "long_command_timeout", "2h")
+    expect(agent.code).not.toBe(0)
+    expect(readLongTimeout(env)).toBe(20 * 60_000)
+
+    expect((await call({}, "unset", "long_command_timeout")).code).toBe(0)
+    expect(readLongTimeout(env)).toBeUndefined()
   })
 
   it("**saves a setting, shows where it came from, and removes it again** — a messenger's own included", async () => {

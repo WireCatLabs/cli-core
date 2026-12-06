@@ -21,7 +21,7 @@ import { whileUnchanged } from "./current-settings.js"
 import type { HttpOptions } from "./http/serve.js"
 import { mcpHttpMarker } from "./http/state.js"
 import { appInstructions } from "./instructions.js"
-import { callQueue } from "./queue.js"
+import { callQueue, outsideQueue } from "./queue.js"
 import { envelope, PER_RUN } from "./server.js"
 import { answeredWire } from "./stdio-wire.js"
 import { answersOf, type McpCommand, registerCommands } from "./surface.js"
@@ -89,6 +89,7 @@ export const createAppServer = (command: Command, context: BaseContext, options:
   const passed = Object.fromEntries(Object.entries(environment).filter(([key]) => !PER_RUN.has(key)))
   // One at a time, as on the messenger's server: the commands share the store and the run journal.
   const queue = callQueue({ note: (line) => context.renderer.note(`mcp: ${line}`) })
+  const unqueued = <T>(_name: string, work: (settled: (own: Promise<void>) => void) => Promise<T>) => work(() => {})
   const tools = toolsFromCommands(program.commands, {
     includeUnavailable: true,
     exclude: EXCLUDED,
@@ -133,7 +134,7 @@ export const createAppServer = (command: Command, context: BaseContext, options:
           const traceparent = ctx?.mcpReq?._meta?.traceparent
           const env = typeof traceparent === "string" ? { ...context.env, TRACEPARENT: traceparent } : context.env
           const signal = ctx?.mcpReq?.signal
-          const answer = await queue.run(one.command, async (settled) =>
+          const answer = await (outsideQueue(one.path) ? unqueued : queue.run)(one.command, async (settled) =>
             // A call the client cancelled while it waited never starts, as on the messenger's server.
             signal?.aborted
               ? { error: errorObjectOf(new CliError("cancelled", `${one.command} was cancelled before it started`)) }

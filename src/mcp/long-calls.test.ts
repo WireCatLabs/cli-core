@@ -213,6 +213,10 @@ describe("a long command over MCP", () => {
     expect(findRun(runsDirFor(app, server.env), item.run_id)?.metadata.status).toBe("running")
     expect(seen[0]?.deadline).toBe(5 * 60_000)
 
+    // The client follows the run while it holds the queue.
+    const shown = server.text(await server.call("runs show", { run_id: item.run_id }))
+    expect(shown.item).toMatchObject({ status: "running" })
+
     // The next call waits for the run to end: they share the store and the journal.
     let pinged = false
     const ping = server.call("ping").then((one) => {

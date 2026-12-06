@@ -543,6 +543,7 @@ export {
   meetingListRequest,
 } from "./listings.js"
 export { answerLocally, localIso, type ShownTime, shownDay, shownSpan, shownTime, wallClock } from "./local-times.js"
+export { type LongKind, runsLong } from "./long.js"
 export { searchWords, takesRef } from "./mcp-marks.js"
 export {
   MCP_HTTP_DEFAULT_PORT,

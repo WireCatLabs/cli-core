@@ -12,6 +12,8 @@ import { appUpdate, type UpdateEnvironment } from "../update/index.js"
 import { baseContext, environmentOf, runBudgetOf } from "./context.js"
 import { sharedCommandTemplate } from "./contract-templates.js"
 import * as cli from "./index.js"
+import { runsLong } from "./long.js"
+import { writeLongTimeout } from "./long-timeout.js"
 import { createProgram, type ProgramDefinition, run } from "./program.js"
 import { settingsFor } from "./settings.js"
 
@@ -509,6 +511,39 @@ describe("the deadline a command sees", () => {
     expect(await deadlineOf({ cooperative: true }, agent)).toBe(45_000)
     expect(await deadlineOf({ cooperative: true, partial: true }, agent)).toBe(45_000)
     expect(await deadlineOf({ cooperative: true }, agent, ["--timeout", "20s"])).toBe(20_000)
+  })
+})
+
+describe("the deadline of a long command", () => {
+  const deadlineOf = async (argv: string[], env: NodeJS.ProcessEnv) => {
+    let ms: number | undefined
+    const hear = runsLong(
+      new Command("list").option("--transcribe").action(function (this: Command) {
+        ms = environmentOf(this).deadline?.()?.ms
+      }),
+      "--transcribe",
+    )
+    await run(
+      ["messages", "list", ...argv],
+      { app, commands: () => [new Command("messages").addCommand(hear)] },
+      { streams: captureStreams(), tty: false, env },
+    )
+    return ms
+  }
+  const home = () => ({ ...process.env, MESSAGING_STORE: join(mkdtempSync(join(tmpdir(), "long-")), "m.db") })
+
+  it("is 5 minutes at a terminal only with the option that makes it long", async () => {
+    const env = home()
+    expect(await deadlineOf([], env)).toBe(30_000)
+    expect(await deadlineOf(["--transcribe"], env)).toBe(300_000)
+  })
+
+  it("is the owner's shared bound where it is set, and the variable or --timeout still win", async () => {
+    const env = home()
+    writeLongTimeout(env, "20m")
+    expect(await deadlineOf(["--transcribe"], env)).toBe(20 * 60_000)
+    expect(await deadlineOf(["--transcribe"], { ...env, APP_TIMEOUT: "1m" })).toBe(60_000)
+    expect(await deadlineOf(["--transcribe", "--timeout", "2m"], env)).toBe(2 * 60_000)
   })
 })
 

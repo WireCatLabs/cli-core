@@ -5,6 +5,13 @@
  */
 export const SETTLE_MS = 60_000
 
+/**
+ * The run log's readers need no connection, journal or registry, and `runs show <id>` is how a client follows a run
+ * that holds the queue, so they never wait behind it.
+ */
+export const outsideQueue = (path: readonly string[]): boolean =>
+  path.length === 2 && path[0] === "runs" && ["list", "show", "path"].includes(path[1] ?? "")
+
 export interface CallQueue {
   /**
    * Runs `work` once every earlier call has settled, and answers as soon as `work` does. `work` hands over its
