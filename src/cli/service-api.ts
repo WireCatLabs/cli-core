@@ -209,7 +209,13 @@ export const withoutFields = (
 /** How far `--all` reads: a service that never stops paging must not run a command forever. */
 const MOST_PAGES = 500
 
-const NO_SCHEMAS: Readonly<Record<string, v.GenericSchema>> = Object.freeze({})
+// What a check gets when `operationNeedsSchemas` said it reads none: a read means the two disagree, and is refused
+// rather than taken as "no schema by that name", which would let the value through unchecked.
+const NO_SCHEMAS = new Proxy({} as Readonly<Record<string, v.GenericSchema>>, {
+  get: (_, name) => {
+    throw new CliError("configuration_error", `the api schemas were not loaded before ${String(name)} was read`)
+  },
+})
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value)
@@ -686,7 +692,8 @@ export const serviceApiCommand = (options: ServiceApiOptions): Command => {
     configure: (command, operation) => {
       if (operation.pagination && !operation.parameters.some(({ name }) => name === "all"))
         command.option("--all", "read every page, as the API pages it")
-      // A service's schemas file is megabytes (GitHub's: 1.7 MB, about 0.1 s to load): a read of plain flags skips it.
+      // A service's schemas file is megabytes (GitHub's: 1.7 MB, about 80 ms to load): a call that checks nothing
+      // against it skips it.
       if (operationNeedsSchemas(operation)) command.hook("preAction", load)
     },
     execute: async (command, operation, given) => {
