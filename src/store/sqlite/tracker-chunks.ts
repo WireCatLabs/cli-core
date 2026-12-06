@@ -1,7 +1,7 @@
 import { CHUNK_CHARS, chunkHash, splitText } from "../../conversations/chunks.js"
 import { type CacheDatabase, isQueryOnly } from "../driver.js"
 import { noteIndexText } from "./index-text.js"
-import { write } from "./transaction.js"
+import { backfillByBytes, write } from "./transaction.js"
 import { dropUnusedVectors, searchIndex } from "./vector-index.js"
 import { dot } from "./vectors.js"
 
@@ -128,6 +128,7 @@ export const dropTrackerChunks = (database: CacheDatabase, ids: readonly number[
 }
 
 const BACKFILL = 200
+const BYTES_SQL = "length(CAST(t.title || coalesce(t.body, '') AS BLOB))"
 
 const chunkedOf = (row: Record<string, unknown>): ChunkedItem => ({
   id: Number(row.id),
@@ -183,57 +184,61 @@ export const refreshTrackerChunks = (
         .run(CUT_SETTING, CUT, now),
     )
   if (setting(database, CUT_SETTING) !== CUT) {
-    const comments = database.prepare(
-      `SELECT ${ITEM_COLUMNS} FROM tracker_items t JOIN accounts a ON a.id = t.account_id
-        WHERE t.id > ? AND t.kind = 'comment' AND t.deleted_at IS NULL ORDER BY t.id LIMIT ?`,
-    )
+    const comment = "t.kind = 'comment' AND t.deleted_at IS NULL"
     const mark = database.prepare("INSERT OR REPLACE INTO store_settings (key, value, at) VALUES (?, ?, ?)")
-    let after = Number(setting(database, RECUT_AFTER) ?? 0)
-    for (;;) {
-      if (until()) return { dropped, added, left: true }
-      const rows = write(database, () => {
-        const found = comments.all(after, BACKFILL)
+    const stopped = backfillByBytes(
+      database,
+      {
+        ids: database.prepare(
+          `SELECT t.id, ${BYTES_SQL} AS bytes FROM tracker_items t WHERE t.id > ? AND ${comment} ORDER BY t.id LIMIT ?`,
+        ),
+        rows: database.prepare(
+          `SELECT ${ITEM_COLUMNS} FROM tracker_items t JOIN accounts a ON a.id = t.account_id
+            WHERE t.id IN (SELECT value FROM json_each(?)) AND ${comment} ORDER BY t.id`,
+        ),
+        size: BACKFILL,
+        until,
+        after: Number(setting(database, RECUT_AFTER) ?? 0),
+      },
+      (rows, { more, lastId }) => {
         const released: string[] = []
-        for (const row of found) {
+        for (const row of rows) {
           const freed = chunk(chunkedOf(row), now)
           if (freed?.written) added += 1
           for (const hash of freed?.released ?? []) released.push(hash)
         }
         dropUnusedVectors(database, released)
-        const last = found.at(-1)
-        if (found.length < BACKFILL) {
-          database.prepare("DELETE FROM store_settings WHERE key = ?").run(RECUT_AFTER)
-          mark.run(CUT_SETTING, CUT, now)
-        } else if (last) mark.run(RECUT_AFTER, String(last.id), now)
-        return found
-      })
-      const last = rows.at(-1)
-      if (!last || rows.length < BACKFILL) break
-      after = Number(last.id)
-    }
+        if (more) mark.run(RECUT_AFTER, String(lastId), now)
+      },
+    )
+    if (stopped) return { dropped, added, left: true }
+    write(database, () => {
+      database.prepare("DELETE FROM store_settings WHERE key = ?").run(RECUT_AFTER)
+      mark.run(CUT_SETTING, CUT, now)
+    })
   }
   // An item with no text never gets a chunk: reading it again at every embed would find nothing.
-  const page = database.prepare(
-    `SELECT ${ITEM_COLUMNS} FROM tracker_items t JOIN accounts a ON a.id = t.account_id
-      WHERE t.id > ? AND t.deleted_at IS NULL AND t.kind IN ${CHUNKED_SQL}
-        AND CASE t.kind WHEN 'comment' THEN ${EMBEDDED_COMMENT_SQL}
-          ELSE trim(t.title || coalesce(t.body, '')) <> '' END
-        AND NOT EXISTS (SELECT 1 FROM chunks k WHERE k.chunkable_type = '${TRACKER_CHUNK}' AND k.chunkable_id = t.id)
-      ORDER BY t.id LIMIT ?`,
+  const unchunked = `t.deleted_at IS NULL AND t.kind IN ${CHUNKED_SQL}
+    AND CASE t.kind WHEN 'comment' THEN ${EMBEDDED_COMMENT_SQL} ELSE trim(t.title || coalesce(t.body, '')) <> '' END
+    AND NOT EXISTS (SELECT 1 FROM chunks k WHERE k.chunkable_type = '${TRACKER_CHUNK}' AND k.chunkable_id = t.id)`
+  const left = backfillByBytes(
+    database,
+    {
+      ids: database.prepare(
+        `SELECT t.id, ${BYTES_SQL} AS bytes FROM tracker_items t WHERE t.id > ? AND ${unchunked} ORDER BY t.id LIMIT ?`,
+      ),
+      rows: database.prepare(
+        `SELECT ${ITEM_COLUMNS} FROM tracker_items t JOIN accounts a ON a.id = t.account_id
+          WHERE t.id IN (SELECT value FROM json_each(?)) AND ${unchunked} ORDER BY t.id`,
+      ),
+      size: BACKFILL,
+      until,
+    },
+    (rows) => {
+      for (const row of rows) if (chunk(chunkedOf(row), now)?.written) added += 1
+    },
   )
-  let after = 0
-  for (;;) {
-    if (until()) return { dropped, added, left: page.all(after, 1).length > 0 }
-    const rows = write(database, () => {
-      const found = page.all(after, BACKFILL)
-      for (const row of found) if (chunk(chunkedOf(row), now)?.written) added += 1
-      return found
-    })
-    const last = rows.at(-1)
-    if (!last || rows.length < BACKFILL) break
-    after = Number(last.id)
-  }
-  return { dropped, added, left: false }
+  return { dropped, added, left }
 }
 
 const LIVE =

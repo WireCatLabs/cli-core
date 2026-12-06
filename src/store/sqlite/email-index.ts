@@ -5,7 +5,7 @@ import { type CacheDatabase, isQueryOnly } from "../driver.js"
 import { storeMailTypes, typeSavedMail } from "./email-types.js"
 import { int, str } from "./events.js"
 import { CORPORA, drainCorpus, indexQueued } from "./note-index.js"
-import { write } from "./transaction.js"
+import { letWaitersIn, withinBytes, write } from "./transaction.js"
 import { dropUnusedVectors } from "./vector-index.js"
 
 export const titleOf = (subject: string | null): string | null =>
@@ -179,6 +179,8 @@ const cutCurrently = (database: CacheDatabase) => {
     })
 }
 
+const ATTACHMENT_EMAILS = 50
+
 /** How long one write of the word drain may go on taking batches: well inside another writer's 5 s wait. */
 const DRAIN_BUDGET_MS = 250
 
@@ -208,17 +210,29 @@ export const drainEmailIndex = (
           AND NOT EXISTS (SELECT 1 FROM chunks k WHERE k.chunkable_type = 'attachment' AND k.chunkable_id = a.id))
         SELECT DISTINCT e.id, e.account_id FROM bare JOIN attachments a ON a.id = bare.id
           JOIN emails e ON e.id = a.attachable_id
-        WHERE a.text <> '' AND e.deleted_at IS NULL`,
+        WHERE a.text <> '' AND e.deleted_at IS NULL ORDER BY e.id`,
     )
     .all()
-  if (unchunked.length)
+  // An email's attachments are cut again all together, so all of their text counts.
+  const bytes = database.prepare(
+    `SELECT coalesce(sum(length(CAST(text AS BLOB))), 0) AS n FROM attachments
+      WHERE attachable_type = 'email' AND attachable_id = ?`,
+  )
+  const live = database.prepare("SELECT 1 FROM emails WHERE id = ? AND deleted_at IS NULL")
+  // A few emails per write: all of them in one held the lock as long as cutting every text took, on each embed page.
+  for (let at = 0; at < unchunked.length && !until(); ) {
+    const batch = withinBytes(unchunked.slice(at, at + ATTACHMENT_EMAILS), ({ id }) => Number(bytes.get(Number(id))?.n))
     write(database, () => {
-      for (const row of unchunked) {
+      for (const row of batch) {
+        if (!live.get(Number(row.id))) continue
         const before = dropAttachmentChunks(database, Number(row.id))
         chunkAttachments(database, Number(row.account_id), Number(row.id), Date.now())
         dropUnusedVectors(database, before)
       }
     })
+    at += batch.length
+    if (at < unchunked.length) letWaitersIn()
+  }
   const emails = drainCorpus(database, CORPORA.email, stemmerFor, { until, budgetMs: DRAIN_BUDGET_MS })
   const next = database.prepare(
     "SELECT id FROM email_index_pending WHERE indexable_type = 'email_thread' ORDER BY id LIMIT 50",

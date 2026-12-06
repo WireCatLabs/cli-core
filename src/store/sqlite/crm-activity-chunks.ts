@@ -7,7 +7,7 @@ import { type CopyViewer, viewerSql } from "./copy-viewer.js"
 import { TABLES } from "./crm-rows.js"
 import { noteIndexText } from "./index-text.js"
 import type { StoreContext } from "./open.js"
-import { write } from "./transaction.js"
+import { backfillByBytes, write } from "./transaction.js"
 import { dropUnusedVectors, searchIndex } from "./vector-index.js"
 import { dot } from "./vectors.js"
 
@@ -166,27 +166,29 @@ export const refreshCrmActivityChunks = (
   })
   const chunk = crmActivityChunkWriter(database)
   // An activity too short to embed never gets a chunk: reading it again at every embed would find nothing.
-  const page = database.prepare(
-    `SELECT ${COLUMNS} FROM records r JOIN accounts a ON a.id = r.account_id
-      WHERE r.id > ? AND r.type = '${ACTIVITY_RECORD}' AND r.deleted_at IS NULL AND ${EMBEDDED_SQL}
-        AND NOT EXISTS (SELECT 1 FROM chunks k
-          WHERE k.chunkable_type = '${CRM_ACTIVITY_CHUNK}' AND k.chunkable_id = r.id)
-      ORDER BY r.id LIMIT ?`,
-  )
+  const unchunked = `r.type = '${ACTIVITY_RECORD}' AND r.deleted_at IS NULL AND ${EMBEDDED_SQL}
+    AND NOT EXISTS (SELECT 1 FROM chunks k WHERE k.chunkable_type = '${CRM_ACTIVITY_CHUNK}' AND k.chunkable_id = r.id)`
   let added = 0
-  let after = 0
-  for (;;) {
-    if (until()) return { dropped, added, left: page.all(after, 1).length > 0 }
-    const rows = write(database, () => {
-      const found = page.all(after, BACKFILL)
-      for (const row of found) if (chunk(chunkedOf(row), now)) added += 1
-      return found
-    })
-    const last = rows.at(-1)
-    if (!last || rows.length < BACKFILL) break
-    after = Number(last.id)
-  }
-  return { dropped, added, left: false }
+  const left = backfillByBytes(
+    database,
+    {
+      // The whole record, not only its subject and body: an upper bound, read without parsing it twice.
+      ids: database.prepare(
+        `SELECT r.id, length(CAST(r.fields AS BLOB)) AS bytes FROM records r WHERE r.id > ? AND ${unchunked}
+          ORDER BY r.id LIMIT ?`,
+      ),
+      rows: database.prepare(
+        `SELECT ${COLUMNS} FROM records r JOIN accounts a ON a.id = r.account_id
+          WHERE r.id IN (SELECT value FROM json_each(?)) AND ${unchunked} ORDER BY r.id`,
+      ),
+      size: BACKFILL,
+      until,
+    },
+    (rows) => {
+      for (const row of rows) if (chunk(chunkedOf(row), now)) added += 1
+    },
+  )
+  return { dropped, added, left }
 }
 
 const LIVE =

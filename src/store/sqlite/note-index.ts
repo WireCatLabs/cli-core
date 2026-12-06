@@ -13,7 +13,7 @@ import { speech } from "./lucene-fields.js"
 import type { Where } from "./query-filter.js"
 import { savedStemmers } from "./stems.js"
 import { PLACEHOLDER_TITLE_SQL } from "./task-titles.js"
-import { write } from "./transaction.js"
+import { letWaitersIn, WRITE_TEXT_BYTES, write } from "./transaction.js"
 import { trigramPart } from "./trigram-match.js"
 import { dropUnusedVectors } from "./vector-index.js"
 import { isShortQuery, startsAWord } from "./word-start.js"
@@ -373,6 +373,7 @@ const writer = (database: CacheDatabase, corpus: Corpus, stemmer: Stemmer) => {
     dropUnusedVectors(database, before)
     if (!live && corpus.type === "document") dropDocumentPicture(database, id)
     statements.dequeue.run(queuedAs(corpus), id)
+    return Buffer.byteLength(text)
   }
 }
 
@@ -381,7 +382,7 @@ const readyWriter = (
   database: CacheDatabase,
   corpus: Corpus,
   stemmerFor: (stemmers: Stemmers) => Stemmer,
-): ((id: number) => void) | undefined => {
+): ((id: number) => number) | undefined => {
   // Pieces written before they carried their account get it, once: purge and vector search filter by it.
   if (
     (corpus.type === "email" || corpus.type === "document") &&
@@ -460,17 +461,23 @@ export const drainCorpus = (
     if (until()) break
     // Batches go on in one write until the budget is spent: each commit syncs to disk, which under load costs more
     // than indexing 200 short emails (cli-testing performance/mail/types).
+    // A write also ends once its text passes WRITE_TEXT_BYTES: 200 long documents held the lock for seconds.
     const count = write(database, () => {
       const started = performance.now()
+      let text = 0
       for (let indexed = 0; ; ) {
         const ids = next.all(queuedAs(corpus), batch).map((row) => Number(row.id))
-        for (const id of ids) index(id)
-        indexed += ids.length
+        for (const id of ids) {
+          text += index(id)
+          indexed += 1
+          if (text >= WRITE_TEXT_BYTES) return indexed
+        }
         if (ids.length < batch || performance.now() - started >= budgetMs) return indexed
       }
     })
     if (count === 0) break
     done += count
+    letWaitersIn()
   }
   return done
 }
