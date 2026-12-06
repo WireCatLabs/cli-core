@@ -2,6 +2,7 @@ import { existsSync } from "node:fs"
 import { CliError } from "@wirecat/cli-base"
 import { annotate } from "@wirecat/cli-base/commands"
 import { type QueryRegistry, queryFieldsOf } from "@wirecat/cli-base/query"
+import { defineSteps, type NextStep, type StepDefinition, stepOf } from "@wirecat/cli-base/standards"
 import type { Command } from "commander"
 import { lastRun, readSchedule, scheduleFile } from "../background/schedules.js"
 import { type ServerSystem, thisMachine } from "../background/system.js"
@@ -43,7 +44,7 @@ import {
   withStore,
 } from "./command-support.js"
 import { addDeliveryCommands, REJECTED_KEPT_MS } from "./delivery-commands.js"
-import { failureError, failureText, lastMidnight, recordingRef } from "./failures.js"
+import { failureError, failureText, lastMidnight, type RecordingFailure, recordingRef } from "./failures.js"
 import { providerSummaryOf, sourcesOf, subjectOf, transcriptOf } from "./recording-view.js"
 import { type RuleBody, raiseLimitCommand, ruleArgument } from "./rule.js"
 import { askModel, matching, modelOf, type RuleRun, type RunnerDeps, requestOf, runRule, takenOf } from "./runner.js"
@@ -567,29 +568,39 @@ export const addRunCommands = (
           param: "--replace",
         })
       await withRunLock(env, async () => {
-        const runs: RuleRun[] = await withStore(env, async (store) => {
+        let asked: string | undefined
+        const found: RuleRun[] = await withStore(env, async (store) => {
           store.recordingOutcomes.forgetRejected(now() - REJECTED_KEPT_MS)
           const deps = depsOf(this, store, given.yes)
           const background = (rule: StoredRecordingRule) =>
             rule.enabled && (rule.body as RuleBody).trigger.on !== "manual"
           const picked = ref === undefined ? store.recordingRules.list().filter(background) : [ruleOf(store, ref, app)]
           const since = sinceOf(given.since)
-          const found: RuleRun[] = []
+          const ran: RuleRun[] = []
           for (const rule of picked) {
             const knownBy = ref === undefined ? lastDue(rule, now()) : undefined
-            found.push(
+            const taken =
+              given.meeting === undefined ? undefined : (await takenBy(store, rule, given.meeting)).recording
+            if (taken) asked = recordingRef(taken)
+            ran.push(
               await runRule(deps, rule, {
-                ...(given.meeting === undefined
-                  ? {}
-                  : { meetingId: (await takenBy(store, rule, given.meeting)).recording.meetingId }),
+                ...(taken === undefined ? {} : { meetingId: taken.meetingId }),
                 ...(since === undefined ? {} : { since }),
                 ...(knownBy === undefined ? {} : { knownBy }),
                 ...(given.replace ? { again: true } : {}),
               }),
             )
           }
-          return found
+          return ran
         })
+        // Waiting for the owner's agent is how a step with no model is written, not a failure: the run lists the
+        // recording under `waiting` and names the two commands that finish it.
+        const forAgent = found.flatMap((run) => run.failures.filter(waitsForAgent))
+        for (const one of forAgent) options.diagnostic(failureText(one))
+        const runs = found.map((run) => ({ ...run, failures: run.failures.filter((one) => !waitsForAgent(one)) }))
+        const first = forAgent[0]
+        const next =
+          first && asked !== undefined && first.step !== null ? agentSteps(asked, first.rule, first.step) : []
         const problems = [...new Set(runs.flatMap((run) => [...run.failures, ...(run.stopped ? [run.stopped] : [])]))]
         // Nothing was made: a failed command. A limit in the background is the rule working as the owner set it.
         const fatal =
@@ -602,6 +613,7 @@ export const addRunCommands = (
             items: runs,
             limit: Math.max(1, runs.length),
             has_more: false,
+            next,
             ...(runs.some((run) => run.stopped || run.failures.length > 0) ? { meta: { complete: false } } : {}),
           }),
           this,
@@ -612,6 +624,33 @@ export const addRunCommands = (
   addDeliveryCommands(recordings, app, options, systemOf, recordingFor)
   addAgentCommands(recordings, app, options, recordingFor)
 }
+
+const waitsForAgent = (failure: RecordingFailure) => failure.reason === "recordings.agent-pending"
+
+const [SHOW_STEP, UPDATE_STEP] = defineSteps([
+  {
+    id: "recordings.show",
+    command: "recordings show",
+    args: [{ name: "recording", required: true }],
+    why: "the prompt your agent answers, and the shape the answer takes",
+  },
+  {
+    id: "recordings.update",
+    command: "recordings update",
+    args: [
+      { name: "ref", required: true },
+      { name: "rule", required: true },
+      { name: "step", required: true },
+      { name: "file", required: true },
+    ],
+    why: "saves your agent's answer to step {step}; the next run goes on from it",
+  },
+]) as [StepDefinition, StepDefinition]
+
+const agentSteps = (ref: string, rule: string, step: string): NextStep[] => [
+  stepOf(SHOW_STEP, { args: { recording: ref } }),
+  stepOf(UPDATE_STEP, { args: { ref, rule, step, file: "-" } }),
+]
 
 /** The last time a rule with a set hour was due; undefined for a rule that runs at any time. */
 const lastDue = (rule: StoredRecordingRule, now: number): number | undefined => {

@@ -153,6 +153,8 @@ export const meetingEntryDetails = v.strictObject({
       overview: v.nullable(text),
       sections: v.array(v.strictObject({ label: text, text })),
       next_steps: v.array(text),
+      /** The summary as one text, such as a rule step's `text` answer. */
+      content: v.nullable(text),
       url: v.nullable(text),
     }),
   ),
