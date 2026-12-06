@@ -620,6 +620,21 @@ describe("the lists' routes", () => {
     for (const revision of own) expect(found).toContain(revision)
   })
 
+  it("every repository of the account with no filter, by repository and time, and none of another account's", () => {
+    const repositoryIds = [seeded.repositories.app, seeded.repositories.web]
+    const revisions = revisionsListSql({ ...scope(), repositoryIds })
+    expectSearches(revisions, [["x", "code_revisions_by_time", "repository_id=?"]])
+    expect(rows(revisions)).toEqual(unindexed(revisions))
+    const changes = changesListSql({ ...scope(), repositoryIds })
+    expectSearches(changes, [])
+    expect(ids(changes).length).toBeGreaterThan(0)
+    expect(rows(changes)).toEqual(unindexed(changes))
+    const other = { accountId: seeded.accounts.b, repositoryIds, ...page }
+    expect(ids(changesListSql(other))).toEqual([])
+    expect(ids(revisionsListSql(other))).toEqual([])
+    expect(ids(releasesListSql(other))).toEqual([])
+  })
+
   it("releases of a repository newest first", () => {
     const query = releasesListSql({ ...scope(), repositoryIds: [seeded.repositories.app] })
     expectSearches(query, [["x", "code_releases_by_time", "repository_id=?"]])
@@ -636,6 +651,8 @@ describe("the lists' routes", () => {
     ])
     expect(ids(query)).toHaveLength(1)
     expect(ids(identitiesSql(seeded.accounts.a, "user3@example.com"))).toEqual(ids(query))
+    // A signature keeps its address as written; its key is the address in lower case.
+    expect(ids(identitiesSql(seeded.accounts.a, "User21@Example.com"))).toHaveLength(1)
   })
 })
 

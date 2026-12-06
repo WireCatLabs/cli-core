@@ -27,10 +27,10 @@ afterEach(async () => {
 
 type Answer = Record<string, unknown> & { items: Record<string, unknown>[]; item: Record<string, unknown> }
 
-const setup = async () => {
+const setup = async (repositories = exampleCodeRows()) => {
   const store = await openStore({ path: join(mkdtempSync(join(tmpdir(), "code-cli-")), "store.db") })
   opened.push(store)
-  await syncCode(fakeCodeSource({ repositories: exampleCodeRows() }), store, ACCOUNT, { now: NOW })
+  await syncCode(fakeCodeSource({ repositories }), store, ACCOUNT, { now: NOW })
   return async (...args: string[]): Promise<Answer> => {
     let data = ""
     const root = new Command("gthb")
@@ -123,6 +123,11 @@ describe("code commands", () => {
     expect(await numbers("state:open")).toEqual(["acme/app#4", "acme/lib#1"])
     expect(await numbers("state:open", "state:merged", "repo:lib")).toEqual(["acme/lib#1"])
     expect(await numbers("author:BEN")).toEqual(["acme/app#3", "acme/lib#1"])
+    expect(await numbers('created<"2026-01-10T12:00:00Z"')).toEqual(["acme/app#2", "acme/app#1", "acme/lib#1"])
+    expect(await numbers('updated:["2026-01-11T00:00:00Z" TO "2026-01-12T23:00:00Z"]')).toEqual([
+      "acme/app#3",
+      "acme/app#2",
+    ])
     const merged = await cli("pulls", "list", 'merged>="2026-01-11T00:00:00Z"')
     expect(merged.items.map((one) => one.number)).toEqual([3, 2])
     expect(merged.meta).toMatchObject({ windows: { merged: { since: "2026-01-11T00:00:00.000Z" } } })
@@ -168,9 +173,37 @@ describe("code commands", () => {
       "c-rebase-2",
       "c-rebase-1",
     ])
-    expect(await shas("author:ana@example.com", "repo:lib")).toEqual(["l-two", "l-one"])
+    expect(await shas("author:Ana@Example.com", "repo:lib")).toEqual(["l-two", "l-one"])
     expect(await shas("path:docs")).toEqual(["c-agent"])
-    expect(await shas('path:"src/login.ts"')).toContain("c-login")
+    // c-login's own files say src/app.ts: its pull request's files do not count for it.
+    expect(await shas('path:"src/login.ts"')).toEqual([])
+    expect(await shas('path:"src/app"')).toEqual([])
+  })
+
+  it("matches a commit with no files of its own by the files of the pull request that holds it", async () => {
+    const repositories = exampleCodeRows()
+    const login = repositories[0]?.revisions.find((one) => one.externalId === "c-login")
+    if (login) login.files = []
+    const cli = await setup(repositories)
+    const shas = async (...query: string[]) => (await cli("commits", "list", ...query)).items.map((one) => one.sha)
+    expect(await shas('path:"src/login.ts"')).toEqual(["c-login"])
+    expect(await shas('path:"src/"')).toContain("c-login")
+  })
+
+  it("says where a repository's history in the copy starts, and when it is not read to its end", async () => {
+    const cli = await setup()
+    expect((await cli("commits", "list", "repo:app")).missing).toEqual([
+      { field: "items", why: "acme/app: the copy holds commits from 2025-12-21T12:00:00.000Z on" },
+    ])
+    expect((await cli("commits", "list", "repo:app", "date>=2026-01-01")).missing).toBeUndefined()
+    const store = opened.at(-1) as MessageStore
+    await store.code.floor(ACCOUNT, "repo-1", Date.UTC(2025, 0, 1))
+    expect((await cli("commits", "list", "repo:app")).missing).toEqual([
+      expect.objectContaining({
+        field: "items",
+        why: expect.stringMatching(/acme\/app: the history is still being read/),
+      }),
+    ])
   })
 
   it("lists releases newest first, with the ref pulls show opens", async () => {

@@ -1439,18 +1439,23 @@ live `api` group although `sync` had copied the rows.
   pattern, so they are written in quote marks; a repository's name alone needs none.
 - **Every repository or one.** No `repo:` reads the account's live, active repositories, as `find` does; a named one
   is read whatever its status. A repository or an author no row has is refused with `code.reference` and the names
-  the copy holds. An author is an identity by login in any letter case, the provider's id or an e-mail; a commit
-  signed by no account of the host shows its signature's name.
+  the copy holds. An author is an identity by login in any letter case, the provider's id or an e-mail in any letter
+  case (a signature's key is its address in lower case); a commit signed by no account of the host shows its
+  signature's name. Changes come newest change first, or newest merge first with `merged:`.
 - **No new index.** `code_changes_by_status` serves a repository and its states, `_by_author` an author (the
   repositories then a filter beside it, `+x.repository_id`: SQLite read the repositories' index first otherwise),
   `_by_merged` a merged window (the list names the account for it); `code_revisions_by_time` and `_by_author`, and
-  `code_releases_by_time`.
-- **Paths as the sync keeps them.** `path:` reads a revision's own files and, since a source with `revisionFiles:
-  "outside-changes"` reads no files for a revision a change covers, the files of a change that holds the revision or
-  merged as it: a commit in a pull request matches by the pull request's files, a superset of its own. A path is one
-  range on the path indexes (`src/auth` to `src/auth0`) with `src/auth.ts` and the like filtered out after it.
+  `code_releases_by_time`, the account a filter there (`+x.account_id`: SQLite read the whole account's revisions
+  otherwise). A list with no filter reads the repositories' rows and sorts them for the page; what that costs at the
+  review's scale is not measured yet.
+- **Paths as the sync keeps them.** `path:` reads a revision's own files and, for a revision with none, the files of a
+  change that holds it or merged as it: a source with `revisionFiles: "outside-changes"` reads no files for those
+  (`dropCoveredFiles`). Such a commit matches by its pull request's files, a superset of its own. A path is one range
+  on the path indexes (`src/auth` to `src/auth0`) with `src/auth.ts` and the like filtered out after it; a file's
+  `old_path` is not read.
 - **What the copy does not reach.** A revisions list says in `missing` when a repository's history is still being
-  read, and when its window starts before the oldest commit the walks reached (`backfill_from`).
+  read, and when its window starts before the oldest commit the walks reached (`backfill_from`; gthb's first sync
+  walks 30 days back).
 - **Left out.** `ref:` (a branch's commits needs the ancestry walk), `review:`, `agent:`, `mentions:` and the other
   fields above; `merged:yes|no` (`state:merged` says it); an author for releases.
 
