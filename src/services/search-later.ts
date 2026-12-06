@@ -1,5 +1,6 @@
 import { normalize } from "../store/normalize.js"
 import type { LaterIndex, LaterRow } from "../store/store.js"
+import { FAIR_BLOCK } from "./search-all-rank.js"
 
 /**
  * A record written after a hit that may correct it: the next message in its chat, the last mail of its thread, the
@@ -15,7 +16,7 @@ export interface LaterItem {
 
 /**
  * Only the first hits get later records that share rare terms: an agent answers from the top of the page, and each
- * costs a words lookup. Every other hit still gets the newer record of its own conversation, so a correction stays
+ * costs a words lookup. The rest of page 1 still gets the newer record of its own conversation, so a correction stays
  * beside what it corrects when the fair page puts that low: a chat message at line 10 lost the next message that
  * held the billed amount (cli-core #3779).
  */
@@ -123,7 +124,10 @@ const laterOf = async (
     }))
 }
 
-/** The page with `later` on each hit that has any (a meeting has none); the rest unchanged. */
+/**
+ * The page with `later` on each of its first ten hits that has any (a meeting has none); the rest unchanged. Ten is
+ * the first block of the fair order, the page an agent reads; a page of `--limit 200` costs no more lookups.
+ */
 export const withLater = async <T extends { ref: string; kind: string }>(
   index: LaterIndex,
   items: readonly T[],
@@ -131,7 +135,8 @@ export const withLater = async <T extends { ref: string; kind: string }>(
 ): Promise<(T & { later?: LaterItem[] })[]> => {
   const skip = new Set(items.map(({ ref }) => ref))
   const first = new Set(items.slice(0, LATER_HITS).map(({ ref }) => ref))
-  const anchors = await index.anchors(items.filter(({ kind }) => kind !== "meeting").map(({ ref }) => ref))
+  const read = items.slice(0, FAIR_BLOCK).filter(({ kind }) => kind !== "meeting")
+  const anchors = await index.anchors(read.map(({ ref }) => ref))
   if (!anchors.size) return [...items]
   const terms = [...anchors].filter(([ref]) => first.has(ref)).flatMap(([, row]) => [...laterTerms(row.text)])
   const docs = await index.docs([...new Set(terms)])

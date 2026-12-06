@@ -159,8 +159,8 @@ export interface SearchAllRecordItem {
   /** A document's: the meeting it is the transcript, recording or notes of (`meeting:<account>/<meeting>`). */
   meeting?: string
   /**
-   * Unless `later` is false or the search is `quick`, on one of the first hits: records written after it that may
-   * change what it says.
+   * Unless `later` is false or the search is `quick`, on a hit of the first ten: records written after it that may
+   * change what it says (past the fifth hit, only its own conversation's).
    */
   later?: LaterItem[]
 }
@@ -303,8 +303,8 @@ export interface SearchAllRequest {
   /** False leaves out what each account holds: the word-by-word lookups of a search that found nothing. */
   periods?: false
   /**
-   * Each of the first hits gets the records written after it that may correct it: a rebooking, a cancellation. On
-   * unless false; never under `quick`.
+   * Each of the first ten hits gets the records written after it that may correct it: a rebooking, a cancellation;
+   * past the fifth, only the newer record of its own chat, thread or title. On unless false; never under `quick`.
    */
   later?: boolean
 }
@@ -349,6 +349,16 @@ const filtersBeside = (text: string): string | undefined => {
   return top.every(({ node, occur }) => occur !== "must_not" && followable(node, occur === "must"))
     ? planQuestion(text).scope
     : undefined
+}
+
+/** Whether a hit words found holds every word asked: a question or an OR query finds by any one of them. */
+const holdsEveryWord = (text: string, discover: boolean): boolean => {
+  if (discover) return false
+  try {
+    return !titleWords(text).anyWord
+  } catch {
+    return true
+  }
 }
 
 /** The single words of an all-words query, when it has two to eight of them; none for OR, fields or phrases. */
@@ -963,7 +973,8 @@ export const searchAll = async (
         command: [command, "store migrate"].filter(Boolean).join(" "),
       }
     : undefined
-  const merged = newerFirst(oneList(await withMeetingDocuments(store, lists, meetingAccountsRead), cosines, !discover))
+  const everyWord = holdsEveryWord(request.text, discover)
+  const merged = newerFirst(oneList(await withMeetingDocuments(store, lists, meetingAccountsRead), cosines, everyWord))
   const found = new Map(merged.map((item) => [item.ref, item]))
   const top = personHits.map((item) => found.get(item.ref) ?? item)
   const refs = new Set(top.map(({ ref }) => ref))

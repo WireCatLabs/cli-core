@@ -123,6 +123,14 @@ describe("search all --later", () => {
     expect(found[6]?.later?.map(({ ref }) => ref)).toEqual([final.ref])
   })
 
+  it("looks up nothing past the first ten hits, whatever the page size", async () => {
+    const rows = Array.from({ length: 11 }, (_, n) => message(`${n}`, n, `Note ${n}`, n + 1))
+    const next = rows.map((_, n) => message(`${n}b`, n + 0.01, `Reply ${n}`, n + 1))
+    const found = await withLater(fakeIndex([...rows, ...next]), rows.map(hit), NOW)
+    expect(found[9]?.later?.map(({ ref }) => ref)).toEqual([next[9]?.ref])
+    expect(found[10]).not.toHaveProperty("later")
+  })
+
   it("stops at two later records", async () => {
     const booked = document(1, 0, "Trail race Yuelu with Yunfei")
     const again = ["Yunfei, Yuelu", "Trail race tomorrow", "Yunfei trail"].map((text, n) =>

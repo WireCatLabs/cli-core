@@ -108,7 +108,7 @@ describe("search all's first page across kinds", () => {
     expect(refs(oneList([messages, [quoted]], cosines, true)).slice(0, 2)).toEqual(["message:0", "mail:0"])
   })
 
-  it("does not lead with a question's best found by one of its words", () => {
+  it("does not lead with a question's or an OR query's best found by one of its words", () => {
     const cosines = new Map<string, number>()
     const messages = listOf("message", [0.58, 0.53, 0.52, 0.51], cosines)
     const word = hit("event", "event:0", { foundBy: ["words", "meaning"] })
