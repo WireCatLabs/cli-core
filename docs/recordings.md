@@ -121,7 +121,9 @@ with `wcat models ai set <provider> --model <model>`, the next run calls it inst
 step note: your agent writes it (no AI model is set; for a model instead: wcat models ai set <provider> --model <model>)
 ```
 
-The run marks such a step `pending` and keeps the prompt it would have sent.
+The run marks such a step `pending` and keeps the prompt it would have sent. This is no failure: the run lists the
+recording under `waiting` and exits 0, and `rules run "<rule>" --meeting <ref>` names the two commands in `next`.
+A `text` answer shows in `wcat meetings show <ref>` as the summary's `content`.
 Your agent (Claude Code, Codex) reads that prompt in `show` and writes the answer:
 
 ```sh

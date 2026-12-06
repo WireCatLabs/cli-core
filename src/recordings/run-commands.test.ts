@@ -14,6 +14,7 @@ import { acquireLock } from "../files/lock.js"
 import { sampleMeeting } from "../meetings/testing/index.js"
 import { aiSettingOf, aiSettingPath, writeAiSetting } from "../models/ai.js"
 import { writeChatSending } from "../models/chat-sending.js"
+import { showMeetingEntry } from "../services/listings.js"
 import { openStore } from "../store/store.js"
 import { recordingsAgentHooks, recordingsAgentInput, stepsWaitingFor } from "./agent-input.js"
 import { recordingsCommand } from "./rules-command.js"
@@ -419,6 +420,43 @@ describe("recordings rules run", () => {
     writeFileSync(aiSettingPath(env), JSON.stringify({ ai: { provider: "nope", model: "m" } }))
     await call("c")
     expect((await failure("rules", "run")).details.reason).toBe("recordings.model-not-set")
+  })
+
+  it("shows a text step's answer on the meeting, written by a model or by the agent a one-recording run names", async () => {
+    const { root, env, call, run, rule, lines } = await fixture({ model: () => "The client asked for a quote." })
+    await rule({ ...RULE, steps: [{ id: "note", prompt: "call-summary", output: "text" }] }, "b24 test")
+    const summaryOf = async (ref: string) => {
+      const store = await openStore({ env })
+      try {
+        return (await showMeetingEntry(store, ref, { offset: 0, limit: 1 })).summaries
+      } finally {
+        await store.close()
+      }
+    }
+    const byModel = await call("a")
+    await run("rules", "run")
+    expect(await summaryOf(byModel)).toEqual([
+      expect.objectContaining({ source: expect.stringMatching(/\/note$/), content: "The client asked for a quote." }),
+    ])
+
+    writeAiSetting(aiSettingPath(env), undefined)
+    const byAgent = await call("b")
+    const waits = await run("rules", "run", "b24 test", "--meeting", byAgent)
+    expect(waits.items?.[0]).toMatchObject({ done: [], waiting: [byAgent], failures: [] })
+    expect((waits as { meta?: unknown }).meta).toBeUndefined()
+    expect(waits.next).toEqual([
+      expect.objectContaining({ command: "recordings show", args: { recording: byAgent } }),
+      expect.objectContaining({
+        command: "recordings update",
+        args: { ref: byAgent, rule: "b24 test", step: "note", file: "-" },
+      }),
+    ])
+    expect(lines.join("\n")).toContain("step note: it waits for your agent")
+
+    const answer = join(root, "answer.txt")
+    writeFileSync(answer, "Asked for a quote by Friday.")
+    await run("update", byAgent, "b24 test", "note", "--file", answer)
+    expect((await summaryOf(byAgent))[0]).toMatchObject({ overview: null, content: "Asked for a quote by Friday." })
   })
 
   it("keeps a step with its own model away from the agent when that model cannot be used", async () => {

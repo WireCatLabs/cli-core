@@ -370,6 +370,7 @@ export const showMeetingEntry = async (
         overview: summary.overview,
         sections: summary.sections,
         next_steps: summary.nextSteps,
+        content: summary.content,
         url: summary.docUrl,
       })),
     ),
