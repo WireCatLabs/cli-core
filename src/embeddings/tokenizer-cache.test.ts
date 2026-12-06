@@ -1,4 +1,13 @@
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Tokenizer } from "@huggingface/tokenizers"
@@ -62,4 +71,43 @@ it("loads a BPE tokenizer from its cache with the same ids, and rebuilds it when
   writeFileSync(join(folder, "tokenizer.cache.v8"), "not a cache")
   expect(ids(loadTokenizer(Tokenizer, folder, "engine-b", read))).toEqual(ids(built))
   expect(read).toHaveBeenCalledTimes(6)
+})
+
+const engineFolder = (version: string) => {
+  const folder = mkdtempSync(join(tmpdir(), "tokenizer-engine-"))
+  const library = join(folder, "node_modules", "@huggingface", "tokenizers")
+  mkdirSync(library, { recursive: true })
+  writeFileSync(join(library, "package.json"), JSON.stringify({ name: "@huggingface/tokenizers", version }))
+  return folder
+}
+
+it("keeps one cache when the same engine install is seen under another path", () => {
+  const folder = bpeFolder()
+  const read = vi.fn((name: string) => readFileSync(join(folder, name), "utf8"))
+  const cache = join(folder, "tokenizer.cache.v8")
+
+  loadTokenizer(Tokenizer, folder, engineFolder("0.2.0"), read)
+  const written = statSync(cache)
+  loadTokenizer(Tokenizer, folder, engineFolder("0.2.0"), read)
+
+  expect(read).toHaveBeenCalledTimes(2)
+  const after = statSync(cache)
+  expect([after.ino, after.mtimeMs]).toEqual([written.ino, written.mtimeMs])
+
+  loadTokenizer(Tokenizer, folder, engineFolder("0.3.0"), read)
+  expect(read).toHaveBeenCalledTimes(4)
+})
+
+// Root writes into a read-only folder anyway.
+it.skipIf(process.getuid?.() === 0)("loads from a model folder it cannot write to, leaving no cache behind", () => {
+  const folder = bpeFolder()
+  chmodSync(folder, 0o555)
+  try {
+    expect(ids(loadTokenizer(Tokenizer, folder, engineFolder("0.2.0")))).toEqual(
+      ids(new Tokenizer(JSON.parse(readFileSync(join(folder, "tokenizer.json"), "utf8")), {})),
+    )
+    expect(readdirSync(folder).sort()).toEqual(["tokenizer.json", "tokenizer_config.json"])
+  } finally {
+    chmodSync(folder, 0o755)
+  }
 })
