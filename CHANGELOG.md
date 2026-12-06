@@ -7,6 +7,17 @@ shape of this file.
 
 ## 3.15.4 — 06.12.2026
 
+### Added
+
+- **Synced pull requests, commits and releases can be listed.** `addCodeCommands` mounts `<many> list` (gthb:
+  `pulls list state:open author:octocat`, `pulls list merged>=7d`), and its new `revisions` and `releases` options
+  mount the host's lists of them (gthb: `commits list repo:app date>=2026-11-01`, `releases list`). The lists read
+  the store, newest first and paged with `--limit`/`--page`, and narrow by query terms: `repo:`, `state:`, `author:`,
+  `created:`, `updated:` and `merged:` for changes; `repo:`, `author:`, `date:` and `path:` for commits; `repo:` and
+  `date:` for releases. Each row carries the `code:` ref `<many> show` opens; an author or a repository the copy does
+  not hold is refused with the names it holds. The reads are `store.code.changes`, `revisions` and `releases`
+  ([CODE.md](docs/dev/CODE.md#implementation-notes-lists)).
+
 ### Fixed
 
 - **Splitting meetings for search by meaning no longer holds the store's write lock for seconds.**
@@ -16,6 +27,11 @@ shape of this file.
   split outside the lock, and each transcript's passages are written in their own short transaction with a pause
   after it. A reader still sees all of a transcript's passages or none. A run stopped halfway keeps the transcripts
   it finished.
+- **The tokenizer cache no longer rebuilds when the same install runs under another path.** The cache beside a model's
+  files was keyed on the tokenizer engine's folder, so a sandbox mount, a moved data folder or a host step and a
+  sandboxed run each missed the other's key, rebuilt the tokenizer and rewrote the file. The key now holds the
+  engine's version. A model folder that cannot be written to still loads, with no cache and no error, and a failed
+  write leaves no temporary file behind.
 
 ## 3.15.3 — 06.12.2026
 
