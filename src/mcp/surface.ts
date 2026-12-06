@@ -14,6 +14,7 @@ import type { RunCaller } from "../runs/run-context.js"
 import type { CommandAvailability } from "./agent.js"
 import { type CallerSource, callerOf, currentCaller, withCaller } from "./caller.js"
 import { leansRead } from "./lean.js"
+import type { Following } from "./queue.js"
 import { asksForTasks, ownerOf, type TaskStore } from "./tasks.js"
 import { agentArguments } from "./text.js"
 import {
@@ -93,6 +94,8 @@ export interface McpCommand {
   checked?: boolean
   /** Why this call may run long (`longKindAt`): a client that polls tasks gets one, others a started run. */
   long?: (args: Record<string, unknown>) => LongKind | undefined
+  /** Throws while a command holds the server's queue with nobody waiting on it (`CallQueue.refuse`). */
+  refuse?: () => void
   run: (args: Record<string, unknown>, ctx: ServerContext, how?: RunHow) => Promise<CallToolResult>
 }
 
@@ -100,8 +103,13 @@ export interface McpCommand {
 export interface RunHow {
   /** The client polls a task, or was told the run started: the command gets a terminal's bound, not 45 s. */
   background?: boolean
-  /** Handed the id `runs show` reads, once the run's record is on disk. */
-  started?: (runId: string) => void
+  /** Called as the run doing the work starts, with its id when it is recorded (`AgentRun.started`). */
+  started?: (runId: string | undefined) => void
+  /**
+   * Handed `holds` once the call's turn in the server's queue comes: called, the queue refuses every other call as
+   * busy until this one ends (`CallQueue.run`).
+   */
+  holding?: (holds: (following: Following) => void) => void
 }
 
 export const normal = (command: string): string =>
@@ -592,7 +600,8 @@ export const STARTED_AFTER_MS = 20_000
 /**
  * A long command that cannot be split, for a client that cannot poll a task: it starts, and unless it ends within
  * `STARTED_AFTER_MS` the client is told so with the run's id, whose record is on disk by then. It goes on after the
- * answer; the server's queue waits for it.
+ * answer and holds the server's queue: other calls are refused as busy until it ends. The request's cancel stops it
+ * until the answer goes out; after that only the server's close does (`TaskStore.stopAll`).
  */
 const started = async (
   one: McpCommand,
@@ -601,15 +610,28 @@ const started = async (
   caller: RunCaller,
   finish: (result: CallToolResult) => CallToolResult,
   offered: (command: string) => boolean,
+  taskStore: TaskStore | undefined,
 ): Promise<CallToolResult> => {
-  let opened: (runId: string) => void = () => {}
-  const id = new Promise<string>((resolve) => {
+  let opened: (runId: string | undefined) => void = () => {}
+  const id = new Promise<string | undefined>((resolve) => {
     opened = resolve
   })
-  // The answer goes out now, so a client's later cancel of this request no longer reaches the run.
+  let holds: ((following: Following) => void) | undefined
+  const stop = new AbortController()
+  const request = ctx?.mcpReq?.signal
+  const cancel = () => stop.abort(request?.reason)
+  if (request?.aborted) cancel()
+  else request?.addEventListener("abort", cancel, { once: true })
   const running = withCaller(caller, () =>
-    one.run(input, withSignal(ctx, new AbortController().signal), { background: true, started: opened }),
+    one.run(input, withSignal(ctx, stop.signal), {
+      background: true,
+      started: opened,
+      holding: (given) => {
+        holds = given
+      },
+    }),
   )
+  taskStore?.track(stop, running)
   let timer: NodeJS.Timeout | undefined
   const waited = new Promise<void>((resolve) => {
     timer = setTimeout(resolve, STARTED_AFTER_MS)
@@ -618,35 +640,40 @@ const started = async (
   const first = await Promise.race([
     running.then((result) => ({ result })),
     Promise.all([id, waited]).then(([runId]) => ({ runId })),
-  ])
-  clearTimeout(timer)
+  ]).finally(() => {
+    clearTimeout(timer)
+    request?.removeEventListener("abort", cancel)
+  })
   if ("result" in first) return finish(first.result)
   running.catch(() => undefined)
-  const show = `runs show ${first.runId}`
+  const { runId } = first
+  holds?.(runId ? { run: runId } : {})
+  const message = runId
+    ? "it can take minutes and goes on after this answer. `runs show " +
+      runId +
+      "` says how it is going and how it ended; then call the same command again for its answer, since what it " +
+      "finished is kept. Other calls are refused as busy until it ends"
+    : "it can take minutes and goes on after this answer. Runs are not recorded here, so nothing follows it; call " +
+      "the same command again later for its answer, since what it finished is kept. Other calls are refused as busy " +
+      "until it ends"
   return runnableOnly(
     answered(
       itemOf(
-        {
-          state: "started",
-          run_id: first.runId,
-          message:
-            "it can take minutes and goes on after this answer. `" +
-            show +
-            "` says how it is going and how it ended; then call the same command again for its answer, since " +
-            "what it finished is kept",
-        },
-        {
-          next: [
-            {
-              kind: "command",
-              step: "run.show",
-              command: "runs show",
-              args: { run_id: first.runId },
-              why: "how the run is going, and how it ended",
-              safe_to_auto_execute: true,
-            },
-          ],
-        },
+        { state: "started", ...(runId ? { run_id: runId } : {}), message },
+        runId
+          ? {
+              next: [
+                {
+                  kind: "command",
+                  step: "run.show",
+                  command: "runs show",
+                  args: { run_id: runId },
+                  why: "how the run is going, and how it ended",
+                  safe_to_auto_execute: true,
+                },
+              ],
+            }
+          : {},
       ),
     ),
     offered,
@@ -766,12 +793,22 @@ export const registerCommands = (
         const input = parsed.output as Record<string, unknown>
         const finish = (result: CallToolResult) => fitted(runnableOnly(result, offered), command, one, input)
         const kind = one.long?.(input)
-        if (kind && taskStore && asksForTasks(ctx))
+        if (kind && taskStore && asksForTasks(ctx)) {
+          // Refused before the task exists: a task that only ever fails as busy is a worse answer.
+          one.refuse?.()
           // The task outlives this request: only `tasks/cancel` stops it, never the request's own signal.
-          return taskStore.start(ownerOf(ctx), async (signal) =>
-            finish(await withCaller(caller, () => one.run(input, withSignal(ctx, signal), { background: true }))),
+          return taskStore.start(ownerOf(ctx), async (signal, taskId) =>
+            finish(
+              await withCaller(caller, () =>
+                one.run(input, withSignal(ctx, signal), {
+                  background: true,
+                  holding: (holds) => holds({ task: taskId }),
+                }),
+              ),
+            ),
           ) as unknown as CallToolResult
-        if (kind === "indivisible") return await started(one, input, ctx, caller, finish, offered)
+        }
+        if (kind === "indivisible") return await started(one, input, ctx, caller, finish, offered, taskStore)
         return finish(await withCaller(caller, () => one.run(input, ctx)))
       } catch (error) {
         return failed(error, errors)

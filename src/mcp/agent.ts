@@ -70,8 +70,8 @@ export interface AgentContext {
   settled?: (work: Promise<void>) => void
   /** The client does not wait on this call (`AgentRun.background`). */
   background?: boolean
-  /** Handed the id of the run's record once it is on disk (`AgentRun.started`). */
-  started?: (runId: string) => void
+  /** Called as the run doing the work starts, with its id when it is recorded (`AgentRun.started`). */
+  started?: (runId: string | undefined) => void
 }
 
 /** @experimental */

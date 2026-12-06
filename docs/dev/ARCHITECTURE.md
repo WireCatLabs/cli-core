@@ -979,7 +979,9 @@ a task (`src/mcp/tasks.ts`, kept per server so any instance answers `tasks/get`)
 or the shared `long_command_timeout`; a long command that cannot be split tells any other client that it started,
 with the run's id, once `recorded` has written that run. Every server runs its calls through one `callQueue`
 (`src/mcp/queue.ts`): a call answered early still holds the next until its command, and the adapter calls it left
-going, have stopped, up to `SETTLE_MS`. Before any call runs, `refuseAgentPaths`
+going, have stopped, up to `SETTLE_MS`. A task, or a run told its client it started, calls the queue's `holds`: until
+it ends, every other call is refused at once with `mcp.busy`, naming the task or run to follow. Before any call
+runs, `refuseAgentPaths`
 (`src/cli/path-options.ts`, from `run()`'s `preAction`) checks every local path it names by its real path: no credential
 folder, no WireCat tool's folder, not the store. An option whose placeholder names a file or folder, and an argument so
 named, is a local path unless `notLocalPaths` says it names a remote file, a title or a command path; a test fails on

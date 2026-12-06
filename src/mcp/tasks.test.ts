@@ -48,6 +48,26 @@ describe("taskStore", () => {
     expect(() => store.start("local", forever)).toThrow("2 tasks are still working here")
   })
 
+  it("drops a finished task whose answer was read before one nobody has read yet", async () => {
+    const store = taskStore({ most: 2 })
+    const unread = store.start("local", async () => answer) as { taskId: string }
+    const read = store.start("local", async () => answer) as { taskId: string }
+    await Promise.resolve()
+    store.get("local", read.taskId)
+    store.start("local", () => new Promise<typeof answer>(() => {}))
+
+    expect(store.get("local", unread.taskId)).toMatchObject({ status: "completed", result: answer })
+    expect(() => store.get("local", read.taskId)).toThrow("Task not found")
+  })
+
+  it("stops a run it was handed to keep when the server closes", () => {
+    const store = taskStore()
+    const stop = new AbortController()
+    store.track(stop, new Promise(() => {}))
+    store.stopAll()
+    expect(stop.signal.aborted).toBe(true)
+  })
+
   it("reads whether the request's client declared the extension, and who owns a task", () => {
     const declared = {
       mcpReq: { envelope: { "io.modelcontextprotocol/clientCapabilities": { extensions: { [TASKS_EXTENSION]: {} } } } },

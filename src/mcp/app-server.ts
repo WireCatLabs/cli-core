@@ -21,7 +21,7 @@ import { whileUnchanged } from "./current-settings.js"
 import type { HttpOptions } from "./http/serve.js"
 import { mcpHttpMarker } from "./http/state.js"
 import { appInstructions } from "./instructions.js"
-import { callQueue, outsideQueue } from "./queue.js"
+import { type CallQueue, callQueue, outsideQueue } from "./queue.js"
 import { envelope, PER_RUN } from "./server.js"
 import { answeredWire } from "./stdio-wire.js"
 import { answersOf, type McpCommand, registerCommands } from "./surface.js"
@@ -89,7 +89,11 @@ export const createAppServer = (command: Command, context: BaseContext, options:
   const passed = Object.fromEntries(Object.entries(environment).filter(([key]) => !PER_RUN.has(key)))
   // One at a time, as on the messenger's server: the commands share the store and the run journal.
   const queue = callQueue({ note: (line) => context.renderer.note(`mcp: ${line}`) })
-  const unqueued = <T>(_name: string, work: (settled: (own: Promise<void>) => void) => Promise<T>) => work(() => {})
+  const unqueued: CallQueue["run"] = (_name, work) =>
+    work(
+      () => {},
+      () => {},
+    )
   const tools = toolsFromCommands(program.commands, {
     includeUnavailable: true,
     exclude: EXCLUDED,
@@ -122,6 +126,7 @@ export const createAppServer = (command: Command, context: BaseContext, options:
         input: one.input,
         ...(one.output ? { answers: answersOf(one.output) } : {}),
         long: (input) => kindOf(one.path, input),
+        ...(outsideQueue(one.path) ? {} : { refuse: queue.refuse }),
         run: async (input, ctx, how = {}): Promise<CallToolResult> => {
           const own = options.availability?.(one.path, settings.profile)
           if (own && !own.available)
@@ -134,29 +139,32 @@ export const createAppServer = (command: Command, context: BaseContext, options:
           const traceparent = ctx?.mcpReq?._meta?.traceparent
           const env = typeof traceparent === "string" ? { ...context.env, TRACEPARENT: traceparent } : context.env
           const signal = ctx?.mcpReq?.signal
-          const answer = await (outsideQueue(one.path) ? unqueued : queue.run)(one.command, async (settled) =>
+          const answer = await (outsideQueue(one.path) ? unqueued : queue.run)(one.command, async (settled, holds) => {
             // A call the client cancelled while it waited never starts, as on the messenger's server.
-            signal?.aborted
-              ? { error: errorObjectOf(new CliError("cancelled", `${one.command} was cancelled before it started`)) }
-              : runCommandForAgent(program, one.path, input, {
-                  profile: settings.profile,
-                  readOnly: readOnly(),
-                  env,
-                  levels,
-                  overrides,
-                  authority,
-                  fetches,
-                  permissions: options.permissions,
-                  ref,
-                  long,
-                  environment: passed,
-                  ...(signal ? { signal } : {}),
-                  ...(one.writes ? {} : { view: {} }),
-                  ...(how.background ? { background: true } : {}),
-                  ...(how.started ? { started: how.started } : {}),
-                  settled,
-                }),
-          )
+            if (signal?.aborted)
+              return {
+                error: errorObjectOf(new CliError("cancelled", `${one.command} was cancelled before it started`)),
+              }
+            how.holding?.(holds)
+            return runCommandForAgent(program, one.path, input, {
+              profile: settings.profile,
+              readOnly: readOnly(),
+              env,
+              levels,
+              overrides,
+              authority,
+              fetches,
+              permissions: options.permissions,
+              ref,
+              long,
+              environment: passed,
+              ...(signal ? { signal } : {}),
+              ...(one.writes ? {} : { view: {} }),
+              ...(how.background ? { background: true } : {}),
+              ...(how.started ? { started: how.started } : {}),
+              settled,
+            })
+          })
           if ("error" in answer)
             return mcpErrorResult(JSON.parse(agentJson(answer.error)) as ErrorObject) as CallToolResult
           try {

@@ -63,7 +63,7 @@ export const execution = (
   let timer: NodeJS.Timeout | undefined
   let interrupted: unknown
   let reject: (error: unknown) => void = () => {}
-  let work: Promise<void> = Promise.resolve()
+  const bodies: Promise<unknown>[] = []
   const interruption = new Promise<never>((_, fail) => {
     reject = fail
   })
@@ -164,10 +164,7 @@ export const execution = (
     },
     race: async <T>(body: () => Promise<T>): Promise<T> => {
       const running = withWriteScope(writes, body)
-      work = running.then(
-        () => undefined,
-        () => undefined,
-      )
+      bodies.push(running)
       try {
         return await Promise.race([running, interruption])
       } catch (error) {
@@ -192,7 +189,7 @@ export const execution = (
         throw interrupted ?? error
       }
     },
-    settled: () => work,
+    settled: () => Promise.allSettled(bodies).then(() => undefined),
     abort,
     failure: () => interrupted,
     finish: async () => {

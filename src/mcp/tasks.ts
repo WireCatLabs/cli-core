@@ -8,11 +8,14 @@ export const TASKS_EXTENSION = "io.modelcontextprotocol/tasks"
 const CLIENT_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities"
 const INVALID_PARAMS = -32602
 
-/** How long a finished task's answer stays readable, from its start. */
+/** How long a finished task's answer stays readable, from when it finished: a working task never expires. */
 export const TASK_TTL_MS = 60 * 60_000
 /** How often the client is asked to poll `tasks/get`. */
 export const TASK_POLL_MS = 5_000
-/** Tasks kept at once; the oldest finished one goes first. A client that starts more is refused. */
+/**
+ * Tasks kept at once. A new one makes room by dropping the oldest finished task whose answer was read, else the oldest
+ * finished one; with every task still working, the client is refused.
+ */
 export const MOST_TASKS = 50
 
 type Status = "working" | "completed" | "failed" | "cancelled"
@@ -27,6 +30,7 @@ interface Held {
   error?: { code: number; message: string }
   stop: AbortController
   expiry?: NodeJS.Timeout
+  read?: boolean
 }
 
 /** Whether this request's client declared the tasks extension: only such a client may be answered with a task. */
@@ -52,7 +56,12 @@ class TaskError extends Error {
 
 export interface TaskStore {
   /** Starts `work` and answers with the task at once; `work` stops on the signal `tasks/cancel` aborts. */
-  start: (owner: string, work: (signal: AbortSignal) => Promise<CallToolResult>) => Record<string, unknown>
+  start: (
+    owner: string,
+    work: (signal: AbortSignal, taskId: string) => Promise<CallToolResult>,
+  ) => Record<string, unknown>
+  /** Keeps the stop of a run told to its client as started, so `stopAll` stops it too, until `running` ends. */
+  track: (stop: AbortController, running: Promise<unknown>) => void
   get: (owner: string, taskId: string) => Record<string, unknown>
   cancel: (owner: string, taskId: string) => Record<string, never>
   /** Adds `tasks/get` and `tasks/cancel` to one server instance and says it supports the extension. */
@@ -93,9 +102,11 @@ export const taskStore = ({
     if (!held || held.owner !== owner) throw new TaskError("Failed to retrieve task: Task not found")
     return held
   }
+  const others = new Set<AbortController>()
   const makeRoom = () => {
     if (tasks.size < most) return
-    const done = [...tasks].find(([, held]) => held.status !== "working")
+    const finished = [...tasks].filter(([, held]) => held.status !== "working")
+    const done = finished.find(([, held]) => held.read) ?? finished[0]
     if (!done) throw new TaskError(`${most} tasks are still working here; wait for one to finish`)
     clearTimeout(done[1].expiry)
     tasks.delete(done[0])
@@ -107,7 +118,7 @@ export const taskStore = ({
       const at = now().toISOString()
       const held: Held = { owner, status: "working", createdAt: at, lastUpdatedAt: at, stop: new AbortController() }
       tasks.set(taskId, held)
-      void work(held.stop.signal).then(
+      void work(held.stop.signal, taskId).then(
         (result) =>
           settle(
             taskId,
@@ -125,6 +136,7 @@ export const taskStore = ({
     },
     get: (owner, taskId) => {
       const held = find(owner, taskId)
+      if (held.status !== "working") held.read = true
       return {
         ...shown(taskId, held),
         ...(held.status === "completed" && held.result ? { result: held.result } : {}),
@@ -144,9 +156,10 @@ export const taskStore = ({
       server.server.registerCapabilities({
         extensions: { ...capabilities.extensions, [TASKS_EXTENSION]: {} },
       } as Parameters<typeof server.server.registerCapabilities>[0])
-      // The SDK checks a tool's answer against its output schema, which a task does not carry: the answer it
-      // stands for is checked when the run ends. `validateToolOutput` is private in SDK 2.4.0; tasks.test.ts fails
-      // if it is renamed.
+      // The SDK checks a tool's answer against its output schema, which a task does not carry. The answer the task
+      // later holds is not checked: the store does not know the tool, and the same `fitted` envelope a waiting
+      // client gets is what it keeps. `validateToolOutput` is private in SDK 2.4.0; tasks.test.ts fails if it is
+      // renamed.
       const own = server as unknown as { validateToolOutput: (...args: unknown[]) => Promise<void> }
       const check = own.validateToolOutput.bind(server)
       own.validateToolOutput = async (tool, result, name) =>
@@ -167,8 +180,16 @@ export const taskStore = ({
         answer(() => store.cancel(ownerOf(ctx as ServerContext), taskId) as never),
       )
     },
+    track: (stop, running) => {
+      others.add(stop)
+      void running.then(
+        () => others.delete(stop),
+        () => others.delete(stop),
+      )
+    },
     stopAll: () => {
       for (const held of tasks.values()) if (held.status === "working") held.stop.abort()
+      for (const stop of others) stop.abort()
     },
   }
   return store

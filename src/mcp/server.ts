@@ -110,25 +110,62 @@ export const envelope = (command: string, value: unknown): object =>
       ? value
       : itemOf(value !== null && typeof value === "object" ? value : { value })
 
-/** The adapter as one call borrows it, noting each of its calls still under way. */
-const watched = (adapter: MessengerAdapter, calls: Set<Promise<unknown>>): MessengerAdapter =>
-  new Proxy(adapter, {
+const noted = <T>(calls: Set<Promise<unknown>>, out: Promise<T>): Promise<T> => {
+  calls.add(out)
+  void out.then(
+    () => calls.delete(out),
+    () => calls.delete(out),
+  )
+  return out
+}
+
+const isAsyncIterable = (value: unknown): value is AsyncIterable<unknown> =>
+  typeof value === "object" && value !== null && Symbol.asyncIterator in value
+
+// History comes in pages: a cut command can leave a page's fetch going on the connection, as it can a plain call.
+const pagesNoted = <T>(calls: Set<Promise<unknown>>, pages: AsyncIterable<T>): AsyncIterable<T> =>
+  new Proxy(pages, {
     get: (target, key) => {
       const value = Reflect.get(target, key) as unknown
-      if (typeof value !== "function") return value
-      return (...args: unknown[]) => {
-        const out = (value as (...given: unknown[]) => unknown).apply(target, args)
-        if (out instanceof Promise) {
-          calls.add(out)
-          void out.then(
-            () => calls.delete(out),
-            () => calls.delete(out),
-          )
-        }
-        return out
+      if (key !== Symbol.asyncIterator || typeof value !== "function") return value
+      return () => {
+        const iterator = (value as () => AsyncIterator<T>).call(target)
+        return {
+          next: (...args: [] | [unknown]) => noted(calls, iterator.next(...args)),
+          ...(iterator.return
+            ? { return: (done?: unknown) => noted(calls, iterator.return?.(done as T) as never) }
+            : {}),
+          ...(iterator.throw ? { throw: (error?: unknown) => noted(calls, iterator.throw?.(error) as never) } : {}),
+          [Symbol.asyncIterator]() {
+            return this
+          },
+        } as AsyncIterableIterator<T>
       }
     },
   })
+
+/** The adapter as one call borrows it, noting each of its calls still under way and each page fetch it hands out. */
+const watched = (adapter: MessengerAdapter, calls: Set<Promise<unknown>>): MessengerAdapter => {
+  const wrappers = new Map<PropertyKey, unknown>()
+  return new Proxy(adapter, {
+    get: (target, key) => {
+      const value = Reflect.get(target, key) as unknown
+      if (typeof value !== "function") return value
+      const known = wrappers.get(key)
+      if (known) return known
+      const wrapper = (...args: unknown[]) => {
+        const out = (value as (...given: unknown[]) => unknown).apply(target, args)
+        if (out instanceof Promise)
+          return noted(calls, out).then((resolved) =>
+            isAsyncIterable(resolved) ? pagesNoted(calls, resolved) : resolved,
+          )
+        return isAsyncIterable(out) ? pagesNoted(calls, out) : out
+      }
+      wrappers.set(key, wrapper)
+      return wrapper
+    },
+  })
+}
 
 /**
  * A factory of servers over one session. `serveStdio` may build a probe instance and throw it away
@@ -346,11 +383,12 @@ export const createServer = (
     // its answer would be thrown away, so a retry would send it twice.
     outsideQueue(one.path)
       ? invoke(one, input, env, caller, signal, () => {}, how)
-      : queue.run(one.command, async (settled) =>
-          signal?.aborted
-            ? { error: errorObjectOf(new CliError("cancelled", `${one.command} was cancelled before it started`)) }
-            : invoke(one, input, env, caller, signal, settled, how),
-        )
+      : queue.run(one.command, async (settled, holds) => {
+          if (signal?.aborted)
+            return { error: errorObjectOf(new CliError("cancelled", `${one.command} was cancelled before it started`)) }
+          how.holding?.(holds)
+          return invoke(one, input, env, caller, signal, settled, how)
+        })
 
   const asCommand = (one: AgentTool, source: CallerSource): McpCommand => ({
     title: one.title,
@@ -362,6 +400,7 @@ export const createServer = (
     ...(one.output ? { output: outputOf(one.output), answers: answersOf(one.output) } : {}),
     ...(isUpkeep(findCommand(root, one.path)) ? { upkeep: true } : {}),
     long: (args) => kindOf(one.path, args),
+    ...(outsideQueue(one.path) ? {} : { refuse: queue.refuse }),
     run: async (args, ctx, how) => {
       const startedAt = Date.now()
       // The caller's trace reaches the run, its send journal lines and its record, as `TRACEPARENT` does.

@@ -393,7 +393,10 @@ export interface MessengerContext extends BaseContext {
    * Connects inside `--timeout`, and closes on every path. What the reads answer is saved to the
    * message store, and each call is a run event.
    */
-  withMessenger: <T>(work: (messenger: MessengerAdapter) => Promise<T>, options?: ConnectOptions) => Promise<T>
+  withMessenger: <T>(
+    work: (messenger: MessengerAdapter) => Promise<T>,
+    options?: ConnectOptions & { announces?: boolean },
+  ) => Promise<T>
   /** Answers from the message store alone, for `--offline`. Never connects and needs no credentials. */
   withStore: <T>(
     work: (store: MessageStore, account: AccountKey) => Promise<T>,
@@ -857,7 +860,7 @@ export const messengerContext = (
     ...(environmentOf(command).recognizer ? { recognizer: environmentOf(command).recognizer } : {}),
     engineInstall: engineInstall(command),
     guard,
-    withMessenger: (work, options = {}) =>
+    withMessenger: (work, { announces, ...options } = {}) =>
       signedInOrStored(
         () =>
           base.run(
@@ -874,7 +877,7 @@ export const messengerContext = (
                 await close()
               }
             },
-            { unbounded: options.listen === true },
+            { unbounded: options.listen === true, ...(announces === undefined ? {} : { announces }) },
           ),
         false,
       ),

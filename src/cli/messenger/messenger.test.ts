@@ -25,6 +25,7 @@ import { withLocalTimes } from "../../entities/local-times.js"
 import { placeEngines } from "../../kit/engines.js"
 import { sampleMeeting } from "../../meetings/testing/index.js"
 import type { MessengerAdapter, RemoteFile, SendOptions } from "../../ports/messenger.js"
+import { findRun, runsDirFor } from "../../runs/run.js"
 import { SendJournal, sendsPathFor } from "../../sends/journal.js"
 import { refreshMeetingIndex } from "../../services/meeting-hit-search.js"
 import { modelPath, modelsDirectory, vadPath } from "../../speech/install.js"
@@ -5620,8 +5621,8 @@ describe("messages transcribe", () => {
     expect(stderr.join("")).toContain("chat models download parakeet-v3")
   })
 
-  it("**saves a reference the messenger renewed while --local read the voice message**", async () => {
-    const root = env()
+  /** A machine with the model on disk and voice message 5 of chat 7 in the store. */
+  const voiceAt = async (root: NodeJS.ProcessEnv) => {
     const directory = modelsDirectory(root)
     const model = speechModel("parakeet-v3")
     mkdirSync(join(directory, model.id), { recursive: true })
@@ -5652,6 +5653,12 @@ describe("messages transcribe", () => {
         voice.providerRef = { directPath: "/synthetic/fresh" }
       },
     }
+    return voice
+  }
+
+  it("**saves a reference the messenger renewed while --local read the voice message**", async () => {
+    const root = env()
+    const voice = await voiceAt(root)
 
     const heard = await call(
       ["messages", "transcribe", "Book", "5", "--local", "--json"],
@@ -5665,6 +5672,49 @@ describe("messages transcribe", () => {
 
     expect(JSON.parse(heard.stdout[0] ?? "").item).toMatchObject({ text: "heard locally", via: "local" })
     expect(read?.attachments.map((one) => one.providerRef)).toEqual([{ directPath: "/synthetic/fresh" }])
+  })
+
+  it("**tells an agent the run that hears the voice message started**, not the one that fetched it", async () => {
+    const root = env()
+    const voice = await voiceAt(root)
+    let hearing = false
+    let release: () => void = () => {}
+    const heard = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const announced: (string | undefined)[] = []
+    let answer: unknown
+    const done = call(
+      ["messages", "transcribe", "Book", "5", "--local"],
+      async () => ({ ...fake, download: async () => ({ files: [voice], skipped: [] }) }),
+      root,
+      {
+        recognizer: async () => {
+          hearing = true
+          await heard
+          return { recognize: () => "heard locally", free: () => {} }
+        },
+        agent: {
+          result: (value) => {
+            answer = value
+          },
+          failure: () => {},
+          background: true,
+          started: (runId) => announced.push(runId),
+        },
+      },
+    )
+    while (!hearing) await new Promise((resolve) => setTimeout(resolve, 5))
+
+    expect(announced).toHaveLength(1)
+    const runId = announced[0] ?? ""
+    // Recorded as it starts, and still running while the model hears: `runs show` says so to the agent.
+    expect(findRun(runsDirFor(app, root), runId)?.metadata.status).toBe("running")
+    release()
+    expect((await done).code).toBe(0)
+    expect(findRun(runsDirFor(app, root), runId)?.metadata.status).toBe("success")
+    expect(announced).toHaveLength(1)
+    expect(answer).toMatchObject({ item: { text: "heard locally", via: "local" } })
   })
 
   it("**lists a chat with its voice messages heard**, and shows them again later without asking", async () => {

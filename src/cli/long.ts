@@ -85,7 +85,8 @@ export const explainLong = (command: Command): void => {
   }
   const mcp =
     kind === "indivisible"
-      ? "over MCP an agent that cannot poll a task is told after 20 s that it started, and `runs show <id>` follows it"
+      ? "an agent over MCP that cannot poll a task (not a bot's tools) is told after 20 s that it started, and " +
+        "`runs show <id>` follows it"
       : "over MCP 45 s while the client waits on the answer"
   command.addHelpText(
     "after",

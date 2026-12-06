@@ -78,4 +78,35 @@ describe("callQueue", () => {
 
     expect(notes).toEqual(["a command was still running as the server closed"])
   })
+
+  it("**refuses every other call as busy while a command holds it in the background**, then queues again", async () => {
+    const queue = callQueue()
+    let end: () => void = () => {}
+    let held: (following: { task?: string; run?: string }) => void = () => {}
+    const long = queue.run(
+      "sync",
+      (_settled, holds) =>
+        new Promise<string>((resolve) => {
+          held = holds
+          end = () => resolve("synced")
+        }),
+    )
+    // Waits as usual until the command says nobody waits on it any more.
+    const waiting = queue.run("chats list", async () => "listed")
+    await turns()
+
+    held({ task: "t-1" })
+    await expect(waiting).rejects.toMatchObject({
+      code: "rate_limited",
+      details: { reason: "mcp.busy", task_id: "t-1" },
+    })
+    await expect(queue.run("messages list", async () => "read")).rejects.toThrow("tasks/get with taskId t-1")
+    expect(() => queue.refuse()).toThrow("sync is running in the background")
+
+    end()
+    expect(await long).toBe("synced")
+    await turns(10)
+    expect(() => queue.refuse()).not.toThrow()
+    expect(await queue.run("chats list", async () => "listed")).toBe("listed")
+  })
 })

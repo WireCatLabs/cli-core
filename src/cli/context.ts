@@ -124,8 +124,11 @@ export interface AgentRun {
    * the bound a terminal gives it, not the 45 s a waiting client does.
    */
   background?: boolean
-  /** Handed the id `runs show` reads once the run's record is on disk; set with `background`. */
-  started?: (runId: string) => void
+  /**
+   * Called once per command as the run doing its work starts, with the id `runs show` reads once the record is on
+   * disk; with none when the owner turned recording off. Set with `background`.
+   */
+  started?: (runId: string | undefined) => void
 }
 
 export interface RelayedRun {
@@ -162,6 +165,8 @@ export const setExitCode = (command: Command, code: number): void => {
 }
 
 const environments = new WeakMap<Command, BaseEnvironment>()
+// Per agent call, not per `baseContext`: a command may build several (service-api.ts), and only one run is announced.
+const announced = new WeakSet<AgentRun>()
 
 export const provide = (program: Command, environment: BaseEnvironment): void => {
   environments.set(program, environment)
@@ -298,8 +303,13 @@ export interface BaseContext {
   /**
    * `unbounded` is for a command that ends itself at `--timeout` — `watch` — rather than failing there.
    * `name` names the run when one command runs many — each MCP tool call is its own run.
+   * `announces: false` keeps a short run before the long work from being the one an agent is told started
+   * (`AgentRun.started`): the next run is.
    */
-  run: <T>(body: (events: EventSink) => Promise<T>, options?: { unbounded?: boolean; name?: string }) => Promise<T>
+  run: <T>(
+    body: (events: EventSink) => Promise<T>,
+    options?: { unbounded?: boolean; name?: string; announces?: boolean },
+  ) => Promise<T>
   track: (closeable: Closeable) => void
 }
 
@@ -325,7 +335,6 @@ export const baseContext = (command: Command, resolveSettings: Resolve): BaseCon
   // A command can open several runs: `messages sync` fetches, then applies task rules, then counts mentions.
   // Its answer's meta.run_id names the first, the one with the requests; a named side run never takes it.
   let namedTheAnswer = false
-  let announced = false
 
   return {
     settings,
@@ -337,7 +346,7 @@ export const baseContext = (command: Command, resolveSettings: Resolve): BaseCon
     env,
     ...(environment.keyring ? { keyring: environment.keyring } : {}),
     // The deadline inside the record, so a timeout finishes the run as failed rather than leaving it running.
-    run: (body, { unbounded = false, name } = {}) => {
+    run: (body, { unbounded = false, name, announces = true } = {}) => {
       if (!environment.app)
         return withAbort(environment.commandSignal, () =>
           withDeadline(unbounded ? undefined : settings.commandTimeoutMs, closeables, () => body(() => {})),
@@ -376,11 +385,12 @@ export const baseContext = (command: Command, resolveSettings: Resolve): BaseCon
           ...(settings.keepStoreRunsForDays === undefined ? {} : { keepStoreDays: settings.keepStoreRunsForDays }),
           ...(settings.runsSizeLimitMb === undefined ? {} : { maxBytes: settings.runsSizeLimitMb * 1024 * 1024 }),
           processRun: answersFor,
-          ...(environment.agent?.started && !announced
+          ...(announces && environment.agent?.started && !announced.has(environment.agent)
             ? {
-                opened: (runId: string) => {
-                  announced = true
-                  environment.agent?.started?.(runId)
+                opened: (runId: string | undefined) => {
+                  if (!environment.agent || announced.has(environment.agent)) return
+                  announced.add(environment.agent)
+                  environment.agent.started?.(runId)
                 },
               }
             : {}),

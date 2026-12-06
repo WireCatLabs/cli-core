@@ -57,7 +57,10 @@ const hear = () =>
     .description("hear every voice message")
     .action(async function (this: Command) {
       const environment = environmentOf(this)
-      seen.push({ deadline: environment.deadline?.()?.ms })
+      seen.push({
+        deadline: environment.deadline?.()?.ms,
+        ...(environment.signal ? { signal: environment.signal } : {}),
+      })
       const context = baseContext(this, configuration.resolveSettings)
       await context.run(async () => {
         await gate
@@ -84,7 +87,7 @@ const definition: ProgramDefinition = {
   ],
 }
 
-const home = () => {
+const home = (profile: Record<string, unknown> = {}) => {
   const root = mkdtempSync(join(tmpdir(), "long-calls-"))
   const env = {
     CAL_CONFIG_DIR: join(root, "config"),
@@ -93,7 +96,7 @@ const home = () => {
     MESSAGING_STORE: join(root, "m.db"),
   }
   mkdirSync(env.CAL_CONFIG_DIR, { recursive: true })
-  writeFileSync(join(env.CAL_CONFIG_DIR, "config.json"), JSON.stringify({ profiles: { work: {} } }))
+  writeFileSync(join(env.CAL_CONFIG_DIR, "config.json"), JSON.stringify({ profiles: { work: profile } }))
   return env
 }
 
@@ -115,6 +118,10 @@ const serve = (env = home(), tasks = true) => {
   })
   const streams = captureStreams()
   const code = run(["work", "mcp", "serve"], definition, { streams, tty: false, env, stdin, stdout })
+  let ended = false
+  void code.then(() => {
+    ended = true
+  })
   let next = 1
   const answers = () =>
     written
@@ -127,6 +134,8 @@ const serve = (env = home(), tasks = true) => {
     for (;;) {
       const found = answers().find((one) => one.id === id)
       if (found) return found
+      // A cancelled request gets no answer; once the server is gone, none will come.
+      if (ended) return { id }
       await new Promise((resolve) => setImmediate(resolve))
     }
   }
@@ -137,11 +146,31 @@ const serve = (env = home(), tasks = true) => {
   const until = async (check: () => boolean) => {
     while (!check()) await new Promise((resolve) => setImmediate(resolve))
   }
+  const cancel = (requestId: number) =>
+    stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId } })}\n`)
+  const lastId = () => next - 1
   const close = async () => {
     stdin.end()
     return code
   }
-  return { send, call, text, until, close, streams, env }
+  return { send, call, text, until, cancel, lastId, close, streams, env }
+}
+
+type Served = ReturnType<typeof serve>
+
+const busyOf = (answer: Record<string, unknown>) => {
+  const error = answer.error as { code: string; reason: string; message: string }
+  expect(error).toMatchObject({ code: "rate_limited", reason: "mcp.busy" })
+  return error
+}
+
+/** The queue frees itself a moment after the run ends. */
+const pingWhenFree = async (server: Served): Promise<Answer> => {
+  for (;;) {
+    const answer = await server.call("ping")
+    if (!answer.result?.isError) return answer
+    await new Promise((resolve) => setImmediate(resolve))
+  }
 }
 
 afterEach(() => {
@@ -202,6 +231,8 @@ describe("a long command over MCP", () => {
     const server = serve(home(), false)
     const asked = server.call("hear")
     await server.until(() => seen.length === 1)
+    // Queued while the client still waits on the command: refused once it goes on without the client.
+    const queued = server.call("ping")
     await vi.advanceTimersByTimeAsync(STARTED_AFTER_MS)
     vi.useRealTimers()
     const answer = server.text(await asked)
@@ -212,22 +243,85 @@ describe("a long command over MCP", () => {
     // The record is on disk while the command still runs, so `runs show` finds it.
     expect(findRun(runsDirFor(app, server.env), item.run_id)?.metadata.status).toBe("running")
     expect(seen[0]?.deadline).toBe(5 * 60_000)
+    expect(busyOf(server.text(await queued))).toMatchObject({ run_id: item.run_id })
 
     // The client follows the run while it holds the queue.
     const shown = server.text(await server.call("runs show", { run_id: item.run_id }))
     expect(shown.item).toMatchObject({ status: "running" })
 
-    // The next call waits for the run to end: they share the store and the journal.
-    let pinged = false
-    const ping = server.call("ping").then((one) => {
-      pinged = true
-      return one
-    })
-    for (let turn = 0; turn < 50; turn++) await new Promise((resolve) => setImmediate(resolve))
-    expect(pinged).toBe(false)
+    // Any other call is refused at once rather than left waiting minutes past the client's own limit.
+    const busy = busyOf(server.text(await server.call("ping")))
+    expect(busy).toMatchObject({ run_id: item.run_id, retry: { safe: true } })
+    expect(busy.message).toContain(`runs show ${item.run_id}`)
+
     open()
-    expect(server.text(await ping).item).toEqual({ pong: true })
+    await server.until(() => findRun(runsDirFor(app, server.env), item.run_id)?.metadata.status === "success")
+    expect(server.text(await pingWhenFree(server)).item).toEqual({ pong: true })
     expect(await server.close()).toBe(0)
+  })
+
+  it("stops a started command the client cancels before it is told the command started", async () => {
+    hold()
+    const server = serve(home(), false)
+    const asked = server.call("hear")
+    await server.until(() => seen.length === 1)
+    server.cancel(server.lastId())
+    await server.until(() => seen[0]?.signal?.aborted === true)
+    open()
+    await server.close()
+    await asked
+  })
+
+  it("stops a started command when the server closes", async () => {
+    hold()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const server = serve(home(), false)
+    const asked = server.call("hear")
+    await server.until(() => seen.length === 1)
+    await vi.advanceTimersByTimeAsync(STARTED_AFTER_MS)
+    vi.useRealTimers()
+    expect((server.text(await asked).item as { state: string }).state).toBe("started")
+    expect(seen[0]?.signal?.aborted).toBe(false)
+    const closed = server.close()
+    await server.until(() => seen[0]?.signal?.aborted === true)
+    open()
+    await closed
+  })
+
+  it("tells the client a command started without a run to follow when the owner turned recording off", async () => {
+    hold()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const server = serve(home({ record: false }), false)
+    const asked = server.call("hear")
+    await server.until(() => seen.length === 1)
+    await vi.advanceTimersByTimeAsync(STARTED_AFTER_MS)
+    vi.useRealTimers()
+    const answer = server.text(await asked)
+    expect(answer.item).toMatchObject({ state: "started" })
+    expect(answer.item).not.toHaveProperty("run_id")
+    expect(answer.next ?? []).toEqual([])
+    // Recording off means no record forced to disk.
+    expect(server.text(await server.call("runs list")).items).toEqual([])
+    expect(busyOf(server.text(await server.call("ping"))).message).toContain("not recorded")
+    open()
+    expect(server.text(await pingWhenFree(server)).item).toEqual({ pong: true })
+    await server.close()
+  })
+
+  it("refuses other calls as busy while a task holds the server, and tasks/get still answers", async () => {
+    hold()
+    const server = serve()
+    const taskId = (await server.call("sync")).result?.taskId as string
+    await server.until(() => seen.length === 1)
+    expect(busyOf(server.text(await server.call("ping")))).toMatchObject({ details: { task_id: taskId } })
+    // A second long call is refused too, before a task that could only fail is made for it.
+    const second = await server.call("sync")
+    expect(second.result?.resultType).not.toBe("task")
+    expect(busyOf(server.text(second)).message).toContain(taskId)
+    expect((await server.send("tasks/get", { taskId })).result).toMatchObject({ status: "working" })
+    open()
+    expect(server.text(await pingWhenFree(server)).item).toEqual({ pong: true })
+    await server.close()
   })
 
   it("answers as usual when a command that cannot be split ends before the client would be told it started", async () => {
@@ -257,6 +351,8 @@ describe("a long command over MCP", () => {
     await server.until(() => seen.length === 1)
     expect(seen[0]?.deadline).toBe(20 * 60_000)
     open()
+    await pingWhenFree(server)
+    hold()
     await server.call("sync", { timeout: "2m" })
     await server.until(() => seen.length === 2)
     expect(seen[1]?.deadline).toBe(2 * 60_000)

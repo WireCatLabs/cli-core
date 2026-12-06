@@ -788,8 +788,9 @@ const runOnce = async (typed: string[], definition: ProgramDefinition, options: 
     }
     finished = true
     if (phaseTimer) clearTimeout(phaseTimer)
-    await control.finish()
+    // Handed over first: a throw from finish must not leave the server's queue unaware of work still going.
     options.agent?.settled?.(control.settled())
+    await control.finish()
   }
 }
 

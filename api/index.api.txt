@@ -130,7 +130,7 @@ AgentRun · interface · caller?: RunCaller;
 AgentRun · interface · view?: AgentViewOptions;
 AgentRun · interface · settled?: (work: Promise<void>) => void;
 AgentRun · interface · background?: boolean;
-AgentRun · interface · started?: (runId: string) => void;
+AgentRun · interface · started?: (runId: string | undefined) => void;
 AgentRun · interface · }
 AnswerOutput · interface · export interface AnswerOutput {
 AnswerOutput · interface · renderer: Renderer;
@@ -259,6 +259,7 @@ BaseContext · interface · keyring?: KeyringStore;
 BaseContext · interface · run: <T>(body: (events: EventSink) => Promise<T>, options?: {
 BaseContext · interface · unbounded?: boolean;
 BaseContext · interface · name?: string;
+BaseContext · interface · announces?: boolean;
 BaseContext · interface · }) => Promise<T>;
 BaseContext · interface · track: (closeable: Closeable) => void;
 BaseContext · interface · }
@@ -1738,7 +1739,9 @@ MessengerContext · interface · };
 MessengerContext · interface · recognizer?: OpenRecognizer;
 MessengerContext · interface · engineInstall?: ReturnType<typeof engineInstall>;
 MessengerContext · interface · guard: SendGuard;
-MessengerContext · interface · withMessenger: <T>(work: (messenger: MessengerAdapter) => Promise<T>, options?: ConnectOptions) => Promise<T>;
+MessengerContext · interface · withMessenger: <T>(work: (messenger: MessengerAdapter) => Promise<T>, options?: ConnectOptions & {
+MessengerContext · interface · announces?: boolean;
+MessengerContext · interface · }) => Promise<T>;
 MessengerContext · interface · withStore: <T>(work: (store: MessageStore, account: AccountKey) => Promise<T>, options?: {
 MessengerContext · interface · name?: string;
 MessengerContext · interface · readOnly?: boolean;
@@ -3945,6 +3948,7 @@ botContext · const · keyring?: import("@wirecat/cli-base").KeyringStore;
 botContext · const · run: <T>(body: (events: import("../index.js").EventSink) => Promise<T>, options?: {
 botContext · const · unbounded?: boolean;
 botContext · const · name?: string;
+botContext · const · announces?: boolean;
 botContext · const · }) => Promise<T>;
 botContext · const · track: (closeable: import("../deadline.js").Closeable) => void;
 botContext · const · profile: string;
