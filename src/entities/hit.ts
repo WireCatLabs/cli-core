@@ -116,6 +116,20 @@ export const hit = v.strictObject({
     "On one of the first hits unless turned off or under a quick search: records written after it that may change " +
       "what it says, oldest first.",
   ),
+  also: about(
+    v.optional(
+      v.array(
+        v.strictObject({
+          ref: reference,
+          kind: v.picklist(["event", "call"]),
+          timestamp: v.nullable(time),
+          title: v.nullable(text),
+        }),
+      ),
+    ),
+    "On the last hit of a first page only: a calendar event whose title holds the query's words but that ranked " +
+      "below the page; at most one.",
+  ),
   /** Absent on a note hit: the owner wrote it. */
   untrusted,
 })

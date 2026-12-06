@@ -586,8 +586,24 @@ export const allAnswer = (
   const pendingMeetings = (Array.isArray(found.meetings) ? found.meetings : []).filter(
     ({ indexing }) => indexing === "pending",
   )
+  const items = found.items.map(allHitItem)
+  const last = items.at(-1)
+  // The list envelope takes no field of its own, so the event beside the page is drawn under its last hit.
+  if (found.also && last)
+    items[items.length - 1] = {
+      ...last,
+      also: [
+        {
+          ref: found.also.ref,
+          kind: found.also.kind === "call" ? "call" : "event",
+          timestamp: found.also.timestamp,
+          title: found.also.title,
+        },
+      ],
+      untrusted: [...(last.untrusted ?? []), "also.title"],
+    }
   return listOf(command, {
-    items: found.items.map(allHitItem),
+    items,
     limit,
     has_more: found.hasMore === true && found.nextOffset !== undefined,
     page: page ?? 1,

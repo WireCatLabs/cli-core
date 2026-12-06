@@ -1,4 +1,5 @@
 import { withoutFrontMatter } from "../documents/front-matter.js"
+import { isFunctionWord } from "../search/question-plan.js"
 import { createStemmer, type Stemmer } from "../search/stem.js"
 import { noteIndexText } from "../store/index.js"
 import { fold } from "../store/normalize.js"
@@ -140,6 +141,76 @@ export const noteExcerpt = (text: string, query: string): string => {
 export const PASSAGE_CHARS = 320
 
 /**
+ * A long record's snippet: the passage around what was asked, with the lines beside it for context (the heading or
+ * table header a value row needs to be read right).
+ */
+export const LONG_PASSAGE_CHARS = 480
+
+/** The query's stems that carry a topic: "how", "did" and "the" would make the longest paragraph look best. */
+export const contentStems = (query: string): Set<string> =>
+  new Set(
+    queryWords(query)
+      .flatMap((word) => word.match(/[\p{L}\p{N}]+/gu) ?? [])
+      .filter((word) => word.length > 2 && !isFunctionWord(word))
+      .map(stemWord),
+  )
+
+/** Which of `wanted` the text holds, in any form of their stem. */
+export const stemsIn = (text: string, wanted: ReadonlySet<string>): Set<string> =>
+  new Set((text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).map(stemWord).filter((stem) => wanted.has(stem)))
+
+/**
+ * The line holding the most of `wanted`; of equals, the one whose words are rarest in the record, since a word on
+ * every line (the subject's name) tells the lines apart least.
+ */
+const bestLine = (
+  text: string,
+  wanted: ReadonlySet<string>,
+): { lines: string[]; at: number; stems: number } | undefined => {
+  if (!wanted.size) return undefined
+  const lines = withoutFrontMatter(text)
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+  const held = lines.map((line) => stemsIn(line, wanted))
+  const linesWith = new Map<string, number>()
+  for (const stems of held) for (const stem of stems) linesWith.set(stem, (linesWith.get(stem) ?? 0) + 1)
+  const rarity = (stems: Set<string>) => [...stems].reduce((sum, stem) => sum + 1 / (linesWith.get(stem) ?? 1), 0)
+  let best: { at: number; stems: number; rarity: number } | undefined
+  held.forEach((stems, at) => {
+    if (!stems.size || /^#{1,6}\s/.test(lines[at] ?? "")) return
+    const score = { at, stems: stems.size, rarity: rarity(stems) }
+    if (!best || score.stems > best.stems || (score.stems === best.stems && score.rarity > best.rarity)) best = score
+  })
+  return best && { lines, at: best.at, stems: best.stems }
+}
+
+/** The line, then the lines before and after it in turn while they fit, on one line. */
+const aroundLine = (lines: readonly string[], at: number, query: string): string => {
+  const line = lines[at] ?? ""
+  if (line.length >= LONG_PASSAGE_CHARS) return excerpt(line, query, LONG_PASSAGE_CHARS)
+  let first = at
+  let last = at
+  let size = line.length
+  for (let grew = true; grew; ) {
+    grew = false
+    for (const side of [first - 1, last + 1]) {
+      const next = lines[side]
+      if (next === undefined || size + next.length + 1 > LONG_PASSAGE_CHARS) continue
+      size += next.length + 1
+      if (side < first) first = side
+      else last = side
+      grew = true
+    }
+  }
+  const text = lines
+    .slice(first, last + 1)
+    .join(" ")
+    .replace(SPACES, " ")
+  return `${first > 0 ? "…" : ""}${text}${last < lines.length - 1 ? "…" : ""}`
+}
+
+/**
  * A long note found by meaning: the stretch of its best chunk around the query's words, or that chunk's start, instead
  * of the note's head. A short note is whole, as `noteExcerpt` gives it. `range` is an offset into `noteIndexText`.
  */
@@ -157,9 +228,15 @@ export const notePassage = (
   // An enrichment chunk is stored at 0..0, a stretch of no text: the note's own excerpt stands for it.
   const { flat } = noteLines(`\n${indexed.slice(start, range.end)}`)
   if (!flat) return noteExcerpt(note.text, query)
+  const wanted = contentStems(query)
+  const line = bestLine(note.text, wanted)
+  // The best chunk by meaning is often the record's opening, which names its subject but not the row or line asked
+  // for (a fee in a table row at line 30 of 9 KB never showed, 2026-12-06): the line holding more of the asked words wins.
+  if (line && line.stems > stemsIn(excerpt(flat, query, PASSAGE_CHARS), wanted).size)
+    return aroundLine(line.lines, line.at, query)
   // A hit the words found too keeps the line that holds them when the best chunk by meaning holds none of them.
   if (byWords && densestPlace(flat, query, PASSAGE_CHARS) === undefined) return noteExcerpt(note.text, query)
-  const inner = excerpt(flat, query, PASSAGE_CHARS)
+  const inner = excerpt(flat, query, LONG_PASSAGE_CHARS)
   const before = start > head && !inner.startsWith("…") ? "…" : ""
   const after = range.end < indexed.length && !inner.endsWith("…") ? "…" : ""
   return `${before}${inner}${after}`

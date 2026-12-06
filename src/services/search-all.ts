@@ -29,7 +29,7 @@ import type {
 } from "../store/store.js"
 import { nearestCrmActivities } from "./crm-meaning.js"
 import { calendarAccounts, searchEvents } from "./events-search.js"
-import { excerpt, WHOLE_HIT_CHARS } from "./excerpt.js"
+import { contentStems, excerpt, stemsIn, WHOLE_HIT_CHARS } from "./excerpt.js"
 import type { FoundMessage, SearchFound, SearchQuery } from "./messages.js"
 import { MAX_SEARCH_OFFSET, searchStore } from "./messages-archive-search.js"
 import { filterPks, type MeaningLane, type MeaningSkipped, nearEligible } from "./messages-discovery.js"
@@ -241,6 +241,8 @@ export interface SearchAllFound {
    * was found; a gap names the sync that fills it. Never under `quick`.
    */
   periods?: HeldPeriods
+  /** On a full first page: the first event whose title holds the query's words but ranked below the page. */
+  also?: SearchAllRecordItem
 }
 
 export interface SearchAllRequest {
@@ -508,6 +510,7 @@ export const searchAll = async (
   let hasMore = false
   let notes: SearchAllFound["notes"]
   let events: SearchAllFound["events"]
+  let eventHits: SearchAllRecordItem[] = []
   const lanes: Pick<SearchAllFound, "memories" | "taskLane" | "personLane" | "posts"> = {}
   let business: SearchAllFound["business"]
   let tracker: SearchAllFound["tracker"]
@@ -723,23 +726,22 @@ export const searchAll = async (
           events = quickly(found.by, found.meaning_skipped)
           for (const hit of found.items) if (hit.meaning_score !== undefined) cosines.set(hit.ref, hit.meaning_score)
           const sides = await store.calendar.sides(found.items.map((hit) => Number(hit.ref.slice("event:".length))))
-          lists.push(
-            found.items.map((hit) => {
-              const side = sides.get(Number(hit.ref.slice("event:".length)))
-              return {
-                kind: side?.call ? "call" : "event",
-                ref: hit.ref,
-                provider: hit.provider ?? "calendar",
-                account: hit.account ?? "",
-                ...(hit.url ? { url: hit.url } : {}),
-                title: hit.title,
-                timestamp: hit.starts_at ?? hit.updated_at,
-                text: hit.excerpt,
-                ...(side?.from ? { from: { name: side.from.name, ref: side.from.ref }, senderIsMe: side.from.me } : {}),
-                foundBy: hit.found_by,
-              }
-            }),
-          )
+          eventHits = found.items.map((hit): SearchAllRecordItem => {
+            const side = sides.get(Number(hit.ref.slice("event:".length)))
+            return {
+              kind: side?.call ? "call" : "event",
+              ref: hit.ref,
+              provider: hit.provider ?? "calendar",
+              account: hit.account ?? "",
+              ...(hit.url ? { url: hit.url } : {}),
+              title: hit.title,
+              timestamp: hit.starts_at ?? hit.updated_at,
+              text: hit.excerpt,
+              ...(side?.from ? { from: { name: side.from.name, ref: side.from.ref }, senderIsMe: side.from.me } : {}),
+              foundBy: hit.found_by,
+            }
+          })
+          lists.push(eventHits)
           accounts.push(...read.map(({ provider, account }) => ({ resource, provider, account })))
         } else if (resource === "crm") {
           const { words, anyWord, without } = contentWords(titleWords(request.text), discover)
@@ -1014,6 +1016,9 @@ export const searchAll = async (
       if (!alone.items.length) unmatched.push(word)
     }
   const page = ordered.slice(offset, window)
+  const besidePage =
+    !request.quick && offset === 0 && page.length === request.limit && only.some((one) => one !== "events")
+  const also = besidePage ? eventBelow(eventHits, page, request.text) : undefined
   return {
     query: asked.text,
     // Quick search reads words alone and writes nothing; the later lookups' cost on a cold cache was never measured.
@@ -1042,7 +1047,32 @@ export const searchAll = async (
     ...(harder === undefined ? {} : { harder }),
     ...(notIndexed === undefined ? {} : { notIndexed }),
     ...(periods === undefined ? {} : { periods }),
+    ...(also === undefined ? {} : { also }),
   }
+}
+
+/** Content words of the query an event's title must hold to be named beside a page it ranked below. */
+export const ALSO_TITLE_WORDS = 2
+
+/**
+ * A short calendar event holds few words, so a full page of long records outranks it in `search all` although its
+ * title names what was asked (an event at rank 3 of its own kind sat past 30 of the merged list, 2026-12-06). One line
+ * beside the page names it; a slot on the page would push out the tenth hit, which held the answer as often.
+ */
+export const eventBelow = (
+  events: readonly SearchAllRecordItem[],
+  page: readonly SearchAllItem[],
+  query: string,
+): SearchAllRecordItem | undefined => {
+  const shown = new Set(page.map(({ ref }) => ref))
+  const wanted = contentStems(query)
+  if (wanted.size < ALSO_TITLE_WORDS) return undefined
+  return events.find(
+    (event) =>
+      !shown.has(event.ref) &&
+      event.foundBy.some((by) => by !== "meaning") &&
+      stemsIn(event.title ?? "", wanted).size >= ALSO_TITLE_WORDS,
+  )
 }
 
 /**
