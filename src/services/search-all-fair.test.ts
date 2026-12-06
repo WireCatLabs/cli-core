@@ -99,6 +99,24 @@ describe("search all's first page across kinds", () => {
     expect(refs(oneList([documents, payments], cosines))).toEqual(["document:0", "document:1", "transaction:0"])
   })
 
+  it("**leads with a source's best that holds every word of the query**, however far under the best cosine", () => {
+    const cosines = new Map<string, number>()
+    const messages = listOf("message", [0.58, 0.53, 0.52, 0.51], cosines)
+    const quoted = hit("mail", "mail:0", { foundBy: ["words", "meaning"] })
+    cosines.set(quoted.ref, 0.36)
+
+    expect(refs(oneList([messages, [quoted]], cosines, true)).slice(0, 2)).toEqual(["message:0", "mail:0"])
+  })
+
+  it("does not lead with a question's or an OR query's best found by one of its words", () => {
+    const cosines = new Map<string, number>()
+    const messages = listOf("message", [0.58, 0.53, 0.52, 0.51], cosines)
+    const word = hit("event", "event:0", { foundBy: ["words", "meaning"] })
+    cosines.set(word.ref, 0.36)
+
+    expect(refs(oneList([messages, [word]], cosines, false)).at(-1)).toBe("event:0")
+  })
+
   it("still leads with a words-only source's best, which has no cosine to compare", () => {
     const cosines = new Map<string, number>()
     const documents = listOf("document", [0.8, 0.79], cosines)

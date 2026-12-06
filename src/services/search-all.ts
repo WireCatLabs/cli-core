@@ -351,6 +351,16 @@ const filtersBeside = (text: string): string | undefined => {
     : undefined
 }
 
+/** Whether a hit words found holds every word asked: a question or an OR query finds by any one of them. */
+const holdsEveryWord = (text: string, discover: boolean): boolean => {
+  if (discover) return false
+  try {
+    return !titleWords(text).anyWord
+  } catch {
+    return true
+  }
+}
+
 /** The single words of an all-words query, when it has two to eight of them; none for OR, fields or phrases. */
 const strictWords = (text: string): string[] => {
   try {
@@ -963,7 +973,8 @@ export const searchAll = async (
         command: [command, "store migrate"].filter(Boolean).join(" "),
       }
     : undefined
-  const merged = newerFirst(oneList(await withMeetingDocuments(store, lists, meetingAccountsRead), cosines, !discover))
+  const everyWord = holdsEveryWord(request.text, discover)
+  const merged = newerFirst(oneList(await withMeetingDocuments(store, lists, meetingAccountsRead), cosines, everyWord))
   const found = new Map(merged.map((item) => [item.ref, item]))
   const top = personHits.map((item) => found.get(item.ref) ?? item)
   const refs = new Set(top.map(({ ref }) => ref))

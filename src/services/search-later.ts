@@ -1,5 +1,6 @@
 import { normalize } from "../store/normalize.js"
 import type { LaterIndex, LaterRow } from "../store/store.js"
+import { FAIR_BLOCK } from "./search-all-rank.js"
 
 /**
  * A record written after a hit that may correct it: the next message in its chat, the last mail of its thread, the
@@ -79,10 +80,10 @@ const laterOf = async (
   index: LaterIndex,
   anchor: LaterRow,
   docs: ReadonlyMap<string, number>,
-  { skip, now }: { skip: ReadonlySet<string>; now: number },
+  { skip, now, ownOnly = false }: { skip: ReadonlySet<string>; now: number; ownOnly?: boolean },
 ): Promise<LaterItem[]> => {
   const rare = new Map(
-    [...laterTerms(anchor.text)]
+    [...(ownOnly ? [] : laterTerms(anchor.text))]
       .map((term) => [term, docs.get(term) ?? 0] as const)
       .filter(([, held]) => held <= RARE_DOCS)
       .sort(([a, x], [b, y]) => x - y || a.localeCompare(b))
@@ -117,19 +118,34 @@ const laterOf = async (
     }))
 }
 
-/** The page with `later` on each of its first hits that has any; the rest unchanged. */
+/**
+ * The page with `later` on each of its first hits that has any, and on one more hit of page 1: the first past them
+ * with a newer record of its own chat, thread or title, that record only. The fair order can put a message at line 10
+ * and its correction off the page (cli-core #3779); one line keeps it, while `later` on every hit of page 1 doubled
+ * the later lines and agents doubted what they had read (#3794).
+ */
 export const withLater = async <T extends { ref: string; kind: string }>(
   index: LaterIndex,
   items: readonly T[],
   now: number,
 ): Promise<(T & { later?: LaterItem[] })[]> => {
   const skip = new Set(items.map(({ ref }) => ref))
-  const first = items.slice(0, LATER_HITS).filter(({ kind }) => kind !== "meeting")
-  const anchors = await index.anchors(first.map(({ ref }) => ref))
+  const notMeeting = ({ kind }: T) => kind !== "meeting"
+  const first = items.slice(0, LATER_HITS).filter(notMeeting)
+  const rest = items.slice(LATER_HITS, FAIR_BLOCK).filter(notMeeting)
+  const anchors = await index.anchors([...first, ...rest].map(({ ref }) => ref))
   if (!anchors.size) return [...items]
-  const docs = await index.docs([...new Set([...anchors.values()].flatMap((row) => [...laterTerms(row.text)]))])
+  const firstAnchors = first.flatMap(({ ref }) => anchors.get(ref) ?? [])
+  const docs = await index.docs([...new Set(firstAnchors.flatMap((row) => [...laterTerms(row.text)]))])
   const found = new Map<string, LaterItem[]>()
-  for (const [ref, anchor] of anchors) found.set(ref, await laterOf(index, anchor, docs, { skip, now }))
+  for (const anchor of firstAnchors) found.set(anchor.ref, await laterOf(index, anchor, docs, { skip, now }))
+  for (const { ref } of rest) {
+    const anchor = anchors.get(ref)
+    const own = anchor ? await laterOf(index, anchor, docs, { skip, now, ownOnly: true }) : []
+    if (!own.length) continue
+    found.set(ref, own.slice(-1))
+    break
+  }
   return items.map((item) => {
     const later = found.get(item.ref)
     return later?.length ? { ...item, later } : item

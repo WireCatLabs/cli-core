@@ -107,6 +107,21 @@ describe("search all --later", () => {
     expect(found[5]).not.toHaveProperty("later")
   })
 
+  it("**gives one hit past the fifth its own chat's next message**, and no other hit of page 1 more", async () => {
+    const top = Array.from({ length: 5 }, (_, n) => document(n + 1, n, `Parking space B${n}17 assigned`))
+    const alone = message("9", 0, "Hosting invoice drafted", 6)
+    const term = message("10", 0, "The contract term is 25 months, checked against the signed copy", 7)
+    const logged = message("11", 0.01, "£41,250 invoice is logged", 7)
+    const other = message("12", 0, "Renewal call booked", 8)
+    const moved = message("13", 0.01, "Renewal call moved to Friday", 8)
+    const echo = document(30, 1, "contract term months checked signed")
+    const rows = [...top, alone, term, logged, other, moved, echo]
+    const found = await withLater(fakeIndex(rows), [...top, alone, term, other].map(hit), NOW)
+    expect(found[5]).not.toHaveProperty("later")
+    expect(found[6]?.later?.map(({ ref }) => ref)).toEqual([logged.ref])
+    expect(found[7]).not.toHaveProperty("later")
+  })
+
   it("stops at two later records", async () => {
     const booked = document(1, 0, "Trail race Yuelu with Yunfei")
     const again = ["Yunfei, Yuelu", "Trail race tomorrow", "Yunfei trail"].map((text, n) =>
