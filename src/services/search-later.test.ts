@@ -96,7 +96,7 @@ describe("search all --later", () => {
     expect(first?.later).toBeUndefined()
   })
 
-  it("gives at most two, only to the first five hits, and none to a meeting", async () => {
+  it("gives records sharing rare terms only to the first five hits, and none to a meeting", async () => {
     const rows = Array.from({ length: 6 }, (_, n) => document(n + 1, n * 40, `Parking space B${n}17 assigned`))
     const later = rows.map((_, n) => document(50 + n * 3, n * 40 + 1, `B${n}17 swapped`))
     const meeting = { ref: "meeting:1/2", kind: "meeting" }
@@ -105,6 +105,22 @@ describe("search all --later", () => {
     expect(found[0]).toEqual(meeting)
     expect(found.slice(1, 5).every((item) => "later" in item && item.later?.length === 1)).toBe(true)
     expect(found[5]).not.toHaveProperty("later")
+  })
+
+  it("**gives a hit past the fifth its own conversation's newer record**, not ones sharing rare terms", async () => {
+    const top = Array.from({ length: 5 }, (_, n) => document(n + 1, n, `Parking space B${n}17 assigned`))
+    const term = message("10", 0, "The contract term is 25 months, checked against the signed copy", 7)
+    const logged = message("11", 0.01, "£41,250 invoice is logged", 7)
+    const draft = titled(20, 0, "Tidewater hosting cost review", "Allocation 38,900 for review")
+    const final = titled(21, 60, "Tidewater hosting cost review", "Allocation 41,250 agreed")
+    const echo = document(30, 1, "contract term months checked signed")
+    const found = await withLater(
+      fakeIndex([...top, term, logged, draft, final, echo]),
+      [...top.map(hit), hit(term), hit(draft)],
+      NOW,
+    )
+    expect(found[5]?.later?.map(({ ref }) => ref)).toEqual([logged.ref])
+    expect(found[6]?.later?.map(({ ref }) => ref)).toEqual([final.ref])
   })
 
   it("stops at two later records", async () => {

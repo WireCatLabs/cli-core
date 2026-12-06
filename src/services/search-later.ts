@@ -13,7 +13,12 @@ export interface LaterItem {
   excerpt: string
 }
 
-/** Only the first hits get later records: an agent answers from the top of the page. */
+/**
+ * Only the first hits get later records that share rare terms: an agent answers from the top of the page, and each
+ * costs a words lookup. Every other hit still gets the newer record of its own conversation, so a correction stays
+ * beside what it corrects when the fair page puts that low: a chat message at line 10 lost the next message that
+ * held the billed amount (cli-core #3779).
+ */
 export const LATER_HITS = 5
 export const LATER_ITEMS = 2
 const LATER_DAYS = 30
@@ -73,16 +78,17 @@ const newestOfSame = async (index: LaterIndex, anchor: LaterRow, now: number): P
 
 /**
  * The later records of one hit, oldest first: at most one next message in its chat, and records sharing
- * two rare terms with it, or one held by at most two records. One words lookup and one chat lookup at most.
+ * two rare terms with it, or one held by at most two records. One words lookup and one chat lookup at most;
+ * `ownOnly` skips the words lookup and keeps the hit's own conversation.
  */
 const laterOf = async (
   index: LaterIndex,
   anchor: LaterRow,
   docs: ReadonlyMap<string, number>,
-  { skip, now }: { skip: ReadonlySet<string>; now: number },
+  { skip, now, ownOnly }: { skip: ReadonlySet<string>; now: number; ownOnly: boolean },
 ): Promise<LaterItem[]> => {
   const rare = new Map(
-    [...laterTerms(anchor.text)]
+    [...(ownOnly ? [] : laterTerms(anchor.text))]
       .map((term) => [term, docs.get(term) ?? 0] as const)
       .filter(([, held]) => held <= RARE_DOCS)
       .sort(([a, x], [b, y]) => x - y || a.localeCompare(b))
@@ -117,19 +123,21 @@ const laterOf = async (
     }))
 }
 
-/** The page with `later` on each of its first hits that has any; the rest unchanged. */
+/** The page with `later` on each hit that has any (a meeting has none); the rest unchanged. */
 export const withLater = async <T extends { ref: string; kind: string }>(
   index: LaterIndex,
   items: readonly T[],
   now: number,
 ): Promise<(T & { later?: LaterItem[] })[]> => {
   const skip = new Set(items.map(({ ref }) => ref))
-  const first = items.slice(0, LATER_HITS).filter(({ kind }) => kind !== "meeting")
-  const anchors = await index.anchors(first.map(({ ref }) => ref))
+  const first = new Set(items.slice(0, LATER_HITS).map(({ ref }) => ref))
+  const anchors = await index.anchors(items.filter(({ kind }) => kind !== "meeting").map(({ ref }) => ref))
   if (!anchors.size) return [...items]
-  const docs = await index.docs([...new Set([...anchors.values()].flatMap((row) => [...laterTerms(row.text)]))])
+  const terms = [...anchors].filter(([ref]) => first.has(ref)).flatMap(([, row]) => [...laterTerms(row.text)])
+  const docs = await index.docs([...new Set(terms)])
   const found = new Map<string, LaterItem[]>()
-  for (const [ref, anchor] of anchors) found.set(ref, await laterOf(index, anchor, docs, { skip, now }))
+  for (const [ref, anchor] of anchors)
+    found.set(ref, await laterOf(index, anchor, docs, { skip, now, ownOnly: !first.has(ref) }))
   return items.map((item) => {
     const later = found.get(item.ref)
     return later?.length ? { ...item, later } : item
