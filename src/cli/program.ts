@@ -788,6 +788,7 @@ const runOnce = async (typed: string[], definition: ProgramDefinition, options: 
     finished = true
     if (phaseTimer) clearTimeout(phaseTimer)
     await control.finish()
+    options.agent?.settled?.(control.settled())
   }
 }
 

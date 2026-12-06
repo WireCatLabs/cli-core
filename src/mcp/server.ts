@@ -39,6 +39,7 @@ import { mcpHttpMarker } from "./http/state.js"
 import { instructions } from "./instructions.js"
 import { ConnectionLoan } from "./loan.js"
 import { registerPrompts } from "./prompts.js"
+import { callQueue } from "./queue.js"
 import { registerResources } from "./resources.js"
 import { harmless, MessengerSession, type SessionOptions } from "./session.js"
 import { answeredWire } from "./stdio-wire.js"
@@ -98,6 +99,26 @@ export const envelope = (command: string, value: unknown): object =>
     : value !== null && typeof value === "object" && ("item" in value || "items" in value)
       ? value
       : itemOf(value !== null && typeof value === "object" ? value : { value })
+
+/** The adapter as one call borrows it, noting each of its calls still under way. */
+const watched = (adapter: MessengerAdapter, calls: Set<Promise<unknown>>): MessengerAdapter =>
+  new Proxy(adapter, {
+    get: (target, key) => {
+      const value = Reflect.get(target, key) as unknown
+      if (typeof value !== "function") return value
+      return (...args: unknown[]) => {
+        const out = (value as (...given: unknown[]) => unknown).apply(target, args)
+        if (out instanceof Promise) {
+          calls.add(out)
+          void out.then(
+            () => calls.delete(out),
+            () => calls.delete(out),
+          )
+        }
+        return out
+      }
+    },
+  })
 
 /**
  * A factory of servers over one session. `serveStdio` may build a probe instance and throw it away
@@ -258,12 +279,15 @@ export const createServer = (
     input: Record<string, unknown>,
     env: NodeJS.ProcessEnv,
     caller: RunCaller,
-    signal?: AbortSignal,
+    signal: AbortSignal | undefined,
+    settled: (own: Promise<void>) => void,
   ): Promise<AgentAnswer> =>
     new Promise<AgentAnswer>((resolve) => {
       // The call borrows the session's connection; it may end before that connection exists (see `ConnectionLoan`).
       const loan = new ConnectionLoan(session, `mcp ${one.command}`)
-      const connection = () => new Promise<MessengerAdapter>((lend, refuse) => loan.take(lend, refuse))
+      const calls = new Set<Promise<unknown>>()
+      const connection = () =>
+        new Promise<MessengerAdapter>((lend, refuse) => loan.take((adapter) => lend(watched(adapter, calls)), refuse))
       void runCommandForAgent(program, one.path, input, {
         profile: settings.profile,
         readOnly: readOnlyLockOf(app, env) !== undefined,
@@ -283,29 +307,29 @@ export const createServer = (
         caller,
         ...(signal ? { signal } : {}),
         ...(one.writes ? {} : { view: {} }),
+        // A cut write leaves its adapter call going on the shared connection: the command has stopped only once
+        // that call has too.
+        settled: (own) => settled(own.then(() => Promise.allSettled([...calls])).then(() => undefined)),
       }).then(async (answer) => {
         await loan.end("error" in answer && !harmless(answer.error.error.code))
         resolve(answer)
       })
     })
-  let queue: Promise<unknown> = Promise.resolve()
+  const queue = callQueue({ note: (line) => context.renderer.note(`mcp: ${line}`) })
   const queued = (
     one: AgentTool,
     input: Record<string, unknown>,
     env: NodeJS.ProcessEnv,
     caller: RunCaller,
     signal?: AbortSignal,
-  ): Promise<AgentAnswer> => {
+  ): Promise<AgentAnswer> =>
     // A call the client cancelled while it waited never starts: a send behind a slow read would still go out, and
     // its answer would be thrown away, so a retry would send it twice.
-    const next = queue.then(() =>
+    queue.run(one.command, async (settled) =>
       signal?.aborted
         ? { error: errorObjectOf(new CliError("cancelled", `${one.command} was cancelled before it started`)) }
-        : invoke(one, input, env, caller, signal),
+        : invoke(one, input, env, caller, signal, settled),
     )
-    queue = next.catch(() => undefined)
-    return next
-  }
 
   const asCommand = (one: AgentTool, source: CallerSource): McpCommand => ({
     title: one.title,
@@ -458,7 +482,14 @@ export const createServer = (
       server.registerResource(name, uri, { title, description, mimeType }, read)
     return server
   }
-  return { session, embedders, build, log, offered: [...commands.map((one) => one.command), ...pictured] }
+  return {
+    session,
+    embedders,
+    build,
+    log,
+    drained: queue.drained,
+    offered: [...commands.map((one) => one.command), ...pictured],
+  }
 }
 
 /**
@@ -472,7 +503,7 @@ export const serveOverStdio = async (
   messenger: Messenger,
   options: ServerOptions,
 ): Promise<void> => {
-  const { session, embedders, build, log } = createServer(command, context, messenger, options)
+  const { session, embedders, build, log, drained } = createServer(command, context, messenger, options)
   // Relayed by serve, or given by a test's `run()`, the session's bytes are not this process's stdio.
   const { stdin, stdout, signal } = environmentOf(command)
   const own = stdin && stdout && stdin !== process.stdin
@@ -488,6 +519,8 @@ export const serveOverStdio = async (
   try {
     wire.release()
     await handle.close()
+    // A command cut off or still running for a task uses the session's connection until it stops.
+    await drained()
     await session.close()
   } finally {
     await log.close()
@@ -503,7 +536,7 @@ export const serveOverHttpUntilStopped = async (
   options: ServerOptions,
   http: Omit<HttpOptions, "onCode" | "onError" | "appName">,
 ): Promise<void> => {
-  const { session, embedders, build, log } = createServer(command, context, messenger, options)
+  const { session, embedders, build, log, drained } = createServer(command, context, messenger, options)
   const { serveOverHttp } = await import("./http/serve.js")
   const appName = messenger.app.command
   const appEnvPrefix = messenger.app.envPrefix
@@ -538,6 +571,7 @@ export const serveOverHttpUntilStopped = async (
 
   try {
     await listening.close()
+    await drained()
     await session.close()
   } finally {
     await log.close()

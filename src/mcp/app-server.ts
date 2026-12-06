@@ -1,6 +1,6 @@
 import type { Readable, Writable } from "node:stream"
 import type { CallToolResult } from "@modelcontextprotocol/server"
-import { CliError, mcpErrorResult } from "@wirecat/cli-base"
+import { CliError, errorObjectOf, mcpErrorResult } from "@wirecat/cli-base"
 import { describeProgram } from "@wirecat/cli-base/commands"
 import { skillResources } from "@wirecat/cli-base/skill"
 import type { ErrorObject } from "@wirecat/cli-base/standards"
@@ -20,6 +20,7 @@ import { whileUnchanged } from "./current-settings.js"
 import type { HttpOptions } from "./http/serve.js"
 import { mcpHttpMarker } from "./http/state.js"
 import { appInstructions } from "./instructions.js"
+import { callQueue } from "./queue.js"
 import { envelope, PER_RUN } from "./server.js"
 import { answeredWire } from "./stdio-wire.js"
 import { answersOf, type McpCommand, registerCommands } from "./surface.js"
@@ -81,6 +82,8 @@ export const createAppServer = (command: Command, context: BaseContext, options:
   const targets = judgedTargets(root)
   const ref = takesRefAt(root)
   const passed = Object.fromEntries(Object.entries(environment).filter(([key]) => !PER_RUN.has(key)))
+  // One at a time, as on the messenger's server: the commands share the store and the run journal.
+  const queue = callQueue({ note: (line) => context.renderer.note(`mcp: ${line}`) })
   const tools = toolsFromCommands(program.commands, {
     includeUnavailable: true,
     exclude: EXCLUDED,
@@ -122,20 +125,27 @@ export const createAppServer = (command: Command, context: BaseContext, options:
             )
           const traceparent = ctx?.mcpReq?._meta?.traceparent
           const env = typeof traceparent === "string" ? { ...context.env, TRACEPARENT: traceparent } : context.env
-          const answer = await runCommandForAgent(program, one.path, input, {
-            profile: settings.profile,
-            readOnly: readOnly(),
-            env,
-            levels,
-            overrides,
-            authority,
-            fetches,
-            permissions: options.permissions,
-            ref,
-            environment: passed,
-            ...(ctx?.mcpReq?.signal ? { signal: ctx.mcpReq.signal } : {}),
-            ...(one.writes ? {} : { view: {} }),
-          })
+          const signal = ctx?.mcpReq?.signal
+          const answer = await queue.run(one.command, async (settled) =>
+            // A call the client cancelled while it waited never starts, as on the messenger's server.
+            signal?.aborted
+              ? { error: errorObjectOf(new CliError("cancelled", `${one.command} was cancelled before it started`)) }
+              : runCommandForAgent(program, one.path, input, {
+                  profile: settings.profile,
+                  readOnly: readOnly(),
+                  env,
+                  levels,
+                  overrides,
+                  authority,
+                  fetches,
+                  permissions: options.permissions,
+                  ref,
+                  environment: passed,
+                  ...(signal ? { signal } : {}),
+                  ...(one.writes ? {} : { view: {} }),
+                  settled,
+                }),
+          )
           if ("error" in answer)
             return mcpErrorResult(JSON.parse(agentJson(answer.error)) as ErrorObject) as CallToolResult
           try {
@@ -167,7 +177,7 @@ export const createAppServer = (command: Command, context: BaseContext, options:
       server.registerResource(name, uri, { title, description, mimeType }, read)
     return server
   }
-  return { build, offered: Object.keys(commands) }
+  return { build, drained: queue.drained, offered: Object.keys(commands) }
 }
 
 /** Serves until the client closes stdin or the process is told to stop. */
@@ -176,7 +186,7 @@ export const serveAppOverStdio = async (
   context: BaseContext,
   options: AppServerOptions,
 ): Promise<void> => {
-  const { build } = createAppServer(command, context, options)
+  const { build, drained } = createAppServer(command, context, options)
   const { stdin, stdout, signal } = environmentOf(command)
   const own = stdin && stdout && stdin !== process.stdin
   const wire = answeredWire((own ? stdin : process.stdin) as Readable, (own ? stdout : process.stdout) as Writable)
@@ -187,6 +197,7 @@ export const serveAppOverStdio = async (
   await wire.finished(own ? signal : undefined)
   wire.release()
   await handle.close()
+  await drained()
 }
 
 /** The same server over HTTP, until Ctrl-C. */
@@ -197,7 +208,7 @@ export const serveAppOverHttp = async (
   http: Omit<HttpOptions, "onCode" | "onError" | "appName">,
 ): Promise<void> => {
   const { app } = options
-  const { build } = createAppServer(command, context, options)
+  const { build, drained } = createAppServer(command, context, options)
   const { serveOverHttp } = await import("./http/serve.js")
   const listening = await serveOverHttp(build, {
     ...http,
@@ -223,4 +234,5 @@ export const serveAppOverHttp = async (
     process.once("SIGTERM", resolve)
   })
   await listening.close()
+  await drained()
 }

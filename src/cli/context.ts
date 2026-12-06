@@ -114,6 +114,11 @@ export interface AgentRun {
   caller?: RunCaller
   /** Set by cli-core's own servers on a read: the answer goes out lean (`agentView`). */
   view?: AgentViewOptions
+  /**
+   * Handed the command's own work as the run answers. A command its deadline or a cancel cut off may not watch the
+   * signal and keep going; a server that runs one call at a time waits for this before the next one starts.
+   */
+  settled?: (work: Promise<void>) => void
 }
 
 export interface RelayedRun {

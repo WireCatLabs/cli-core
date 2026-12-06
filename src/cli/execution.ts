@@ -32,6 +32,8 @@ export interface Execution {
   configure: (options: { fields?: string; maxOutputBytes: number }) => void
   start: (timeoutMs?: number) => void
   race: <T>(body: () => Promise<T>) => Promise<T>
+  /** The command's own work, which a cut-off run answers without: it settles when the command really stops. */
+  settled: () => Promise<void>
   abort: (error: unknown) => void
   failure: () => unknown
   finish: () => Promise<void>
@@ -60,6 +62,7 @@ export const execution = (
   let timer: NodeJS.Timeout | undefined
   let interrupted: unknown
   let reject: (error: unknown) => void = () => {}
+  let work: Promise<void> = Promise.resolve()
   const interruption = new Promise<never>((_, fail) => {
     reject = fail
   })
@@ -160,6 +163,10 @@ export const execution = (
     },
     race: async <T>(body: () => Promise<T>): Promise<T> => {
       const running = withWriteScope(writes, body)
+      work = running.then(
+        () => undefined,
+        () => undefined,
+      )
       try {
         return await Promise.race([running, interruption])
       } catch (error) {
@@ -184,6 +191,7 @@ export const execution = (
         throw interrupted ?? error
       }
     },
+    settled: () => work,
     abort,
     failure: () => interrupted,
     finish: async () => {

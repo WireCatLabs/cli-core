@@ -64,6 +64,8 @@ export interface AgentContext {
   signal?: AbortSignal
   /** The answer goes out lean (`agentView`): cli-core's own servers set it on a read. */
   view?: AgentViewOptions
+  /** Handed the command's own work, which may outlive its answer (`AgentRun.settled`). */
+  settled?: (work: Promise<void>) => void
 }
 
 /** @experimental */
@@ -474,6 +476,7 @@ export const runCommandForAgent = async (
           botApi: levels !== undefined && botApiAllowed(levels),
           ...((ctx.caller ?? currentCaller()) ? { caller: ctx.caller ?? currentCaller() } : {}),
           ...(ctx.view ? { view: ctx.view } : {}),
+          ...(ctx.settled ? { settled: ctx.settled } : {}),
         },
         // Opened only when the command asks: a read the store answers never connects.
         ...(lend

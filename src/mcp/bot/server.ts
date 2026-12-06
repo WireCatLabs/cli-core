@@ -16,6 +16,7 @@ import type { RunCaller } from "../../runs/run-context.js"
 import type { Level, PermissionKey } from "../../sends/permissions.js"
 import { type AgentAnswer, type AgentProgram, runCommandForAgent, toolsFromCommands } from "../agent.js"
 import { type CallerSource, callerOf } from "../caller.js"
+import { callQueue } from "../queue.js"
 import { answeredWire } from "../stdio-wire.js"
 import { type McpCommand, normal, registerCommands } from "../surface.js"
 import { agentJson } from "../text.js"
@@ -42,6 +43,8 @@ export interface BotServerOptions {
   fetches?: (path: readonly string[]) => boolean
   env: NodeJS.ProcessEnv
   skill?: URL
+  /** Where the server says that a command outlived its answer by longer than the queue waits. */
+  note?: (line: string) => void
 }
 
 /** A command's `--json` answer is already an envelope; a bare list or value is wrapped as one. */
@@ -88,16 +91,16 @@ export const createBotServer = (options: BotServerOptions) => {
   const skill = skills[0]
 
   // One at a time: the commands share the journal, the registry and the local copy.
-  let queue: Promise<unknown> = Promise.resolve()
+  const queue = callQueue(options.note ? { note: options.note } : {})
   const invoke = (
     path: readonly string[],
     input: Record<string, unknown>,
     caller?: RunCaller,
     signal?: AbortSignal,
-  ): Promise<AgentAnswer> => {
+  ): Promise<AgentAnswer> =>
     // A call the client cancelled while it waited never starts: a send behind a slow read would still go out, and
     // its answer would be thrown away, so a retry would send it twice.
-    const next = queue.then(() =>
+    queue.run(path.join(" "), async (settled) =>
       signal?.aborted
         ? { error: errorObjectOf(new CliError("cancelled", `${path.join(" ")} was cancelled before it started`)) }
         : runCommandForAgent(program, path, path[0] === "config" ? { ...input, bot: true } : input, {
@@ -110,11 +113,9 @@ export const createBotServer = (options: BotServerOptions) => {
             ...(options.fetches ? { fetches: options.fetches } : {}),
             ...(caller ? { caller } : {}),
             ...(signal ? { signal } : {}),
+            settled,
           }),
     )
-    queue = next.catch(() => undefined)
-    return next
-  }
 
   const build = (): McpServer => {
     const callers: CallerSource = { env, client: () => server.server.getClientVersion(), connectionId: randomUUID() }
@@ -191,12 +192,12 @@ export const createBotServer = (options: BotServerOptions) => {
     )
     return server
   }
-  return { build, tools, offered: tools.map((tool) => tool.command) }
+  return { build, tools, drained: queue.drained, offered: tools.map((tool) => tool.command) }
 }
 
 /** Serves until the client closes stdin or the process is told to stop; returning lets the process exit. */
 export const serveBotOverStdio = async (options: BotServerOptions, note: (message: string) => void): Promise<void> => {
-  const { build } = createBotServer(options)
+  const { build, drained } = createBotServer({ note, ...options })
   const wire = answeredWire(process.stdin, process.stdout)
   const handle = serveStdio(build, {
     transport: new StdioServerTransport(wire.input, wire.output),
@@ -206,4 +207,5 @@ export const serveBotOverStdio = async (options: BotServerOptions, note: (messag
   await wire.finished()
   wire.release()
   await handle.close()
+  await drained()
 }
