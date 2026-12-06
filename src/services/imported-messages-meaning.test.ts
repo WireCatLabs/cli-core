@@ -101,10 +101,12 @@ it("chunks and embeds every message imported as SMS or a WhatsApp chat, the rest
     model: "e5-small",
     embedded: 3,
     left: true,
+    remaining: 2,
   })
   expect(counts()).toEqual({ messages: 5, unchunked: 2, unembedded: 0 })
 
-  expect(await embedImportedMessages(store, { threads: 1 })).toEqual({ model: "e5-small", embedded: 2, left: false })
+  const done = { model: "e5-small", left: false, remaining: 0 }
+  expect(await embedImportedMessages(store, { threads: 1 })).toEqual({ ...done, embedded: 2 })
   expect(counts()).toEqual({ messages: 5, unchunked: 0, unembedded: 0 })
-  expect(await embedImportedMessages(store, { threads: 1 })).toEqual({ model: "e5-small", embedded: 0, left: false })
+  expect(await embedImportedMessages(store, { threads: 1 })).toEqual({ ...done, embedded: 0 })
 })

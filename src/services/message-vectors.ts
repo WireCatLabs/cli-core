@@ -116,8 +116,20 @@ export const embedMessageVectors = async (
  * Embeds the messages of import-only accounts (a WhatsApp chat, SMS, LinkedIn imported as records) as a messenger's
  * refresh embeds its own. No messenger CLI syncs those accounts, so without this they are found by words only.
  */
-export const embedImportedMessages = async (
+export const embedImportedMessages = (store: MessageStore, options: NotesEmbedOptions & { command?: string } = {}) =>
+  embedAccountsMessages(store, ({ provider }) => isImportedProvider(provider), options)
+
+/**
+ * Embeds the messages of every account in the store, a messenger's synced ones too, so one `wcat sync` makes them
+ * found by meaning without the messenger's own step. A message its messenger already embedded keeps its vector: the
+ * same passage gives the same hash, and it is skipped.
+ */
+export const embedStoredMessages = (store: MessageStore, options: NotesEmbedOptions & { command?: string } = {}) =>
+  embedAccountsMessages(store, () => true, options)
+
+const embedAccountsMessages = async (
   store: MessageStore,
+  include: (account: AccountKey) => boolean,
   {
     model: choice,
     maxChunks = Number.POSITIVE_INFINITY,
@@ -129,7 +141,7 @@ export const embedImportedMessages = async (
   }: NotesEmbedOptions & { command?: string } = {},
 ): Promise<NotesEmbedded> => {
   const { model, directory, key, engine } = localModel(choice, env, command)
-  const accounts = (await store.accounts.accounts()).filter(({ provider }) => isImportedProvider(provider))
+  const accounts = (await store.accounts.accounts()).filter(include)
   const pending: { account: AccountKey; items: MessageVector[] }[] = []
   let total = 0
   for (const account of accounts) {
@@ -140,7 +152,7 @@ export const embedImportedMessages = async (
     total += items.length + beyond
     if (items.length) pending.push({ account, items })
   }
-  if (pending.length === 0) return { model: model.id, embedded: 0, left: total > 0 }
+  if (pending.length === 0) return { model: model.id, embedded: 0, left: total > 0, remaining: total }
   const until = stopsAt(deadline)
   let slowest = 0
   let last: number | undefined
@@ -180,6 +192,7 @@ export const embedImportedMessages = async (
     model: model.id,
     embedded,
     left: embedded < total,
-    ...(stopped ? { stopped, remaining: total - embedded } : {}),
+    remaining: total - embedded,
+    ...(stopped ? { stopped } : {}),
   }
 }

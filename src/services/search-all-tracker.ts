@@ -193,7 +193,7 @@ export interface TrackerSearchFound {
 
 /**
  * A tracker CLI's own search over its accounts' copies, ranked as the tracker lane of `search all` ranks them: words,
- * and meaning once `sync --embed` built the vectors; a question finds what holds some of its words.
+ * and meaning once `sync` built the vectors; a question finds what holds some of its words.
  */
 export const searchTracker = async (
   store: MessageStore,

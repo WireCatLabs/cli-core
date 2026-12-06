@@ -179,7 +179,11 @@ export const STEPS = defineSteps([
   {
     id: "conversations.rebuild",
     command: "conversations rebuild",
-    args: [],
+    args: [
+      { name: "chat", required: false },
+      { name: "max_chats", required: false },
+      { name: "max_chunks", required: false },
+    ],
     why: "messages have no vectors yet, so discovery searched by words alone; this embeds them, a bounded batch a run",
   },
   {

@@ -214,7 +214,7 @@ export interface SearchAllFound {
   crm?: {
     by: "words" | "words and meaning"
     meaningSkipped?: string
-    /** No model, or no activity embedded yet: the CRM's `sync --embed` builds the vectors. */
+    /** No model, or no activity embedded yet: the CRM's `sync` builds the vectors. */
     needsVectors?: true
   }
   /** How the messages were searched, when they were; never by meaning with `exact` or the server alone. */

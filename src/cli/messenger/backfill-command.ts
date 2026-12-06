@@ -44,6 +44,7 @@ import { type Messenger, type MessengerContext, messengerContext, refuseLocalWri
 import { messengerEventStore } from "./event-store.js"
 import { reviewPoint } from "./mention-points.js"
 import { stopOnSignal } from "./patience.js"
+import { meaningAfterSync, meaningAnswer } from "./sync-meaning.js"
 
 /**
  * A chat's history into the store, newest to oldest, **resumable**: after every page the stretch it
@@ -89,6 +90,7 @@ export const syncCommand = (messenger: Messenger): Command => {
     examples: [`${messenger.app.command} personal messages sync "Book club" --last 100`],
     effects: FETCH,
     cooperative: true,
+    partial: true,
   })
     .summary("fetch and save a chat's message history")
     .description(
@@ -117,7 +119,10 @@ export const syncCommand = (messenger: Messenger): Command => {
     .option("--since-time <time>", "stop once it reaches messages older than this: ISO 8601, or 2h / 1d ago")
     .option("--last <n>", "stop once the newest n messages are held", wholeNumber)
     .option("--catch-up", "prepare local search after this run; overrides search_catch_up")
-    .option("--no-catch-up", "skip local preparation after this run")
+    .option(
+      "--no-catch-up",
+      "skip building conversations and embedding messages after this run, which a sync does by default until its deadline",
+    )
     .option("--catch-up-chunks <n>", "at most this many local vector chunks", wholeNumber)
     .option("--catch-up-messages <n>", "skip a graph rebuild larger than this many messages", wholeNumber)
     .option("--catch-up-time <duration>", "local preparation time budget, 30s by default")
@@ -260,7 +265,8 @@ export const syncCommand = (messenger: Messenger): Command => {
           limit,
           pageSize,
           pause,
-          catchUp: prepare,
+          // Without either, the job embeds after its fetch as this run would; only --no-catch-up turns that off.
+          ...(prepare ? { catchUp: true } : catchUp === false ? { catchUp: false } : {}),
           ...(include ? { fullHistory: true } : {}),
           ...(withMuted ? { withMuted } : {}),
           ...(catchUpChunks === undefined ? {} : { catchUpChunks }),
@@ -340,6 +346,15 @@ export const syncCommand = (messenger: Messenger): Command => {
             : undefined
         const tasks = await taskRulesAfterSync(context)
         await context.withStore((store) => indexAfterSync(store, { signal: stop.signal }))
+        const meaning =
+          catchUp === false || stop.signal.aborted || (chat !== undefined && synced === null)
+            ? undefined
+            : await meaningAfterSync(this, context, messenger.app.command, {
+                chat: chat === undefined ? undefined : (synced ?? undefined),
+                deadline: environmentOf(this).deadline?.(),
+                signal: stop.signal,
+              })
+        const meaningPart = meaningAnswer(meaning, synced ? { chat: synced } : { all: true })
         const prepared = "prepared" in result ? result.prepared : undefined
         const unprepared = prepared && !prepared.complete && "chat" in result && result.chat !== null
         const point = reviewPoint(messenger.app, context.settings.profile, context.env)
@@ -354,6 +369,7 @@ export const syncCommand = (messenger: Messenger): Command => {
               ...result,
               ...(tasks && tasks.added + tasks.closed + (tasks.held ?? 0) > 0 ? { tasks } : {}),
               ...(included === undefined ? {} : { historyIncluded: included }),
+              ...(meaning ? { meaning } : {}),
             }),
             {
               next: [
@@ -372,12 +388,20 @@ export const syncCommand = (messenger: Messenger): Command => {
                       },
                     ]
                   : []),
+                ...meaningPart.next,
               ],
-              meta: window.meta,
+              missing: meaningPart.missing,
+              meta: meaningPart.incomplete ? { ...window.meta, complete: false } : window.meta,
             },
           ),
         )
         for (const line of limitedLines(result, lineOf(this, "store status"))) context.renderer.note(line)
+        if (meaning?.skipped) context.renderer.note(`not embedded for search by meaning: ${meaning.skipped}`)
+        else if (meaning && ((meaning.messagesLeft ?? 0) > 0 || meaning.chatsLeft > 0))
+          context.renderer.note(
+            `${meaning.messagesLeft ?? 0} messages and ${meaning.chatsLeft} chats are not yet found by meaning; ` +
+              "the next sync goes on with them",
+          )
         if (tasks?.held)
           context.renderer.note(
             `the first sync left ${tasks.held} possible task(s) in ${tasks.heldChats ?? 0} chat(s) unopened ` +

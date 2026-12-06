@@ -25,10 +25,10 @@ import { CALENDAR_TEST_APP, calendarTestProgram } from "../testing/answers.js"
 import { fakeCalendarSource } from "../testing/index.js"
 import { addCalendarCommands, type CalendarCommandOptions, type CalendarRun } from "./index.js"
 
-const embedded = vi.hoisted(() => [] as number[])
+const embedded = vi.hoisted(() => [] as (number | undefined)[])
 vi.mock("../../services/notes-search.js", async (original) => ({
   ...(await original<typeof import("../../services/notes-search.js")>()),
-  embedEvents: async (_store: unknown, { maxChunks }: { maxChunks: number }) => {
+  embedEvents: async (_store: unknown, { maxChunks }: { maxChunks?: number }) => {
     embedded.push(maxChunks)
     return { model: "example-model", embedded: 2, left: false }
   },
@@ -683,11 +683,13 @@ describe("calendar commands", () => {
     for (const candidate of item?.candidates ?? []) expect(candidate).toMatchObject({ title: null, starts_at: null })
   })
 
-  it("sync --embed embeds after the sync; a calendar that fails makes the run partial", async () => {
+  it("a plain sync embeds after the sync, bounded by time only; a calendar that fails makes the run partial", async () => {
     embedded.length = 0
     const { cli, source } = await setup()
+    expect(await cli("sync")).toMatchObject({ embeddings: { embedded: 2 } })
+    // The old flag still parses, so a timer or a skill line that passes it keeps working.
     expect(await cli("sync", "--embed")).toMatchObject({ embeddings: { embedded: 2 } })
-    expect(embedded).toEqual([600])
+    expect(embedded).toEqual([undefined, undefined])
     source.failAfter(0)
     const partial = await cli("sync")
     expect(partial).toMatchObject({

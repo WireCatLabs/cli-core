@@ -480,6 +480,7 @@ export { adminStatisticsService } from "./admin-statistics.js"
 export { GAP_BOUNDS, type GapPlan, type GapRepair, gapsService, type RepairOptions } from "./archive-gaps.js"
 export type { CounterQuery, CountersService } from "./counters.js"
 export { countersService } from "./counters.js"
+export { embedCrmActivities } from "./crm-meaning.js"
 export {
   type DocumentTarget,
   openPictureEmbedderFor,
@@ -591,7 +592,7 @@ export {
   type MemoriesQuery,
   searchMemoriesQuery,
 } from "./memories-search.js"
-export { embedImportedMessages } from "./message-vectors.js"
+export { embedImportedMessages, embedStoredMessages } from "./message-vectors.js"
 export type { MeaningLane, MeaningSkipped } from "./messages-discovery.js"
 export { meaningLane } from "./messages-meaning.js"
 export type { QueryMetadata, SearchCoverage } from "./messages-search.js"

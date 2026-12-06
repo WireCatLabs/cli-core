@@ -59,7 +59,7 @@ export const addCrmSearchAll = (
     .addHelpText(
       "after",
       `\nIt finds ${deals} by the meaning of their activities too, in other words or another language, once ` +
-        "`sync --embed` has built their vectors with a downloaded model; until then it says it searched by words " +
+        "`sync` has built their vectors with a downloaded model; until then it says it searched by words " +
         "only.",
     )
   searches.addCommand(searchAllOptions(all, SEARCHED))
@@ -146,11 +146,11 @@ export const addCrmSearchAll = (
       for (const { resource, source, reason } of found.skipped) note(`${resource ?? source} not searched: ${reason}`)
       if (!found.items.length) note("nothing found in what the local store holds")
       // Agents grepped every note when this went unsaid (cli-testing performance/crm/hubspot-agents, round 2).
-      // With the activities setting off, sync --embed has nothing to embed: an agent told only that would loop.
+      // With the activities setting off, sync has nothing to embed: an agent told only that would loop.
       const off = found.crm?.needsVectors && !(await run.store.crm.activitiesOn(run.account))
       const build = off
-        ? `\`${lineOf(leaf, "config set activities on")}\`, then \`${lineOf(leaf, "sync --embed")}\`, copy the activities and build`
-        : `\`${lineOf(leaf, "sync --embed")}\` builds`
+        ? `\`${lineOf(leaf, "config set activities on")}\`, then \`${lineOf(leaf, "sync")}\`, copy the activities and build`
+        : `\`${lineOf(leaf, "sync")}\` builds`
       const vectors = found.crm?.needsVectors
         ? `deals and leads were found by words only: ${found.crm.meaningSkipped}; ` +
           `${build} the vectors that find them by the meaning of their activities`

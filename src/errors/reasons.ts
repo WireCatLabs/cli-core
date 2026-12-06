@@ -684,11 +684,7 @@ const OTHERS: Entry[] = [
   validation("order.ref", "the reference names no order, or a shop's number names more than one"),
   validation("order.status", "a rejected or deleted order's status does not change"),
   ["model.not-downloaded", "not_found", "the model is not downloaded on this machine"],
-  [
-    "tracker.no-vectors",
-    "not_found",
-    "no issue, project or comment is embedded with the model yet; sync --embed builds them",
-  ],
+  ["tracker.no-vectors", "not_found", "no issue, project or comment is embedded with the model yet; sync builds them"],
   ["content.no-vectors", "not_found", "no post is embedded with the model yet; wcat sync builds them"],
   ["person.no-owner", "not_found", "no person is marked as the owner in the store"],
   ["person.unknown", "not_found", "the store has no person by that reference; people list gives person:<uid>"],

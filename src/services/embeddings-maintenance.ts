@@ -369,6 +369,7 @@ export const embeddingsMaintenance = (
       })
 
       const built: Built[] = []
+      const unbuildable = new Set<Id>()
       if (build) {
         const { chats, unbuilt } = await scan()
         const queue = [...chats.filter(needsBuild).map(({ chat }) => chat), ...unbuilt].slice(0, maxChats)
@@ -382,8 +383,10 @@ export const embeddingsMaintenance = (
             built.push(one)
             progress?.(`chat ${id}: ${one.messages} messages → ${one.conversations} conversations`)
           } catch (error) {
-            // Every message of a once-built chat deleted: nothing to build, and it stays in `left`.
+            // Every message of a once-built chat deleted: nothing to build, and no run would build it, so it is not
+            // left either: a caller running until nothing is left would never stop.
             if (!(error instanceof CliError && error.code === "not_found")) throw error
+            unbuildable.add(id)
           }
         }
       }
@@ -419,7 +422,11 @@ export const embeddingsMaintenance = (
       }
 
       const after = await scan()
-      const rebuild = build ? [...after.chats.filter(needsBuild).map(({ chat }) => chat), ...after.unbuilt] : []
+      const rebuild = build
+        ? [...after.chats.filter(needsBuild).map(({ chat }) => chat), ...after.unbuilt].filter(
+            (chat) => !unbuildable.has(chat),
+          )
+        : []
       const pending = new Set(rebuild)
       return {
         model: target.id,

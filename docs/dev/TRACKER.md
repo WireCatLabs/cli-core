@@ -208,11 +208,11 @@ issue's key and title as its title (`ENG-12 Fix login`). The same issue never ma
 `addTrackerCommands(program, { app, open, writes?, documents? })` mounts `sync`, `issues list|show|search|assign`, and
 `list` for `projects`, `sprints`, `teams`, `users` (each with its person), `states` and `labels`; with `writes`, the
 writer's `TrackerWriter.writes`, also `issues create`, `update` and `comment` ([Writes](#writes)); with `documents`, a
-`sync` that brings the documents too ([One sync with documents](#one-sync-with-documents)). `sync --embed` then embeds
-new issues, projects and comments (`embedTracker` in `src/services/tracker-meaning.ts`, at most 600 chunks, within the
-deadline) with a model already downloaded, answered under `embeddings`. A run its budget stopped embeds nothing, and the
-step that goes on keeps `embed`. A missing model keeps the sync's report and its step, and is named in `meta.issues`
-with `source` `tracker:embeddings`. Every text field from the tracker is named in the row's `untrusted`. Each list
+`sync` that brings the documents too ([One sync with documents](#one-sync-with-documents)). Every `sync` then embeds
+new issues, projects and comments (`embedTracker` in `src/services/tracker-meaning.ts`, no chunk cap, within the
+deadline) with a model already downloaded, answered under `embeddings`. A run its budget stopped embeds nothing, and
+chunks left make the answer incomplete with the same sync as its step. A missing model keeps the sync's report complete
+and names the download in `missing` and `next`. Every text field from the tracker is named in the row's `untrusted`. Each list
 narrows by its query, as `deals list` does: `issues list team:ENG label:Bug assignee:none type:started`, and
 `archived:include` for archived rows too, and `sprint:<n>` or `sprint:none` for the issues of a sprint or of none.
 
@@ -242,8 +242,8 @@ container, for a scoped kind), `total` null, `state` `partial` while a round sto
 - **`issues search`** ranks as the `tracker` lane of `search all` does (`searchTracker` in
   `src/services/search-all-tracker.ts`, over the same lane): the words joined into one query, so a shell-quoted
   argument is words in any order and only quote marks inside the query make a phrase; a question finds what holds some of its
-  words; and by meaning too once `sync --embed` built vectors. Each hit has `found_by`. Searched by words only, the
-  answer says why in `missing` (`field: found_by`), with a `sync --embed` step when the model is there but nothing is
+  words; and by meaning too once `sync` built vectors. Each hit has `found_by`. Searched by words only, the
+  answer says why in `missing` (`field: found_by`), with a `sync` step when the model is there but nothing is
   embedded, or a `models.download` step when the CLI has that command.
 
 ## One sync with documents
@@ -274,12 +274,12 @@ return [...library.commands, ...holder.commands]
   asking nothing and writing nothing: `documents: { skipped: "no folders chosen" }`, complete. A profile whose
   folders were all removed still syncs once more, so their documents leave the copy.
 - **Flags.** `--rescan` lists both again; the documents' walk starts over at each one, so run it once and continue with
-  a plain `sync`. `--max-pages` bounds each part's requests. `--embed` indexes the documents' pending text for meaning
+  a plain `sync`. `--max-pages` bounds each part's requests. It indexes the documents' pending text for meaning
   search, then, after both parts, the new issues, projects and comments, each within the run's deadline; a missing model
-  leaves the tracker's report in place and is named in `meta.issues` with `source` `tracker:embeddings`. `--limit`, the
+  leaves the tracker's report in place and complete, and `missing` names the download. `--limit`, the
   shared documents `sync`'s count of documents, is refused: it would bound one part only.
-- **Going on.** One `tracker.sync` step, with `max_pages`, `timeout` and `embed` as given, when either part stopped
-  before its end; the documents' `sync.longer` step as they give it.
+- **Going on.** One `tracker.sync` step, with `max_pages` and `timeout` as given, when either part stopped before its
+  end or left passages without vectors; the documents' `sync.longer` step as they give it.
 - **Runs.** The tracker's part is the run the answer's `meta.run_id` names (`sync`); the documents' part is a run of
   its own named `sync documents`, so `runs list command:sync` finds one run per sync.
 - A CLI without `documents` keeps its `sync`, its answer and its permission key `sync` unchanged.

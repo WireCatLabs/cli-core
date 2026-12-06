@@ -121,16 +121,54 @@ export const readinessList = ({
       : {}),
   })
 
-/** A run over many chats: what it built and embedded, and the download it needs when the model is missing. */
-export const refreshedAnswer = (refreshed: Refreshed) =>
-  itemOf(snakeKeys(refreshed), {
-    next:
-      !refreshed.modelAvailable &&
-      refreshed.embedded.length === 0 &&
-      refreshed.left.some((one) => one.needs === "embed")
-        ? [nextStep("models.download", { args: { model: refreshed.model } })]
-        : [],
+/** `conversations rebuild`'s own options, as the step that runs it again passes them. */
+const rebuildArgs = (options: { chat?: string; maxChats?: number; maxChunks?: number }) => ({
+  ...(options.chat === undefined ? {} : { chat: options.chat }),
+  ...(options.maxChats ? { max_chats: options.maxChats } : {}),
+  ...(options.maxChunks ? { max_chunks: options.maxChunks } : {}),
+})
+
+/**
+ * A run over many chats: what it built and embedded, and the download it needs when the model is missing. `again`,
+ * the options of the same run, is given by `conversations rebuild` alone: a resumable sync, whose answer says what
+ * the next run goes on with.
+ */
+export const refreshedAnswer = (
+  refreshed: Refreshed,
+  again?: { chat?: string; maxChats?: number; maxChunks?: number },
+) => {
+  const download =
+    !refreshed.modelAvailable && refreshed.embedded.length === 0 && refreshed.left.some((one) => one.needs === "embed")
+  if (again === undefined)
+    return itemOf(snakeKeys(refreshed), {
+      next: download ? [nextStep("models.download", { args: { model: refreshed.model } })] : [],
+    })
+  const messagesLeft = refreshed.messages?.left ?? 0
+  // A caller runs rebuild until the answer is complete, so only work another run moves on makes it incomplete:
+  // messages without a vector are, chats waiting for a model that is not downloaded are not.
+  const chatsLeft = refreshed.left.filter((one) => one.needs === "build" || refreshed.modelAvailable).length
+  const left: Missing[] = [
+    ...(chatsLeft > 0
+      ? [{ field: "left", why: `${chatsLeft} chats still to build or embed`, step: "conversations.rebuild" }]
+      : []),
+    ...(messagesLeft > 0
+      ? [{ field: "messages", why: `${messagesLeft} messages have no vector yet`, step: "conversations.rebuild" }]
+      : []),
+  ]
+  return itemOf(snakeKeys(refreshed), {
+    next: [
+      ...(left.length > 0 ? [nextStep("conversations.rebuild", { args: rebuildArgs(again) })] : []),
+      ...(download ? [nextStep("models.download", { args: { model: refreshed.model } })] : []),
+    ],
+    missing: [
+      ...left,
+      ...(download
+        ? [{ field: "embedded", why: `${refreshed.model} is not downloaded`, step: "models.download" }]
+        : []),
+    ],
+    ...(left.length > 0 ? { meta: { complete: false } } : {}),
   })
+}
 
 /** One conversation and its messages, oldest first. */
 export const conversationShown = (

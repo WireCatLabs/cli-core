@@ -11,6 +11,7 @@ import { allowDeletionsOption, FETCH, LOCAL_READ, LOCAL_WRITE, NO_EFFECTS, REMOT
 import { type Body, itemOf, listOf, renderAnswer } from "../../cli/envelope.js"
 import { listQuery, nativeTermLists, searchText, typedQuery, withQuery } from "../../cli/list-query.js"
 import { commandAt, lineOf, nextStep, rootOf } from "../../cli/steps.js"
+import { formerEmbedOption, modelMissing } from "../../cli/sync-meaning.js"
 import { aheadOf } from "../../domain/moment.js"
 import { TRACKER_KINDS, TRACKER_PRIORITY_LABELS, type TrackerKind, type TrackerRecords } from "../../domain/tracker.js"
 import { chosenTextModel } from "../../embeddings/models.js"
@@ -84,7 +85,6 @@ const WORDS: Record<"team" | "sprint", TrackerWords> = {
 const MOST = 500
 // The documents' own answer has a `skipped` list of files; a part that did not run says why in a string.
 const isSkipped = (item: object): boolean => typeof (item as { skipped?: unknown }).skipped === "string"
-const EMBED_MAX = 600
 
 const integer = (most: number) => (value: string) => {
   const number = Number(value)
@@ -200,7 +200,7 @@ const trackerSync = v.strictObject({
       v.strictObject({ skipped: text }),
     ]),
   ),
-  /** What `sync --embed` embedded of the issues, projects and comments: `embedTracker`'s answer. */
+  /** What the sync embedded of the issues, projects and comments: `embedTracker`'s answer. */
   embeddings: v.optional(
     v.strictObject({
       model: text,
@@ -232,7 +232,6 @@ interface SyncOptions {
   maxPages?: number
   rescan?: boolean
   allowDeletions?: number
-  embed?: boolean
 }
 
 type TrackerReport = Awaited<ReturnType<typeof syncTracker>> & { embeddings?: Awaited<ReturnType<typeof embedTracker>> }
@@ -245,7 +244,6 @@ const resumeStep = (opts: SyncOptions, why: string, extra: Record<string, unknow
   command: "sync",
   args: {
     ...(opts.maxPages === undefined ? {} : { max_pages: opts.maxPages }),
-    ...(opts.embed ? { embed: true } : {}),
     ...extra,
   },
   why,
@@ -282,27 +280,32 @@ const trackerNext = (report: TrackerReport, opts: SyncOptions): NextStep[] =>
     : report.embeddings?.left
       ? [
           resumeStep(
-            { ...opts, embed: true },
+            opts,
             `${report.embeddings.remaining ?? "some"} chunks of issues, projects and comments have no vectors yet, so ` +
-              "search all may miss them by meaning; running sync --embed again embeds the next ones",
+              "search all may miss them by meaning; running sync again embeds the next ones",
           ),
         ]
       : []
 
-/** Why `--embed` failed after the sync saved its report: a model not downloaded. */
-const embeddingIssue = (error: unknown) => {
+/** Why the embedding failed after the sync saved its report; a model not downloaded is a step, not an issue. */
+const embeddingOutcome = (error: unknown) => {
+  if (error === undefined) return { issues: [], missing: [], next: [] }
+  const download = modelMissing(error)
+  if (download) return { issues: [], ...download }
   const { code, reason } = errorOf(error)
-  return { code, reason: reason ?? "sync.failed", source: "tracker:embeddings" }
+  return { issues: [{ code, reason: reason ?? "sync.failed", source: "tracker:embeddings" }], missing: [], next: [] }
 }
 
 const trackerAnswer = (report: TrackerReport, opts: SyncOptions, embedError?: unknown): Body => {
-  const issues = [...trackerIssues(report), ...(embedError === undefined ? [] : [embeddingIssue(embedError)])]
-  const next = trackerNext(report, opts)
-  return itemOf(report, {
-    ...(report.state === "partial" || issues.length
+  const embedding = embeddingOutcome(embedError)
+  const issues = [...trackerIssues(report), ...embedding.issues]
+  const next = [...trackerNext(report, opts), ...embedding.next]
+  return itemOf(report.embeddings?.left ? { ...report, complete: false } : report, {
+    ...(report.state === "partial" || report.embeddings?.left || issues.length
       ? { meta: { complete: false, ...(issues.length ? { issues } : {}) } }
       : {}),
     ...(next.length ? { next } : {}),
+    missing: embedding.missing,
   })
 }
 
@@ -336,15 +339,17 @@ const combinedAnswer = (
   const documentsError = "error" in documents ? errorOf(documents.error) : undefined
   const report = "value" in tracker ? tracker.value : undefined
   const outcome = "value" in documents ? documents.value : undefined
+  const embedding = embeddingOutcome(embedError)
   const issues = [
     ...(report ? trackerIssues(report) : []),
     ...(trackerError ? [failed("tracker", trackerError)] : []),
-    ...(embedError === undefined ? [] : [embeddingIssue(embedError)]),
+    ...embedding.issues,
     ...(outcome?.meta.issues ?? []),
     ...(documentsError ? [failed("documents", documentsError)] : []),
   ]
   const complete =
     report?.state === "complete" &&
+    !report.embeddings?.left &&
     outcome !== undefined &&
     outcome.meta.complete !== false &&
     issues.every((one) => one.reason === UNREAD)
@@ -359,6 +364,7 @@ const combinedAnswer = (
         ]
       : []),
     ...(outcome?.next.filter(({ step }) => step !== "sync.run") ?? []),
+    ...embedding.next,
   ]
   const documentsPart = outcome ? outcome.item : { error: documentsError }
   const item = report
@@ -367,6 +373,7 @@ const combinedAnswer = (
   return itemOf(item, {
     ...(complete && !issues.length ? {} : { meta: { complete: false, ...(issues.length ? { issues } : {}) } }),
     ...(next.length ? { next } : {}),
+    missing: [...embedding.missing, ...(outcome?.missing ?? [])],
   })
 }
 
@@ -530,7 +537,6 @@ const addTrackerCommandsDefinition = (program: Command, options: TrackerCommandO
     const { signal, env } = environmentOf(command)
     const deadline = environmentOf(command).deadline?.()
     const embeddings = await embedTracker(run.store, {
-      maxChunks: EMBED_MAX,
       ...(deadline ? { deadline } : {}),
       ...(signal ? { signal } : {}),
       ...(env ? { env } : {}),
@@ -585,31 +591,21 @@ const addTrackerCommandsDefinition = (program: Command, options: TrackerCommandO
       integer(100_000),
     )
   if (!documents)
-    sync
-      .option(
-        "--embed",
-        "also index new issues, projects and comments for meaning search, with a model already downloaded",
-      )
-      .action(async (opts: SyncOptions, command: Command) => {
-        await within(command, false, async (run) => {
-          const report = await syncOf(command, opts)(run)
-          if (!opts.embed) return trackerAnswer(report, opts)
-          try {
-            return trackerAnswer(await embedOf(command, run, report), opts)
-          } catch (error) {
-            // What the sync saved is answered; a cancel still ends the command.
-            if (environmentOf(command).signal?.aborted) throw error
-            return trackerAnswer(report, opts, error)
-          }
-        })
+    sync.addOption(formerEmbedOption()).action(async (opts: SyncOptions, command: Command) => {
+      await within(command, false, async (run) => {
+        const report = await syncOf(command, opts)(run)
+        try {
+          return trackerAnswer(await embedOf(command, run, report), opts)
+        } catch (error) {
+          // What the sync saved is answered; a cancel still ends the command.
+          if (environmentOf(command).signal?.aborted) throw error
+          return trackerAnswer(report, opts, error)
+        }
       })
+    })
   else
     sync
-      .option(
-        "--embed",
-        "also index new issues, projects and comments and the documents' pending text for meaning search, with a " +
-          "model already downloaded",
-      )
+      .addOption(formerEmbedOption())
       .addOption(
         new Option("--limit <n>", "refused: it would count documents only").hideHelp().argParser(() => {
           throw new InvalidArgumentError(
@@ -617,7 +613,7 @@ const addTrackerCommandsDefinition = (program: Command, options: TrackerCommandO
           )
         }),
       )
-      .action(async (opts: SyncOptions & { embed?: boolean }, command: Command) => {
+      .action(async (opts: SyncOptions, command: Command) => {
         const settled = async <T>(part: () => Promise<T>): Promise<Settled<T>> => {
           try {
             return { value: await part() }
@@ -635,7 +631,7 @@ const addTrackerCommandsDefinition = (program: Command, options: TrackerCommandO
             budget: runBudgetOf(command, opts.maxPages),
             ...(account ? { account } : {}),
             ...(opts.rescan ? { rescan: true } : {}),
-            ...(opts.embed ? { embed: true } : {}),
+            embed: true,
             ...(deadline ? { deadline } : {}),
           }),
         )
@@ -643,7 +639,7 @@ const addTrackerCommandsDefinition = (program: Command, options: TrackerCommandO
         if ("error" in tracker && "value" in docs && isSkipped(docs.value.item)) throw tracker.error
         // After both parts, so the documents get their sync's time first; outside the tracker's run, which has ended.
         const embedded =
-          opts.embed && "value" in tracker
+          "value" in tracker
             ? await settled(async () => {
                 const run = await options.open(command, { readOnly: false })
                 try {
@@ -794,7 +790,7 @@ const addTrackerCommandsDefinition = (program: Command, options: TrackerCommandO
     paging(
       answerEntity(annotate(issues.command("search"), { effects: LOCAL_READ }), "tracker_hit", trackerView)
         .description(
-          "find issues, projects and comments in the copy by their words, and by meaning once sync --embed built " +
+          "find issues, projects and comments in the copy by their words, and by meaning once sync built " +
             "their vectors",
         )
         .argument(
@@ -822,10 +818,10 @@ const addTrackerCommandsDefinition = (program: Command, options: TrackerCommandO
         found.meaningSkipped === undefined
           ? undefined
           : `found by words only: ${found.meaningSkipped}` +
-            (noVectors ? `; \`${lineOf(command, "sync --embed")}\` builds the vectors that find them by meaning` : "")
+            (noVectors ? `; \`${lineOf(command, "sync")}\` builds the vectors that find them by meaning` : "")
       if (why) outputFor(command).renderer.note(why)
       const next: NextStep[] = noVectors
-        ? [resumeStep({ embed: true }, "builds the vectors that find issues, projects and comments by meaning")]
+        ? [resumeStep({}, "builds the vectors that find issues, projects and comments by meaning")]
         : download && found.meaningReason === "model.not-downloaded"
           ? [nextStep("models.download", { args: { model: chosenTextModel(env).id } })]
           : []

@@ -549,6 +549,7 @@ export const conversationsCommand = (messenger: Messenger): Command => {
         output: { entity: "conversation_preparation" },
         effects: LOCAL_WRITE,
         cooperative: true,
+        partial: true,
         examples: [`${messenger.app.command} conversations rebuild --max-chats 5`],
       }),
     )
@@ -575,7 +576,7 @@ export const conversationsCommand = (messenger: Messenger): Command => {
         progress: (note) => context.renderer.note(note),
       }),
     )
-    renderRefreshed(this, context, refreshed)
+    renderRefreshed(this, context, refreshed, options)
   })
 
   const consents = conversations
@@ -672,6 +673,7 @@ interface BoundOptions {
   maxChats?: number
   maxChunks?: number
 }
+type Rebuild = BoundOptions & { chat?: string }
 
 /** How much one run over many chats may do: the owner's machine, not a background job, pays for it. */
 const boundOptions = (
@@ -709,7 +711,7 @@ const localOnly = (model: ModelChoice, what: string) => {
   }
 }
 
-const renderRefreshed = (command: Command, context: MessengerContext, refreshed: Refreshed) => {
+const renderRefreshed = (command: Command, context: MessengerContext, refreshed: Refreshed, again?: Rebuild) => {
   const root = rootOf(command)
   if (context.format === "pretty") {
     context.streams.data(
@@ -731,7 +733,7 @@ const renderRefreshed = (command: Command, context: MessengerContext, refreshed:
     ) {
       context.renderer.note("every chat is up to date")
     }
-  } else renderAnswer(command, context, refreshedAnswer(refreshed))
+  } else renderAnswer(command, context, refreshedAnswer(refreshed, again))
   for (const note of leftNotes(refreshed, root)) context.renderer.note(note)
 }
 

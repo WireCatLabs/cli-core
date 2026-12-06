@@ -1,5 +1,5 @@
 import { CliError } from "@wirecat/cli-base"
-import type { Meta, NextStep } from "@wirecat/cli-base/standards"
+import type { Meta, Missing, NextStep } from "@wirecat/cli-base/standards"
 import type { Command } from "commander"
 import { type Body, itemOf, listOf, snakeKeys } from "../../cli/envelope.js"
 import { pagingOf } from "../../cli/paging.js"
@@ -34,9 +34,16 @@ export const listBody = (command: Command, { items, page, limit, hasMore }: List
   })
 }
 
-export const itemBody = (value: object, extra: { meta?: object; next?: NextStep[] } = {}): Body => {
+export const itemBody = (
+  value: object,
+  extra: { meta?: object; next?: NextStep[]; missing?: Missing[] } = {},
+): Body => {
   const meta = snakeMeta(extra.meta)
-  return itemOf(snakeKeys(value), { ...(meta ? { meta } : {}), ...(extra.next ? { next: extra.next } : {}) })
+  return itemOf(snakeKeys(value), {
+    ...(meta ? { meta } : {}),
+    ...(extra.next ? { next: extra.next } : {}),
+    ...(extra.missing ? { missing: extra.missing } : {}),
+  })
 }
 
 interface Hits {

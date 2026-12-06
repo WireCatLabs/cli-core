@@ -100,7 +100,12 @@ describe("issues, projects and comments by meaning", () => {
   it("finds an issue by a word of the same meaning, and by words and meaning when a word matches", async () => {
     download()
     const store = await trackerStore()
-    expect(await embedTracker(store, { threads: 1 })).toEqual({ model: "e5-small", embedded: 4, left: false })
+    expect(await embedTracker(store, { threads: 1 })).toEqual({
+      model: "e5-small",
+      embedded: 4,
+      left: false,
+      remaining: 0,
+    })
 
     const paraphrase = await tracker(store, "kitten", { scope: { tracker: [LINEAR] } })
     expect(paraphrase.tracker).toEqual({ by: "words and meaning" })
@@ -121,7 +126,12 @@ describe("issues, projects and comments by meaning", () => {
     download()
     const store = await trackerStore()
     await store.tracker.save(LINEAR, "comment", [{ externalId: "c2", issue: "i1", body: "cat?", updatedAt: NOW }], NOW)
-    expect(await embedTracker(store, { threads: 1 })).toEqual({ model: "e5-small", embedded: 4, left: false })
+    expect(await embedTracker(store, { threads: 1 })).toEqual({
+      model: "e5-small",
+      embedded: 4,
+      left: false,
+      remaining: 0,
+    })
     const found = await tracker(store, "cat", { scope: { tracker: [LINEAR] } })
     expect(found.tracker).toEqual({ by: "words and meaning" })
     expect(found.items.find(({ ref }) => ref.endsWith("/comment/c2"))?.foundBy).toEqual(["words"])
@@ -220,21 +230,22 @@ describe("issues, projects and comments by meaning", () => {
       return JSON.parse(data) as {
         item: Record<string, unknown>
         meta?: { complete?: boolean; issues?: unknown[] }
-        next?: { args: Record<string, unknown> }[]
+        next?: { step?: string; args: Record<string, unknown> }[]
+        missing?: { field: string; step?: string }[]
       }
     }
   }
 
-  it("indexes new issues on sync --embed within the deadline, and keeps --embed in the step that goes on", async () => {
+  it("indexes new issues on a plain sync within the deadline, and the step that goes on is the same sync", async () => {
     download()
     const store = await trackerStore()
     const deadline = { endsAt: Date.now() + 3_600_000, ms: 3_600_000 }
     const cli = cliOf(store, { deadline: () => deadline })
-    const cut = await cli("sync", "--embed", "--max-pages", "1")
+    const cut = await cli("sync", "--max-pages", "1")
     expect(cut.item.embeddings).toBeUndefined()
-    expect(cut.next?.[0]?.args).toEqual({ max_pages: 1, embed: true })
+    expect(cut.next?.[0]?.args).toEqual({ max_pages: 1 })
     embedTrackerWith.length = 0
-    const done = await cli("sync", "--embed")
+    const done = await cli("sync")
     expect(done.item.embeddings).toMatchObject({ model: "e5-small", left: false })
     expect(embedTrackerWith).toEqual([expect.objectContaining({ deadline })])
     expect((await tracker(store, "dog", { scope: { tracker: [LINEAR] } })).tracker).toEqual({
@@ -242,7 +253,7 @@ describe("issues, projects and comments by meaning", () => {
     })
   })
 
-  it("finds issues by meaning in issues search once embedded, and before that says sync --embed builds the vectors", async () => {
+  it("finds issues by meaning in issues search once embedded, and before that says sync builds the vectors", async () => {
     download()
     const store = await trackerStore()
     const search = async (...words: string[]) =>
@@ -256,10 +267,10 @@ describe("issues, projects and comments by meaning", () => {
     expect(before.missing).toEqual([
       {
         field: "found_by",
-        why: expect.stringMatching(/^found by words only: no issue, project or comment has vectors.*sync --embed/),
+        why: expect.stringMatching(/^found by words only: no issue, project or comment has vectors.*`tracker sync`/),
       },
     ])
-    expect(before.next?.[0]?.args).toEqual({ embed: true })
+    expect(before.next?.[0]?.args).toEqual({})
 
     await embedTracker(store, { threads: 1 })
     const after = await search("kitten")
@@ -274,14 +285,12 @@ describe("issues, projects and comments by meaning", () => {
     }
   })
 
-  it("keeps the sync's report when --embed finds no model, naming the model in meta.issues", async () => {
+  it("stays complete when no model is downloaded and names the download, since another sync would not get it", async () => {
     const store = await trackerStore()
-    const done = await cliOf(store)("sync", "--embed")
+    const done = await cliOf(store)("sync")
     expect(done.item).toMatchObject({ state: "complete" })
     expect(done.item.embeddings).toBeUndefined()
-    expect(done.meta).toMatchObject({
-      complete: false,
-      issues: [{ code: "not_found", reason: "model.not-downloaded", source: "tracker:embeddings" }],
-    })
+    expect(done.meta?.complete).not.toBe(false)
+    expect(done.missing).toEqual([expect.objectContaining({ field: "embeddings", step: "models.download" })])
   })
 })
