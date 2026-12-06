@@ -5,6 +5,18 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.15.4 — 06.12.2026
+
+### Fixed
+
+- **Splitting meetings for search by meaning no longer holds the store's write lock for seconds.**
+  `meetingVectors.rebuild` wrote a whole page of transcripts (up to 100 in a sync, 1000 in `meetings embeddings`) in
+  one transaction. On a real store it held the lock for 5 to 7 s, longer than the 5 s another process waits, so a
+  `gthb sync` or another step writing at the same time failed with "database is locked". Now the page is read and
+  split outside the lock, and each transcript's passages are written in their own short transaction with a pause
+  after it. A reader still sees all of a transcript's passages or none. A run stopped halfway keeps the transcripts
+  it finished.
+
 ## 3.15.3 — 06.12.2026
 
 ### Fixed
