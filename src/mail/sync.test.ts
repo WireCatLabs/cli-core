@@ -11,7 +11,7 @@ import { GMAIL_ALL_MAIL } from "./folders.js"
 import { type ResumePoint, resumeKey } from "./resume.js"
 import type { MailRule } from "./rules.js"
 import type { MailSource } from "./source.js"
-import { type MailSyncOptions, syncMail } from "./sync.js"
+import { type MailSyncOptions, MBOX_ROUND, syncMail } from "./sync.js"
 import { type FakeMail, type FakeMailbox, fakeArchiveSource, fakeMailSource } from "./testing/index.js"
 import { readEmailWhole } from "./whole.js"
 
@@ -582,13 +582,21 @@ describe("syncMail with the owner's rules", () => {
 
   it("reads a whole archive in one import, a round at a time, past rounds the rules skip whole", async () => {
     const { env } = setup([])
-    const news = (id: string) => old(id, [null, "news@shop.example"])
-    const held = archive(news("7001"), news("7002"), old("7003"), old("7004"), old("7005"))
+    const news = Array.from({ length: MBOX_ROUND + 1 }, (_, i) => old(String(70000 + i), [null, "news@shop.example"]))
+    const held = archive(...news, old("7003"), old("7004"), old("7005"))
 
-    const result = await fromArchive(env, held, rules, 2)
+    const result = await fromArchive(env, held, rules)
 
-    expect(result).toMatchObject({ saved: 3, skipped: 2, complete: true })
+    expect(result).toMatchObject({ saved: 3, skipped: MBOX_ROUND + 1, complete: true })
     expect((await emails(env)).map(({ externalId }) => externalId).sort()).toEqual(["7003", "7004", "7005"])
+  })
+
+  it("stops an archive at the --max-messages the owner gave and says what is left", async () => {
+    const { env } = setup([])
+
+    const result = await fromArchive(env, archive(old("7101"), old("7102"), old("7103")), undefined, 2)
+
+    expect(result).toMatchObject({ saved: 2, complete: false, remaining: 1 })
   })
 
   it("adds an archive's mail to the IMAP account by Gmail id, skips by rule and deletes nothing", async () => {

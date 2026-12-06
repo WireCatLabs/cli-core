@@ -44,7 +44,6 @@ import { type Body, renderAnswer } from "../envelope.js"
 import { accountFileFor, profilesHere, rememberAccount } from "../messenger/accounts.js"
 import { ProfileTokenStore } from "../profile-token.js"
 import { fromFile, type Settings } from "../settings.js"
-import { embedAfterSync } from "../sync-meaning.js"
 import { DOCUMENT_UNTRUSTED, marksUntrusted } from "../untrusted-marks.js"
 import { addDocumentCatalogCommands, type DocumentCatalogCommands } from "./catalog.js"
 import { addLocalDocumentCommands, type LocalDocumentCommands } from "./documents.js"
@@ -60,6 +59,7 @@ import {
   type DocumentSyncAnswer,
   type DocumentSyncCommands,
   documentSyncPart,
+  embedSyncedDocuments,
 } from "./sync.js"
 import { type DocumentWords, wordsOf } from "./words.js"
 
@@ -632,19 +632,13 @@ const libraryOf = <M extends SourceFile>(
                 ...(deadline ? { deadline } : {}),
               })
               if (!embed) return result
-              const { embedNotes } = await import("../../services/notes-search.js")
-              const signal = environmentOf(command()).signal
-              const meaning = await embedAfterSync(
-                () =>
-                  embedNotes(store, {
-                    env: env(),
-                    command: app.command,
-                    ...(deadline ? { deadline } : {}),
-                    ...(signal ? { signal } : {}),
-                  }),
-                { source: "documents:embeddings", signal },
-              )
-              return { ...result, embeddings: meaning.embeddings ?? meaning.issues[0] ?? meaning.missing[0] }
+              const embeddings = await embedSyncedDocuments(store, {
+                env: env(),
+                command: app.command,
+                deadline,
+                signal: environmentOf(command()).signal,
+              })
+              return { ...result, embeddings }
             }),
           )
         }, deadline)

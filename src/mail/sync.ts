@@ -65,6 +65,8 @@ interface Plan extends QuickPlan {
 }
 
 const LIST_SLICE = 200
+/** How much of an mbox one round reads when the owner set no `max`; the rounds go on to the end of the file. */
+export const MBOX_ROUND = 200
 const STORE_BUSY_TRIES = 5
 const STORE_BUSY_WAIT_MS = 2_000
 
@@ -119,8 +121,9 @@ const syncRounds = async (
   options: MailSyncOptions,
 ): Promise<MailSyncResult> => {
   const { budget, index } = options
-  if (options.account.mode === "mbox" && !options.retryAttachments)
-    return mboxRounds(() => syncRound(source, store, options), options)
+  // A `max` the owner gave caps the whole import, so only an import without one goes on round after round.
+  if (options.account.mode === "mbox" && !options.retryAttachments && options.max === undefined)
+    return mboxRounds(() => syncRound(source, store, { ...options, max: MBOX_ROUND }), options)
   if (budget === undefined || options.retryAttachments) return syncRound(source, store, options)
   const plan: Plan = {
     budget,
