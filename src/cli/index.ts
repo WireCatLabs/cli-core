@@ -360,6 +360,7 @@ export {
   rowShapeOf,
   rowsOfEntity,
   SHARED_ROWS,
+  type UnderList,
 } from "./compact.js"
 export type { AppCompletionOptions, CompletionRequest } from "./complete-command.js"
 export { refuseUnknownKey } from "./config-command.js"
@@ -606,6 +607,7 @@ export {
 export {
   allAnswer,
   allHitItem,
+  allHitItems,
   coverageGaps,
   type HitItem,
   type MessageHitItem,

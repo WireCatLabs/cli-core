@@ -44,9 +44,17 @@ export interface RowShape {
   oneLine?: boolean
   /**
    * A list in each item drawn under its row, one indented line per entry led by the list's name: a search hit's
-   * `later` records. Each line's text is cut to `chars` (default 200), and kept whole with `--full`.
+   * `later` records. Each line's text is cut to `chars` (default 200), and kept whole with `--full`. Several lists
+   * draw in the order given.
    */
-  under?: { field: string; row: RowShape; chars?: number }
+  under?: UnderList | readonly UnderList[]
+}
+
+/** One list drawn under a row: its field, the row each entry draws as, and the characters of text kept. */
+export interface UnderList {
+  field: string
+  row: RowShape
+  chars?: number
 }
 
 /** @experimental */
@@ -486,9 +494,20 @@ const underLines = (
   prefix: string | undefined,
   dates: string[],
 ): string[] => {
-  const under = shape.under
-  const list = under && at(item, under.field)
-  if (!under || !Array.isArray(list)) return []
+  const unders = shape.under === undefined ? [] : "field" in shape.under ? [shape.under] : shape.under
+  return unders.flatMap((under) => underOf(item, under, clock, chars, prefix, dates))
+}
+
+const underOf = (
+  item: Fields,
+  under: UnderList,
+  clock: Clock,
+  chars: number,
+  prefix: string | undefined,
+  dates: string[],
+): string[] => {
+  const list = at(item, under.field)
+  if (!Array.isArray(list)) return []
   const limit = chars === 0 ? 0 : Math.min(chars, under.chars ?? UNDER_CHARS)
   return list.filter(isFields).map((entry) => {
     const parts = under.row.columns.map((column) => cellOf(entry, column, clock))

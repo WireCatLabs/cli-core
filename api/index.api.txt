@@ -2367,11 +2367,7 @@ RowShape · interface · sections?: Readonly<Record<string, string>>;
 RowShape · interface · whole?: readonly string[];
 RowShape · interface · hidden?: readonly string[];
 RowShape · interface · oneLine?: boolean;
-RowShape · interface · under?: {
-RowShape · interface · field: string;
-RowShape · interface · row: RowShape;
-RowShape · interface · chars?: number;
-RowShape · interface · };
+RowShape · interface · under?: UnderList | readonly UnderList[];
 RowShape · interface · }
 RunAgent · interface · export interface RunAgent {
 RunAgent · interface · kind: string;
@@ -3047,6 +3043,11 @@ Transcript · interface · export interface Transcript {
 Transcript · interface · text: string;
 Transcript · interface · pending: boolean;
 Transcript · interface · }
+UnderList · interface · export interface UnderList {
+UnderList · interface · field: string;
+UnderList · interface · row: RowShape;
+UnderList · interface · chars?: number;
+UnderList · interface · }
 UpdateEnvironment · interface · export interface UpdateEnvironment {
 UpdateEnvironment · interface · fetch?: FetchLike;
 UpdateEnvironment · interface · now?: () => number;
@@ -3137,6 +3138,7 @@ agentFor · const · isTTY?: boolean;
 agentFor · const · };
 agentFor · const · }, given: Agent | undefined, pad: number, prompt?: Pick<SecretInput, "input" | "output" | "signal">) => Promise<Agent>;
 agentOf · const · export declare const agentOf: (env: NodeJS.ProcessEnv) => RunAgent | undefined;
+allHitItems · const · export declare const allHitItems: (found: Pick<SearchAllFound, "items" | "also">) => HitItem[];
 answerEntity · const · export declare const answerEntity: (command: Command, name: string, schema: v.GenericSchema, options?: {
 answerEntity · const · project?: v.GenericSchema;
 answerEntity · const · row?: RowShape;

@@ -568,6 +568,23 @@ export const periodGaps = (
   return { next: archive.next, missing, heldInPart: archive.missing.length > 0 }
 }
 
+/**
+ * A `search all` page's hits, the event beside the page (`also`) on the last one: the list envelope takes no field of
+ * its own. Every app's `search all` answer maps its hits with this.
+ */
+export const allHitItems = (found: Pick<SearchAllFound, "items" | "also">): HitItem[] => {
+  const items = found.items.map(allHitItem)
+  const last = items.at(-1)
+  if (!found.also || !last) return items
+  const also = {
+    ref: found.also.ref,
+    kind: found.also.kind === "call" ? ("call" as const) : ("event" as const),
+    timestamp: found.also.timestamp,
+    title: found.also.title,
+  }
+  return [...items.slice(0, -1), { ...last, also: [also], untrusted: [...(last.untrusted ?? []), "also.title"] }]
+}
+
 /** `search all`, CLI and MCP alike. A meeting account whose index is still being built says so. @experimental */
 export const allAnswer = (
   command: string,
@@ -587,7 +604,7 @@ export const allAnswer = (
     ({ indexing }) => indexing === "pending",
   )
   return listOf(command, {
-    items: found.items.map(allHitItem),
+    items: allHitItems(found),
     limit,
     has_more: found.hasMore === true && found.nextOffset !== undefined,
     page: page ?? 1,
