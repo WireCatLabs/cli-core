@@ -310,7 +310,7 @@ headings.
 | `mail.search-refused` | `provider_error` | the mail server refused to search a folder |  |
 | `mail.source-failed` | `provider_error` | the mail server refused or did not complete a request |  |
 | `manifest.invalid` | `configuration_error` | the source manifest does not match its shape or the generated API |  |
-| `mcp.busy` | `rate_limited` | a long command holds this MCP server; follow it, then call again once it ends | `task_id` |
+| `mcp.busy` | `rate_limited` | a long command in the background holds what this call needs; follow it, then call again once it ends | `task_id` |
 | `meeting-findings.dedicated-review` | `validation_error` | review meeting findings through the dedicated findings command |  |
 | `meeting-findings.stale` | `validation_error` | meeting findings changed since they were read; stage a new batch |  |
 | `meeting-project.stale` | `conflict` | the meeting's project changed meanwhile |  |

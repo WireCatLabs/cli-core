@@ -6,7 +6,7 @@ import { skillResources } from "@wirecat/cli-base/skill"
 import type { ErrorObject } from "@wirecat/cli-base/standards"
 import { McpServer, StdioServerTransport, serveStdio } from "../bundled/mcp-server.js"
 import { type BaseContext, environmentOf } from "../cli/context.js"
-import { changesAuthorityAt, fetchesOnlyAt, judgedTargets, readsOverMcpAt } from "../cli/effects.js"
+import { changesAuthorityAt, fetchesOnlyAt, judgedTargets, laneAt, readsOverMcpAt } from "../cli/effects.js"
 import { DEFAULT_OUTPUT_BYTES } from "../cli/execution.js"
 import { longKindAt, mayRunLongAt } from "../cli/long.js"
 import { searchWordsAt, takesRefAt } from "../cli/mcp-marks.js"
@@ -21,7 +21,7 @@ import { whileUnchanged } from "./current-settings.js"
 import type { HttpOptions } from "./http/serve.js"
 import { mcpHttpMarker } from "./http/state.js"
 import { appInstructions } from "./instructions.js"
-import { type CallQueue, callQueue, outsideQueue } from "./queue.js"
+import { callQueue } from "./queue.js"
 import { envelope, PER_RUN } from "./server.js"
 import { answeredWire } from "./stdio-wire.js"
 import { answersOf, type McpCommand, registerCommands } from "./surface.js"
@@ -87,13 +87,9 @@ export const createAppServer = (command: Command, context: BaseContext, options:
   const kindOf = longKindAt(root)
   const tasks = taskStore()
   const passed = Object.fromEntries(Object.entries(environment).filter(([key]) => !PER_RUN.has(key)))
-  // One at a time, as on the messenger's server: the commands share the store and the run journal.
+  // In lanes, as on the messenger's server: reads run beside each other, writes and fetches one at a time.
   const queue = callQueue({ note: (line) => context.renderer.note(`mcp: ${line}`) })
-  const unqueued: CallQueue["run"] = (_name, work) =>
-    work(
-      () => {},
-      () => {},
-    )
+  const laneOf = laneAt(root)
   const tools = toolsFromCommands(program.commands, {
     includeUnavailable: true,
     exclude: EXCLUDED,
@@ -126,7 +122,7 @@ export const createAppServer = (command: Command, context: BaseContext, options:
         input: one.input,
         ...(one.output ? { answers: answersOf(one.output) } : {}),
         long: (input) => kindOf(one.path, input),
-        ...(outsideQueue(one.path) ? {} : { refuse: queue.refuse }),
+        refuse: (input) => queue.refuse(one.command, laneOf(one.path, input, one.writes)),
         run: async (input, ctx, how = {}): Promise<CallToolResult> => {
           const own = options.availability?.(one.path, settings.profile)
           if (own && !own.available)
@@ -139,32 +135,36 @@ export const createAppServer = (command: Command, context: BaseContext, options:
           const traceparent = ctx?.mcpReq?._meta?.traceparent
           const env = typeof traceparent === "string" ? { ...context.env, TRACEPARENT: traceparent } : context.env
           const signal = ctx?.mcpReq?.signal
-          const answer = await (outsideQueue(one.path) ? unqueued : queue.run)(one.command, async (settled, holds) => {
-            // A call the client cancelled while it waited never starts, as on the messenger's server.
-            if (signal?.aborted)
-              return {
-                error: errorObjectOf(new CliError("cancelled", `${one.command} was cancelled before it started`)),
-              }
-            how.holding?.(holds)
-            return runCommandForAgent(program, one.path, input, {
-              profile: settings.profile,
-              readOnly: readOnly(),
-              env,
-              levels,
-              overrides,
-              authority,
-              fetches,
-              permissions: options.permissions,
-              ref,
-              long,
-              environment: passed,
-              ...(signal ? { signal } : {}),
-              ...(one.writes ? {} : { view: {} }),
-              ...(how.background ? { background: true } : {}),
-              ...(how.started ? { started: how.started } : {}),
-              settled,
-            })
-          })
+          const answer = await queue.run(
+            one.command,
+            async (settled, holds) => {
+              // A call the client cancelled while it waited never starts, as on the messenger's server.
+              if (signal?.aborted)
+                return {
+                  error: errorObjectOf(new CliError("cancelled", `${one.command} was cancelled before it started`)),
+                }
+              how.holding?.(holds)
+              return runCommandForAgent(program, one.path, input, {
+                profile: settings.profile,
+                readOnly: readOnly(),
+                env,
+                levels,
+                overrides,
+                authority,
+                fetches,
+                permissions: options.permissions,
+                ref,
+                long,
+                environment: passed,
+                ...(signal ? { signal } : {}),
+                ...(one.writes ? {} : { view: {} }),
+                ...(how.background ? { background: true } : {}),
+                ...(how.started ? { started: how.started } : {}),
+                settled,
+              })
+            },
+            laneOf(one.path, input, one.writes),
+          )
           if ("error" in answer)
             return mcpErrorResult(JSON.parse(agentJson(answer.error)) as ErrorObject) as CallToolResult
           try {

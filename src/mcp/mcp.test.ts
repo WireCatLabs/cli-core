@@ -3221,6 +3221,69 @@ describe("sending over MCP", () => {
     expect(JSON.stringify(entry)).not.toContain("see you")
   })
 
+  it("**answers a store search while a sync waits on the messenger**, and holds a second sync behind it", async () => {
+    let open: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      open = resolve
+    })
+    let pages = 0
+    const telegram = scripted({
+      history: async () => {
+        pages += 1
+        if (pages === 1) await gate
+        return { items: [message], hasMore: false }
+      },
+    })
+    const { call } = await connect(telegram, {})
+    const sync = call("messages sync", { chat: "7" })
+    while (pages === 0) await new Promise((resolve) => setImmediate(resolve))
+
+    const search = await call("search messages", { query: "chapter" })
+    expect(search.isError, JSON.stringify(search.body)).toBe(false)
+    let started = false
+    const again = call("messages sync", { chat: "7" }).then((result) => {
+      started = true
+      return result
+    })
+    for (let turn = 0; turn < 20; turn++) await new Promise((resolve) => setImmediate(resolve))
+    expect(started).toBe(false)
+    expect(pages).toBe(1)
+    open()
+
+    expect((await sync).isError).toBe(false)
+    expect((await again).isError).toBe(false)
+    expect(pages).toBe(2)
+  })
+
+  it("keeps two sends to one chat in order when they arrive together", async () => {
+    let open: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      open = resolve
+    })
+    const sent: string[] = []
+    const telegram = scripted({
+      send: async (_chatId, text, options) => {
+        if (text === "first") await gate
+        sent.push(text)
+        return { message: { ...message, id: "99", text, outgoing: true }, sendId: options.sendId }
+      },
+    })
+    const { raw } = await connect(telegram, {})
+    const send = (text: string) =>
+      raw.callTool({
+        name: "chat_write",
+        arguments: { command: "messages send", arguments: { chat: "Book club", text } },
+      })
+    const first = send("first")
+    const second = send("second")
+    for (let turn = 0; turn < 20; turn++) await new Promise((resolve) => setImmediate(resolve))
+    expect(sent).toEqual([])
+    open()
+    await Promise.all([first, second])
+
+    expect(sent).toEqual(["first", "second"])
+  })
+
   it("never starts a send the client cancelled while it waited behind another call", async () => {
     let open: () => void = () => {}
     const gate = new Promise<void>((resolve) => {
