@@ -3,12 +3,13 @@ import { annotate, sharedCommand } from "@wirecat/cli-base/commands"
 import type { Missing, NextStep } from "@wirecat/cli-base/standards"
 import type { Command } from "commander"
 import type { Deadline, RunBudget } from "../../background/budget.js"
+import type { MessageStore } from "../../store/index.js"
 import { storeIfHeld, syncEvents } from "../../system-events/emit.js"
 import { environmentOf, runBudgetOf } from "../context.js"
 import { honoursDryRun } from "../dry-run-guard.js"
 import { FETCH, LOCAL_READ } from "../effects.js"
 import { type Body, itemOf } from "../envelope.js"
-import { formerEmbedOption } from "../sync-meaning.js"
+import { embedAfterSync, formerEmbedOption } from "../sync-meaning.js"
 import { type DocumentWords, examples, positive, wordsOf } from "./words.js"
 
 /** The documents one sync reads when `--limit` does not say. */
@@ -55,6 +56,34 @@ export interface DocumentSyncCommands {
   sync(args: DocumentSyncArgs): Promise<DocumentSyncAnswer>
   /** What `status` answers: the last sync, imported documents and pending work, from local files only. */
   status(): object | Promise<object>
+}
+
+/**
+ * The embedding a CLI's own `sync` runs once what it fetched is saved, to put in its answer's `embeddings`: what
+ * `embedNotes` did until the run's deadline, or in its place the issue or the model download the answer then names.
+ */
+export const embedSyncedDocuments = async (
+  store: MessageStore,
+  options: {
+    env: NodeJS.ProcessEnv
+    command: string
+    deadline?: Deadline | undefined
+    signal?: AbortSignal | undefined
+  },
+): Promise<unknown> => {
+  const { embedNotes } = await import("../../services/notes-search.js")
+  const { deadline, signal } = options
+  const meaning = await embedAfterSync(
+    () =>
+      embedNotes(store, {
+        env: options.env,
+        command: options.command,
+        ...(deadline ? { deadline } : {}),
+        ...(signal ? { signal } : {}),
+      }),
+    { source: "documents:embeddings", signal },
+  )
+  return meaning.embeddings ?? meaning.issues[0] ?? meaning.missing[0]
 }
 
 /** `embedNotes`' answer says its deadline left passages without a vector. */
