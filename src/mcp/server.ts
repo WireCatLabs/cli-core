@@ -127,7 +127,9 @@ const pagesNoted = <T>(calls: Set<Promise<unknown>>, pages: AsyncIterable<T>): A
   new Proxy(pages, {
     get: (target, key) => {
       const value = Reflect.get(target, key) as unknown
-      if (key !== Symbol.asyncIterator || typeof value !== "function") return value
+      if (typeof value !== "function") return value
+      // A generator's own `next` rejects the proxy as its receiver.
+      if (key !== Symbol.asyncIterator) return value.bind(target)
       return () => {
         const iterator = (value as () => AsyncIterator<T>).call(target)
         return {
@@ -408,17 +410,22 @@ export const createServer = (
       const env = typeof traceparent === "string" ? { ...context.env, TRACEPARENT: traceparent } : context.env
       const caller = callerOf(ctx, keyOfCommand(one.command), source)
       // The connection the session opens for this call is recorded under the same caller.
-      const answer = await withCaller(caller, () => queued(one, args, env, caller, ctx?.mcpReq?.signal, how))
+      // A call refused as busy never ran, and is still audited like one cancelled before it started.
+      const answer = await withCaller(caller, () => queued(one, args, env, caller, ctx?.mcpReq?.signal, how)).catch(
+        (error: unknown) => ({ refused: failed(error, app.errors) }),
+      )
       const result =
-        "error" in answer
-          ? (mcpErrorResult(JSON.parse(agentJson(answer.error)) as ErrorObject) as CallToolResult)
-          : (() => {
-              try {
-                return answered(envelope(one.command, answer.result), DEFAULT_OUTPUT_BYTES, targets)
-              } catch (error) {
-                return failed(error, app.errors)
-              }
-            })()
+        "refused" in answer
+          ? answer.refused
+          : "error" in answer
+            ? (mcpErrorResult(JSON.parse(agentJson(answer.error)) as ErrorObject) as CallToolResult)
+            : (() => {
+                try {
+                  return answered(envelope(one.command, answer.result), DEFAULT_OUTPUT_BYTES, targets)
+                } catch (error) {
+                  return failed(error, app.errors)
+                }
+              })()
       // The audit row must not cost the agent its answer: a store that cannot be written is not this call's failure.
       await audit(
         {
