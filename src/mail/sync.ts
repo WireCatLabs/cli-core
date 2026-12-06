@@ -122,8 +122,10 @@ const syncRounds = async (
 ): Promise<MailSyncResult> => {
   const { budget, index } = options
   // A `max` the owner gave caps the whole import, so only an import without one goes on round after round.
-  if (options.account.mode === "mbox" && !options.retryAttachments && options.max === undefined)
-    return mboxRounds(() => syncRound(source, store, { ...options, max: MBOX_ROUND }), options)
+  if (options.account.mode === "mbox" && !options.retryAttachments)
+    return options.max === undefined
+      ? mboxRounds(() => syncRound(source, store, { ...options, max: MBOX_ROUND }), options)
+      : syncRound(source, store, options)
   if (budget === undefined || options.retryAttachments) return syncRound(source, store, options)
   const plan: Plan = {
     budget,
