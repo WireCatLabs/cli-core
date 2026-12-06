@@ -72,6 +72,8 @@ export interface ConnectOptions {
   events?: EventSink
   /** The command's own store handle, never a second one; given on every connect the shared commands make. */
   stored?: StoredMessages
+  /** `withMessenger` only: `false` when the long work runs after this connection, in a run of its own (`run`). */
+  announces?: boolean
 }
 
 /** One store handle, opened on first use and closed once, shared by a connection's saves and its lookups. */
@@ -393,10 +395,7 @@ export interface MessengerContext extends BaseContext {
    * Connects inside `--timeout`, and closes on every path. What the reads answer is saved to the
    * message store, and each call is a run event.
    */
-  withMessenger: <T>(
-    work: (messenger: MessengerAdapter) => Promise<T>,
-    options?: ConnectOptions & { announces?: boolean },
-  ) => Promise<T>
+  withMessenger: <T>(work: (messenger: MessengerAdapter) => Promise<T>, options?: ConnectOptions) => Promise<T>
   /** Answers from the message store alone, for `--offline`. Never connects and needs no credentials. */
   withStore: <T>(
     work: (store: MessageStore, account: AccountKey) => Promise<T>,

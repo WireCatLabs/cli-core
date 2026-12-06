@@ -731,6 +731,7 @@ ConnectOptions · interface · listen?: boolean;
 ConnectOptions · interface · catchUp?: boolean;
 ConnectOptions · interface · events?: EventSink;
 ConnectOptions · interface · stored?: StoredMessages;
+ConnectOptions · interface · announces?: boolean;
 ConnectOptions · interface · }
 Contact · interface · export interface Contact {
 Contact · interface · alias?: string | null;
@@ -1739,9 +1740,7 @@ MessengerContext · interface · };
 MessengerContext · interface · recognizer?: OpenRecognizer;
 MessengerContext · interface · engineInstall?: ReturnType<typeof engineInstall>;
 MessengerContext · interface · guard: SendGuard;
-MessengerContext · interface · withMessenger: <T>(work: (messenger: MessengerAdapter) => Promise<T>, options?: ConnectOptions & {
-MessengerContext · interface · announces?: boolean;
-MessengerContext · interface · }) => Promise<T>;
+MessengerContext · interface · withMessenger: <T>(work: (messenger: MessengerAdapter) => Promise<T>, options?: ConnectOptions) => Promise<T>;
 MessengerContext · interface · withStore: <T>(work: (store: MessageStore, account: AccountKey) => Promise<T>, options?: {
 MessengerContext · interface · name?: string;
 MessengerContext · interface · readOnly?: boolean;
