@@ -1157,7 +1157,14 @@ const samples: Record<EntityName, unknown> = {
     projects: ["RES"],
     transcript: { lines: 2, words: 6 },
     speakers: [{ name: "Alice Example", talk_ms: 4000 }],
-    summary: { source: "zoom", title: null, overview: "Planned.", next_steps: ["Send the plan"], url: null },
+    summary: {
+      source: "zoom",
+      title: null,
+      overview: "Planned.",
+      next_steps: ["Send the plan"],
+      content: null,
+      url: null,
+    },
   },
   meeting_link: {
     url: "https://example.com/plan",

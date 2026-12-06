@@ -2,6 +2,7 @@ import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, expect, it } from "vitest"
+import { type MeetingReviewItem, meetingReviewItem } from "../meetings/index.js"
 import { sampleMeeting } from "../meetings/testing/index.js"
 import { type MessageStore, openStore } from "../store/store.js"
 import { readMeetingLinks } from "./meeting-links.js"
@@ -80,6 +81,37 @@ it("shows the newest meetings with their summary, transcript size and who talked
     ],
     summary: { overview: "The team agreed the example plan.", nextSteps: ["Alice sends the example draft"] },
   })
+})
+
+it("shows a summary that is one text, such as a recordings rule's text step", async () => {
+  const { store, accountId } = await fixture()
+  const input = sampleMeeting()
+  input.meeting.accountId = accountId
+  input.meeting.externalId = "example-note"
+  input.meeting.startedAt = MONDAY + 3 * DAY
+  delete input.meeting.series
+  input.transcripts = [] as never
+  input.summaries = [
+    {
+      source: "rule:1/note",
+      title: null,
+      overview: null,
+      sections: [],
+      nextSteps: [],
+      content: "The client asked for a quote by Friday.",
+      docUrl: null,
+      externalCreatedAt: null,
+      externalUpdatedAt: null,
+      metadata: {},
+    },
+  ]
+  await store.meetings.saveMeeting(input)
+  const [note, , planning] = (await readMeetingReview(store, { accountId })).items
+  expect(meetingReviewItem(note as MeetingReviewItem).summary).toMatchObject({
+    overview: null,
+    content: "The client asked for a quote by Friday.",
+  })
+  expect(planning?.summary).toMatchObject({ overview: "The team agreed the example plan.", content: null })
 })
 
 it("keeps to the selection and says when more meetings match than it shows", async () => {

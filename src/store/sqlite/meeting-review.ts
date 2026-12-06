@@ -79,7 +79,7 @@ export const meetingReviewOver = ({ database }: StoreContext): MeetingReviewStor
         }
         const summaries = database
           .prepare(
-            `SELECT meeting_id, source, title, overview, next_steps, doc_url FROM meeting_summaries
+            `SELECT meeting_id, source, title, overview, next_steps, content, doc_url FROM meeting_summaries
              WHERE meeting_id IN (${marks}) ORDER BY coalesce(external_updated_at, updated_at) DESC, id DESC`,
           )
           .all(...ids)
@@ -90,6 +90,7 @@ export const meetingReviewOver = ({ database }: StoreContext): MeetingReviewStor
             title: text(row.title),
             overview: text(row.overview),
             nextSteps: fromJson<string[] | null>(row.next_steps) ?? [],
+            content: text(row.content),
             url: text(row.doc_url),
           }
         }

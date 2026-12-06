@@ -491,6 +491,10 @@ describe("recordings rules run", () => {
     expect(error.details.reason).toBe("recordings.transcription-failed")
     expect(error.message).toContain("Why: the speech model is missing\nFix: beeline models download m")
     expect(ran).toHaveLength(2)
+    expect((await run("list", "status:skipped")).items).toEqual([expect.objectContaining({ ref })])
+    vi.setSystemTime(START + 27 * HOUR)
+    expect((await run("rules", "run")).items?.[0]).toMatchObject({ done: [], waiting: [], failures: [] })
+    expect(ran).toHaveLength(2)
   })
 
   it("leaves a step for the owner's agent, takes its answer, and goes on with the next step", async () => {

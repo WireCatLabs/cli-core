@@ -29,6 +29,8 @@ export interface MeetingReviewItem {
     title: string | null
     overview: string | null
     nextSteps: string[]
+    /** The summary as one text, such as a rule step's `text` answer. */
+    content: string | null
     url: string | null
   } | null
 }
