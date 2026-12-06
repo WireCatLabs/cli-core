@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { excerpt, LONG_PASSAGE_CHARS, noteExcerpt, notePassage } from "./excerpt.js"
+import { excerpt, noteExcerpt, notePassage, PASSAGE_CHARS } from "./excerpt.js"
 
 describe("excerpt", () => {
   it("**centres on the place holding the most query words**, in any form, not on the first word found", () => {
@@ -46,12 +46,13 @@ describe("a long note's passage", () => {
   const note = { title: "Hosting exercise", text }
   const openingChunk = { start: "Hosting exercise\n\n".length, end: "Hosting exercise\n\n".length + 400 }
 
-  it("**shows the line holding more of the asked words, with the lines beside it**, not the opening meaning chose", () => {
+  // A snippet that jumped to the best word line scored lower in a full agent benchmark run (3.16.0, 2026-12-06).
+  it("**keeps the chunk meaning chose**, up to a passage, though a later line holds more of the asked words", () => {
     const shown = notePassage(note, openingChunk, "what was the Tidewater test fee?", { byWords: true })
 
-    expect(shown).toContain("| Tidewater test fee | \u00a34,708 | Jackie |")
-    expect(shown).toContain("| Topic | Position | Owner |")
-    expect(shown.length).toBeLessThanOrEqual(LONG_PASSAGE_CHARS + 2)
+    expect(shown).toContain("Tidewater's secondary region")
+    expect(shown).not.toContain("\u00a34,708")
+    expect(shown.length).toBeLessThanOrEqual(PASSAGE_CHARS + 2)
   })
 
   it("keeps the chunk meaning chose when no line holds more of the asked words", () => {
