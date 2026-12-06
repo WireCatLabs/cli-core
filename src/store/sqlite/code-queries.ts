@@ -132,3 +132,185 @@ export const changesOfRevisionSql = (repositoryId: number, sha: string): CodeSql
     ") GROUP BY change_id ORDER BY route, change_id",
   params: [repositoryId, sha, repositoryId, sha, repositoryId, sha],
 })
+
+/** A time window of a list, both ends taken (epoch ms). */
+export interface CodeWindow {
+  from?: number
+  until?: number
+}
+
+/**
+ * What every code list reads: the account's repositories (never empty) and one page, `limit + 1` rows to tell
+ * `hasMore`. The account is named too, for `code_changes_by_merged`.
+ */
+export interface CodeListScope {
+  accountId: number
+  repositoryIds: readonly number[]
+  limit: number
+  offset: number
+}
+
+const marks = (values: readonly unknown[]) => values.map(() => "?").join(", ")
+
+const add = (params: SqlValue[], ...lists: (readonly SqlValue[])[]) => {
+  for (const list of lists) for (const value of list) params.push(value)
+}
+
+const windowOf = (column: string, window: CodeWindow | undefined, where: string[], params: SqlValue[]) => {
+  if (window?.from !== undefined) {
+    where.push(`${column} >= ?`)
+    params.push(window.from)
+  }
+  if (window?.until !== undefined) {
+    where.push(`${column} <= ?`)
+    params.push(window.until)
+  }
+}
+
+const authorColumn = (alias: string) =>
+  `(SELECT coalesce(i.login, i.name) FROM code_identities i WHERE i.id = ${alias}.author_identity_id)`
+
+/**
+ * One page of a list. With an author the repositories are a filter beside the author index (`+`): left to itself,
+ * SQLite read every change of the repositories and kept the author's. `byAccount: false` keeps the account a filter
+ * too, so a table whose account index serves no list (revisions, releases) is read by repository and time.
+ */
+const listSql = (
+  from: string,
+  scope: CodeListScope & { authorIds?: readonly number[] },
+  where: string[],
+  params: SqlValue[],
+  { order, author, byAccount = true }: { order: string; author: string; byAccount?: boolean },
+): CodeSql => ({
+  sql:
+    `SELECT x.*, r.full_name, r.external_id AS repository_external_id, ${author} AS author ` +
+    `FROM ${from} x JOIN code_repositories r ON r.id = x.repository_id ` +
+    `WHERE ${byAccount ? "" : "+"}x.account_id = ? ` +
+    `AND ${scope.authorIds ? "+" : ""}x.repository_id IN (${marks(scope.repositoryIds)})` +
+    `${where.map((one) => ` AND ${one}`).join("")} AND x.deleted_at IS NULL ORDER BY ${order} LIMIT ? OFFSET ?`,
+  params: [scope.accountId, ...scope.repositoryIds, ...params, scope.limit + 1, scope.offset],
+})
+
+/**
+ * Identities by login in any letter case, by the provider's id, or by e-mail: as typed or in lower case on
+ * `code_identities_by_email`, and a commit signature's own key (`email:<lower case>`).
+ */
+export const identitiesSql = (accountId: number, given: string): CodeSql => ({
+  sql:
+    "SELECT id FROM code_identities WHERE account_id = ? AND login_folded = ? " +
+    "UNION SELECT id FROM code_identities WHERE account_id = ? AND external_id IN (?, ?) " +
+    "UNION SELECT id FROM code_identities WHERE email IN (?, ?) AND +account_id = ?",
+  params: [
+    accountId,
+    fold(given),
+    accountId,
+    given,
+    `email:${given.toLowerCase()}`,
+    given,
+    given.toLowerCase(),
+    accountId,
+  ],
+})
+
+export interface CodeChangesQuery extends CodeListScope {
+  states?: readonly string[]
+  authorIds?: readonly number[]
+  created?: CodeWindow
+  updated?: CodeWindow
+  merged?: CodeWindow
+}
+
+/**
+ * Changes newest change first, or newest merge first when a merged window is given: `code_changes_by_status` per
+ * repository, `_by_author`, `_by_merged`.
+ */
+export const changesListSql = (query: CodeChangesQuery): CodeSql => {
+  const where: string[] = []
+  const params: SqlValue[] = []
+  if (query.states?.length) {
+    where.push(`x.status IN (${marks(query.states)})`)
+    add(params, query.states)
+  }
+  if (query.authorIds) {
+    where.push(`x.author_identity_id IN (${marks(query.authorIds)})`)
+    add(params, query.authorIds)
+  }
+  windowOf("x.external_created_at", query.created, where, params)
+  windowOf("x.external_updated_at", query.updated, where, params)
+  windowOf("x.merged_at", query.merged, where, params)
+  return listSql("code_changes", query, where, params, {
+    order: query.merged ? "x.merged_at DESC, x.id DESC" : "x.external_updated_at DESC, x.id DESC",
+    author: authorColumn("x"),
+  })
+}
+
+/**
+ * A path as one range on the path indexes, with the bytes between the name and its `/` (`src/auth.ts` beside
+ * `src/auth`) filtered out after it: the file itself and everything under the folder.
+ */
+const pathRange = (column: string, path: string): { sql: string; params: SqlValue[] } => {
+  const name = path.replace(/\/+$/, "")
+  return {
+    sql: `${column} >= ? AND ${column} < ? AND (${column} = ? OR substr(${column}, length(?) + 1, 1) = '/')`,
+    params: [name, `${name}0`, name, name],
+  }
+}
+
+export interface CodeRevisionsQuery extends CodeListScope {
+  authorIds?: readonly number[]
+  committed?: CodeWindow
+  path?: string
+}
+
+/**
+ * Revisions newest commit first: `code_revisions_by_time` per repository, `_by_author`. A path reads the revision's
+ * own files and, for a revision with none, the files of a change that holds it or merged as it: the sync reads no
+ * files for those (`revisionFiles: "outside-changes"`, `dropCoveredFiles`).
+ */
+export const revisionsListSql = (query: CodeRevisionsQuery): CodeSql => {
+  const where: string[] = []
+  const params: SqlValue[] = []
+  if (query.authorIds) {
+    where.push(`x.author_identity_id IN (${marks(query.authorIds)})`)
+    add(params, query.authorIds)
+  }
+  windowOf("x.committed_at", query.committed, where, params)
+  if (query.path !== undefined) {
+    const repositories = marks(query.repositoryIds)
+    const own = pathRange("f.path", query.path)
+    const held = pathRange("g.path", query.path)
+    where.push(
+      "x.id IN (" +
+        `SELECT f.revision_id FROM code_revision_files f WHERE f.repository_id IN (${repositories}) AND ${own.sql} ` +
+        "UNION SELECT v.revision_id FROM code_change_files g JOIN code_change_revisions v ON v.change_id = g.change_id " +
+        `WHERE g.repository_id IN (${repositories}) AND ${held.sql} AND v.revision_id IS NOT NULL ` +
+        "AND NOT EXISTS (SELECT 1 FROM code_revision_files o WHERE o.revision_id = v.revision_id) " +
+        "UNION SELECT m.id FROM code_change_files g JOIN code_changes c ON c.id = g.change_id " +
+        "JOIN code_revisions m ON m.repository_id = c.repository_id AND m.external_id = c.merge_revision_external_id " +
+        `WHERE g.repository_id IN (${repositories}) AND ${held.sql} AND c.deleted_at IS NULL ` +
+        "AND NOT EXISTS (SELECT 1 FROM code_revision_files o WHERE o.revision_id = m.id))",
+    )
+    add(params, query.repositoryIds, own.params, query.repositoryIds, held.params, query.repositoryIds, held.params)
+  }
+  return listSql("code_revisions", query, where, params, {
+    order: "x.committed_at DESC, x.id DESC",
+    author: "coalesce((SELECT i.login FROM code_identities i WHERE i.id = x.author_identity_id), x.author_name)",
+    byAccount: false,
+  })
+}
+
+export interface CodeReleasesQuery extends CodeListScope {
+  published?: CodeWindow
+}
+
+/** Releases newest first, drafts with no time last: `code_releases_by_time` per repository. */
+export const releasesListSql = (query: CodeReleasesQuery): CodeSql => {
+  const where: string[] = []
+  const params: SqlValue[] = []
+  windowOf("x.published_at", query.published, where, params)
+  return listSql("code_releases", query, where, params, {
+    order: "x.published_at DESC, x.id DESC",
+    author: authorColumn("x"),
+    byAccount: false,
+  })
+}

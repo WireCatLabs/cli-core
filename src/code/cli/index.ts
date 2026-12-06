@@ -1,5 +1,6 @@
 import { CliError } from "@wirecat/cli-base"
 import { annotate, sharedCommand } from "@wirecat/cli-base/commands"
+import type { QueryRegistry } from "@wirecat/cli-base/query"
 import { type Command, InvalidArgumentError } from "commander"
 import * as v from "valibot"
 import { answerEntity } from "../../cli/answer-entity.js"
@@ -7,12 +8,22 @@ import { inCommandRun, outputFor } from "../../cli/context.js"
 import { honoursDryRun } from "../../cli/dry-run-guard.js"
 import { LOCAL_READ } from "../../cli/effects.js"
 import { type Body, itemOf, listOf, renderAnswer } from "../../cli/envelope.js"
+import {
+  listQuery,
+  nativeField,
+  nativeTermLists,
+  termField,
+  timeBounds,
+  typedQuery,
+  withQuery,
+} from "../../cli/list-query.js"
 import { codeReferenceOf } from "../../domain/ref-arguments.js"
 import { type CodeRefKind, formatReference, looksLikeReference, parseReference } from "../../domain/references.js"
 import { text } from "../../entities/fields.js"
 import type { AppIdentity } from "../../ports/app.js"
 import { questionLookup } from "../../search/question-plan.js"
 import { codeLane } from "../../services/search-all-code.js"
+import type { CodeWindow } from "../../store/sqlite/code.js"
 import type { CodeHit, MessageStore } from "../../store/store.js"
 import type { AccountKey } from "../../store/types.js"
 
@@ -33,6 +44,10 @@ export interface CodeCommandOptions {
    * `one` the help and the refusals.
    */
   words: { one: string; many: string }
+  /** Mounts `<many> list` of the copied revisions under the host's words (gthb: commits); left out, no such list. */
+  revisions?: { one: string; many: string }
+  /** Mounts `<many> list` of the copied releases under the host's words (gthb: releases); left out, no such list. */
+  releases?: { one: string; many: string }
 }
 
 const MOST = 500
@@ -50,6 +65,8 @@ const iso = (at: number | null | undefined) => (at === null || at === undefined 
 const UNTRUSTED_HIT = ["title", "excerpt", "author"]
 const UNTRUSTED_CHANGE = ["title", "body", "author", "reviews.*.body", "reviews.*.author", "comments.*.body"]
 const UNTRUSTED_RELEASE = ["name", "body", "author"]
+const UNTRUSTED_LISTED = ["title", "author"]
+const UNTRUSTED_RELEASE_LISTED = ["name", "author"]
 
 const codeView = v.looseObject({ kind: text, ref: text })
 
@@ -71,6 +88,89 @@ const hitView = (hit: CodeHit, ref: string) => ({
 
 /** `owner/name#431`, or `name#431` when one repository has that name. */
 const NUMBERED = /^(.+)#(\d+)$/
+
+const REPO = termField("repo", "kw", 'repo:"octo-org/app"', {
+  relation: 'the repository\'s "owner/name" in quote marks, its name alone when one has it, or its id',
+})
+const AUTHOR = termField("author", "kw", "author:octocat", { relation: "a login, an e-mail or the host's user id" })
+const timeField = (name: string, example: string, relation: string) =>
+  nativeField({ name, type: "time", operators: ["term", "range"], example, relation })
+const DATE = (what: string) => timeField("date", "date>=2026-11-01", `${what} in this time`)
+
+const changesQuery = (one: string) =>
+  ({
+    entity: "code_change",
+    backend: "native",
+    fields: [
+      REPO,
+      termField("state", "enum", "state:open", {
+        values: ["open", "closed", "merged"],
+        relation: `closed is a ${one} closed without merging; repeat for any of several`,
+      }),
+      AUTHOR,
+      timeField("created", "created>=2026-11-01", "opened in this time"),
+      timeField("updated", "updated>=7d", "last changed in this time"),
+      timeField("merged", "merged:[2026-11-23 TO 2026-11-29]", "merged in this time"),
+    ],
+  }) as const satisfies QueryRegistry
+
+const REVISIONS_QUERY = {
+  entity: "code_revision",
+  backend: "native",
+  fields: [
+    REPO,
+    AUTHOR,
+    DATE("committed"),
+    termField("path", "kw", 'path:"src/auth/"', {
+      relation:
+        "a file, or a folder and everything under it, in quote marks; a commit a pull request holds matches by its files",
+    }),
+  ],
+} as const satisfies QueryRegistry
+
+const RELEASES_QUERY = {
+  entity: "code_release",
+  backend: "native",
+  fields: [REPO, DATE("published")],
+} as const satisfies QueryRegistry
+
+const TIMES = ["created", "updated", "merged", "date"]
+
+/**
+ * A list's query as the store's filter: whole-value terms, each field's time window, and the windows in UTC for
+ * `meta` (WC-TIME-5); `repeatable` fields keep every value.
+ */
+const listTerms = (words: string[], registry: QueryRegistry, command: string, repeatable: readonly string[] = []) => {
+  const lists = nativeTermLists(listQuery(typedQuery(words), registry, command), command, repeatable)
+  const windows: Record<string, CodeWindow> = {}
+  const shown: Record<string, { since?: string; until?: string }> = {}
+  let timezone: string | undefined
+  for (const field of TIMES) {
+    const bounds = timeBounds(lists.get(field)?.[0])
+    lists.delete(field)
+    if (!bounds.meta) continue
+    windows[field] = {
+      ...(bounds.from === undefined ? {} : { from: bounds.from }),
+      ...(bounds.until === undefined ? {} : { until: bounds.until }),
+    }
+    shown[field] = bounds.meta.window
+    timezone = bounds.meta.timezone
+  }
+  if ([...lists.values()].flat().some((one) => one.operator !== "term" && one.operator !== "phrase"))
+    throw new InvalidArgumentError(`${command} takes field:value terms, each one whole value`)
+  const values = (field: string) => (lists.get(field) ?? []).map((one) => one.value)
+  return {
+    values,
+    one: (field: string) => values(field)[0],
+    windows,
+    meta: timezone === undefined ? {} : { meta: { timezone, windows: shown } },
+  }
+}
+
+const paging = (command: Command) =>
+  command
+    .option("--limit <n>", `rows per page, 1–${MOST}`, integer(MOST), 50)
+    .option("--page <n>", "which page, starting at 1", integer(1_000_000), 1)
 
 const addCodeCommandsDefinition = (program: Command, options: CodeCommandOptions): void => {
   const { one, many } = options.words
@@ -132,6 +232,189 @@ const addCodeCommandsDefinition = (program: Command, options: CodeCommandOptions
       })
     })
   })
+
+  const refOf = (run: CodeRun, kind: CodeRefKind, repository: string, id: string) =>
+    formatReference({
+      type: "code",
+      provider: run.account.provider,
+      account: run.account.account,
+      kind,
+      repository,
+      id,
+    })
+  const more = (command: Command, hasMore: boolean, limit: number) => {
+    if (hasMore)
+      outputFor(command).renderer.note(`more rows than the ${limit} shown: narrow the query, or read on with --page`)
+  }
+  const groupOf = (name: string) =>
+    program.commands.find((command) => command.name() === name) ??
+    program.command(name).description(`${name} synced to this computer, read offline`)
+
+  const changes = changesQuery(one)
+  example(
+    paging(
+      withQuery(
+        answerEntity(annotate(group.command("list"), { effects: LOCAL_READ }), "code_change", codeView),
+        changes,
+      ).description(`${one}s in the copy, newest change first; run sync to bring them up to date`),
+    ),
+    `${many} list state:open author:octocat`,
+    `${many} list 'repo:"octo-org/app"' merged>=7d`,
+  ).action(async (words: string[], opts: { limit: number; page: number }, command: Command) => {
+    const name = `${many} list`
+    const terms = listTerms(words, changes, name, ["state"])
+    await within(command, async (run) => {
+      const repository = terms.one("repo")
+      const author = terms.one("author")
+      const found = await run.store.code.changes(run.account, {
+        ...(repository === undefined ? {} : { repository }),
+        ...(author === undefined ? {} : { author }),
+        states: terms.values("state").map((state) => state.toLowerCase() as "open" | "closed" | "merged"),
+        ...terms.windows,
+        limit: opts.limit,
+        offset: (opts.page - 1) * opts.limit,
+      })
+      more(command, found.hasMore, opts.limit)
+      return listOf(name, {
+        items: found.items.map(({ repository, author, record }) => ({
+          kind: "change",
+          ref: refOf(run, "change", repository.externalId, record.externalId),
+          repository: repository.fullName,
+          number: record.number,
+          title: record.title,
+          status: record.status,
+          draft: record.draft,
+          author,
+          review_decision: record.reviewDecision ?? null,
+          source_ref: record.sourceRef ?? null,
+          target_ref: record.targetRef ?? null,
+          created_at: iso(record.createdAt),
+          updated_at: iso(record.updatedAt),
+          merged_at: iso(record.mergedAt),
+          closed_at: iso(record.closedAt),
+          url: record.url ?? null,
+          untrusted: UNTRUSTED_LISTED,
+        })),
+        limit: opts.limit,
+        page: opts.page,
+        has_more: found.hasMore,
+        ...terms.meta,
+        ...(words.length ? { args: { query: words } } : {}),
+      })
+    })
+  })
+
+  if (options.revisions) {
+    const name = `${options.revisions.many} list`
+    example(
+      paging(
+        withQuery(
+          answerEntity(
+            annotate(groupOf(options.revisions.many).command("list"), { effects: LOCAL_READ }),
+            "code_revision",
+            codeView,
+          ),
+          REVISIONS_QUERY,
+        ).description(`${options.revisions.one}s in the copy, newest first; run sync to bring them up to date`),
+      ),
+      `${name} repo:app date>=2026-11-01`,
+      `${name} author:octocat 'path:"src/auth/"'`,
+    ).action(async (words: string[], opts: { limit: number; page: number }, command: Command) => {
+      const terms = listTerms(words, REVISIONS_QUERY, name)
+      await within(command, async (run) => {
+        const repository = terms.one("repo")
+        const author = terms.one("author")
+        const path = terms.one("path")
+        const committed = terms.windows.date
+        const found = await run.store.code.revisions(run.account, {
+          ...(repository === undefined ? {} : { repository }),
+          ...(author === undefined ? {} : { author }),
+          ...(path === undefined ? {} : { path }),
+          ...(committed ? { committed } : {}),
+          limit: opts.limit,
+          offset: (opts.page - 1) * opts.limit,
+        })
+        more(command, found.hasMore, opts.limit)
+        // A walk stops at its floor: older commits are not missing from the repository, only from the copy.
+        const missing = found.history.flatMap(({ repository, from, done }) =>
+          !done
+            ? [{ field: "items", why: `${repository}: the history is still being read; run sync to read on` }]
+            : from !== null && (committed?.from === undefined || committed.from < from)
+              ? [{ field: "items", why: `${repository}: the copy holds commits from ${iso(from)} on` }]
+              : [],
+        )
+        return listOf(name, {
+          items: found.items.map((revision) => ({
+            kind: "revision",
+            ref: refOf(run, "revision", revision.repository.externalId, revision.externalId),
+            repository: revision.repository.fullName,
+            sha: revision.externalId,
+            title: revision.title,
+            author: revision.author,
+            committed_at: iso(revision.committedAt),
+            url: revision.url,
+            untrusted: UNTRUSTED_LISTED,
+          })),
+          limit: opts.limit,
+          page: opts.page,
+          has_more: found.hasMore,
+          ...terms.meta,
+          ...(missing.length ? { missing } : {}),
+          ...(words.length ? { args: { query: words } } : {}),
+        })
+      })
+    })
+  }
+
+  if (options.releases) {
+    const name = `${options.releases.many} list`
+    example(
+      paging(
+        withQuery(
+          answerEntity(
+            annotate(groupOf(options.releases.many).command("list"), { effects: LOCAL_READ }),
+            "code_release",
+            codeView,
+          ),
+          RELEASES_QUERY,
+        ).description(`${options.releases.one}s in the copy, newest first; drafts last`),
+      ),
+      `${name} 'repo:"octo-org/app"'`,
+      `${name} date>=2026-01-01`,
+    ).action(async (words: string[], opts: { limit: number; page: number }, command: Command) => {
+      const terms = listTerms(words, RELEASES_QUERY, name)
+      await within(command, async (run) => {
+        const repository = terms.one("repo")
+        const published = terms.windows.date
+        const found = await run.store.code.releases(run.account, {
+          ...(repository === undefined ? {} : { repository }),
+          ...(published ? { published } : {}),
+          limit: opts.limit,
+          offset: (opts.page - 1) * opts.limit,
+        })
+        more(command, found.hasMore, opts.limit)
+        return listOf(name, {
+          items: found.items.map((release) => ({
+            kind: "release",
+            ref: refOf(run, "release", release.repository.externalId, release.externalId),
+            repository: release.repository.fullName,
+            tag_name: release.tagName,
+            name: release.name,
+            prerelease: release.prerelease,
+            author: release.author,
+            published_at: iso(release.publishedAt),
+            url: release.url,
+            untrusted: UNTRUSTED_RELEASE_LISTED,
+          })),
+          limit: opts.limit,
+          page: opts.page,
+          has_more: found.hasMore,
+          ...terms.meta,
+          ...(words.length ? { args: { query: words } } : {}),
+        })
+      })
+    })
+  }
 
   const notHeld = (what: string) =>
     new CliError("validation_error", `no ${one} ${what} in the copy; run sync, then try again`, {
@@ -265,8 +548,9 @@ const addCodeCommandsDefinition = (program: Command, options: CodeCommandOptions
 
 /**
  * The code host's read commands over the store, under the CLI's own word for a change (gthb's `pulls`):
- * `<many> search <words…>` and `<many> show <owner/name#n | code: ref>`. A provider entry's `opens.code` names the
- * `show` command, so every `code:` ref `search all` prints is accepted back.
+ * `<many> list [query…]`, `<many> search <words…>` and `<many> show <owner/name#n | code: ref>`, and the lists of
+ * `revisions` and `releases` under the words given for them (gthb's `commits list`, `releases list`). A provider
+ * entry's `opens.code` names the `show` command, so every `code:` ref `search all` prints is accepted back.
  * @experimental
  */
 export const addCodeCommands = honoursDryRun(sharedCommand(addCodeCommandsDefinition))
