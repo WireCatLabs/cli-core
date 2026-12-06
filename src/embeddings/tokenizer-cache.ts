@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto"
-import { accessSync, constants, readFileSync, renameSync, statSync, writeFileSync } from "node:fs"
+import { createHash, randomUUID } from "node:crypto"
+import { accessSync, constants, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import v8 from "node:v8"
 import type { Tokenizer } from "@huggingface/tokenizers"
@@ -95,6 +95,19 @@ const writable = (folder: string) => {
 }
 
 /**
+ * The tokenizer library's version, not its folder: a sandbox, a moved data folder or a host step sees the same install
+ * under another path, and a path in the key made each of them rebuild and rewrite the cache.
+ */
+const engineVersion = (engine: string) => {
+  try {
+    const manifest = join(engine, "node_modules", "@huggingface", "tokenizers", "package.json")
+    return String(JSON.parse(readFileSync(manifest, "utf8")).version)
+  } catch {
+    return engine
+  }
+}
+
+/**
  * The model's tokenizer, from a cache beside its files when one matches. embeddinggemma's tokenizer.json is 20 MB:
  * parsing and building it took about 1.7 s, and the cache loads it in about 0.15 s, which cut a `search all` on the
  * benchmark store from about 4.3 s to 3.45 s. Only BPE tokenizers are cached; the rest are small and built as before.
@@ -110,7 +123,7 @@ export const loadTokenizer = (
     return `${name}:${size}:${mtimeMs}`
   })
   const source = createHash("sha256")
-    .update([FORMAT, process.versions.v8, engine, ...files].join("\n"))
+    .update([FORMAT, process.versions.v8, engineVersion(engine), ...files].join("\n"))
     .digest("hex")
   const path = join(folder, CACHE)
   try {
@@ -145,12 +158,16 @@ export const loadTokenizer = (
     vocab: model.vocab,
     probe: tokenizer.encode(PROBE).ids,
   }
+  // Not the pid alone: sandboxes with their own pid namespace share one model folder and the same small pids.
+  const partial = `${path}.${process.pid}.${randomUUID()}`
   try {
-    const partial = `${path}.${process.pid}`
     writeFileSync(partial, v8.serialize(cached), { mode: 0o600 })
     renameSync(partial, path)
   } catch {
     // A model folder this user cannot write to still loads; only the next call is not faster.
+    try {
+      rmSync(partial, { force: true })
+    } catch {}
   }
   return tokenizer
 }
