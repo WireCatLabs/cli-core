@@ -22,6 +22,8 @@ import {
   checkApiParameter,
   graphqlVariables,
   isBlank,
+  operationNeedsSchemas,
+  parameterNeedsSchemas,
   parseApiJson,
   readApiBody,
   readApiBytes,
@@ -206,6 +208,8 @@ export const withoutFields = (
 
 /** How far `--all` reads: a service that never stops paging must not run a command forever. */
 const MOST_PAGES = 500
+
+const NO_SCHEMAS: Readonly<Record<string, v.GenericSchema>> = Object.freeze({})
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value)
@@ -666,9 +670,11 @@ export const serviceApiCommand = (options: ServiceApiOptions): Command => {
           },
         }
       : {}),
-    checkParameter: (name, schema, raw) => checkApiParameter(name, schema, raw, loaded()),
+    checkParameter: (name, schema, raw) =>
+      checkApiParameter(name, schema, raw, parameterNeedsSchemas(schema) ? loaded() : NO_SCHEMAS),
     before: refuseBeforeBody,
-    checkBody: (operation, text) => checkApiBody(operation, text, loaded()),
+    checkBody: (operation, text) =>
+      checkApiBody(operation, text, operation.request?.schema === undefined ? NO_SCHEMAS : loaded()),
     readBody: (command, body) => {
       if (body.bodyFile !== undefined) refuseOwnFiles(command, body.bodyFile)
       return readApiBody(body)
@@ -680,7 +686,8 @@ export const serviceApiCommand = (options: ServiceApiOptions): Command => {
     configure: (command, operation) => {
       if (operation.pagination && !operation.parameters.some(({ name }) => name === "all"))
         command.option("--all", "read every page, as the API pages it")
-      command.hook("preAction", load)
+      // A service's schemas file is megabytes (GitHub's: 1.7 MB, about 0.1 s to load): a read of plain flags skips it.
+      if (operationNeedsSchemas(operation)) command.hook("preAction", load)
     },
     execute: async (command, operation, given) => {
       const resolved =

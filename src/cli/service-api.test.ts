@@ -403,8 +403,8 @@ const filesUnder = (dir: string): string[] =>
   })
 
 describe("the shared service api group", () => {
-  it("**lists and shows operations without a request or the schemas**, and loads them for an operation", async () => {
-    const { cli, sent, loads } = fixture()
+  it("**lists and shows operations without a request or the schemas**, and loads them for a body", async () => {
+    const { cli, sent, loads } = fixture({ api: "allow" })
     const listed = await cli("api", "list", "effect:destructive", "--json")
     expect(listed.json.items.map((one: { command: string }) => one.command)).toEqual(["delete-a-block", "delete-post"])
     const shown = await cli("api", "show", "patch-page", "--json")
@@ -420,7 +420,35 @@ describe("the shared service api group", () => {
     expect(sent).toEqual([
       { method: "GET", url: "https://api.pages.test/v1/pages/p1", authorization: "OAuth page-token" },
     ])
+    expect(loads.schemas).toBe(0)
+
+    const bad = await cli("work", "api", "patch-page", "--page-id", "p1", "--body", '{"in_trash":"yes"}', "--json")
+    expect(bad.error?.message).toContain("the body does not match PatchPage")
     expect(loads.schemas).toBe(1)
+  })
+
+  it("**loads the schemas for a flag that refers to one**, alone, in a list or in a union", async () => {
+    const ref = { type: "ref", ref: "PatchPage" } as const
+    const schemas = { ref, array: { type: "array", items: ref }, union: { type: "union", of: [ref] } } as const
+    const paint = Object.entries(schemas).map(
+      ([kind, schema]): Operation => ({
+        id: `paint-${kind}`,
+        command: `paint-${kind}`,
+        binding: { kind: "http", method: "GET", path: "/paint" },
+        effect: "read",
+        tags: ["Paint"],
+        parameters: [{ name: "color", in: "query", required: false, schema }],
+      }),
+    )
+    const { cli, sent, loads } = fixture({}, undefined, {
+      manifest: { ...manifest, operations: [...operations, ...paint] },
+    })
+    for (const kind of Object.keys(schemas)) {
+      const refused = await cli("work", "api", `paint-${kind}`, "--color", "green", "--json")
+      expect(refused.error).toMatchObject({ code: "validation_error" })
+    }
+    expect(sent).toEqual([])
+    expect(loads.schemas).toBe(3)
   })
 
   it("**signs in only where the manifest asks for it**: no header for an operation with `security: []`", async () => {
