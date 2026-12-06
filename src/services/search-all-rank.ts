@@ -154,7 +154,10 @@ export const oneList = (lists: SearchAllItem[][], cosines: Map<string, number>, 
       (most, [other, cosine]) => (other === lane ? most : Math.max(most, cosine)),
       Number.NEGATIVE_INFINITY,
     )
-  const head = ({ rank, cosine, lane }: Placed) => (rank === 0 && leads(cosine, others(lane)) ? 0 : 1)
+  // A best that holds every word of the query leads however far its cosine: those words are its own. A mail found by
+  // the header it quotes stood 0.17 under the page's best and left page 1 (cli-core #3779, search replay gate).
+  const head = ({ rank, cosine, lane, item }: Placed) =>
+    rank === 0 && (leads(cosine, others(lane)) || gain(item) > 0) ? 0 : 1
   return fairBlocks(placed.sort((a, b) => head(a) - head(b) || b.cosine - a.cosine || a.rank - b.rank)).map(
     ({ item }) => item,
   )
