@@ -16,11 +16,11 @@
 import { spawn } from "node:child_process"
 import { createHash } from "node:crypto"
 import { linkSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
-import { createConnection, createServer, type Server, type Socket } from "node:net"
+import type { Server, Socket } from "node:net"
 import { dirname, isAbsolute, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { carries } from "../background/processes.js"
-import { privateDirectory } from "../background/relay.js"
+import { askLocalSocket, firstLine, listenLocalSocket, MAX_SOCKET_PATH, privateDirectory } from "../background/relay.js"
 import { sharedModelsDirectory } from "../speech/install.js"
 import type { Embedder, Kind, openLocalEmbedder } from "./embed.js"
 import { type EngineContext, type MeaningFolders, meaningFolders } from "./engine.js"
@@ -30,9 +30,6 @@ export const EMBED_WORKER_SWITCH = "WIRECAT_EMBED_WORKER"
 /** In the worker's environment, so a recorded pid that the system gave to another process is not taken for it. */
 const MARK = "WIRECAT_EMBED_WORKER_SOCKET"
 const PROTOCOL = 1
-/** Linux allows 108 bytes in a socket path, macOS 104. */
-const MAX_SOCKET_PATH = 100
-const MAX_LINE = 1024 * 1024
 /** A local socket connects in well under a millisecond; a worker that takes longer is not one to wait for. */
 export const CONNECT_MS = 200
 /** Five parallel searches queue behind each other at 20–50 ms a query; past this, loading the model here is faster. */
@@ -154,39 +151,12 @@ export const workerSetup = (
 export const askWorker = (
   path: string,
   request: WorkerRequest,
-  { connectMs = CONNECT_MS, replyMs = REPLY_MS }: { connectMs?: number; replyMs?: number } = {},
-): Promise<unknown> =>
-  new Promise((resolve) => {
-    const socket = createConnection(path)
-    let buffered = ""
-    let timer = setTimeout(() => done(undefined), connectMs)
-    const done = (reply: unknown) => {
-      clearTimeout(timer)
-      socket.destroy()
-      resolve(reply)
-    }
-    socket.once("connect", () => {
-      clearTimeout(timer)
-      timer = setTimeout(() => done(undefined), replyMs)
-      socket.write(`${JSON.stringify(request)}\n`)
-    })
-    socket.setEncoding("utf8")
-    socket.on("data", (chunk: string) => {
-      buffered += chunk
-      const end = buffered.indexOf("\n")
-      if (end < 0) {
-        if (buffered.length > MAX_LINE) done(undefined)
-        return
-      }
-      try {
-        done(JSON.parse(buffered.slice(0, end)))
-      } catch {
-        done(undefined)
-      }
-    })
-    socket.on("error", () => done(undefined))
-    socket.on("close", () => done(undefined))
-  })
+  {
+    connectMs = CONNECT_MS,
+    replyMs = REPLY_MS,
+    signal,
+  }: { connectMs?: number; replyMs?: number; signal?: AbortSignal | undefined } = {},
+): Promise<unknown> => askLocalSocket(path, request, { connectMs, replyMs, ...(signal ? { signal } : {}) })
 
 /** The vectors asked for, or `undefined` for any other answer: a wrong count or length, or not unit vectors. */
 export const vectorsOf = (reply: unknown, count: number, dims: number): Float32Array[] | undefined => {
@@ -302,8 +272,9 @@ export const viaWorker = async (
     model,
     embed: async (texts, kind) => {
       if (kind !== "query" || own) return (await here()).embed(texts, kind)
-      const asked = askWorker(place.socket, { ...hello, kind, texts }, timeouts).then((answer) =>
-        vectorsOf(answer, texts.length, model.dims),
+      const giveUp = new AbortController()
+      const asked = askWorker(place.socket, { ...hello, kind, texts }, { ...timeouts, signal: giveUp.signal }).then(
+        (answer) => vectorsOf(answer, texts.length, model.dims),
       )
       let timer: ReturnType<typeof setTimeout> | undefined
       const quick = await Promise.race([
@@ -316,7 +287,8 @@ export const viaWorker = async (
       if (quick) return quick
       // A busy worker may still answer first; the model loading here bounds the wait near today's cost.
       const loaded = here().then((embedder) => embedder.embed(texts, kind))
-      return Promise.race([asked.then((vectors) => vectors ?? loaded), loaded])
+      // The command must not wait out the reply timeout to exit once the model here has answered.
+      return Promise.race([asked.then((vectors) => vectors ?? loaded), loaded]).finally(() => giveUp.abort())
     },
     close: async () => {
       if (own) await (await own).close()
@@ -362,21 +334,6 @@ const ownsLock = (place: WorkerPlace) => readLockFile(place.lock)?.pid === proce
 
 const releaseLock = (place: WorkerPlace) => {
   if (ownsLock(place)) rmSync(place.lock, { force: true })
-}
-
-/** One request a connection: the first line, once. */
-const firstLine = (socket: Socket, onLine: (line: string) => void) => {
-  let buffered = ""
-  socket.setEncoding("utf8")
-  const read = (chunk: string) => {
-    buffered += chunk
-    const end = buffered.indexOf("\n")
-    if (end >= 0) {
-      socket.off("data", read)
-      onLine(buffered.slice(0, end))
-    } else if (buffered.length > MAX_LINE) socket.destroy()
-  }
-  socket.on("data", read)
 }
 
 const settlesWithin = <T>(work: Promise<T>, ms: number): Promise<T> => {
@@ -441,7 +398,9 @@ export const serveEmbedWorker = async (
   const done = new Promise<void>((resolve) => {
     stopped = resolve
   })
-  const server: Server = createServer((socket) => {
+  let server: Server | undefined
+  // One request a connection: its first line.
+  const answer = (socket: Socket) => {
     socket.on("error", () => {})
     firstLine(socket, (line) => {
       const reply = (answer: WorkerReply) => {
@@ -469,7 +428,7 @@ export const serveEmbedWorker = async (
         (error: unknown) => reply({ error: error instanceof Error ? error.message : String(error) }),
       )
     })
-  })
+  }
   const rearm = () => {
     clearTimeout(idle)
     idle = setTimeout(() => void stop(), setup.idleMs)
@@ -480,7 +439,7 @@ export const serveEmbedWorker = async (
     stopping ??= (async () => {
       clearTimeout(idle)
       if (inodeOf(place.socket) === listening) {
-        server.close()
+        server?.close()
         rmSync(place.socket, { force: true })
       }
       releaseLock(place)
@@ -490,18 +449,12 @@ export const serveEmbedWorker = async (
     })()
     return stopping
   }
-  const umask = process.umask(0o177)
   try {
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", reject)
-      server.listen(place.socket, () => resolve())
-    })
+    server = await listenLocalSocket(place.socket, answer)
   } catch {
     releaseLock(place)
     await embedder.close().catch(() => {})
     return undefined
-  } finally {
-    process.umask(umask)
   }
   listening = inodeOf(place.socket)
   rearm()

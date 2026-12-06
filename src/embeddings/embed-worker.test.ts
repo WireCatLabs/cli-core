@@ -117,7 +117,10 @@ const client = async (folder: string, timeouts?: { connectMs?: number; replyMs?:
   return { embedder, counts }
 }
 
-describe("the embedding worker", () => {
+// Windows has no Unix socket folder for it: the worker is off there, and a command embeds in-process.
+const unix = describe.skipIf(process.platform === "win32")
+
+unix("the embedding worker", () => {
   it("**gives exactly the in-process vectors**, and the client loads no model of its own", async () => {
     const { env, folder, setup, place } = await setUp()
     const { served } = await serving(setup, place)
@@ -202,7 +205,7 @@ describe("the embedding worker", () => {
   })
 })
 
-describe("the client falls back to the in-process model", () => {
+unix("the client falls back to the in-process model", () => {
   it("**with no worker**, and starts one on the first query only", async () => {
     const { folder } = await setUp()
     const { embedder, counts } = await client(folder)
@@ -263,7 +266,7 @@ describe("the client falls back to the in-process model", () => {
   })
 })
 
-describe("where the worker may listen", () => {
+unix("where the worker may listen", () => {
   it("**nowhere without XDG_RUNTIME_DIR**, or with a relative one", () => {
     expect(embedWorker({ WIRECAT_EMBED_WORKER: "1" })).toBeUndefined()
     expect(embedWorker({ WIRECAT_EMBED_WORKER: "1", XDG_RUNTIME_DIR: "run" })).toBeUndefined()

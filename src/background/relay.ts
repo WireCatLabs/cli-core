@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { chmodSync, lstatSync, mkdirSync, rmSync } from "node:fs"
-import { createConnection, createServer, type Socket } from "node:net"
+import { createConnection, createServer, type Server, type Socket } from "node:net"
 import { tmpdir } from "node:os"
 import { dirname, isAbsolute, join } from "node:path"
 import { PassThrough, Writable } from "node:stream"
@@ -51,7 +51,7 @@ const requestSchema = v.strictObject({
 const MAX_CLIENT_LINE = 1024 * 1024
 const MAX_SERVE_LINE = 64 * 1024 * 1024
 /** Linux allows 108 bytes in a socket path, macOS 104. */
-const MAX_SOCKET_PATH = 100
+export const MAX_SOCKET_PATH = 100
 
 /**
  * The relay socket beside the serve lock. A state directory too deep for a socket path moves it to a private
@@ -95,6 +95,79 @@ const lines = (socket: Socket, max: number, onLine: (line: string) => void, onTo
 
 const frame = (socket: Socket, value: object) => {
   if (!socket.destroyed) socket.write(`${JSON.stringify(value)}\n`)
+}
+
+/** A socket's first line, once; a connection that sends too much before it is dropped. */
+export const firstLine = (socket: Socket, onLine: (line: string) => void) => {
+  let read = false
+  lines(
+    socket,
+    MAX_CLIENT_LINE,
+    (line) => {
+      if (read) return
+      read = true
+      onLine(line)
+    },
+    () => socket.destroy(),
+  )
+}
+
+/**
+ * One JSON line to the listener on a local socket and its first line back, parsed (the embedding worker's request).
+ * `undefined` for no listener, one that does not connect in `connectMs` or answer in `replyMs`, a line that is not
+ * JSON, or `signal` aborted.
+ */
+export const askLocalSocket = (
+  path: string,
+  value: object,
+  { connectMs, replyMs, signal }: { connectMs: number; replyMs: number; signal?: AbortSignal },
+): Promise<unknown> =>
+  new Promise((resolve) => {
+    const socket = createConnection(path)
+    let timer = setTimeout(() => done(undefined), connectMs)
+    const done = (reply: unknown) => {
+      clearTimeout(timer)
+      signal?.removeEventListener("abort", aborted)
+      socket.destroy()
+      resolve(reply)
+    }
+    const aborted = () => done(undefined)
+    if (signal?.aborted) return done(undefined)
+    signal?.addEventListener("abort", aborted, { once: true })
+    socket.once("connect", () => {
+      clearTimeout(timer)
+      timer = setTimeout(() => done(undefined), replyMs)
+      frame(socket, value)
+    })
+    lines(
+      socket,
+      MAX_SERVE_LINE,
+      (line) => {
+        try {
+          done(JSON.parse(line))
+        } catch {
+          done(undefined)
+        }
+      },
+      () => done(undefined),
+    )
+    socket.on("error", () => done(undefined))
+    socket.on("close", () => done(undefined))
+  })
+
+/** A server on `path` whose socket only this OS user may open (0600), listening once this settles. */
+export const listenLocalSocket = async (path: string, onSocket: (socket: Socket) => void): Promise<Server> => {
+  const server = createServer(onSocket)
+  const umask = process.umask(0o177)
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject)
+      server.listen(path, () => resolve())
+    })
+  } finally {
+    process.umask(umask)
+  }
+  return server
 }
 
 /**
