@@ -32,6 +32,23 @@ import {
   walkGone,
 } from "./code-graph.js"
 import {
+  activeRepositories,
+  type CodeChangeFilter,
+  type CodeHistoryReach,
+  type CodeListedChange,
+  type CodeListedRelease,
+  type CodeListedRevision,
+  type CodeListFilter,
+  type CodeListPage,
+  type CodeReleaseFilter,
+  type CodeRevisionFilter,
+  type CodeWindow,
+  listChanges,
+  listReleases,
+  listRevisions,
+  unknownRepository,
+} from "./code-lists.js"
+import {
   changeByExternalIdSql,
   changeByNumberSql,
   repositoriesByShortNameSql,
@@ -61,14 +78,24 @@ import { syncStateOf, writeState } from "./sync.js"
 import { read, write } from "./transaction.js"
 
 export type {
+  CodeChangeFilter,
   CodeDiscussion,
+  CodeHistoryReach,
   CodeHit,
+  CodeListedChange,
+  CodeListedRelease,
+  CodeListedRevision,
+  CodeListFilter,
+  CodeListPage,
   CodeQueued,
   CodeQueueFilter,
+  CodeReleaseFilter,
   CodeReleaseView,
+  CodeRevisionFilter,
   CodeRoundEnd,
   CodeSearch,
   CodeTask,
+  CodeWindow,
 }
 
 export type CodeRepositoryStatus = "active" | "inaccessible" | "out-of-scope"
@@ -287,6 +314,18 @@ export interface CodeStore {
   ): Promise<string | undefined>
   /** A release by its id in the repository (its external id), deleted ones too. */
   release(key: AccountKey, repository: string, id: string): Promise<CodeReleaseView | undefined>
+  /**
+   * Live changes newest change first, without their bodies. A repository or an author no row has is refused with
+   * reason `code.reference`, never answered with an empty list.
+   */
+  changes(key: AccountKey, filter: CodeChangeFilter): Promise<CodeListPage<CodeListedChange>>
+  /** Live revisions newest commit first, with how far back each repository's history reaches in the copy. */
+  revisions(
+    key: AccountKey,
+    filter: CodeRevisionFilter,
+  ): Promise<CodeListPage<CodeListedRevision> & { history: CodeHistoryReach[] }>
+  /** Live releases newest first, those not published yet last. */
+  releases(key: AccountKey, filter: CodeReleaseFilter): Promise<CodeListPage<CodeListedRelease>>
 }
 
 type Row = Record<string, unknown>
@@ -435,7 +474,31 @@ export const codeStoreOver = (context: StoreContext): CodeStore => {
     return undefined
   }
 
+  /** The repository a list names, or every live, active one; a name no row has is refused. */
+  const listScope = (accountId: number, filter: CodeListFilter) => {
+    if (filter.repository === undefined) return activeRepositories(database, accountId)
+    const row = repositoryRow(accountId, filter.repository)
+    if (!row) throw unknownRepository(database, accountId, filter.repository)
+    return [row]
+  }
+
   return {
+    changes: async (key, filter) =>
+      reading(key, (accountId) => listChanges(database, accountId, listScope(accountId, filter), filter), {
+        items: [],
+        hasMore: false,
+      }),
+    revisions: async (key, filter) =>
+      reading(key, (accountId) => listRevisions(database, accountId, listScope(accountId, filter), filter), {
+        items: [],
+        hasMore: false,
+        history: [],
+      }),
+    releases: async (key, filter) =>
+      reading(key, (accountId) => listReleases(database, listScope(accountId, filter), filter), {
+        items: [],
+        hasMore: false,
+      }),
     find: (search) => findCode(context, search),
     discussion: async (key, change) =>
       reading(

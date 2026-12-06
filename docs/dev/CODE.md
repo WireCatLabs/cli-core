@@ -1,12 +1,13 @@
 # Code
 
 **Status: the tables (store version 83, G4-1), the port and source kit, `store.code` and `syncCode` with its contract
-are built (G4-3); search by words, the `code` lane of `search all`, `code:` refs and the `search`/`show` command kit are
-built (part of G4-5); meaning search, the query fields, the other reads and mentions are design.** Each part's
-implementation notes below say what was built and where it departs from this page:
+are built (G4-3); search by words, the `code` lane of `search all`, `code:` refs, the `search`/`show` command kit and
+the lists of changes, revisions and releases with their query fields are built (part of G4-5); meaning search, the
+other query fields, the other reads and mentions are design.** Each part's implementation notes below say what was
+built and where it departs from this page:
 [G4-1](#implementation-notes-g4-1), [port and kit](#implementation-notes-port-and-kit),
 [store writer](#implementation-notes-store-writer-and-reads), [sync engine](#implementation-notes-sync-engine),
-[search by words](#implementation-notes-search-by-words). It
+[search by words](#implementation-notes-search-by-words), [lists](#implementation-notes-lists). It
 settles the provider-neutral code domain that a code-host CLI (github-cli first, then GitLab, Gerrit, Mercurial,
 Subversion, Perforce) writes an adapter for: the tables, the indexes, search, the port, the sync engine, the contract
 kit and the commit graph. It answers gap items G4, G14 and the cli-core part of G5 of the [GitHub CLI
@@ -731,6 +732,7 @@ On top of cli-core's grammar (`text`, `exact`, quotes, `OR`, `-`, dates), resolv
 | `review-requested:` | an identity or a team, `me` (with my teams) | `code_relations` kind `review-requested`, live |
 | `merged:` | a date range, or `yes`/`no` | `merged_at` |
 | `created:` | a date range | `external_created_at` |
+| `updated:` | a date range, a change's last change | `external_updated_at` |
 | `date:` | when it happened: a revision's `committed_at`, a change's or a comment's `external_created_at`, a review's `submitted_at`, a release's `published_at` | that column |
 | `mentions:` | a value found in the text that resolves: `ENG-214`, `org/app#12`, a sha | `mentions` |
 | `reverted:` | `yes`/`no` | `code_relations` kind `reverts`, to it or to the revision it landed as |
@@ -1164,7 +1166,7 @@ cli-testing first (plan 5.3).
 | `markListed`, `sweepUnlisted(account, stream, scope, started, now, options?)` | the scoped deletion pass, dry run too; comments one `kind` at a time |
 | `setStatus(account, repository, status, now)` | `active`, `inaccessible`, `out-of-scope` |
 | `repository(account, lookup)`, `repositories(account, filter?)` | by id, `org/app` or a name alone |
-| `revision(account, repository, idOrPrefix)`, `revisions(account, query)` | prefix lookups, the query fields |
+| `revision(account, repository, idOrPrefix)`, `revisions(account, query)` | prefix lookups, the query fields ([lists](#implementation-notes-lists)) |
 | `change(account, repository, numberOrId)`, `changes(account, query)` | the same for changes |
 | `context(account, ref)` | one bounded pack: the card, reviews, threads (unresolved first), revisions, top folders, relations, mentions, `missing` and `truncated` |
 | `releases`, `release`, `refs`, `identities` | lists and lookups |
@@ -1418,6 +1420,39 @@ The part of G4-5 that makes synced pull requests findable (github-cli issue #17,
   title pieces (`code_change_titles_fts`) are not read. A comment of a deleted change is still summarised as available.
 - **Older builds.** A build without the `code` kind refuses github's stored entry and keeps its own seeded one, so it
   reads github's issues and READMEs as before and no code lane.
+
+### Implementation notes (lists)
+
+The lists cli-core#3778 asks for (github-cli issue #17): in the 2026-12-03 usability study 7 of 14 questions went to the
+live `api` group although `sync` had copied the rows.
+
+- **Built.** `store.code.changes`, `revisions` and `releases` (`src/store/sqlite/code-lists.ts`), their SQL built by
+  `changesListSql`, `revisionsListSql`, `releasesListSql` and `identitiesSql` (`code-queries.ts`), each planned in
+  `code-indexes.test.ts` ("the lists' routes"). `addCodeCommands` mounts `<many> list`, and `revisions`/`releases`
+  options mount the host's words for them (gthb: `commits list`, `releases list`); a host that names neither has no
+  such command. Each row carries its `code:` ref; `<many> show` opens a change's and a release's.
+- **Query terms, not flags.** The issue asked for `--state`, `--author`, `--since`, `--until` and `--repo`; WC-CMD-12
+  and WC-CMD-20 filter a list by its query, so the fields are this page's: changes take `repo:`, `state:`
+  (repeatable), `author:`, `created:`, `updated:` and `merged:`; revisions `repo:`, `author:`, `date:` (committed) and
+  `path:`; releases `repo:` and `date:` (published). A time takes the query language's dates and ranges, and the
+  answer's `meta.windows` gives each window in UTC (WC-TIME-5). `owner/name` and a path hold `/`, which starts a
+  pattern, so they are written in quote marks; a repository's name alone needs none.
+- **Every repository or one.** No `repo:` reads the account's live, active repositories, as `find` does; a named one
+  is read whatever its status. A repository or an author no row has is refused with `code.reference` and the names
+  the copy holds. An author is an identity by login in any letter case, the provider's id or an e-mail; a commit
+  signed by no account of the host shows its signature's name.
+- **No new index.** `code_changes_by_status` serves a repository and its states, `_by_author` an author (the
+  repositories then a filter beside it, `+x.repository_id`: SQLite read the repositories' index first otherwise),
+  `_by_merged` a merged window (the list names the account for it); `code_revisions_by_time` and `_by_author`, and
+  `code_releases_by_time`.
+- **Paths as the sync keeps them.** `path:` reads a revision's own files and, since a source with `revisionFiles:
+  "outside-changes"` reads no files for a revision a change covers, the files of a change that holds the revision or
+  merged as it: a commit in a pull request matches by the pull request's files, a superset of its own. A path is one
+  range on the path indexes (`src/auth` to `src/auth0`) with `src/auth.ts` and the like filtered out after it.
+- **What the copy does not reach.** A revisions list says in `missing` when a repository's history is still being
+  read, and when its window starts before the oldest commit the walks reached (`backfill_from`).
+- **Left out.** `ref:` (a branch's commits needs the ancestry walk), `review:`, `agent:`, `mentions:` and the other
+  fields above; `merged:yes|no` (`state:merged` says it); an author for releases.
 
 ## Other providers
 
