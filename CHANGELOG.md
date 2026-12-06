@@ -5,6 +5,22 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.15.3 — 06.12.2026
+
+### Fixed
+
+- **`batch --help` no longer claims `--max-read-bytes` includes an index pass.** A batch has not indexed since
+  searches stopped building the meetings word index; the budget covers only the inputs' own stored-text reads. The
+  developer docs ([`STANDARD.md`](docs/dev/STANDARD.md), [`ARCHITECTURE.md`](docs/dev/ARCHITECTURE.md),
+  [`MEETINGS.md`](docs/dev/MEETINGS.md)) say the same now.
+- **Removing an account with its data undoes the merges its names caused.** `account remove --delete-data` (and a
+  store purge) used to keep every identity of the account whose person stayed, so an import with wrong names, such as
+  a Slack export that gave colleagues the owner's name, kept its wrong merges after the corrected export was imported
+  again. Now a merge by a name, an address or an account goes with the account. An identity the owner or an agent
+  linked stays as before, and so does the one identity of a person something else points at. A person's own search
+  chunk no longer keeps the person. To fix a bad import: `account remove --delete-data`, then import again
+  ([ACCOUNT-REMOVAL.md](docs/dev/ACCOUNT-REMOVAL.md#what-the-command-does)).
+
 ## 3.15.2 — 06.12.2026
 
 ### Added
