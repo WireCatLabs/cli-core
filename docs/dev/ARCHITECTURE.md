@@ -1499,6 +1499,7 @@ The answer is `{ requestedUrl, finalUrl, status, contentType, bytes, text, extra
 
 Base owns bounded input, registered-handler preparation and correlated serial execution. Core's
 `src/cli/meeting-batch.ts` reuses the pure grammar from the independent meetings module and the
-standard envelope/formatter. `src/services/meeting-batch.ts` binds the existing meeting search,
-index and passage operations to one host-selected account. The batch performs one bounded index
-pass; single searches retain their existing refresh policy. No provider or shell dispatch is introduced.
+standard envelope/formatter. `src/services/meeting-batch.ts` binds the existing meeting search and
+passage operations to one host-selected account. The batch never indexes: like a single search, it
+reads the index that a sync, an import and the store's upkeep (`store migrate`, `serve`) maintain. No
+provider or shell dispatch is introduced.

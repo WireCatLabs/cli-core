@@ -166,7 +166,7 @@ export const addMeetingBatchCommand = (
     .argument("<file>", "JSON request file, or - for stdin")
     .option(
       "--max-read-bytes <bytes>",
-      "aggregate stored-text read ceilings, including one 4 MiB index pass; at most 67108864",
+      "aggregate stored-text read ceilings of all inputs; at most 67108864",
       (value: string) => {
         if (
           !/^[1-9]\d*$/.test(value) ||

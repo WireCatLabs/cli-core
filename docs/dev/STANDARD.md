@@ -1360,8 +1360,9 @@ registered paths. All shapes and arguments validate before opening a selected ac
 
 Inputs keep independent normal answers, continuation cursors, fingerprints, coverage and errors. The
 host fixes one account/store lifetime; no request can select another account. Meeting word search and
-passage reads are the first handlers. A batch performs one bounded index pass before word searches;
-it neither merges rankings nor deduplicates overlapping passages. It never invokes a remote model.
+passage reads are the first handlers. A batch never indexes: its word searches read the index that
+a sync, an import and the store's upkeep (`store migrate`, `serve`) maintain. It neither merges
+rankings nor deduplicates overlapping passages. It never invokes a remote model.
 
 Base owns bounded input, correlation and serial orchestration. Core owns the registered meeting
 handlers, existing single-input grammar/answers and account-scoped read adapter. Hosts own file/stdin
