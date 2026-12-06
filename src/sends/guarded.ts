@@ -56,6 +56,9 @@ const refuseStopped = (scopes: readonly Set<WriteInFlight>[]) => {
   for (const scope of scopes) if (stopped.has(scope)) throw stopped.get(scope)
 }
 
+/** Whether the command this code runs for was stopped by its deadline or a cancel: what it has not sent stays unsent. */
+export const writesStopped = (): boolean => scopesFor().some((scope) => stopped.has(scope))
+
 /**
  * The write in progress, so the run events of the calls it makes name it without the port passing it along.
  * @experimental

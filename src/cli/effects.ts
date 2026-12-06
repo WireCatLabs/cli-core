@@ -253,13 +253,14 @@ export const readsOverMcpAt =
 
 /**
  * What an MCP call may run beside (`callQueue`, `src/mcp/queue.ts`). `free` runs at once: it reads, from the store or
- * over the connection, whose requests the session takes in turns (`MessengerSession`). `writes` and `fetch` each run
- * one call at a time: sends keep their order, and two syncs never fetch the same chat twice over. `alone` waits until
+ * over the connection, whose requests the session takes in turns (`MessengerSession`). `writes`, `fetch` and `service`
+ * each run one call at a time: sends keep their order, two syncs never fetch the same chat twice over, and a long
+ * write to another service (a model, an embedding provider) never holds the messenger's sends back. `alone` waits until
  * no other call runs, and holds the rest until it ends: a `store` write may swap the file the others hold open, as
  * the command server knows (`runsAlone`), and a dry run holds the write lock across awaits (`rehearse`), so a write
  * beside it would block the thread for the whole `busy_timeout`.
  */
-export type Lane = "free" | "writes" | "fetch" | "alone"
+export type Lane = "free" | "writes" | "fetch" | "service" | "alone"
 
 /**
  * The lane of one call, by the command's effects and the input it was given, never by a list of paths. A command that
@@ -275,7 +276,7 @@ export const laneAt =
     const localWrite = effects?.local === "write"
     if ((path[0] === "store" && writes) || (input.dry_run === true && localWrite && effects?.remote === "none"))
       return "alone"
-    if (writes) return "writes"
+    if (writes) return OTHER_SERVICE.has(at) ? "service" : "writes"
     if ((localWrite && effects?.remote === "read") || input.sync_first === true) return "fetch"
     return "free"
   }

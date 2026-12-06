@@ -1,7 +1,15 @@
 import { annotate } from "@wirecat/cli-base/commands"
 import { Command } from "commander"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { FETCH, LOCAL_READ, LOCAL_WRITE, laneAt, REMOTE_READ, REMOTE_WRITE } from "../cli/effects.js"
+import {
+  FETCH,
+  LOCAL_READ,
+  LOCAL_WRITE,
+  laneAt,
+  REMOTE_READ,
+  REMOTE_WRITE,
+  reachesOtherService,
+} from "../cli/effects.js"
 import { callQueue } from "./queue.js"
 
 const turns = async (count = 5) => {
@@ -187,6 +195,33 @@ describe("callQueue", () => {
     expect(order).toEqual(["read", "first", "second"])
   })
 
+  it("lets the calls after one refused while it waited run, rather than wait for the command that refused it", async () => {
+    const queue = callQueue()
+    let end: () => void = () => {}
+    let held: (following: { run?: string }) => unknown = () => undefined
+    const sync = queue.run(
+      "messages sync",
+      (_settled, holds) =>
+        new Promise<string>((resolve) => {
+          held = holds
+          end = () => resolve("synced")
+        }),
+      "fetch",
+    )
+    await turns()
+    // Waits for the sync, which has not yet gone on without its client.
+    const restore = queue.run("store restore", async () => "restored", "alone")
+    held({ run: "r-1" })
+    await expect(restore).rejects.toThrow(
+      "messages sync is running in the background, and a command that runs alone (a store change, a dry run) cannot",
+    )
+
+    expect(await queue.run("runs show", async () => "shown", "free")).toBe("shown")
+    expect(await queue.run("messages send", async () => "sent", "writes")).toBe("sent")
+    end()
+    expect(await sync).toBe("synced")
+  })
+
   it("runs a call `alone` once the calls before it have settled, and holds the later ones until it ends", async () => {
     const queue = callQueue()
     const order: string[] = []
@@ -220,6 +255,7 @@ describe("laneAt", () => {
   root.addCommand(annotate(new Command("sync"), { effects: FETCH }))
   root.addCommand(annotate(new Command("send"), { effects: REMOTE_WRITE }))
   root.addCommand(annotate(new Command("import"), { effects: LOCAL_WRITE }))
+  root.addCommand(reachesOtherService(annotate(new Command("rebuild"), { effects: REMOTE_WRITE })))
   const store = new Command("store")
   store.addCommand(annotate(new Command("restore"), { effects: LOCAL_WRITE }))
   store.addCommand(annotate(new Command("status"), { effects: LOCAL_READ }))
@@ -233,6 +269,7 @@ describe("laneAt", () => {
     expect(laneOf(["sync"], {}, false)).toBe("fetch")
     expect(laneOf(["send"], {}, true)).toBe("writes")
     expect(laneOf(["import"], {}, true)).toBe("writes")
+    expect(laneOf(["rebuild"], {}, true)).toBe("service")
     expect(laneOf(["import"], { dry_run: true }, true)).toBe("alone")
     expect(laneOf(["store", "restore"], {}, true)).toBe("alone")
     expect(laneOf(["store", "status"], {}, false)).toBe("free")

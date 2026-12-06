@@ -982,7 +982,8 @@ with the run's id, once `recorded` has written that run.
 Every server runs its calls through one `callQueue` (`src/mcp/queue.ts`), each in the lane its command's effects and
 input give it (`laneAt`, `src/cli/effects.ts`). A read, from the store or the messenger, runs at once beside anything.
 Writes run one at a time, so two sends keep their order and a send cancelled while it waits never goes out. Fetches
-(a sync, a search with `sync_first`) run one at a time too, so two syncs never read the same chat twice over. A
+(a sync, a search with `sync_first`) run one at a time too, so two syncs never read the same chat twice over, and so
+do writes to another service (`reachesOtherService`: a model download, a conversations rebuild), apart from sends. A
 `store` write and a local dry run (`rehearse` holds the write lock across awaits) run alone: they wait for the calls
 before them and hold the later ones, as the command server runs a `store` command alone. Nothing else needs holding
 back: each call opens the store on a connection of its own, and every write transaction is synchronous, so no call's
@@ -990,10 +991,11 @@ statement can land inside another's transaction. In its lane, a call answered ea
 command, and the adapter calls it left going, have stopped, up to `SETTLE_MS`. A task, or a run told its client it
 started, calls the queue's `holds`: until it ends, the calls it conflicts with (its lane; for a read, the same
 command) are refused at once with `mcp.busy`, naming the task or run to follow, and everything else runs as usual.
-The connection takes those calls' requests in turns (`MessengerSession`, `src/mcp/session.ts`): one request or one
-page at a time, so a read goes out between two pages of a sync. A call that has answered starts no request, a request
-it left going keeps the turn for up to `SETTLE_MS`, and the connection is renewed or dropped only once no call uses
-it. Before any call runs, `refuseAgentPaths`
+The connection takes those calls' requests in turns (`MessengerSession`, `src/mcp/session.ts`): one request, one page
+or one chunk of a download at a time, so a read goes out between two pages of a sync. A call that has answered, or
+whose deadline or cancel stopped its writes, starts no request; a request it left going keeps the turn for up to
+`SETTLE_MS`. The connection is renewed or dropped only once no call uses it, since a second one never opens beside
+it: until then a connection a failure marked for dropping is still lent. The bot server keeps one call at a time. Before any call runs, `refuseAgentPaths`
 (`src/cli/path-options.ts`, from `run()`'s `preAction`) checks every local path it names by its real path: no credential
 folder, no WireCat tool's folder, not the store. An option whose placeholder names a file or folder, and an argument so
 named, is a local path unless `notLocalPaths` says it names a remote file, a title or a command path; a test fails on

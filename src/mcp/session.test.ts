@@ -1,6 +1,7 @@
 import { CliError } from "@wirecat/cli-base"
 import { describe, expect, it } from "vitest"
-import type { MessengerAdapter } from "../ports/messenger.js"
+import type { MessengerAdapter, RemoteFile } from "../ports/messenger.js"
+import { stopWrites, type WriteInFlight, withWriteScope } from "../sends/guarded.js"
 import { MessengerSession, type Run } from "./session.js"
 
 const run: Run = (_name, body) => body(() => {})
@@ -126,6 +127,65 @@ describe("a session's connection", () => {
     expect(opened.log).toEqual(["stuck"])
     stuck.open()
     await left
+    await session.close()
+  })
+
+  it("reads a download's bytes in turns, never beside another call's request", async () => {
+    const log: string[] = []
+    let busy = false
+    const step = async (name: string) => {
+      if (busy) throw new Error("two requests at once on one connection")
+      busy = true
+      log.push(name)
+      await turns(2)
+      busy = false
+    }
+    const adapter = {
+      self: () => "500",
+      chat: (reference: string) => step(reference),
+      download: async () => ({
+        files: [
+          {
+            kind: "photo",
+            async *bytes() {
+              await step("chunk 1")
+              yield new Uint8Array([1])
+              await step("chunk 2")
+              yield new Uint8Array([2])
+            },
+          },
+        ],
+        skipped: [],
+      }),
+    } as unknown as MessengerAdapter
+    const session = new MessengerSession(async () => ({ adapter, close: async () => {} }), run)
+    const chunks = session.use("photo", async (lent) => {
+      const { files } = await (lent as unknown as { download: () => Promise<{ files: RemoteFile[] }> }).download()
+      const read: number[] = []
+      for await (const chunk of (files[0] as RemoteFile).bytes()) read.push(...chunk)
+      return read
+    })
+    const reads = Promise.all([1, 2, 3].map((n) => session.use(`read ${n}`, (lent) => lent.chat(`read ${n}`))))
+
+    expect(await chunks).toEqual([1, 2])
+    await reads
+    expect(log).toHaveLength(5)
+    await session.close()
+  })
+
+  it("never sends a request for a command its deadline or a cancel already stopped", async () => {
+    const opened = connection()
+    const session = opened.session()
+    const scope = new Set<WriteInFlight>()
+    const refused = await session.use("send", (adapter) =>
+      withWriteScope(scope, async () => {
+        stopWrites(scope, new Error("cancelled"))
+        return adapter.chat("send").catch((error: CliError) => error)
+      }),
+    )
+
+    expect(refused).toMatchObject({ code: "cancelled", details: { sent: false } })
+    expect(opened.log).toEqual([])
     await session.close()
   })
 

@@ -57,25 +57,36 @@ const keyOf = (name: string, lane: Lane) => (lane === "free" ? `free ${name}` : 
 
 const conflicts = (key: string, held: string) => key === held || key === "alone" || held === "alone"
 
-const blocked = (key: string, name: string): string =>
+/** The calls of a lane, as a client is told which of its calls wait. */
+const what = (key: string): string =>
   key === "writes"
     ? "a command that writes"
     : key === "fetch"
       ? "a command that fetches from the service"
-      : key === "alone"
-        ? "any other command"
-        : `another ${name}`
+      : key === "service"
+        ? "a command that calls another service"
+        : key === "alone"
+          ? "a command that runs alone (a store change, a dry run)"
+          : `another ${key.slice("free ".length)}`
 
-const busy = (name: string, key: string, { task, run }: Following): CliError =>
+const unlessAlone = (key: string) => (key === "alone" ? "" : "; other commands run as usual")
+
+interface Holder {
+  name: string
+  key: string
+  following: Following
+}
+
+const busy = ({ name, key, following: { task, run } }: Holder, refused: string): CliError =>
   new CliError(
     "rate_limited",
-    `${name} is running in the background, and ${blocked(key, name)} cannot run beside it until it ends; ` +
+    `${name} is running in the background, and ${what(refused)} cannot run beside it until it ends; ` +
       (task
         ? `tasks/get with taskId ${task} follows it, tasks/cancel stops it`
         : run
           ? `\`runs show ${run}\` follows it`
           : "its run is not recorded, so wait a while") +
-      `. Call this again once it ends${key === "alone" ? "" : "; other commands run as usual"}`,
+      `. Call this again once it ends${unlessAlone(key)}`,
     {
       reason: "mcp.busy",
       sent: false,
@@ -99,43 +110,44 @@ export const callQueue = ({
   note?: (line: string) => void
 } = {}): CallQueue => {
   const tails = new Map<Lane, Promise<void>>()
-  const holders = new Map<object, { key: string; refusal: CliError }>()
-  const waiting = new Map<(refusal: CliError) => void, string>()
+  const holders = new Map<object, Holder>()
+  const waiting = new Map<(holder: Holder) => void, string>()
   // Every call not `alone` from its arrival until it has settled; an `alone` call waits for those that came first.
   const running = new Set<Promise<void>>()
   // Settles once the `alone` calls queued so far have; a later call of any lane waits for it.
   let gate: Promise<void> = Promise.resolve()
-  const holderFor = (key: string) => [...holders.values()].find((one) => conflicts(key, one.key))
+  const refusalFor = (key: string) => {
+    const holder = [...holders.values()].find((one) => conflicts(key, one.key))
+    return holder ? busy(holder, key) : undefined
+  }
   return {
     run: (name, work, lane = "writes") => {
       const key = keyOf(name, lane)
-      const holder = holderFor(key)
-      if (holder) return Promise.reject(holder.refusal)
+      const refusal = refusalFor(key)
+      if (refusal) return Promise.reject(refusal)
       const entry = {}
       let own: Promise<void> | undefined
       let refused: CliError | undefined
-      let reject: (refusal: CliError) => void = () => {}
+      let reject: (holder: Holder) => void = () => {}
       const cut = new Promise<never>((_, fail) => {
-        reject = (refusal) => {
-          refused = refusal
-          fail(refusal)
+        reject = (holder) => {
+          refused = busy(holder, key)
+          fail(refused)
         }
       })
       waiting.set(reject, key)
       const holds: Holds = (following) => {
-        const refusal = busy(name, key, following)
-        holders.set(entry, { key, refusal })
+        const holder = { name, key, following }
+        holders.set(entry, holder)
         for (const [one, waiter] of waiting)
           if (conflicts(waiter, key)) {
             waiting.delete(one)
-            one(refusal)
+            one(holder)
           }
-        return `Until it ends, ${blocked(key, name)} is refused as busy${key === "alone" ? "" : "; other commands run as usual"}`
+        return `Until it ends, ${what(key)} is refused as busy${unlessAlone(key)}`
       }
-      const before =
-        lane === "alone"
-          ? Promise.all([tails.get("alone"), ...running])
-          : Promise.all([gate, lane === "free" ? undefined : tails.get(lane)])
+      const previous = lane === "alone" ? gate : lane === "free" ? undefined : tails.get(lane)
+      const before = lane === "alone" ? Promise.all([previous, ...running]) : Promise.all([gate, previous])
       const turn = before.then(() => {
         waiting.delete(reject)
         if (refused) throw refused
@@ -145,13 +157,17 @@ export const callQueue = ({
       })
       const late = () =>
         note?.(`${name} was still running ${Math.round(settleMs / 1000)} s after its answer; the next call starts`)
-      const done = turn
+      const ran = turn
         .then(ignore, ignore)
         .then(() => (own ? within(own, settleMs, late) : undefined))
         .catch(ignore)
-        .finally(() => {
+      // A call refused while it waited holds nothing: the calls after it wait only for those before it, or an
+      // `alone` call refused behind a sync would hold every later call until the sync ends.
+      const done = Promise.race([ran, cut.then(ignore, () => Promise.resolve(previous).then(ignore, ignore))]).finally(
+        () => {
           holders.delete(entry)
-        })
+        },
+      )
       if (lane !== "free") tails.set(lane, done)
       if (lane === "alone") gate = done
       else {
@@ -161,8 +177,8 @@ export const callQueue = ({
       return Promise.race([turn, cut])
     },
     refuse: (name, lane = "writes") => {
-      const holder = holderFor(keyOf(name, lane))
-      if (holder) throw holder.refusal
+      const refusal = refusalFor(keyOf(name, lane))
+      if (refusal) throw refusal
     },
     drained: () =>
       within(Promise.all([gate, ...tails.values(), ...running]), settleMs, () =>

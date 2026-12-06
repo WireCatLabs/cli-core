@@ -2,12 +2,16 @@ import { CliError } from "@wirecat/cli-base"
 import { isCliFailure } from "../errors/failures.js"
 import type { MessengerAdapter } from "../ports/messenger.js"
 import type { EventSink } from "../runs/events.js"
+import { writesStopped } from "../sends/guarded.js"
 import { SETTLE_MS } from "./queue.js"
 
 export interface SessionOptions {
   /** Close the connection after this long without a call. */
   idleMs?: number
-  /** Connect again after this long, whatever the traffic, so a long agent session never reads a stale snapshot. */
+  /**
+   * Connect again after this long, so a long agent session never reads a stale snapshot: at the first call that finds
+   * no other call on the connection, since closing it would cut theirs.
+   */
   maxAgeMs?: number
   /** How long a request a call left going after its answer keeps the others waiting (`SETTLE_MS`). */
   settleMs?: number
@@ -109,9 +113,10 @@ class Turns {
  * over any messenger.
  *
  * A command connects once and exits. Here the process outlives the call, so the connection is kept
- * between calls — and dropped after `idleMs` of quiet, after `maxAgeMs` whatever the traffic, and
- * after any failure that may have been the connection's. While a call still uses it, it is dropped
- * only once the last one ends.
+ * between calls — and dropped after `idleMs` of quiet, after `maxAgeMs`, and after any failure that
+ * may have been the connection's. While another call still uses it, it is renewed or dropped only once
+ * the last one ends, since a second connection never opens beside it; a broken one fails those calls
+ * too, and the end of the last one drops it.
  *
  * Requests go out **one at a time**. A client may send read-only calls in parallel, and one connection is
  * not the place to find out whether the messenger minds. The turn is taken per request and per page, not per
@@ -177,7 +182,13 @@ export class MessengerSession {
     try {
       return await this.#run(name, async (events) => {
         const adapter = await this.#hold(events)
-        return body(this.#turned(adapter, events, borrower), () => this.#drop())
+        const out = body(this.#turned(adapter, events, borrower), () => this.#drop())
+        // Ended the moment the body settles, before the run's own bookkeeping: no request slips in meanwhile.
+        const end = () => {
+          borrower.ended = true
+        }
+        out.then(end, end)
+        return out
       })
     } catch (error) {
       if (!(isCliFailure(error) && HARMLESS.has(error.code))) await this.#drop()
@@ -203,18 +214,39 @@ export class MessengerSession {
 
   /** The adapter as one call sees it: each request, and each page it reads, waits for its turn on the connection. */
   #turned(adapter: MessengerAdapter, events: EventSink, borrower: Borrower): MessengerAdapter {
-    const over = () =>
-      new CliError("cancelled", `${borrower.name}: the call ended before this request went out`, { sent: false })
-    const inTurn = async (request: () => unknown): Promise<unknown> => {
-      // A call that already answered never starts a request: a send it still asked for would go out unseen.
-      if (borrower.ended) throw over()
+    // A call that answered, or whose run its deadline or a cancel stopped, never starts a request: a send that waited
+    // for its turn would go out after the client was told it did not.
+    const refuseOver = () => {
+      if (borrower.ended || writesStopped())
+        throw new CliError("cancelled", `${borrower.name}: the call ended before this request went out`, {
+          sent: false,
+        })
+    }
+    const inTurn = async (request: () => unknown, cleanup = false): Promise<unknown> => {
+      if (!cleanup) refuseOver()
       await this.#turns.take(borrower, events)
       try {
-        if (borrower.ended) throw over()
-        const answer = await request()
-        return isAsyncIterable(answer) ? paged(answer) : answer
+        if (!cleanup) refuseOver()
+        return streamed(await request())
       } finally {
         this.#turns.give(borrower)
+      }
+    }
+    // Pages, and a download's bytes, come over the connection after the request answered: each read takes a turn.
+    const streamed = (answer: unknown): unknown => {
+      if (isAsyncIterable(answer)) return paged(answer)
+      const files = (answer as { files?: unknown } | null)?.files
+      if (!Array.isArray(files) || !files.some((file) => typeof file?.bytes === "function")) return answer
+      return {
+        ...(answer as object),
+        files: files.map((file) =>
+          typeof file?.bytes === "function"
+            ? new Proxy(file, {
+                get: (target, key) =>
+                  key === "bytes" ? () => paged(target.bytes.call(target)) : Reflect.get(target, key),
+              })
+            : file,
+        ),
       }
     }
     const paged = (pages: AsyncIterable<unknown>): AsyncIterable<unknown> => ({
@@ -222,9 +254,10 @@ export class MessengerSession {
         const iterator = pages[Symbol.asyncIterator]()
         return {
           next: (...args: [] | [unknown]) => inTurn(() => iterator.next(...args)) as Promise<IteratorResult<unknown>>,
+          // Closing an iterator lets the adapter clean up after itself, even once the call has ended.
           return: (value?: unknown) =>
             (iterator.return
-              ? inTurn(() => iterator.return?.(value))
+              ? inTurn(() => iterator.return?.(value), true)
               : Promise.resolve({ done: true, value })) as Promise<IteratorResult<unknown>>,
           ...(iterator.throw
             ? { throw: (error?: unknown) => inTurn(() => iterator.throw?.(error)) as Promise<IteratorResult<unknown>> }
