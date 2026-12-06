@@ -1,7 +1,6 @@
 import { lookup as dnsLookup } from "node:dns/promises"
+// Types only: a value import of node:http loads undici in every command; `nodeTransport` imports it when it fetches.
 import type { IncomingMessage } from "node:http"
-import { request as httpRequest } from "node:http"
-import { request as httpsRequest } from "node:https"
 import type { LookupFunction } from "node:net"
 import { isIP } from "node:net"
 import { CliError, isCliError } from "@wirecat/cli-base"
@@ -139,9 +138,9 @@ const headerOf = (message: IncomingMessage) => (name: string) => {
 }
 
 /** node's own client, so the connection goes to the checked address and the TLS name stays the page's. */
-export const nodeTransport: PageTransport = ({ url, address, headers, signal }) =>
-  new Promise((resolve, reject) => {
-    const send = url.protocol === "https:" ? httpsRequest : httpRequest
+export const nodeTransport: PageTransport = async ({ url, address, headers, signal }) => {
+  const { request: send } = url.protocol === "https:" ? await import("node:https") : await import("node:http")
+  return new Promise((resolve, reject) => {
     const request = send(url, { method: "GET", headers, signal, agent: false, lookup: pinnedTo(address) }, (message) =>
       resolve({
         status: message.statusCode ?? 0,
@@ -153,6 +152,7 @@ export const nodeTransport: PageTransport = ({ url, address, headers, signal }) 
     request.on("error", reject)
     request.end()
   })
+}
 
 const tooLarge = (limit: number) =>
   new CliError("validation_error", `the page is larger than ${Math.round(limit / 1024 / 1024)} MiB`, {
