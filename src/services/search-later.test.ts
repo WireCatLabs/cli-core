@@ -35,8 +35,21 @@ const fakeIndex = (rows: LaterRow[]): LaterIndex => {
       after(asked)
         .filter((row) => row.chat === asked.chat)
         .slice(0, asked.limit),
+    newestOfSame: async (asked) =>
+      after(asked)
+        .filter((row) =>
+          asked.thread !== undefined
+            ? row.thread === asked.thread
+            : row.title?.toLowerCase() === asked.title?.toLowerCase(),
+        )
+        .at(-1),
   }
 }
+
+const titled = (id: number, days: number, title: string, text: string): LaterRow => ({
+  ...document(id, days, text),
+  title,
+})
 
 const hit = (row: LaterRow) => ({ ref: row.ref, kind: row.kind })
 const NOW = START + 365 * DAY
@@ -108,6 +121,21 @@ describe("search all --later", () => {
     const rows = [booked, document(2, 1, "Xiangyu was closed"), document(3, 2, "Xiangyu again"), ...busy]
     const [first] = await withLater(fakeIndex(rows), [hit(booked)], NOW)
     expect(first?.later).toBeUndefined()
+  })
+
+  it("**puts the newest document under the same title** under an older copy, past 30 days, before rare-term ones", async () => {
+    const first = titled(1, 0, "Rent and deposit notes", "Rent is due on the 13th. Deposit held by Fernley.")
+    const echoes = ["Fernley again", "Fernley deposit"].map((text, n) => document(2 + n, 1 + n, text))
+    const middle = titled(4, 60, "Rent and deposit notes", "Rent is due on the 12th.")
+    const newest = titled(5, 120, "Rent and deposit notes", "Rent is due on the 11th from April.")
+    const [hit1] = await withLater(fakeIndex([first, ...echoes, middle, newest]), [hit(first)], NOW)
+    expect(hit1?.later?.map(({ ref }) => ref)).toEqual(["document:3", "document:5"])
+  })
+
+  it("leaves a short title alone: «Notes» names many documents, not one kept in versions", async () => {
+    const first = titled(1, 0, "Notes", "Parking at gate 4")
+    const [hit1] = await withLater(fakeIndex([first, titled(2, 90, "Notes", "Groceries")]), [hit(first)], NOW)
+    expect(hit1?.later).toBeUndefined()
   })
 
   it("checks only the 20 rarest terms of a hit", async () => {

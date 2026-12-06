@@ -1,5 +1,6 @@
 import { withoutFrontMatter } from "../documents/front-matter.js"
 import { createStemmer, type Stemmer } from "../search/stem.js"
+import { noteIndexText } from "../store/index.js"
 import { fold } from "../store/normalize.js"
 
 /** Words of a query worth finding in a text: no operators, no field names, nothing shorter than three letters. */
@@ -99,17 +100,22 @@ const MAX_EXCERPT = 240
 const bodyLines = (lines: readonly string[]): string[] =>
   lines.filter((line) => line.trim() !== "" && !/^#{1,6}\s/.test(line.trim()))
 
+/** A note's text as one line, front matter and headings left out; `lines` are what it was joined from. */
+const noteLines = (text: string): { lines: string[]; flat: string } => {
+  const all = withoutFrontMatter(text).split("\n")
+  const body = bodyLines(all)
+  const lines = body.length ? body : all
+  return { lines, flat: lines.join(" ").replace(SPACES, " ").trim() }
+}
+
 /** A note hit's excerpt: the whole note when short; else the line holding the query's words, with what follows it. */
 export const noteExcerpt = (text: string, query: string): string => {
   const words = queryWords(query)
   const wanted = new Set(words.map(stemWord))
   const wordsIn = (line: string) =>
     new Set((line.match(/[\p{L}\p{N}]+/gu) ?? []).map(stemWord).filter((stem) => wanted.has(stem))).size
-  const all = withoutFrontMatter(text).split("\n")
-  const body = bodyLines(all)
-  const lines = body.length ? body : all
   // Its first line too: that line often says what it is and with whom.
-  const flat = lines.join(" ").replace(SPACES, " ").trim()
+  const { lines, flat } = noteLines(text)
   if (flat.length <= WHOLE_HIT_CHARS) return flat
   // The line holding the most of the words, in any form; else the first that holds one as typed.
   const counts = lines.map(wordsIn)
@@ -125,6 +131,38 @@ export const noteExcerpt = (text: string, query: string): string => {
     if (next.trim()) excerpt += ` ${next.trim()}`
   }
   return excerpt.slice(0, MAX_EXCERPT)
+}
+
+/**
+ * A little more than a line: the value a question asks for sits inside the best chunk, and a cut that ends before it
+ * sends the agent to open the record (a hit line showed a long document's head 2026-12-05, not the rows it was found by).
+ */
+export const PASSAGE_CHARS = 320
+
+/**
+ * A long note found by meaning: the stretch of its best chunk around the query's words, or that chunk's start, instead
+ * of the note's head. A short note is whole, as `noteExcerpt` gives it. `range` is an offset into `noteIndexText`.
+ */
+export const notePassage = (
+  note: { title: string | null; text: string },
+  range: { start: number; end: number },
+  query: string,
+  { byWords = false }: { byWords?: boolean } = {},
+): string => {
+  if (noteLines(note.text).flat.length <= WHOLE_HIT_CHARS) return noteExcerpt(note.text, query)
+  const indexed = noteIndexText(note.title, note.text)
+  // The text starts after the title, and its front matter is metadata, not what the note says.
+  const head = (note.title ? `${note.title}\n\n`.length : 0) + note.text.length - withoutFrontMatter(note.text).length
+  const start = Math.max(range.start, head)
+  // An enrichment chunk is stored at 0..0, a stretch of no text: the note's own excerpt stands for it.
+  const { flat } = noteLines(`\n${indexed.slice(start, range.end)}`)
+  if (!flat) return noteExcerpt(note.text, query)
+  // A hit the words found too keeps the line that holds them when the best chunk by meaning holds none of them.
+  if (byWords && densestPlace(flat, query, PASSAGE_CHARS) === undefined) return noteExcerpt(note.text, query)
+  const inner = excerpt(flat, query, PASSAGE_CHARS)
+  const before = start > head && !inner.startsWith("…") ? "…" : ""
+  const after = range.end < indexed.length && !inner.endsWith("…") ? "…" : ""
+  return `${before}${inner}${after}`
 }
 
 /** A hit with its excerpt, taken from where the words were found; the text of that place is not passed on. */

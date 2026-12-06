@@ -97,3 +97,88 @@ describe("search all's later records", () => {
     expect(first).not.toHaveProperty("later")
   })
 })
+
+const MAIL: AccountKey = { provider: "email", account: "owner@example.com" }
+
+const mailed = async () => {
+  const store = await openStore({ path: join(mkdtempSync(join(tmpdir(), "search-all-later-mail-")), "store.db") })
+  live.push(store)
+  const accountId = await store.accounts.saveAccount(MAIL, { name: null })
+  const mail = (id: string, day: number, subject: string, bodyText: string) => ({
+    externalId: `<${id}@example.com>`,
+    subject,
+    from: { address: "landlord@example.com", name: "Landlord" },
+    to: [{ address: "owner@example.com", name: null }],
+    sentAt: Date.UTC(2026, 0, day, 9),
+    receivedAt: Date.UTC(2026, 0, day, 9),
+    bodyText,
+  })
+  await store.mail.saveThread({
+    accountId,
+    externalId: "rent",
+    now: Date.UTC(2026, 3, 1),
+    emails: [
+      mail("1", 5, "Rent date", "Your rent is due on the 13th of each month."),
+      mail("2", 95, "Re: Rent date", "From April the payment date moves to the 11th."),
+    ],
+  })
+  await store.searchIndex.upkeep()
+  return store
+}
+
+describe("search all's later records of a document", () => {
+  it("**puts the newest document under the same title**, in any case and spacing, months later", async () => {
+    let now = Date.UTC(2026, 0, 5)
+    const store = await openStore({
+      path: join(mkdtempSync(join(tmpdir(), "search-all-later-doc-")), "store.db"),
+      now: () => now,
+    })
+    live.push(store)
+    const folder = await store.notes.addFolder({ name: "flat" })
+    const save = (path: string, title: string, text: string) =>
+      store.notes.saveFileNote({ folderId: folder.id, path, title, text })
+    await save("a.md", "Договор аренды квартиры", "Платёж тринадцатого числа каждого месяца.")
+    now = Date.UTC(2026, 3, 5)
+    await save("b.md", "договор  аренды КВАРТИРЫ", "С апреля платёж одиннадцатого числа.")
+    await save("c.md", "Договор аренды гаража", "Гараж оплачивается отдельно.")
+    await store.searchIndex.upkeep()
+
+    const [first] = (
+      await searchAll(store, account, {
+        text: "тринадцатого",
+        limit: 1,
+        only: ["notes"],
+        exact: true,
+        now: Date.UTC(2026, 5, 1),
+      })
+    ).items
+
+    expect(first?.title).toBe("Договор аренды квартиры")
+    expect(first).toHaveProperty("later", [
+      expect.objectContaining({ excerpt: "С апреля платёж одиннадцатого числа." }),
+    ])
+  })
+})
+
+describe("search all's later records of mail", () => {
+  it("**puts the thread's newest mail under an older one**, however many weeks later it came", async () => {
+    const items = (
+      await searchAll(await mailed(), MAIL, {
+        text: "rent due 13th",
+        limit: 1,
+        only: ["mail"],
+        exact: true,
+        now: Date.UTC(2026, 5, 1),
+      })
+    ).items
+    expect(items[0]?.text).toContain("due on the 13th")
+    expect(items[0]).toHaveProperty("later", [
+      {
+        ref: "msg:email/owner%40example.com/rent/%3C2%40example.com%3E",
+        kind: "message",
+        timestamp: "2026-04-05T09:00:00.000Z",
+        excerpt: "Re: Rent date From April the payment date moves to the 11th.",
+      },
+    ])
+  })
+})

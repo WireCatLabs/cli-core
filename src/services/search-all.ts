@@ -38,6 +38,7 @@ import { importAccounts, notesScopeOf, searchNotes } from "./notes-search.js"
 import { searchBusiness } from "./search-all-business.js"
 import { type CodeHitKind, codeLane } from "./search-all-code.js"
 import { type MeetingAccountCoverage, type MeetingSearchItem, meetingLane } from "./search-all-meetings.js"
+import { newerFirst } from "./search-all-newer.js"
 import { type HeldPeriods, heldPeriodsOf } from "./search-all-periods.js"
 import {
   type Named,
@@ -50,6 +51,7 @@ import {
 } from "./search-all-person.js"
 import {
   contentWords,
+  FAIR_DEPTH,
   fusedLane,
   insidePeriodFirst,
   meaningWordsOf,
@@ -490,7 +492,7 @@ export const searchAll = async (
   // Each resource is read deep enough for the merged page, then the merge is cut; a named period reads deeper, so a
   // hit inside it can move up from below the page.
   const window = offset + request.limit
-  const depth = Math.max(window, period ? PERIOD_DEPTH : 0, request.harder ? HARDER_CANDIDATES : 0)
+  const depth = Math.max(window, FAIR_DEPTH, period ? PERIOD_DEPTH : 0, request.harder ? HARDER_CANDIDATES : 0)
   const chosen =
     request.source === undefined
       ? { only: request.only ?? RESOURCES_SEARCHED, scope: request.scope, skipped: [] }
@@ -961,7 +963,7 @@ export const searchAll = async (
         command: [command, "store migrate"].filter(Boolean).join(" "),
       }
     : undefined
-  const merged = oneList(await withMeetingDocuments(store, lists, meetingAccountsRead), cosines, !discover)
+  const merged = newerFirst(oneList(await withMeetingDocuments(store, lists, meetingAccountsRead), cosines, !discover))
   const found = new Map(merged.map((item) => [item.ref, item]))
   const top = personHits.map((item) => found.get(item.ref) ?? item)
   const refs = new Set(top.map(({ ref }) => ref))

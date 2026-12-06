@@ -290,3 +290,52 @@ describe("an import-only account's documents", () => {
     expect(one.items.map(({ title, found_by }) => [title, found_by])).toEqual([["Call transcript", ["meaning"]]])
   })
 })
+
+describe("a long note found by meaning", () => {
+  const filler = (word: string) => `${word} went on as usual that week. `.repeat(60)
+  const text = [filler("Breakfast"), "The rent is due on the 11th of each month from April.", filler("Laundry")].join(
+    "\n",
+  )
+
+  it("**shows the passage of its best chunk**, where the asked value is, not the note's head", async () => {
+    const store = await seeded([{ title: "Flat notes", text }])
+    await vectors(store, (chunk) => chunk.includes("rent is due"))
+
+    const [hit] = (await search(store, "when do I pay the landlord")).items
+
+    expect(hit?.found_by).toEqual(["meaning"])
+    expect(hit?.excerpt).toContain("The rent is due on the 11th of each month from April.")
+    expect(hit?.excerpt.length).toBeLessThanOrEqual(322)
+    expect(hit?.excerpt.startsWith("…")).toBe(true)
+  })
+
+  it("leaves the front matter out of a passage from the note's first chunk", async () => {
+    const front = `---\nreviewer: Hidden Name\n---\n${text}`
+    const store = await seeded([{ title: "Flat notes", text: front }])
+    await vectors(store, (chunk) => chunk.includes("reviewer"))
+
+    const [hit] = (await search(store, "when do I pay the landlord")).items
+
+    expect(hit?.excerpt).not.toContain("reviewer")
+    expect(hit?.excerpt.startsWith("Breakfast went on")).toBe(true)
+  })
+
+  it("keeps the line the words matched when the best chunk by meaning holds none of them", async () => {
+    const store = await seeded([{ title: "Flat notes", text }])
+    await vectors(store, (chunk) => chunk.includes("Laundry") && !chunk.includes("rent"))
+
+    const [hit] = (await search(store, "rent")).items
+
+    expect(hit?.found_by).toEqual(["words", "meaning"])
+    expect(hit?.excerpt).toContain("The rent is due on the 11th")
+  })
+
+  it("keeps a short note whole", async () => {
+    const store = await seeded([{ title: "Flat", text: "Breakfast first. The rent is due on the 11th." }])
+    await vectors(store)
+
+    const [hit] = (await search(store, "when do I pay the landlord")).items
+
+    expect(hit?.excerpt).toBe("Breakfast first. The rent is due on the 11th.")
+  })
+})
