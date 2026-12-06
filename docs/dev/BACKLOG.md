@@ -23,6 +23,12 @@ None open.
 
 ## Next (P2)
 
+- **CORE-75** · P2 · A re-import that renames an identity never undoes the name-rule merge the old name made, and the
+  person keeps the name it got at creation. Seen on a benchmark Slack export that named three colleagues after the
+  owner: after the corrected export, two still sat on a "Jackie Drummond" person by `same-name-namesakes`. Undo a
+  rule-made name merge whose name no longer fits (needs its own review: the owner's 2026-12-03 ruling on namesakes).
+  Today's fix is `account remove --delete-data`, then import again. `src/store/sqlite/person-match-scan.ts`
+  (`scanMatches`).
 - **CORE-68** · P2 · 🟡 `meetings passage --format text|markdown` prints the reader's `content` with no untrusted
   marks in a scheduled agent's run. cli-core has `passageForRun` (`src/cli/meeting-passage-text.ts`); left: zoom-cli
   prints it from the command's `output` (`src/store-commands.ts:131`, `buffer(result.content)`) after a release.

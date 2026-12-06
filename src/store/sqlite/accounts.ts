@@ -9,6 +9,7 @@ import { mergeSql } from "./merged-persons.js"
 import type { StoreContext } from "./open.js"
 import { accounts } from "./schema.js"
 import { forgetErasedTestData } from "./test-people.js"
+import { dropUnusedVectors } from "./vector-index.js"
 
 /**
  * An account's row, made on first sight; a name only replaces what was known when there is one. `startScope` is the
@@ -192,13 +193,28 @@ export const referencesTo = (
       return `SELECT ${column} AS id FROM "${String(row.tbl)}"${among === undefined ? "" : ` WHERE${within(column)}`}`
     })
   const type = table === "identities" ? "identity" : "person"
-  const pointers = pointerPairs(database).map(
-    ({ table: tbl, pointer }) =>
-      `SELECT ${pointer}_id AS id FROM "${tbl}" WHERE ${pointer}_type = '${type}'` +
-      (among === undefined ? "" : ` AND${within(`${pointer}_id`)}`),
-  )
+  const pointers = pointerPairs(database)
+    .filter(({ table: tbl }) => !skip.has(tbl))
+    .map(
+      ({ table: tbl, pointer }) =>
+        `SELECT ${pointer}_id AS id FROM "${tbl}" WHERE ${pointer}_type = '${type}'` +
+        (among === undefined ? "" : ` AND${within(`${pointer}_id`)}`),
+    )
   return [...keys, ...pointers].join(" UNION ")
 }
+
+/** A person's own search chunk is cut from the person, so it never keeps them; it goes with them. */
+const PERSON_OWN = new Set([...OWN, "chunks"])
+
+/**
+ * Whether the owner or an agent put the identity on the person: by its link, or by a move the link does not name (a
+ * re-mapped import keeps its link's author). Any other author is a CLI, an import or a rule, which nobody decided.
+ */
+const decidedOn = (identity: string, person: string): string =>
+  `EXISTS (SELECT 1 FROM identity_links d WHERE d.identity_id = ${identity} AND d.person_id = ${person}
+    AND (d.author = 'owner' OR d.author LIKE 'agent:%'))
+  OR EXISTS (SELECT 1 FROM identity_link_events v WHERE v.identity_id = ${identity} AND v.to_person_id = ${person}
+    AND (v.author = 'owner' OR v.author LIKE 'agent:%'))`
 
 export const unreferenced = (database: CacheDatabase, table: "identities"): Set<number> =>
   new Set(
@@ -211,29 +227,40 @@ export const unreferenced = (database: CacheDatabase, table: "identities"): Set<
   )
 
 /**
- * People only the purged account had seen go with it. An identity stays while anything else points at it
- * (another account, a tag, a note, a link), or while its person is kept: the owner, a person something
- * points at, or one linked to an identity that stays. An identity also stays while a person it was merged out of is
- * pointed at, so that person stays merged away and its references keep meaning the person it is now. A person the
- * identity was merged out of goes too, unless another identity's move or anything else still points at it.
+ * People only the purged account had seen go with it. An identity the owner or an agent put on its person, or one
+ * still on the person ingest made for it, stays while the person is kept (the owner, a person something points at,
+ * or one linked to an identity that stays) if the owner or an agent put any identity on that person. Otherwise an
+ * identity stays only on the owner as the owner's first, or as the first identity of a person something points at
+ * that would keep no other. Any other merge, by a name, an address or an account, goes, so an account imported again
+ * with corrected names is matched afresh. An identity also stays while a person it was merged out of is pointed at,
+ * so that person stays merged away and its references keep meaning the person it is now. A person the identity was
+ * merged out of goes too, unless another identity's move or anything else still points at it.
  */
 export const dropOrphanPeople = (database: CacheDatabase, unseenBefore: Set<number>) => {
   const orphans = [...unreferenced(database, "identities")].filter((id) => !unseenBefore.has(id))
   if (orphans.length === 0) return
   const ids = JSON.stringify(orphans)
-  const personRefs = referencesTo(database, "persons", OWN)
+  const personRefs = referencesTo(database, "persons", PERSON_OWN)
+  const pointedAt = `p.id IN (SELECT id FROM (${personRefs}) WHERE id IS NOT NULL)`
+  const othersStay = `EXISTS (SELECT 1 FROM identity_links o WHERE o.person_id = p.id
+    AND o.identity_id NOT IN (SELECT value FROM json_each(?)))`
+  const someoneDecided = `EXISTS (SELECT 1 FROM identity_links k WHERE k.person_id = p.id
+    AND (${decidedOn("k.identity_id", "p.id")}))`
+  const first = `l.identity_id = (SELECT f.identity_id FROM identity_links f WHERE f.person_id = p.id
+    ORDER BY f.method = 'initial' DESC, f.created_at, f.identity_id LIMIT 1)`
   const kept = new Set(
     database
       .prepare(
         `SELECT DISTINCT l.identity_id AS id FROM identity_links l JOIN persons p ON p.id = l.person_id
-          WHERE l.identity_id IN (SELECT value FROM json_each(?)) AND (p.owner <> 0
-            OR p.id IN (SELECT id FROM (${personRefs}) WHERE id IS NOT NULL)
+          WHERE l.identity_id IN (SELECT value FROM json_each(?)) AND (
+            ((l.method = 'initial' OR ${decidedOn("l.identity_id", "p.id")}) AND ${someoneDecided}
+              AND (p.owner <> 0 OR ${pointedAt} OR ${othersStay}))
+            OR (l.method = 'initial' AND p.owner <> 0)
+            OR (${pointedAt} AND NOT ${othersStay} AND ${first})
             OR EXISTS (SELECT 1 FROM identity_link_events e WHERE e.identity_id = l.identity_id AND ${mergeSql("e")}
-              AND e.from_person_id IN (SELECT id FROM (${personRefs}) WHERE id IS NOT NULL))
-            OR EXISTS (SELECT 1 FROM identity_links o WHERE o.person_id = p.id
-              AND o.identity_id NOT IN (SELECT value FROM json_each(?))))`,
+              AND e.from_person_id IN (SELECT id FROM (${personRefs}) WHERE id IS NOT NULL)))`,
       )
-      .all(ids, ids)
+      .all(ids, ids, ids)
       .map(({ id }) => Number(id)),
   )
   const gone = JSON.stringify(orphans.filter((id) => !kept.has(id)))
@@ -253,13 +280,23 @@ export const dropOrphanPeople = (database: CacheDatabase, unseenBefore: Set<numb
   forgetErasedLinks(database)
   forgetErasedSplits(database)
   forgetErasedTestData(database)
-  database
+  const erased = database
     .prepare(
       `DELETE FROM persons WHERE id IN (SELECT value FROM json_each(?)) AND owner = 0
         AND NOT EXISTS (SELECT 1 FROM identity_links l WHERE l.person_id = persons.id)
         AND CAST(id AS TEXT) NOT IN (SELECT json_extract(payload, '$.person') FROM proposed_actions
           WHERE kind = 'identity_split')
-        AND id NOT IN (SELECT id FROM (${referencesTo(database, "persons", new Set(["identity_links"]))}) WHERE id IS NOT NULL)`,
+        AND id NOT IN (SELECT id FROM (${referencesTo(database, "persons", new Set(["identity_links", "chunks"]))}) WHERE id IS NOT NULL)
+        RETURNING id`,
     )
-    .run(JSON.stringify(persons))
+    .all(JSON.stringify(persons))
+    .map(({ id }) => Number(id))
+  const released = database
+    .prepare(
+      "DELETE FROM chunks WHERE chunkable_type = 'person' AND chunkable_id IN (SELECT value FROM json_each(?)) " +
+        "RETURNING content_hash AS hash",
+    )
+    .all(JSON.stringify(erased))
+    .map(({ hash }) => String(hash))
+  dropUnusedVectors(database, released)
 }
