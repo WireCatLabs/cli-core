@@ -135,6 +135,8 @@ describe("issues list in the tracker's own words", () => {
     expect(keys(await cli("issues", "list", 'repo:"octo-org/app"'))).toEqual(["octo-org/app#806", "octo-org/app#7"])
     expect(keys(await cli("issues", "list", 'team:"octo-org/docs"'))).toEqual(["octo-org/docs#7"])
     expect(keys(await cli("issues", "list", "is:closed"))).toEqual(["ENG-3"])
+    expect(keys(await cli("issues", "list", "is:closed", "type:completed"))).toEqual(["ENG-3"])
+    await expect(cli("issues", "list", "is:open", "type:completed")).rejects.toThrow(/name no state type in common/)
     expect(keys(await cli("issues", "list", "is:open", "label:Bug"))).toEqual(["ENG-1"])
     expect(keys(await cli("issues", "list", "updated>=2026-11-15"))).toEqual(["octo-org/app#806"])
     expect(keys(await cli("issues", "list", "created<2026-10-20"))).toEqual([

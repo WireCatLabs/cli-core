@@ -185,12 +185,13 @@ const notAnIssue = async (
     if (change) return `${reference} is a ${changes.one}, not an issue; see ${changes.many} show ${reference}`
   }
   if (container?.includes("/")) {
-    const teams = await run.store.tracker.list(run.account, "team", { limit: 20 })
+    const teams = await run.store.tracker.list(run.account, "team", { limit: 500 })
     const keys = teams.items.map(({ record }) => (record as TrackerRecords["team"]).key ?? record.externalId)
-    if (!keys.some((key) => key.toLowerCase() === container.toLowerCase()))
+    const shown = keys.slice(0, 20)
+    if (!teams.hasMore && !keys.some((key) => key.toLowerCase() === container.toLowerCase()))
       return (
         `no ${team.one} ${container} in the copy` +
-        (keys.length ? `; it holds ${keys.join(", ")}${teams.hasMore ? " and more" : ""}` : "") +
+        (shown.length ? `; it holds ${shown.join(", ")}${keys.length > shown.length ? " and more" : ""}` : "") +
         `; see ${team.many} list`
       )
   }
@@ -198,7 +199,7 @@ const notAnIssue = async (
 }
 
 export const issueOf = async (run: TrackerRun, reference: string, team: TrackerWords, changes?: TrackerWords) => {
-  const found = await trackerIssueNamed(run.store, run.account, reference)
+  const found = await trackerIssueNamed(run.store, run.account, reference, { loose: true })
   if (!found) throw new InvalidArgumentError(await notAnIssue(run, reference, team, changes))
   return found
 }

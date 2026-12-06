@@ -14,12 +14,15 @@ export const trackerIssueSource = (externalId: string): string => `tracker:issue
 
 /**
  * An issue of the account's copy, deleted or not, by what a person or an agent passes: its id, its key in any case
- * (`ENG-12`, `owner/repo#12`), or the `tracker:` ref `search all` printed for it or for one of its comments.
+ * (`ENG-12`, `owner/repo#12`), or the `tracker:` ref `search all` printed for it or for one of its comments. `loose`,
+ * for a read only: also its number, its container's short name with the number, or its web address, when one issue
+ * matches; a write keeps to the whole key, as the number may belong to a container the copy does not hold.
  */
 export const trackerIssueNamed = async (
   store: MessageStore,
   account: AccountKey,
   reference: string,
+  { loose: looseAllowed = false }: { loose?: boolean } = {},
 ): Promise<TrackerItem<"issue"> | undefined> => {
   const named = trackerReferenceOf(reference, account, ["issue", "comment"])
   if (named?.kind === "comment") {
@@ -29,7 +32,7 @@ export const trackerIssueNamed = async (
   if (named) return store.tracker.get(account, "issue", named.id)
   const exact =
     (await store.tracker.get(account, "issue", reference)) ?? (await store.tracker.issueByKey(account, reference))
-  if (exact) return exact
+  if (exact || !looseAllowed) return exact
   const loose = looseIssueReference(reference)
   if (!loose) return undefined
   const found = await store.tracker.issuesLoosely(account, loose, MOST_CANDIDATES + 1)

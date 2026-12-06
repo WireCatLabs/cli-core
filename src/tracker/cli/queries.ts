@@ -58,12 +58,19 @@ export const ISSUE_TIMES = ["created", "updated", "closed"] as const
 const timeField = (name: string, example: string, relation: string) =>
   nativeField({ name, type: "time", operators: ["term", "range"], example, relation })
 
+/** A tracker's own field word (`field: "milestone"`) must not hide a field the query already has. */
+const distinct = <Field extends { name: string }>(fields: Field[]): Field[] => {
+  const twice = fields.find((one, at) => fields.findIndex((other) => other.name === one.name) !== at)
+  if (twice) throw new Error(`issues list query: the field ${twice.name} is named twice; pick another words field`)
+  return fields
+}
+
 /** What `issues list` narrows by: each by its name or the tracker's id, as `issues show` and the lists name them. */
 export const issuesQuery = (words: Record<"team" | "sprint", TrackerWords>, milestones: boolean) =>
   ({
     entity: "tracker_issue",
     backend: "native",
-    fields: [
+    fields: distinct([
       termField(fieldOf("team", words), "kw", exampleOf("team", words, "ENG"), {
         relation: `the ${words.team.one}'s name, key or id, as ${words.team.many} list shows it`,
       }),
@@ -104,7 +111,7 @@ export const issuesQuery = (words: Record<"team" | "sprint", TrackerWords>, mile
       timeField("updated", "updated>=7d", "last changed in this time"),
       timeField("closed", "closed:[2026-11-23 TO 2026-11-29]", "done or canceled in this time"),
       ARCHIVED,
-    ],
+    ]),
   }) satisfies QueryRegistry
 
 const DONE = new Set<string>(["completed", "canceled", "duplicate"])

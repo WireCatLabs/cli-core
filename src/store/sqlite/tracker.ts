@@ -807,7 +807,9 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
       const accountId = findAccountPk(context, key)
       if (accountId === undefined || (endings.length === 0 && url === undefined)) return []
       const ends = endings.map(() => "substr(t.key_folded, -length(?)) = upper(?)")
-      const where = [...ends, ...(url === undefined ? [] : ["json_extract(t.data, '$.url') = ?"])].join(" OR ")
+      const where = [...ends, ...(url === undefined ? [] : ["lower(json_extract(t.data, '$.url')) = lower(?)"])].join(
+        " OR ",
+      )
       return database
         .prepare(
           `SELECT ${COLUMNS} FROM tracker_items t WHERE t.account_id = ? AND t.kind = 'issue' ` +

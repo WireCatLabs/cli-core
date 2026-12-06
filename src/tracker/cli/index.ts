@@ -13,7 +13,7 @@ import { listQuery, nativeTermLists, searchText, timeBounds, typedQuery, withQue
 import { commandAt, lineOf, nextStep, rootOf } from "../../cli/steps.js"
 import { formerEmbedOption, modelMissing } from "../../cli/sync-meaning.js"
 import { aheadOf } from "../../domain/moment.js"
-import { TRACKER_KINDS, type TrackerKind, type TrackerRecords } from "../../domain/tracker.js"
+import { type StateType, TRACKER_KINDS, type TrackerKind, type TrackerRecords } from "../../domain/tracker.js"
 import { chosenTextModel } from "../../embeddings/models.js"
 import { count, text } from "../../entities/fields.js"
 import type { AppIdentity } from "../../ports/app.js"
@@ -650,10 +650,15 @@ const addTrackerCommandsDefinition = (program: Command, options: TrackerCommandO
     }
     if ([...lists.values()].flat().some((one) => one.operator !== "term" && one.operator !== "phrase"))
       throw new InvalidArgumentError("issues list takes field:value terms, each one whole value")
-    const types = stateTypesOf((lists.get("type") ?? []).map((one) => one.value.toLowerCase()))
+    const typed = stateTypesOf((lists.get("type") ?? []).map((one) => one.value.toLowerCase()))
+    const kinds: StateType[] = []
     for (const one of lists.get("is") ?? [])
-      for (const type of IS_TYPES[one.value.toLowerCase()] ?? []) types.push(type)
+      for (const type of IS_TYPES[one.value.toLowerCase()] ?? []) kinds.push(type)
     lists.delete("is")
+    // type: and is: together narrow each other, as two different fields do.
+    const types = typed.length && kinds.length ? typed.filter((type) => kinds.includes(type)) : [...typed, ...kinds]
+    if (typed.length && kinds.length && types.length === 0)
+      throw new InvalidArgumentError("type: and is: name no state type in common; drop one of them")
     const terms = new Map(
       [...lists].filter(([field]) => field !== "type").map(([field, [one]]) => [field, one?.value as string]),
     )

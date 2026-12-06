@@ -727,7 +727,8 @@ export const serviceApiCommand = (options: ServiceApiOptions): Command => {
           )
         }
       const { value, missing } = printable(answer)
-      refuseAbsentFields(command, value, { list: false, removed: missing })
+      // A write has been sent: refusing its answer now would read as a failure and invite sending it again.
+      if (read) refuseAbsentFields(command, value, { list: false, removed: missing })
       renderAnswer(command, outputFor(command), itemOf(value, { missing }))
     },
   })
