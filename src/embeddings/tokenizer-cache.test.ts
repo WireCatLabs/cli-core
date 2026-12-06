@@ -98,16 +98,19 @@ it("keeps one cache when the same engine install is seen under another path", ()
   expect(read).toHaveBeenCalledTimes(4)
 })
 
-// Root writes into a read-only folder anyway.
-it.skipIf(process.getuid?.() === 0)("loads from a model folder it cannot write to, leaving no cache behind", () => {
-  const folder = bpeFolder()
-  chmodSync(folder, 0o555)
-  try {
-    expect(ids(loadTokenizer(Tokenizer, folder, engineFolder("0.2.0")))).toEqual(
-      ids(new Tokenizer(JSON.parse(readFileSync(join(folder, "tokenizer.json"), "utf8")), {})),
-    )
-    expect(readdirSync(folder).sort()).toEqual(["tokenizer.json", "tokenizer_config.json"])
-  } finally {
-    chmodSync(folder, 0o755)
-  }
-})
+// Root writes into a read-only folder anyway, and Windows ignores a folder's mode.
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "loads from a model folder it cannot write to, leaving no cache behind",
+  () => {
+    const folder = bpeFolder()
+    chmodSync(folder, 0o555)
+    try {
+      expect(ids(loadTokenizer(Tokenizer, folder, engineFolder("0.2.0")))).toEqual(
+        ids(new Tokenizer(JSON.parse(readFileSync(join(folder, "tokenizer.json"), "utf8")), {})),
+      )
+      expect(readdirSync(folder).sort()).toEqual(["tokenizer.json", "tokenizer_config.json"])
+    } finally {
+      chmodSync(folder, 0o755)
+    }
+  },
+)
