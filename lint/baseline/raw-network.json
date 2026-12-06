@@ -3,7 +3,9 @@
   "src/calendar/feeds.ts fetch",
   "src/fetch/page.ts node:http",
   "src/fetch/page.ts node:https",
+  "src/http/listen.ts node:http",
   "src/models/endpoint.ts fetch",
+  "src/oauth/authorize.ts node:http",
   "src/services/archive.ts fetch",
   "src/services/project-gathering.ts fetch"
 ]

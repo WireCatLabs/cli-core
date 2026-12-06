@@ -1,4 +1,5 @@
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
+// Types only: a value import of node:http builds its ES module face, which loads undici in every command.
+import type { IncomingMessage, ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
 import { pipeline, Readable } from "node:stream"
 
@@ -67,11 +68,12 @@ const send = async (response: Response, outgoing: ServerResponse) => {
  * Binds `host` only — never every interface: the public address is the owner's tunnel.
  * `close` ends open streams too, so the process can exit.
  */
-export const listen = (
+export const listen = async (
   handle: Handle,
   { host, port, maxBody = MAX_BODY }: { host: string; port: number; maxBody?: number },
-): Promise<Listening> =>
-  new Promise((resolve, reject) => {
+): Promise<Listening> => {
+  const { createServer } = await import("node:http")
+  return new Promise((resolve, reject) => {
     const server = createServer((incoming, outgoing) => {
       const gone = new AbortController()
       // Closing before the answer is written is a client that went away; a finished answer is not.
@@ -100,3 +102,4 @@ export const listen = (
       })
     })
   })
+}

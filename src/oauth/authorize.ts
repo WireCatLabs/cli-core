@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto"
-import { createServer, type RequestListener } from "node:http"
+// Types only: a value import of node:http builds its ES module face, which loads undici in every command.
+import type { RequestListener } from "node:http"
 import { CliError, isCliError } from "@wirecat/cli-base"
 import type { OAuthProvider } from "./provider.js"
 
@@ -43,6 +44,7 @@ export const authorize = async (options: AuthorizeOptions): Promise<Authorizatio
     isCliError(options.signal?.reason)
       ? options.signal.reason
       : new CliError("cancelled", `${provider.name} sign-in was cancelled`)
+  const { createServer } = await import("node:http")
   if (options.signal?.aborted) throw cancelled()
   const { codeVerifier, codeChallenge } = pkce()
   const paste = new AbortController()
