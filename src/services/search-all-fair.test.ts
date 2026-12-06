@@ -80,6 +80,17 @@ describe("search all's first page across kinds", () => {
     expect(refs(oneList([[...lane, phrase]], cosines, true))).toEqual(["meeting:0", "meeting:2", "meeting:1"])
   })
 
+  it("**keeps a source's own order at its head**: its best leads its own hits that meaning scored higher", () => {
+    const cosines = new Map<string, number>([
+      ["message:0", 0.5],
+      ["message:1", 0.75],
+    ])
+    const words = hit("message", "message:0", { foundBy: ["words", "meaning"] })
+    const meaning = hit("message", "message:1")
+
+    expect(refs(oneList([[words, meaning]], cosines, true))).toEqual(["message:0", "message:1"])
+  })
+
   it("**does not lead with a source's best hit far under the best cosine**", () => {
     const cosines = new Map<string, number>()
     const documents = listOf("document", [0.8, 0.79], cosines)

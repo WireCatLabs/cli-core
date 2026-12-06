@@ -128,7 +128,7 @@ export const oneList = (lists: SearchAllItem[][], cosines: Map<string, number>, 
   const place = new Map<string, Placed>()
   const gain = (item: SearchAllItem) =>
     everyWord && item.foundBy?.some((by) => by !== "meaning") ? EVERY_WORD_GAIN : 0
-  for (const list of lists) {
+  for (const [lane, list] of lists.entries()) {
     let above = Number.NEGATIVE_INFINITY
     // A hit only words found never passes a hit its source ranked above it that words found too: both hold the
     // words, and meaning agrees with the other. A stem match («instalment» for «installer») stood above the version
@@ -141,18 +141,26 @@ export const oneList = (lists: SearchAllItem[][], cosines: Map<string, number>, 
       const cosine = own === undefined ? Math.min(above + gain(item), wordsFloor) : own + gain(item)
       if (gain(item) && Number.isFinite(cosine)) wordsFloor = Math.min(wordsFloor, cosine)
       const held = place.get(key)
-      if (!held || rank < held.rank) place.set(key, { item, rank, cosine })
+      if (!held || rank < held.rank) place.set(key, { item, rank, cosine, lane })
     })
   }
   const placed = [...place.values()]
-  const best = placed.reduce((most, { cosine }) => Math.max(most, cosine), Number.NEGATIVE_INFINITY)
-  const head = ({ rank, cosine }: Placed) => (rank === 0 && leads(cosine, best) ? 0 : 1)
+  // A source's best is measured against the other sources: its own lower hits ranked under it, and the order it
+  // gave (words and meaning agreeing over meaning alone) stands.
+  const bestOf = new Map<number, number>()
+  for (const { lane, cosine } of placed) bestOf.set(lane, Math.max(bestOf.get(lane) ?? cosine, cosine))
+  const others = (lane: number) =>
+    [...bestOf].reduce(
+      (most, [other, cosine]) => (other === lane ? most : Math.max(most, cosine)),
+      Number.NEGATIVE_INFINITY,
+    )
+  const head = ({ rank, cosine, lane }: Placed) => (rank === 0 && leads(cosine, others(lane)) ? 0 : 1)
   return fairBlocks(placed.sort((a, b) => head(a) - head(b) || b.cosine - a.cosine || a.rank - b.rank)).map(
     ({ item }) => item,
   )
 }
 
-type Placed = { item: SearchAllItem; rank: number; cosine: number }
+type Placed = { item: SearchAllItem; rank: number; cosine: number; lane: number }
 
 /**
  * How far under the list's best cosine a source's best hit may be and still lead the page, and how close another
