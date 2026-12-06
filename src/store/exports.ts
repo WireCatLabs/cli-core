@@ -39,7 +39,19 @@ export type { ChatActivityCount } from "./sqlite/chat-activity-counts.js"
 export type { ChatRekey, ChatRekeys } from "./sqlite/chat-rekey.js"
 export { CHAT_COLUMNS, TRACKED_CHAT_COLUMNS, titlePart } from "./sqlite/chats.js"
 export { storeClients } from "./sqlite/clients.js"
-export type { CodeHit, CodeSearch } from "./sqlite/code.js"
+export type {
+  CodeChangeFilter,
+  CodeHistoryReach,
+  CodeHit,
+  CodeListedChange,
+  CodeListedRelease,
+  CodeListedRevision,
+  CodeListPage,
+  CodeReleaseFilter,
+  CodeRevisionFilter,
+  CodeSearch,
+  CodeWindow,
+} from "./sqlite/code.js"
 export {
   CHAT_LIST_KEY,
   type ChatCompleteness,

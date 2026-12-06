@@ -11,13 +11,17 @@ import {
   type CodeWordIndex,
   changeByExternalIdSql,
   changeByNumberSql,
+  changesListSql,
   changesOfRevisionSql,
   codeWordHitsSql,
+  identitiesSql,
   releaseByTagSql,
+  releasesListSql,
   repositoriesByShortNameSql,
   repositoryByNameSql,
   revisionSql,
   revisionsByPrefixSql,
+  revisionsListSql,
 } from "./sqlite/code-queries.js"
 
 // Plans, not cost (WC-TEST-20): what a plan costs at scale is measured in cli-testing, never here.
@@ -551,6 +555,104 @@ describe("the questions' routes", () => {
     expectSearches(query, [["code_revision_files", "code_revision_files_by_path", "repository_id=? AND path=?"]])
     expect(rows(query).length).toBeGreaterThan(0)
     expect(rows(query)).toEqual(unindexed(query))
+  })
+})
+
+describe("the lists' routes", () => {
+  const page = { limit: 1_000, offset: 0 }
+  const scope = () => ({ accountId: seeded.accounts.a, ...page })
+  const ids = (query: CodeSql) => rows(query).map((row) => Number(row.id))
+
+  it("changes of a repository by state, newest change first", () => {
+    const query = changesListSql({ ...scope(), repositoryIds: [seeded.repositories.app], states: ["open"] })
+    expectSearches(query, [["x", "code_changes_by_status", "repository_id=? AND status=?"]])
+    const found = rows(query)
+    expect(found.length).toBeGreaterThan(0)
+    expect(found.every((row) => row.status === "open")).toBe(true)
+    const times = found.map((row) => Number(row.external_updated_at))
+    expect(times).toEqual([...times].sort((a, b) => b - a))
+    expect(found).toEqual(unindexed(query))
+  })
+
+  it("changes of an author over every repository, and merged in a window", () => {
+    const repositoryIds = [seeded.repositories.app, seeded.repositories.web]
+    const byAuthor = changesListSql({ ...scope(), repositoryIds, authorIds: [seeded.me] })
+    expectSearches(byAuthor, [["x", "code_changes_by_author", "author_identity_id=?"]])
+    expect(ids(byAuthor).length).toBeGreaterThan(0)
+    expect(rows(byAuthor)).toEqual(unindexed(byAuthor))
+    const at = Number(one("SELECT max(merged_at) AS at FROM code_changes").at)
+    const merged = changesListSql({ ...scope(), repositoryIds, merged: { from: at - 30 * 86_400_000, until: at } })
+    expectSearches(merged, [["x", "code_changes_by_merged", "account_id=? AND merged_at>? AND merged_at<?"]])
+    expect(ids(merged).length).toBeGreaterThan(0)
+    expect(rows(merged)).toEqual(unindexed(merged))
+  })
+
+  it("revisions of a repository in a window, and of an author", () => {
+    const at = Number(one("SELECT max(committed_at) AS at FROM code_revisions").at)
+    const inWindow = revisionsListSql({
+      ...scope(),
+      repositoryIds: [seeded.repositories.app],
+      committed: { from: at - 30 * 86_400_000 },
+    })
+    expectSearches(inWindow, [["x", "code_revisions_by_time", "repository_id=? AND committed_at>?"]])
+    expect(ids(inWindow).length).toBeGreaterThan(0)
+    expect(rows(inWindow)).toEqual(unindexed(inWindow))
+    const byAuthor = revisionsListSql({ ...scope(), repositoryIds: [seeded.repositories.app], authorIds: [seeded.me] })
+    expectSearches(byAuthor, [["x", "code_revisions_by_author", "author_identity_id=?"]])
+    expect(rows(byAuthor)).toEqual(unindexed(byAuthor))
+  })
+
+  it("revisions under a path by their own files and by the files of the changes that hold or merged as them", () => {
+    const query = revisionsListSql({ ...scope(), repositoryIds: [seeded.repositories.app], path: "src/auth" })
+    expectSearches(query, [
+      ["f", "code_revision_files_by_path", "repository_id=? AND path>? AND path<?"],
+      ["g", "code_change_files_by_path", "repository_id=? AND path>? AND path<?"],
+    ])
+    const found = ids(query)
+    expect(found.length).toBeGreaterThan(0)
+    expect(rows(query)).toEqual(unindexed(query))
+    const own = new Set(
+      filesOf(seeded.repositories.app)
+        .filter(({ path }) => path.startsWith("src/auth/"))
+        .map(({ revision }) => revision),
+    )
+    expect(filesOf(seeded.repositories.app).some(({ path }) => path.startsWith("src/auth0/"))).toBe(true)
+    for (const revision of own) expect(found).toContain(revision)
+  })
+
+  it("every repository of the account with no filter, by repository and time, and none of another account's", () => {
+    const repositoryIds = [seeded.repositories.app, seeded.repositories.web]
+    const revisions = revisionsListSql({ ...scope(), repositoryIds })
+    expectSearches(revisions, [["x", "code_revisions_by_time", "repository_id=?"]])
+    expect(rows(revisions)).toEqual(unindexed(revisions))
+    const changes = changesListSql({ ...scope(), repositoryIds })
+    expectSearches(changes, [])
+    expect(ids(changes).length).toBeGreaterThan(0)
+    expect(rows(changes)).toEqual(unindexed(changes))
+    const other = { accountId: seeded.accounts.b, repositoryIds, ...page }
+    expect(ids(changesListSql(other))).toEqual([])
+    expect(ids(revisionsListSql(other))).toEqual([])
+    expect(ids(releasesListSql(other))).toEqual([])
+  })
+
+  it("releases of a repository newest first", () => {
+    const query = releasesListSql({ ...scope(), repositoryIds: [seeded.repositories.app] })
+    expectSearches(query, [["x", "code_releases_by_time", "repository_id=?"]])
+    expect(ids(query).length).toBeGreaterThan(0)
+    expect(rows(query)).toEqual(unindexed(query))
+  })
+
+  it("an author by login in any letter case, by id or by e-mail", () => {
+    const query = identitiesSql(seeded.accounts.a, "USER3")
+    expectSearches(query, [
+      ["code_identities", "code_identities_by_login", "account_id=? AND login_folded=?"],
+      ["code_identities", "sqlite_autoindex_code_identities_1", "account_id=? AND external_id=?"],
+      ["code_identities", "code_identities_by_email", "email=?"],
+    ])
+    expect(ids(query)).toHaveLength(1)
+    expect(ids(identitiesSql(seeded.accounts.a, "user3@example.com"))).toEqual(ids(query))
+    // A signature keeps its address as written; its key is the address in lower case.
+    expect(ids(identitiesSql(seeded.accounts.a, "User21@Example.com"))).toHaveLength(1)
   })
 })
 
