@@ -1,5 +1,4 @@
-// Types only: a value import of node:http builds its ES module face, which loads undici (about 30 ms) in every
-// command, though only a server listens. `listen` imports it when called.
+// Types only: a value import of node:http builds its ES module face, which loads undici in every command.
 import type { IncomingMessage, ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
 import { pipeline, Readable } from "node:stream"

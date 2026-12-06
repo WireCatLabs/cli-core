@@ -1,5 +1,5 @@
 import { lookup as dnsLookup } from "node:dns/promises"
-// Types only: a value import of node:http loads undici in every command; `nodeTransport` imports it when it fetches.
+// Types only: a value import of node:http builds its ES module face, which loads undici in every command.
 import type { IncomingMessage } from "node:http"
 import type { LookupFunction } from "node:net"
 import { isIP } from "node:net"

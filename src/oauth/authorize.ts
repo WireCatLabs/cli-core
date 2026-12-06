@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto"
-// Types only: a value import of node:http loads undici in every command; `authorize` imports it when a sign-in runs.
+// Types only: a value import of node:http builds its ES module face, which loads undici in every command.
 import type { RequestListener } from "node:http"
 import { CliError, isCliError } from "@wirecat/cli-base"
 import type { OAuthProvider } from "./provider.js"
