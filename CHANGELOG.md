@@ -5,6 +5,58 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.15.1 — 06.12.2026
+
+### Added
+
+- **A warm embedding worker for one-shot commands.** The first command that embeds a query with a local model (a
+  `search all`, a meaning search) starts a worker process that keeps the model open, and still embeds in-process
+  itself. Later commands send their query over a Unix socket in `$XDG_RUNTIME_DIR/wirecat/` (folder 0700, socket
+  0600) and skip opening the ONNX session. The worker holds the model only, never a store; it exits after 10 minutes
+  without a request, and on a request for another cli-core version or model. Without `XDG_RUNTIME_DIR` (macOS,
+  Windows, a sandbox), with no worker, a slow one or a wrong answer, the command loads the model itself as before.
+  Passages (sync) always embed in-process. `WIRECAT_EMBED_WORKER=0` turns it off; tests run without it
+  ([search-indexes.md](docs/storage/search-indexes.md#in-a-one-shot-command)).
+
+### Fixed
+
+- **An MCP client that cancels a call now stops its run.** The request's cancellation reaches the command, so a
+  call the client gave up on no longer holds the session's queue until its deadline, and later calls stop waiting
+  behind it. A connection the session finishes opening after the call ended goes back to the session unused. The
+  same holds for the app server, the bot server and the all-profiles proxy, which now forwards a cancellation to its
+  child. Under `mcp serve --http`, a current client that hangs up before the answer cancels its call too. A 2025-era
+  client (the browser apps today) cancels by message only, since its session transport does not see a hang-up.
+- **A hit only words found no longer jumps above a better hit of its own source.** Such a hit takes the cosine of the
+  hit above it in its source, plus the small gain for holding every word. So a document matched by a stem alone
+  (`instalment` for `installer`) stood above the document both words and meaning found, the version that answered.
+  Now it never passes a hit its source ranked above it that words found too. Over hits only meaning found it still
+  gains, so an exact phrase from a meeting transcript keeps its place on the first page.
+- **`search all` gives every kind a fair share of the first page.** Documents could take six of ten lines and push the
+  mail or message that answered to page two. Now one kind holds at most three things in each block of ten. This holds
+  while another kind has a hit within 0.1 of the cosine of the hit it would push down. Meetings count by meeting, not
+  by passage. Hits that wait fill the block's end, or lead the next one. With no near rival, one kind still fills the
+  page.
+- **A source's best hit leads the page only when it is near the best cosine.** Before, a weak best hit from each source
+  went first: a standing order or an unrelated event led a survey query. A source with no cosine to compare, such as
+  words only, still leads with its best hit.
+- **`later` reads mail, and finds the newest copy of the same thing.** A mail hit had no `later` records, and no
+  newer mail was ever shown as one. Now a first hit gets the newest mail of its thread, or the newest document under
+  its title (three words or more), however long after it came. The 30-day window still holds for records that only
+  share rare words. A later mail is listed as kind `message`, as its `msg:` ref says, so the output schema is
+  unchanged.
+- **Copies of one thing on a `search all` page stand newest first.** These are copies of a document under one title of
+  three or more words, mails of one thread, or records whose excerpts share most of their words. Copies trade places
+  only inside one block of ten, so an older copy never leaves the page it was on. The newest takes the best of their
+  places. The latest record wins, and the older copies stay in view with their dates for a question about what was
+  true before. Calendar events are left alone: a weekly meeting repeats its title by design.
+- **A source's best hit is weighed against the other sources only.** The lead rule compared it with the best cosine
+  of the whole list, its own lower hits included. A message that words and meaning both found then fell under a
+  message of the same chat history that meaning alone scored higher, against the order its source gave.
+- **A long note or document found by meaning shows the passage it was found by.** Its hit line held the document's
+  head, so the value a question asked for sat further down and the agent had to open it. The line now holds about 320
+  characters of its best chunk, centred on the query's words when the chunk has them. A short note is still shown
+  whole, and a note found by words keeps the line that holds them.
+
 ## 3.15.0 — 06.12.2026
 
 ### Added
