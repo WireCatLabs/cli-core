@@ -186,6 +186,36 @@ describe("meeting transcript vectors", () => {
   })
 })
 
+it("takes no write lock when no transcript is new and no meeting chunk is orphaned", async () => {
+  const { store, path, accountId, foreignId } = await fixture()
+  const database = await openCache(path)
+  database
+    .prepare(
+      "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<50) INSERT INTO chunks (chunkable_type,chunkable_id,position,start_offset,end_offset,content_hash,account_id,created_at,updated_at) SELECT 'message',i,0,0,1,'invented-hash',?,1,1 FROM n",
+    )
+    .run(foreignId)
+  const writes: string[] = []
+  const watched: CacheDatabase = {
+    exec(sql) {
+      if (sql === "BEGIN IMMEDIATE") writes.push(sql)
+      database.exec(sql)
+    },
+    prepare: (sql) => database.prepare(sql),
+    close: () => database.close(),
+  }
+  try {
+    const vectors = meetingVectorsOver({ database: watched, now: () => 1 } as StoreContext)
+    expect(await vectors.rebuild({ accountId, unsplitOnly: true })).toMatchObject({ transcripts: 1 })
+    writes.length = 0
+    for (const id of [accountId, foreignId])
+      expect(await vectors.rebuild({ accountId: id, unsplitOnly: true })).toMatchObject({ transcripts: 0, chunks: 0 })
+    expect(writes).toEqual([])
+  } finally {
+    database.close()
+    await store.close()
+  }
+})
+
 it("rolls back model results when cancellation arrives during the write transaction", async () => {
   const controller = new AbortController()
   let cancelOnWrite = false

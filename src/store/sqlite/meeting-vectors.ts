@@ -84,6 +84,11 @@ export interface MeetingVectors {
 const RANK_BATCH = 512
 const LIVE =
   "FROM chunks k JOIN meeting_transcripts t ON k.chunkable_type = 'meeting_transcript' AND t.id = k.chunkable_id JOIN meetings m ON m.id = t.meeting_id WHERE m.account_id = ? AND m.deleted_at IS NULL AND t.deleted_at IS NULL AND t.superseded_at IS NULL"
+const LIVE_TRANSCRIPT =
+  "SELECT 1 FROM meeting_transcripts t JOIN meetings m ON m.id=t.meeting_id WHERE t.id=chunkable_id AND t.deleted_at IS NULL AND t.superseded_at IS NULL AND m.deleted_at IS NULL AND m.account_id=?"
+// `+account_id` keeps SQLite off the account index, so the scan covers meeting chunks only.
+const ORPHAN = `FROM chunks WHERE chunkable_type='meeting_transcript' AND +account_id=? AND NOT EXISTS (${LIVE_TRANSCRIPT})`
+const ORPHAN_BATCH = 500
 const limitOf = (value: number, name: string, max = 1000) => {
   positiveReadInteger(value, name)
   if (value > max) throw new CliError("validation_error", `${name} exceeds ${max}`)
@@ -314,17 +319,28 @@ export const meetingVectorsOver = (context: StoreContext): MeetingVectors => ({
         return chunks.length
       })
     }
-    writeBatch(context.database, () => {
-      const gone = context.database
-        .prepare(
-          "DELETE FROM chunks WHERE chunkable_type='meeting_transcript' AND account_id=? AND NOT EXISTS (SELECT 1 FROM meeting_transcripts t JOIN meetings m ON m.id=t.meeting_id WHERE t.id=chunks.chunkable_id AND t.deleted_at IS NULL AND t.superseded_at IS NULL AND m.deleted_at IS NULL AND m.account_id=?) RETURNING content_hash AS hash",
-        )
+    // Looked for outside the lock, and by chunk type first: led by `account_id`, SQLite read every chunk of a mail or
+    // messenger account inside the write, 3 to 8 s on each sync of a large store, though it had no meetings at all.
+    const orphans = read(context.database, () =>
+      context.database
+        .prepare(`SELECT id ${ORPHAN}`)
         .all(input.accountId, input.accountId)
-      dropUnusedVectors(
-        context.database,
-        gone.map(({ hash }) => String(hash)),
-      )
-    })
+        .map(({ id }) => Number(id)),
+    )
+    for (let at = 0; at < orphans.length; at += ORPHAN_BATCH) {
+      input.signal?.throwIfAborted()
+      writeBatch(context.database, () => {
+        const gone = context.database
+          .prepare(
+            `DELETE FROM chunks WHERE id IN (SELECT value FROM json_each(?)) AND +chunkable_type='meeting_transcript' AND +account_id=? AND NOT EXISTS (${LIVE_TRANSCRIPT}) RETURNING content_hash AS hash`,
+          )
+          .all(JSON.stringify(orphans.slice(at, at + ORPHAN_BATCH)), input.accountId, input.accountId)
+        dropUnusedVectors(
+          context.database,
+          gone.map(({ hash }) => String(hash)),
+        )
+      })
+    }
     input.signal?.throwIfAborted()
     const hasMore = found.length > handled
     return {

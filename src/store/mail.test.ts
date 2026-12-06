@@ -3,9 +3,12 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { afterEach, describe, expect, it } from "vitest"
+import type { CacheDatabase } from "./driver.js"
 import { migrate } from "./migrations.js"
+import { drainEmailIndex } from "./sqlite/email-index.js"
 import { type EmailFilter, type EmailInput, emailHitsByPk, mailStoreOver, type ThreadSave } from "./sqlite/emails.js"
 import { openSqlite } from "./sqlite/open.js"
+import { stemmerCache } from "./sqlite/stems.js"
 import { openStore } from "./store.js"
 
 const opened: { close(): unknown }[] = []
@@ -391,6 +394,42 @@ describe("mail store", () => {
     expect(pieces()).toBe(1)
     await mail.chunksToEmbed("test:model:2", { limit: 10 })
     expect(pieces()).toBe(1)
+  })
+
+  it("cuts unchunked attachments a few emails per write, so no write cuts every long text at once", async () => {
+    const { database, mail } = await seeded()
+    await mail.saveThread(
+      thread(["<a@example.com>", "<b@example.com>", "<c@example.com>"].map((externalId) => email({ externalId }))),
+    )
+    for (const { id } of database.prepare("SELECT id FROM emails").all())
+      database
+        .prepare(
+          "INSERT INTO attachments (attachable_type, attachable_id, position, kind, name, text, created_at, updated_at) VALUES ('email', ?, 0, 'file', 'long.txt', ?, 1, 1)",
+        )
+        .run(Number(id), "An invented budget line. ".repeat(28000))
+    const chunked = () =>
+      Number(
+        database
+          .prepare(
+            "SELECT count(DISTINCT a.attachable_id) AS n FROM chunks k JOIN attachments a ON a.id = k.chunkable_id WHERE k.chunkable_type = 'attachment'",
+          )
+          .get()?.n,
+      )
+    const perCommit: number[] = []
+    let before = chunked()
+    const watched: CacheDatabase = {
+      exec(sql) {
+        database.exec(sql)
+        if (sql !== "COMMIT") return
+        perCommit.push(chunked() - before)
+        before = chunked()
+      },
+      prepare: (sql) => database.prepare(sql),
+      close: () => database.close(),
+    }
+    drainEmailIndex(watched, stemmerCache())
+    expect(chunked()).toBe(3)
+    expect(Math.max(...perCommit)).toBe(1)
   })
 
   it("lists pieces to embed without the write lock once the mail index is current", async () => {

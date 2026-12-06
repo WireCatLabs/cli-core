@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import { CliError } from "@wirecat/cli-base"
 import { sqliteCode } from "../../errors/failures.js"
 import type { Stemmer, Stemmers } from "../../search/stem.js"
-import type { CacheDatabase } from "../driver.js"
+import type { CacheDatabase, CacheStatement } from "../driver.js"
 import { checkJournal } from "../journal.js"
 import { committedWrites, droppedWrites } from "../write-events.js"
 import { drainInvolvementQueue } from "./involvement-queue.js"
@@ -187,6 +187,68 @@ const BATCH_PAUSE_MS = 2
  * loop that begins again at once leaves it a gap of microseconds, so it waits out its 5 s however short each write is.
  */
 export const letWaitersIn = (): void => void Atomics.wait(pause, 0, 0, BATCH_PAUSE_MS)
+
+/** Text one write of a backfill may cut into chunks: a page of 200 long rows held the lock for seconds. */
+export const WRITE_TEXT_BYTES = 1024 * 1024
+
+/**
+ * The leading rows whose text fits `maxBytes`, and always the first, so a row longer than the budget still goes, alone.
+ */
+export const withinBytes = <T>(rows: readonly T[], bytesOf: (row: T) => number, maxBytes = WRITE_TEXT_BYTES): T[] => {
+  let bytes = 0
+  let taken = 0
+  for (const row of rows) {
+    bytes += bytesOf(row)
+    if (taken > 0 && bytes > maxBytes) break
+    taken += 1
+  }
+  return rows.slice(0, taken)
+}
+
+/**
+ * A backfill paged by id. `ids` answers the `id` and `bytes` of up to `size` rows after a cursor, read outside the lock;
+ * each write then reads, through `rows` (given a JSON list of ids), only the leading rows that fit `WRITE_TEXT_BYTES`,
+ * so a page of long rows is never read or cut under the lock at once. `rows` repeats the page's conditions, so a row
+ * changed in between is checked again under the lock. Answers whether `until` stopped it with rows left.
+ */
+export const backfillByBytes = (
+  database: CacheDatabase,
+  {
+    ids,
+    rows,
+    size,
+    until,
+    after = 0,
+  }: {
+    ids: CacheStatement
+    rows: CacheStatement
+    size: number
+    until: () => boolean
+    after?: number
+  },
+  handle: (rows: Record<string, unknown>[], page: { more: boolean; lastId: number }) => void,
+): boolean => {
+  // A page is kept until used up: reading it again after each write measured up to `size` long texts each time.
+  let found: Record<string, unknown>[] = []
+  let full = false
+  for (let cursor = after; ; ) {
+    if (until()) return found.length > 0 || ids.all(cursor, 1).length > 0
+    if (found.length === 0) {
+      found = ids.all(cursor, size)
+      full = found.length === size
+    }
+    const taken = withinBytes(found, ({ bytes }) => Number(bytes))
+    const last = taken.at(-1)
+    if (!last) return false
+    found = found.slice(taken.length)
+    const more = found.length > 0 || full
+    const lastId = Number(last.id)
+    write(database, () => handle(rows.all(JSON.stringify(taken.map(({ id }) => Number(id)))), { more, lastId }))
+    if (!more) return false
+    cursor = lastId
+    letWaitersIn()
+  }
+}
 
 const transact = <T>(
   database: CacheDatabase,

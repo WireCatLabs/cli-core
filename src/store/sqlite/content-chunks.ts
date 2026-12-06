@@ -1,7 +1,7 @@
 import { CHUNK_CHARS, chunkHash, splitText } from "../../conversations/chunks.js"
 import { type CacheDatabase, isQueryOnly } from "../driver.js"
 import { noteIndexText } from "./index-text.js"
-import { write } from "./transaction.js"
+import { backfillByBytes, write } from "./transaction.js"
 import { dropUnusedVectors, searchIndex } from "./vector-index.js"
 import { dot } from "./vectors.js"
 
@@ -121,25 +121,27 @@ export const refreshContentChunks = (
   const chunk = contentChunkWriter(database)
   let added = 0
   // A post with no text never gets a chunk: reading it again at every embed would find nothing.
-  const page = database.prepare(
-    `SELECT ${POST_COLUMNS} FROM content_posts t JOIN accounts a ON a.id = t.account_id
-      WHERE t.id > ? AND t.deleted_at IS NULL AND trim(coalesce(t.title, '') || coalesce(t.body, ''), ${BLANK_SQL}) <> ''
-        AND NOT EXISTS (SELECT 1 FROM chunks k WHERE k.chunkable_type = '${CONTENT_CHUNK}' AND k.chunkable_id = t.id)
-      ORDER BY t.id LIMIT ?`,
+  const unchunked = `t.deleted_at IS NULL AND trim(coalesce(t.title, '') || coalesce(t.body, ''), ${BLANK_SQL}) <> ''
+    AND NOT EXISTS (SELECT 1 FROM chunks k WHERE k.chunkable_type = '${CONTENT_CHUNK}' AND k.chunkable_id = t.id)`
+  const left = backfillByBytes(
+    database,
+    {
+      ids: database.prepare(
+        `SELECT t.id, length(CAST(coalesce(t.title, '') || coalesce(t.body, '') AS BLOB)) AS bytes FROM content_posts t
+          WHERE t.id > ? AND ${unchunked} ORDER BY t.id LIMIT ?`,
+      ),
+      rows: database.prepare(
+        `SELECT ${POST_COLUMNS} FROM content_posts t JOIN accounts a ON a.id = t.account_id
+          WHERE t.id IN (SELECT value FROM json_each(?)) AND ${unchunked} ORDER BY t.id`,
+      ),
+      size: BACKFILL,
+      until,
+    },
+    (rows) => {
+      for (const row of rows) if (chunk(chunkedPostOf(row), now)?.written) added += 1
+    },
   )
-  let after = 0
-  for (;;) {
-    if (until()) return { dropped, added, left: page.all(after, 1).length > 0 }
-    const rows = write(database, () => {
-      const found = page.all(after, BACKFILL)
-      for (const row of found) if (chunk(chunkedPostOf(row), now)?.written) added += 1
-      return found
-    })
-    const last = rows.at(-1)
-    if (!last || rows.length < BACKFILL) break
-    after = Number(last.id)
-  }
-  return { dropped, added, left: false }
+  return { dropped, added, left }
 }
 
 const LIVE =
