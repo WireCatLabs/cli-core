@@ -30,6 +30,28 @@ const coerce = (raw: string): unknown => {
   return raw
 }
 
+/** Whether `checkApiParameter` reads the generated schemas for this flag: only through a `ref`. */
+export const parameterNeedsSchemas = (node: SchemaNode): boolean => {
+  switch (node.type) {
+    case "ref":
+      return true
+    case "union":
+      return node.of.some(parameterNeedsSchemas)
+    case "array":
+      return parameterNeedsSchemas(node.items)
+    default:
+      return false
+  }
+}
+
+/**
+ * Whether a call of this operation reads the generated schemas, which are a large file to load: for a flag that
+ * refers to one, or a body that has one. A plain read of strings and numbers needs none.
+ */
+export const operationNeedsSchemas = (operation: ManifestOperation): boolean =>
+  operation.request?.schema !== undefined ||
+  operation.parameters.some((parameter) => parameter.in !== "body" && parameterNeedsSchemas(parameter.schema))
+
 export const checkApiParameter = (
   name: string,
   node: SchemaNode,
