@@ -5,6 +5,82 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.15.0 — 06.12.2026
+
+### Added
+
+- **Synced pull requests can be found.** `store.code.find` searches changes (title and body), their reviews and
+  comments, and releases by their words, matched as the tracker matches them, each kind ranked by its own index and
+  the lists merged by rank. `search all` gets a `code` lane (`--only code`, hit kinds `change`, `review`,
+  `code_comment` and `release`, titled `org/app#431 <title>`), and github's provider entry holds the `code` kind, so
+  `wcat search all --source github` finds a pull request by a word of its title, a review or a comment. Words only for
+  now: the lane says so in `code.meaningSkipped`
+  ([CODE.md](docs/dev/CODE.md#implementation-notes-search-by-words)).
+- **`code:` refs.** `code:<provider>/<account>/<kind>/<repository>/<id>` names a change, a review, a comment (by its
+  kind: `line-comment`, `conversation-comment`), a release or a repository (four parts); refs summarise from the store.
+  github's entry opens them with `gthb <profile> pulls show`.
+- **`addCodeCommands`** (`@experimental`) mounts a code host's read commands under its own word for a change:
+  `<pulls> search <words…>` and `<pulls> show <owner/name#n | code: ref>`, the change with its reviews and comments
+  as last synced. `open` takes the `TrackerRun` the CLI already has.
+- **A phone's call log imports as it is.** `envelopeOfCallLog` and `ingestCallLog` (`@experimental`) read SMS Backup &
+  Restore's calls XML ([its fields](https://www.synctech.com.au/sms-backup-restore/fields-in-xml-backup-files/)) and
+  call log CSVs (name, number, date, time, duration, type) into `event` records of kind `call`, one per call, keyed
+  by its number and start, so an overlapping backup adds no copies. Android's voicemail, rejected, blocked and
+  elsewhere-answered calls
+  ([call types](https://developer.android.com/reference/android/provider/CallLog.Calls#TYPE)) are missed calls that
+  keep what they were in their description. A CSV's times are read in the zone given; day and month order as
+  WhatsApp's are.
+- **Bank and card statements import as they are.** `envelopeOfStatements` and `ingestStatements` (`@experimental`)
+  read OFX 1.x and 2.x ([OFX specification](https://www.ofx.net/downloads.html)), QFX and QBO: a `wallet` per account
+  (its number's last four only) and a `transaction` per line, keyed by FITID, on the day the bank wrote. A CSV
+  statement (date, description, an amount or paid out and paid in columns; `,`, `;` or tab; decimal point or comma;
+  a preamble before the header) is one wallet named after the import account; its currency comes from a column or
+  `currency`, else the file is refused. Transactions are proposals for the owner's review, as any money is.
+- **`detectExport` tells `calls` and `statement`.** wcat's own `event` and `transaction` templates (they name
+  `external_id`) stay tables.
+- **`unpacked` and `textsOf`** (`@experimental`) are exported, for a CLI that reads an export zip or folder (Slack's).
+
+### Changed — may break callers
+
+- **`KINDS`, `Reference` and `search all`'s resources gain `code`.** A `Record<Kind, …>`, a `Record<SearchedResource,
+  …>` or an exhaustive `switch` on `Reference["type"]` needs a `code` entry to compile (cli-template's interview kit
+  has one). A CLI that pins its reviewed `search all` choices sees `code` among them and reviews it once.
+- **`ExportKind` gains `calls` and `statement`.** A `Record<ExportKind, …>` or an exhaustive `switch` on it needs both
+  entries to compile.
+
+### Fixed
+
+- **A long meeting transcript no longer fails the embedding of every meeting.** `meetingVectors.rebuild` and
+  `chunksToEmbed` read transcripts within one text budget (4 MiB by default) for the whole page, so a page of ordinary
+  transcripts that passed it together failed with "Transcript exceeds the vector text read budget", and so did
+  `embedMeetingTranscripts` on every sync since 3.14.6. A page now ends where the next transcript would pass the budget,
+  and the next page goes on. A transcript over the budget on its own (over 4 MiB or 10000 lines) is left out and
+  counted: `rebuild` and `chunksToEmbed` answer `skipped`, and `embedMeetingTranscripts` answers `tooLong`, so a host
+  can name it and still finish its run. Such a transcript stays unsplit, so every later run counts it again.
+  `meetingVectors.ranked` (search by meaning over meetings) answers the passages whose transcripts fit the budget with
+  `complete: false` instead of failing the search.
+- **`WIRECAT_LOCK_SLOW_MS` names the caller in a bundled build.** The slow-lock line found its caller by skipping
+  frames of `transaction.js`, but a bundle puts every module in one file, so it printed `reportHold` itself. The stack
+  is now cut at `write` or `writeBatch` by reference, and the line names the caller and the three frames above it,
+  joined by `<`.
+- **A message's sender name no longer renames a person the people list named.** Each saved message wrote its sender
+  name over the identity's name, last write wins, so a source that put a stale or wrong name on a few messages made
+  the name flip back and forth in `identity_revisions`. On one Slack import, 4 of a user's 34 messages carried the
+  owner's name: three different people ended up named as the owner, and the same-name rule then joined them into one
+  person. Now a name from the people list, a member list or a profile wins over the name a message, a reaction, a poll
+  vote, a chat event or a meeting label carries; such a name only fills an identity with no name yet, or one only
+  messages ever named (it still follows a rename there). A received message never gives anyone but the owner the
+  owner's own full name. Stores already hit are not unmerged on their own: `wcat people unmerge` undoes each wrong
+  merge, and the next people list sync puts the right name back.
+- **A recordings step on the shared model goes to your agent while no AI model is set.** A step with
+  `"model": "default"` (or no `model`) used to stop every `recordings rules run` with `recordings.model-not-set` when
+  `models ai set` was never run. It now waits for the owner's agent as a `"model": "agent"` step does: the run marks
+  it `pending`, the scheduled `--on-pending-recordings` agent sees it, and `recordings update` takes its answer. Once
+  a model is set, the next run calls it. A step with its own `{provider, model}` never goes to the agent. `rules show`
+  and `rules test` print who writes each step (`writers`, and a line such as `step note: your agent writes it (no AI
+  model is set; …)`). A bare model id such as `"model": "gpt-4o"` is refused at create with the shape that works
+  ([recordings.md](docs/recordings.md#steps-your-agent-writes)).
+
 ## 3.14.8 — 05.12.2026
 
 ### Fixed
