@@ -373,9 +373,11 @@ export const stepLine = (root: Command, step: CommandStep): string => {
     root.name(),
     ...(typeof profile === "string" && profile !== "" ? [quoted(profile)] : []),
     step.command,
-    ...(command?.registeredArguments ?? []).flatMap((argument) =>
-      step.args[argument.name()] === undefined ? [] : [quoted(step.args[argument.name()])],
-    ),
+    ...(command?.registeredArguments ?? []).flatMap((argument) => {
+      const value = step.args[argument.name()]
+      // A variadic argument's words, each in its place: joined into one they would be one other word.
+      return value === undefined ? [] : Array.isArray(value) ? value.map(quoted) : [quoted(value)]
+    }),
     ...args
       .filter(([name]) => !positional.has(name))
       .map(([name, value]) => (value === true ? `--${kebab(name)}` : `--${kebab(name)} ${quoted(value)}`)),

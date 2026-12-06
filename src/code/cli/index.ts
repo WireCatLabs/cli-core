@@ -259,7 +259,7 @@ const addCodeCommandsDefinition = (program: Command, options: CodeCommandOptions
       ).description(`${one}s in the copy, newest change first; run sync to bring them up to date`),
     ),
     `${many} list state:open author:octocat`,
-    `${many} list 'repo:"octo-org/app"' merged>=7d`,
+    `${many} list 'repo:"octo-org/app"' 'merged>=7d'`,
   ).action(async (words: string[], opts: { limit: number; page: number }, command: Command) => {
     const name = `${many} list`
     const terms = listTerms(words, changes, name, ["state"])

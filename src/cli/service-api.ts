@@ -14,6 +14,7 @@ import { levelFor } from "../sends/permissions.js"
 import { refuseSharedToken } from "../sends/profile-writes.js"
 import { newOperationId } from "../sends/send-id.js"
 import { refusedPlace } from "../sends/upload.js"
+import { refuseAbsentFields } from "./api-fields.js"
 import { type ApiCommandInput, apiPathOf, generatedApiCommand } from "./bot/api.js"
 import { type HttpApiRequest, httpApiExchange, httpApiRequest, unsendableBody } from "./bot/api-http.js"
 import {
@@ -630,6 +631,7 @@ export const serviceApiCommand = (options: ServiceApiOptions): Command => {
       }
     })
     const { value, missing } = printable(items)
+    refuseAbsentFields(command, value, { list: true, removed: missing })
     renderAnswer(
       command,
       outputFor(command),
@@ -725,6 +727,8 @@ export const serviceApiCommand = (options: ServiceApiOptions): Command => {
           )
         }
       const { value, missing } = printable(answer)
+      // A write has been sent: refusing its answer now would read as a failure and invite sending it again.
+      if (read) refuseAbsentFields(command, value, { list: false, removed: missing })
       renderAnswer(command, outputFor(command), itemOf(value, { missing }))
     },
   })

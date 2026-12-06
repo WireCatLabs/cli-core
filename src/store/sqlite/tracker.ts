@@ -70,8 +70,23 @@ export interface TrackerFilter {
   sprint?: string | readonly string[] | null
   /** Archived rows too; absent, only the live ones. */
   archived?: boolean
+  /** Issues opened, last changed, or done or canceled in these times (ms, both ends included). */
+  created?: TrackerWindow
+  updated?: TrackerWindow
+  closed?: TrackerWindow
   limit?: number
   offset?: number
+}
+
+export interface TrackerWindow {
+  from?: number
+  until?: number
+}
+
+const WINDOW_COLUMNS: Record<"created" | "updated" | "closed", string> = {
+  created: "t.source_created_at",
+  updated: "t.source_updated_at",
+  closed: "coalesce(json_extract(t.data, '$.completedAt'), json_extract(t.data, '$.canceledAt'))",
 }
 
 export interface TrackerHit {
@@ -140,6 +155,15 @@ export interface TrackerStore {
   get<K extends TrackerKind>(key: AccountKey, kind: K, externalId: string): Promise<TrackerItem<K> | undefined>
   /** An issue by its readable key (`ENG-12`), in any letter case. */
   issueByKey(key: AccountKey, issueKey: string): Promise<TrackerItem<"issue"> | undefined>
+  /**
+   * Live issues whose key ends with one of `endings` in any letter case (`#806`, `-12`, `/app#806`), or whose own
+   * web address is `url`; at most `limit`, so a caller can tell one from several.
+   */
+  issuesLoosely(
+    key: AccountKey,
+    named: { endings?: readonly string[]; url?: string },
+    limit: number,
+  ): Promise<TrackerItem<"issue">[]>
   /**
    * Live issues whose links or text hold the URL (a pull request's, a commit's), compared as `url` mentions store it:
    * tracking parameters and the fragment dropped. Absent `accounts`: every tracker account's.
@@ -594,6 +618,19 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
         params.push(to)
       }
     }
+    for (const [name, column] of Object.entries(WINDOW_COLUMNS)) {
+      const window = filter[name as keyof typeof WINDOW_COLUMNS]
+      if (!window) continue
+      sql += ` AND ${column} IS NOT NULL`
+      if (window.from !== undefined) {
+        sql += ` AND ${column} >= ?`
+        params.push(window.from)
+      }
+      if (window.until !== undefined) {
+        sql += ` AND ${column} <= ?`
+        params.push(window.until)
+      }
+    }
     for (const part of filter.named ?? []) {
       sql += " AND instr(t.title_folded, ?) > 0"
       params.push(fold(part.trim()))
@@ -765,6 +802,21 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
       if (accountId === undefined) return undefined
       const row = database.prepare(`SELECT ${COLUMNS} ${ISSUE_BY_KEY}`).get(accountId, issueKey)
       return row ? itemOf<"issue">(row) : undefined
+    },
+    issuesLoosely: async (key, { endings = [], url }, limit) => {
+      const accountId = findAccountPk(context, key)
+      if (accountId === undefined || (endings.length === 0 && url === undefined)) return []
+      const ends = endings.map(() => "substr(t.key_folded, -length(?)) = upper(?)")
+      const where = [...ends, ...(url === undefined ? [] : ["lower(json_extract(t.data, '$.url')) = lower(?)"])].join(
+        " OR ",
+      )
+      return database
+        .prepare(
+          `SELECT ${COLUMNS} FROM tracker_items t WHERE t.account_id = ? AND t.kind = 'issue' ` +
+            `AND t.deleted_at IS NULL AND t.out_of_scope_at IS NULL AND (${where}) ORDER BY t.id LIMIT ?`,
+        )
+        .all(accountId, ...endings.flatMap((ending) => [ending, ending]), ...(url === undefined ? [] : [url]), limit)
+        .map((row) => itemOf<"issue">(row))
     },
     issuesByUrl: async (url, accounts) => {
       const allowed = accounts && new Set(accountIdsOf(accounts).map(({ id }) => id))

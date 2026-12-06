@@ -14,12 +14,15 @@ export const trackerIssueSource = (externalId: string): string => `tracker:issue
 
 /**
  * An issue of the account's copy, deleted or not, by what a person or an agent passes: its id, its key in any case
- * (`ENG-12`, `owner/repo#12`), or the `tracker:` ref `search all` printed for it or for one of its comments.
+ * (`ENG-12`, `owner/repo#12`), or the `tracker:` ref `search all` printed for it or for one of its comments. `loose`,
+ * for a read only: also its number, its container's short name with the number, or its web address, when one issue
+ * matches; a write keeps to the whole key, as the number may belong to a container the copy does not hold.
  */
 export const trackerIssueNamed = async (
   store: MessageStore,
   account: AccountKey,
   reference: string,
+  { loose: looseAllowed = false }: { loose?: boolean } = {},
 ): Promise<TrackerItem<"issue"> | undefined> => {
   const named = trackerReferenceOf(reference, account, ["issue", "comment"])
   if (named?.kind === "comment") {
@@ -27,7 +30,39 @@ export const trackerIssueNamed = async (
     return comment && store.tracker.get(account, "issue", comment.record.issue)
   }
   if (named) return store.tracker.get(account, "issue", named.id)
-  return (await store.tracker.get(account, "issue", reference)) ?? store.tracker.issueByKey(account, reference)
+  const exact =
+    (await store.tracker.get(account, "issue", reference)) ?? (await store.tracker.issueByKey(account, reference))
+  if (exact || !looseAllowed) return exact
+  const loose = looseIssueReference(reference)
+  if (!loose) return undefined
+  const found = await store.tracker.issuesLoosely(account, loose, MOST_CANDIDATES + 1)
+  if (found.length <= 1) return found[0]
+  const keys = found.slice(0, MOST_CANDIDATES).map(({ record }) => record.key ?? record.externalId)
+  throw new CliError(
+    "validation_error",
+    `${found.length > MOST_CANDIDATES ? `more than ${MOST_CANDIDATES}` : found.length} issues match ${reference}: ` +
+      `${keys.join(", ")}; name one by its whole key`,
+    { reason: "tracker.reference", candidates: keys },
+  )
+}
+
+const MOST_CANDIDATES = 5
+const BARE_NUMBER = /^#?(\d+)$/
+// `app#806`: a container's short name; one with a slash is the whole key, which issueByKey already tried.
+const SHORT_NAMED = /^([^\s/#]+)#(\d+)$/
+
+/**
+ * What a person types for an issue beside its whole key: `806` or `#806` (the issue numbered so in the copy's only
+ * container that has it), `app#806` (in the one container named so) or the issue's web address.
+ */
+const looseIssueReference = (reference: string): { endings?: string[]; url?: string } | undefined => {
+  const typed = reference.trim()
+  if (/^https?:\/\//i.test(typed)) return { url: typed.replace(/[?#].*$/, "").replace(/\/+$/, "") }
+  const bare = BARE_NUMBER.exec(typed)
+  if (bare) return { endings: [`#${bare[1]}`, `-${bare[1]}`] }
+  const short = SHORT_NAMED.exec(typed)
+  if (short) return { endings: [`/${short[1]}#${short[2]}`] }
+  return undefined
 }
 
 /** A task's title is at most this long; the store refuses a longer one on edit. */
