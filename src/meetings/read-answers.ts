@@ -33,6 +33,8 @@ export const meetingReview = v.strictObject({
       title: v.nullable(text),
       overview: v.nullable(text),
       next_steps: v.array(text),
+      /** The summary as one text, such as a rule step's `text` answer. */
+      content: v.nullable(text),
       url: v.nullable(text),
     }),
   ),
@@ -53,6 +55,7 @@ export const meetingReviewItem = (one: MeetingReviewItem): v.InferOutput<typeof 
     title: one.summary.title,
     overview: one.summary.overview,
     next_steps: one.summary.nextSteps,
+    content: one.summary.content,
     url: one.summary.url,
   },
 })

@@ -90,7 +90,11 @@ background job cannot ask, so a model outside this computer needs `wcat models c
 answers for that run. Starting, stopping, testing and running rules is the owner's alone.
 
 A missing transcript is made by the source's own CLI (`beeline`, `pbx`, `b24`), tried once an hour until
-`wait_hours` is over.
+`wait_hours` is over. The hours count from when WireCat stored the call, and a later sync does not restart them. Until
+then the recording is `waiting`. After that it ends `skipped`, and later runs leave it alone. Its reason is
+`recordings.transcription-failed` with the source's own words as the why (for a call whose audio the phone provider
+deleted, `b24` says the portal refused the download, HTTP 404), or `recordings.no-transcript` when no try was made. Once
+the call has a transcript, `recordings rules run <rule> --meeting <ref>` takes it again.
 
 ### Limits
 
