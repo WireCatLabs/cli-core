@@ -3,7 +3,10 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { sampleMeeting } from "../meetings/testing/index.js"
+import type { CacheDatabase } from "./driver.js"
 import { openCache } from "./open.js"
+import { meetingVectorsOver } from "./sqlite/meeting-vectors.js"
+import type { StoreContext } from "./sqlite/open.js"
 import { openStore } from "./store.js"
 
 const fixture = async (now?: () => number) => {
@@ -118,6 +121,66 @@ describe("meeting transcript vectors", () => {
         (await store.meetingVectors.nearest("invented-model", new Float32Array([1, 0]), { accountId, limit: 1 })).items,
       ).toEqual([])
     } finally {
+      await store.close()
+    }
+  })
+  it("splits a page one transcript per write, so another process writes between them and sees whole meetings", async () => {
+    const { store, path, accountId, input } = await fixture()
+    for (const id of ["invented-2", "invented-3"]) {
+      input.meeting.externalId = id
+      input.transcripts[0].contentHash = id
+      await store.meetings.saveMeeting(input)
+    }
+    const database = await openCache(path)
+    const other = await openCache(path)
+    other.exec("PRAGMA busy_timeout = 0; CREATE TABLE probe (n INTEGER)")
+    const perTranscript = () =>
+      other
+        .prepare(
+          "SELECT chunkable_id AS id, count(*) AS n FROM chunks WHERE chunkable_type='meeting_transcript' GROUP BY chunkable_id",
+        )
+        .all()
+        .map(({ n }) => Number(n))
+    const seen: number[][] = []
+    const counted = new WeakSet<object>()
+    let inserted = 0
+    let largest = 0
+    const watched: CacheDatabase = {
+      exec(sql) {
+        database.exec(sql)
+        if (sql === "BEGIN IMMEDIATE") inserted = 0
+        if (sql !== "COMMIT") return
+        largest = Math.max(largest, inserted)
+        other.exec("BEGIN IMMEDIATE; INSERT INTO probe VALUES (1); COMMIT")
+        seen.push(perTranscript())
+      },
+      prepare(sql) {
+        const statement = database.prepare(sql)
+        if (!sql.startsWith("INSERT INTO chunks") || counted.has(statement)) return statement
+        counted.add(statement)
+        const run = statement.run.bind(statement)
+        return Object.assign(statement, {
+          run: (...values: unknown[]) => {
+            inserted++
+            return run(...(values as Parameters<typeof run>))
+          },
+        })
+      },
+      close: () => database.close(),
+    }
+    try {
+      const rebuilt = await meetingVectorsOver({ database: watched, now: () => 1 } as StoreContext).rebuild({
+        accountId,
+      })
+      const each = rebuilt.chunks / 3
+      expect(rebuilt).toMatchObject({ transcripts: 3, hasMore: false })
+      expect(each).toBeGreaterThan(1)
+      expect(largest).toBe(each)
+      expect(seen.slice(0, 3)).toEqual([[each], [each, each], [each, each, each]])
+      expect(other.prepare("SELECT count(*) AS n FROM probe").get()).toEqual({ n: seen.length })
+    } finally {
+      database.close()
+      other.close()
       await store.close()
     }
   })
