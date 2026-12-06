@@ -159,8 +159,8 @@ export interface SearchAllRecordItem {
   /** A document's: the meeting it is the transcript, recording or notes of (`meeting:<account>/<meeting>`). */
   meeting?: string
   /**
-   * Unless `later` is false or the search is `quick`, on a hit of the first ten: records written after it that may
-   * change what it says (past the fifth hit, only its own conversation's).
+   * Unless `later` is false or the search is `quick`, on one of the first hits: records written after it that may
+   * change what it says.
    */
   later?: LaterItem[]
 }
@@ -303,8 +303,8 @@ export interface SearchAllRequest {
   /** False leaves out what each account holds: the word-by-word lookups of a search that found nothing. */
   periods?: false
   /**
-   * Each of the first ten hits gets the records written after it that may correct it: a rebooking, a cancellation;
-   * past the fifth, only the newer record of its own chat, thread or title. On unless false; never under `quick`.
+   * Each of the first hits gets the records written after it that may correct it: a rebooking, a cancellation. On
+   * unless false; never under `quick`.
    */
   later?: boolean
 }
