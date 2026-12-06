@@ -5,6 +5,63 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.16.0 — 06.12.2026
+
+### Added
+
+- **A long command answers an MCP client that supports tasks with a task at once.** A client that declares the
+  tasks extension (`io.modelcontextprotocol/tasks`, MCP 2026-07-28) on its request gets a task back for a cooperative
+  or resumable command, or one marked long with `runsLong` (`messages transcribe`, and `messages list`, `inbox` and
+  `review` with `--transcribe`). The command keeps running under the bound a terminal gives it, and the client polls
+  `tasks/get`, or stops it with `tasks/cancel`. Any other client keeps today's answer: 45 s for a cooperative command,
+  `partial` with `next` for a resumable one. Designed in [cli-core#3773](https://github.com/WireCatLabs/cli-core/issues/3773),
+  after [cli-core#3664](https://github.com/WireCatLabs/cli-core/pull/3664) by Lyapsus.
+- **A long command that cannot be split tells a client without tasks that it started.** The answer names the run
+  doing the work (for `messages transcribe --local`, the one that hears it, not the one that fetched it) and
+  `runs show <id>`, whose record is on disk while it runs, and the command keeps going. With recording turned off it
+  says it started and names no run. The client's cancel stops it until that answer; the server's close stops it after.
+- **While a task or a started run holds an MCP server, other calls are refused at once as busy**
+  (`rate_limited`, reason `mcp.busy`, safe to retry) and name the task or the run to follow, instead of waiting
+  minutes past the client's own limit. `tasks/get`, `tasks/cancel` and `runs list/show/path` keep answering.
+- **Only long commands take a `timeout` over MCP**, and their help says how long they take, what their limit does and
+  how to go on. `long_command_timeout` in the shared config (`config set long_command_timeout 20m`, the owner's only)
+  sets that limit once for every CLI on the computer; `--timeout` and `<PREFIX>_TIMEOUT` still win. Without it, a long
+  command that cannot be split gets 5 minutes at a terminal instead of 30 s.
+- **`search all` names a calendar event that ranked below a full first page.** When an event's title holds two of
+  the query's content words and the page has no room for it, the last hit carries it in `also`, drawn as one
+  `also:` line under that hit. At most one, never on a later page or under `--quick`.
+
+### Changed — may break callers
+
+- **`RowShape.under` takes one list or several (`UnderList | readonly UnderList[]`).** A row shape that sets one
+  still works. Code that reads `shape.under.field` checks for an array first.
+
+### Fixed
+
+- **The next MCP call waits for a cut-off command to stop.** A command its deadline or a cancel cut off, which ignored
+  the signal, kept running on the shared connection while the next call started beside it. The personal, bot and
+  app servers now answer at once and hold the next call until the command and the adapter calls it left have
+  stopped, up to 60 s, and wait the same before they close. The app server now runs its calls one at a time, as the
+  others do.
+- **`meetings review` shows the text a rule step wrote.** Its summary had only `overview` and `next_steps`, so a
+  recordings rule's `output: "text"` step (a CRM note, say) looked like an empty summary. The summary now carries
+  `content`, as `meetings show` does since 3.15.7.
+- **The recordings docs say what happens to a call that cannot be transcribed.** After `wait_hours` the recording ends
+  `skipped` with the source's reason, and later runs leave it alone
+  ([recordings](docs/recordings.md#running-rules)).
+- **A long note's or document's hit shows the line holding the asked words, with the lines around it.** The passage
+  meaning chose was often the record's opening, which names its subject but not the row asked for. When one line
+  holds more of the query's content words than that passage, the snippet is that line with its neighbours (a table
+  row with its header), up to 480 characters. Short records are unchanged; nothing is reindexed. `search notes`
+  shows the same snippets.
+- **A sync's check for messages without a vector is faster and uses far less memory.** Every `wcat sync` reads every
+  stored message to find those still without a vector. It built a new date formatter for each message. On 100,000
+  messages with nothing new, the check took about 5.3 s and 2.6 GB of memory; with one formatter per time zone it
+  takes about 1.5 s and 0.3 GB. The text and hash of every message stay the same, so nothing is embedded again.
+- **That check stops at the sync's time limit and on a cancel.** Before, a `wcat sync --timeout 1s` on 100,000
+  messages still checked them all. The check now stops before each account and between pages. The answer then says
+  the messages are left: `left: true` and `stopped`, with no `remaining`, because the unchecked rest is not counted.
+
 ## 3.15.7 — 06.12.2026
 
 ### Fixed
