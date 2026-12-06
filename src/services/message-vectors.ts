@@ -22,6 +22,18 @@ export interface MessageVector {
   occurredAt: number
 }
 
+// A new Intl.DateTimeFormat per message cost about 5 s and 2 GB per 100k messages on every sync's scan.
+const dayFormats = new Map<string, Intl.DateTimeFormat>()
+
+const dayFormat = (zone: string): Intl.DateTimeFormat => {
+  let format = dayFormats.get(zone)
+  if (!format) {
+    format = new Intl.DateTimeFormat("en-CA", { timeZone: zone })
+    dayFormats.set(zone, format)
+  }
+  return format
+}
+
 /**
  * A message as it is embedded: its chat title, sender and local day above its text. A short reply («уйдёт в 9:40»)
  * says what it is about only through where it was said, so a question naming the chat or the month finds it by meaning.
@@ -36,20 +48,28 @@ export const messagePassage = (
   }: { text: string; chatTitle: string | null; senderName: string | null; sentAt: number },
   zone: string,
 ): string => {
-  const day = new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(sentAt)
+  const day = dayFormat(zone).format(sentAt)
   const head = [chatTitle?.trim(), senderName?.trim(), day].filter(Boolean).join(" · ")
   return `${head}\n${text}`
 }
 
 /**
  * The messages of the account, or of one chat, whose own vector is missing or older than their text: at most
- * `budget` of them in hand, and how many more there are. Gone messages lose their chunks first.
+ * `budget` of them in hand, and how many more there are. Gone messages lose their chunks first. When `stop` says so
+ * between pages, the scan ends `cut`: the rest of the account is not looked at, so `beyond` undercounts.
  */
 export const messagesWithoutVector = async (
   store: MessageStore,
   account: AccountKey,
-  { chatId, model, budget, check }: { chatId?: Id; model: string; budget: number; check?: () => void },
-): Promise<{ items: MessageVector[]; beyond: number }> => {
+  {
+    chatId,
+    model,
+    budget,
+    check,
+    stop,
+  }: { chatId?: Id; model: string; budget: number; check?: () => void; stop?: () => boolean },
+): Promise<{ items: MessageVector[]; beyond: number; cut?: true }> => {
+  if (stop?.()) return { items: [], beyond: 0, cut: true }
   await store.vectors.dropGoneMessages(account)
   const items: MessageVector[] = []
   const zone = timezoneOf()
@@ -57,6 +77,7 @@ export const messagesWithoutVector = async (
   let after = 0
   for (;;) {
     check?.()
+    if (stop?.()) return { items, beyond, cut: true }
     const page = await store.vectors.messagesToEmbed(account, {
       ...(chatId === undefined ? {} : { chatId }),
       model,
@@ -142,18 +163,31 @@ const embedAccountsMessages = async (
 ): Promise<NotesEmbedded> => {
   const { model, directory, key, engine } = localModel(choice, env, command)
   const accounts = (await store.accounts.accounts()).filter(include)
+  const until = stopsAt(deadline)
+  const scanStopped = () =>
+    signal?.aborted ? ("cancelled" as const) : Date.now() >= until ? ("deadline" as const) : undefined
   const pending: { account: AccountKey; items: MessageVector[] }[] = []
   let total = 0
+  let stoppedBy: "deadline" | "cancelled" | undefined
+  const scanStop = () => {
+    stoppedBy = scanStopped()
+    return stoppedBy !== undefined
+  }
   for (const account of accounts) {
-    const { items, beyond } = await messagesWithoutVector(store, account, {
+    const { items, beyond, cut } = await messagesWithoutVector(store, account, {
       model: key,
       budget: Math.max(0, maxChunks - total),
+      stop: scanStop,
     })
+    // Unscanned messages cannot be counted. What was found is not embedded: past the deadline or after a cancel the
+    // embedding would stop at its first batch, after seconds spent loading the model.
+    if (cut) return { model: model.id, embedded: 0, left: true, stopped: stoppedBy ?? "deadline" }
     total += items.length + beyond
     if (items.length) pending.push({ account, items })
   }
   if (pending.length === 0) return { model: model.id, embedded: 0, left: total > 0, remaining: total }
-  const until = stopsAt(deadline)
+  if (scanStop())
+    return { model: model.id, embedded: 0, left: true, remaining: total, stopped: stoppedBy ?? "deadline" }
   let slowest = 0
   let last: number | undefined
   let stopped: "deadline" | "cancelled" | undefined

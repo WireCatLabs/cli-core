@@ -110,3 +110,59 @@ it("chunks and embeds every message imported as SMS or a WhatsApp chat, the rest
   expect(counts()).toEqual({ messages: 5, unchunked: 0, unembedded: 0 })
   expect(await embedImportedMessages(store, { threads: 1 })).toEqual({ ...done, embedded: 0 })
 })
+
+it("stops looking for messages without a vector at the deadline or a cancel, and says the rest is left uncounted", async () => {
+  const { store } = await recordsFixture(handles)
+  const phone = await take(
+    store,
+    envelopeOf(
+      [
+        upsert("person", ANNA, { name: "Anna", phone: ANNA }),
+        sms("s-1", "fish", "2026-11-20T09:00:00Z"),
+        sms("s-2", "cat dog", "2026-11-20T10:00:00Z"),
+      ],
+      { provider: "phone", account: "pixel", batch: "b-1" },
+    ),
+    { account: "pixel" },
+  )
+  expect(phone.errors).toEqual([])
+  const dropGone = vi.spyOn(store.vectors, "dropGoneMessages")
+  const messagesToEmbed = store.vectors.messagesToEmbed.bind(store.vectors)
+  const toEmbed = vi.spyOn(store.vectors, "messagesToEmbed")
+
+  const past = { endsAt: Date.now() - 1_000, ms: 1_000, explicit: true as const }
+  expect(await embedImportedMessages(store, { threads: 1, deadline: past })).toEqual({
+    model: "e5-small",
+    embedded: 0,
+    left: true,
+    stopped: "deadline",
+  })
+  expect(await embedImportedMessages(store, { threads: 1, signal: AbortSignal.abort() })).toEqual({
+    model: "e5-small",
+    embedded: 0,
+    left: true,
+    stopped: "cancelled",
+  })
+  expect(dropGone).not.toHaveBeenCalled()
+  expect(toEmbed).not.toHaveBeenCalled()
+
+  const cancel = new AbortController()
+  toEmbed.mockImplementationOnce(async (...args) => {
+    cancel.abort()
+    return messagesToEmbed(...args)
+  })
+  expect(await embedImportedMessages(store, { threads: 1, signal: cancel.signal })).toEqual({
+    model: "e5-small",
+    embedded: 0,
+    left: true,
+    stopped: "cancelled",
+  })
+  expect(toEmbed).toHaveBeenCalledTimes(1)
+
+  expect(await embedImportedMessages(store, { threads: 1 })).toEqual({
+    model: "e5-small",
+    embedded: 2,
+    left: false,
+    remaining: 0,
+  })
+})
