@@ -8,7 +8,7 @@ import { Command } from "commander"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { appMcpCommand } from "../cli/app-mcp-command.js"
 import { baseContext, environmentOf, outputFor } from "../cli/context.js"
-import { LOCAL_READ } from "../cli/effects.js"
+import { FETCH, LOCAL_READ } from "../cli/effects.js"
 import { itemOf, renderAnswer } from "../cli/envelope.js"
 import { runsLong } from "../cli/long.js"
 import { writeLongTimeout } from "../cli/long-timeout.js"
@@ -40,7 +40,7 @@ const hold = () => {
 }
 
 const sync = () =>
-  annotate(new Command("sync"), { effects: LOCAL_READ, cooperative: true, partial: true })
+  annotate(new Command("sync"), { effects: FETCH, cooperative: true, partial: true })
     .description("fetch everything")
     .action(async function (this: Command) {
       const environment = environmentOf(this)
@@ -319,7 +319,9 @@ describe("a long command over MCP", () => {
     // A second sync is refused, before a task that could only fail is made for it.
     const second = await server.call("sync")
     expect(second.result?.resultType).not.toBe("task")
-    expect(busyOf(server.text(second))).toMatchObject({ details: { task_id: taskId } })
+    const refused = busyOf(server.text(second))
+    expect(refused).toMatchObject({ details: { task_id: taskId } })
+    expect(refused.message).toContain("a command that fetches from the service cannot run beside it")
     expect((await server.send("tasks/get", { taskId })).result).toMatchObject({ status: "working" })
     open()
     expect((await whenFree(server, "sync")).result?.resultType).toBe("task")
