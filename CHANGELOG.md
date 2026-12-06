@@ -11,6 +11,9 @@ shape of this file.
 
 - `embedStoredMessages` embeds the messages of every account in the store, a messenger's synced ones too, so
   `wcat sync` can finish them without the messenger's own step. `embedCrmActivities` is exported for the same reason.
+- **`embedSyncedDocuments` in `@wirecat/cli-core/documents`, for a CLI whose `sync` is its own.** It embeds what the
+  sync saved until the run's deadline, and in place of a missing model it gives the download step, so the sync still
+  answers what it saved. drive and notion use it instead of calling `embedNotes` with a 600-passage cap.
 
 ### Fixed
 
@@ -39,6 +42,13 @@ shape of this file.
   against it. GitHub's is 1.7 MB: in gthb it was about 80 ms of an `api repos get` before its first request
   ([cli-core#3734](https://github.com/WireCatLabs/cli-core/issues/3734)). A flag or body that names a schema is still
   checked as before.
+- **An mbox import with `--max-messages` stops at that many again.** Since the import went on round after round to
+  the end of the file, it read past the owner's limit. Only an import without one goes on to the end now.
+- **A command that opens no server and fetches no page starts about 20 ms sooner.** cli-core imported `node:http`
+  for its local server, its sign-in listener and its page fetcher, and Node builds that module's import by loading
+  undici, its HTTP client: 20 to 30 ms in most commands, `--help` included, in gthb's profile. They now import it
+  when they run ([#3734](https://github.com/WireCatLabs/cli-core/issues/3734)). A command that calls a service still
+  loads undici through `fetch`, as before.
 
 ## 3.15.4 — 06.12.2026
 
