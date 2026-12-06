@@ -119,6 +119,13 @@ export interface AgentRun {
    * signal and keep going; a server that runs one call at a time waits for this before the next one starts.
    */
   settled?: (work: Promise<void>) => void
+  /**
+   * The client is not waiting on this call: it polls a task, or was told the run started. A long command then gets
+   * the bound a terminal gives it, not the 45 s a waiting client does.
+   */
+  background?: boolean
+  /** Handed the id `runs show` reads once the run's record is on disk; set with `background`. */
+  started?: (runId: string) => void
 }
 
 export interface RelayedRun {
@@ -318,6 +325,7 @@ export const baseContext = (command: Command, resolveSettings: Resolve): BaseCon
   // A command can open several runs: `messages sync` fetches, then applies task rules, then counts mentions.
   // Its answer's meta.run_id names the first, the one with the requests; a named side run never takes it.
   let namedTheAnswer = false
+  let announced = false
 
   return {
     settings,
@@ -368,6 +376,14 @@ export const baseContext = (command: Command, resolveSettings: Resolve): BaseCon
           ...(settings.keepStoreRunsForDays === undefined ? {} : { keepStoreDays: settings.keepStoreRunsForDays }),
           ...(settings.runsSizeLimitMb === undefined ? {} : { maxBytes: settings.runsSizeLimitMb * 1024 * 1024 }),
           processRun: answersFor,
+          ...(environment.agent?.started && !announced
+            ? {
+                opened: (runId: string) => {
+                  announced = true
+                  environment.agent?.started?.(runId)
+                },
+              }
+            : {}),
           format,
           streams,
           env,

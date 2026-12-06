@@ -9,6 +9,7 @@ import { type Hearing, modelWith } from "../../speech/hearing.js"
 import { REMOTE_READ } from "../effects.js"
 import { renderAnswer } from "../envelope.js"
 import { queryHelp } from "../list-query.js"
+import { runsLong } from "../long.js"
 import { pointsOf } from "./catch-up.js"
 import { catchUpQuery, OFFLINE_REVIEW, REVIEW_QUERY, reviewAnswer } from "./catch-up-answers.js"
 import { type Messenger, messengerContext } from "./context.js"
@@ -28,12 +29,15 @@ export const unansweredHours = (value: unknown, flag = "--unanswered"): number =
  * tasks in the local store from what it read (`../../services/task-rules.ts`); nothing reaches the messenger.
  */
 export const reviewCommand = (messenger: Messenger): Command =>
-  annotate(new Command("review"), {
-    examples: [`${messenger.app.command} personal review "date>2h"`],
-    effects: REMOTE_READ,
-    output: { entity: "message", view: "summary" },
-    query: REVIEW_QUERY,
-  })
+  runsLong(
+    annotate(new Command("review"), {
+      examples: [`${messenger.app.command} personal review "date>2h"`],
+      effects: REMOTE_READ,
+      output: { entity: "message", view: "summary" },
+      query: REVIEW_QUERY,
+    }),
+    "--transcribe",
+  )
     .summary("chats with new activity or unanswered messages")
     .description("every message, yours too, in chats that changed since a point — for reviewing who owes what")
     .addHelpText("after", queryHelp(REVIEW_QUERY))

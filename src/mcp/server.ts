@@ -13,6 +13,7 @@ import { refuseWriteBeforeConnecting } from "../cli/early-refusal.js"
 import { changesAuthorityAt, fetchesOnlyAt, judgedTargets, readsOverMcpAt } from "../cli/effects.js"
 import { itemOf } from "../cli/envelope.js"
 import { DEFAULT_OUTPUT_BYTES } from "../cli/execution.js"
+import { longKindAt, mayRunLongAt } from "../cli/long.js"
 import { searchWordsAt, takesRefAt } from "../cli/mcp-marks.js"
 import { recalledAccount } from "../cli/messenger/accounts.js"
 import { wholeList } from "../cli/messenger/chat-answers.js"
@@ -43,7 +44,16 @@ import { callQueue } from "./queue.js"
 import { registerResources } from "./resources.js"
 import { harmless, MessengerSession, type SessionOptions } from "./session.js"
 import { answeredWire } from "./stdio-wire.js"
-import { answersOf, type McpCommand, normal, outputOf, registerCommands, surfaceCommands } from "./surface.js"
+import {
+  answersOf,
+  type McpCommand,
+  normal,
+  outputOf,
+  type RunHow,
+  registerCommands,
+  surfaceCommands,
+} from "./surface.js"
+import { taskStore } from "./tasks.js"
 import { agentJson } from "./text.js"
 import {
   answered,
@@ -163,6 +173,9 @@ export const createServer = (
   const authority = changesAuthorityAt(root)
   const fetches = fetchesOnlyAt(root)
   const ref = takesRefAt(root)
+  const long = mayRunLongAt(root)
+  const kindOf = longKindAt(root)
+  const tasks = taskStore()
   const stdin = (path: readonly string[]) => {
     try {
       return stdinFieldOf(findCommand(root, path))
@@ -192,6 +205,7 @@ export const createServer = (
     stdin,
     keywords: searchWordsAt(root),
     ref,
+    long,
   }).map((one) =>
     "sync_first" in one.input.entries && !syncAllowed(one.path)
       ? {
@@ -281,6 +295,7 @@ export const createServer = (
     caller: RunCaller,
     signal: AbortSignal | undefined,
     settled: (own: Promise<void>) => void,
+    how: RunHow,
   ): Promise<AgentAnswer> =>
     new Promise<AgentAnswer>((resolve) => {
       // The call borrows the session's connection; it may end before that connection exists (see `ConnectionLoan`).
@@ -302,11 +317,14 @@ export const createServer = (
         fetches,
         stdin,
         ref,
+        long,
         connection,
         environment: agentEnvironment,
         caller,
         ...(signal ? { signal } : {}),
         ...(one.writes ? {} : { view: {} }),
+        ...(how.background ? { background: true } : {}),
+        ...(how.started ? { started: how.started } : {}),
         // A cut write leaves its adapter call going on the shared connection: the command has stopped only once
         // that call has too.
         settled: (own) => settled(own.then(() => Promise.allSettled([...calls])).then(() => undefined)),
@@ -322,13 +340,14 @@ export const createServer = (
     env: NodeJS.ProcessEnv,
     caller: RunCaller,
     signal?: AbortSignal,
+    how: RunHow = {},
   ): Promise<AgentAnswer> =>
     // A call the client cancelled while it waited never starts: a send behind a slow read would still go out, and
     // its answer would be thrown away, so a retry would send it twice.
     queue.run(one.command, async (settled) =>
       signal?.aborted
         ? { error: errorObjectOf(new CliError("cancelled", `${one.command} was cancelled before it started`)) }
-        : invoke(one, input, env, caller, signal, settled),
+        : invoke(one, input, env, caller, signal, settled, how),
     )
 
   const asCommand = (one: AgentTool, source: CallerSource): McpCommand => ({
@@ -340,14 +359,15 @@ export const createServer = (
     input: one.input,
     ...(one.output ? { output: outputOf(one.output), answers: answersOf(one.output) } : {}),
     ...(isUpkeep(findCommand(root, one.path)) ? { upkeep: true } : {}),
-    run: async (args, ctx) => {
+    long: (args) => kindOf(one.path, args),
+    run: async (args, ctx, how) => {
       const startedAt = Date.now()
       // The caller's trace reaches the run, its send journal lines and its record, as `TRACEPARENT` does.
       const traceparent = ctx?.mcpReq?._meta?.traceparent
       const env = typeof traceparent === "string" ? { ...context.env, TRACEPARENT: traceparent } : context.env
       const caller = callerOf(ctx, keyOfCommand(one.command), source)
       // The connection the session opens for this call is recorded under the same caller.
-      const answer = await withCaller(caller, () => queued(one, args, env, caller, ctx?.mcpReq?.signal))
+      const answer = await withCaller(caller, () => queued(one, args, env, caller, ctx?.mcpReq?.signal, how))
       const result =
         "error" in answer
           ? (mcpErrorResult(JSON.parse(agentJson(answer.error)) as ErrorObject) as CallToolResult)
@@ -458,7 +478,9 @@ export const createServer = (
       app.errors,
       withheld,
       app.messenger,
+      tasks,
     )
+    tasks.register(server)
     // The prompts and resources show messages, so a profile that may not read them gets neither.
     if (levelOf("messages") !== "deny") registerPrompts(server, { command: app.command, name })
     if (levelOf("messages") !== "deny")
@@ -487,7 +509,10 @@ export const createServer = (
     embedders,
     build,
     log,
-    drained: queue.drained,
+    drained: async () => {
+      tasks.stopAll()
+      await queue.drained()
+    },
     offered: [...commands.map((one) => one.command), ...pictured],
   }
 }

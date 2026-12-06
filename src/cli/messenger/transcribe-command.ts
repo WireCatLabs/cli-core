@@ -16,17 +16,20 @@ import { environmentOf } from "../context.js"
 import { REMOTE_READ } from "../effects.js"
 import { engineInstall } from "../engines.js"
 import { renderAnswer } from "../envelope.js"
+import { runsLong } from "../long.js"
 import { type Messenger, messengerContext } from "./context.js"
 import { heardAnswer } from "./message-answers.js"
 import { keepRefreshedRefs } from "./refreshed-refs.js"
 
 /** `messages transcribe`: a voice message as text, by the messenger or by a model on this machine. */
 export const transcribeSubcommand = (messages: Command, messenger: Messenger): Command =>
-  annotate(messages.command("transcribe"), {
-    output: { entity: "message_transcript" },
-    examples: [`${messenger.app.command} personal messages transcribe "Book club" 101`],
-    effects: REMOTE_READ,
-  })
+  runsLong(
+    annotate(messages.command("transcribe"), {
+      output: { entity: "message_transcript" },
+      examples: [`${messenger.app.command} personal messages transcribe "Book club" 101`],
+      effects: REMOTE_READ,
+    }),
+  )
     .summary("transcribe one voice message")
     .description(
       `a voice message as text — by ${messenger.name ?? messenger.app.command} where it can, else by a model on this machine`,

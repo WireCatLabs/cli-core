@@ -12,8 +12,9 @@ export const DEFAULT_COOPERATIVE_MS = 5 * 60_000
  */
 export const DEFAULT_SYNC_MS = 15 * 60_000
 /**
- * The same over MCP: clients cut a tool call at about 60 s (the MCP TypeScript SDK's `DEFAULT_REQUEST_TIMEOUT_MSEC`
- * is 60000), so the command answers well before that.
+ * The same over MCP for a client that waits on the answer: such a client may cut a tool call at about 60 s (the MCP
+ * TypeScript SDK's `DEFAULT_REQUEST_TIMEOUT_MSEC` is 60000), so the command answers well before that. A client that
+ * polls a task does not wait, and gets the terminal's limit.
  */
 export const DEFAULT_AGENT_COOPERATIVE_MS = 45_000
 export const DEFAULT_OUTPUT_BYTES = 4 * 1024 * 1024

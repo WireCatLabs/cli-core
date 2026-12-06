@@ -8,6 +8,7 @@ import { McpServer, StdioServerTransport, serveStdio } from "../bundled/mcp-serv
 import { type BaseContext, environmentOf } from "../cli/context.js"
 import { changesAuthorityAt, fetchesOnlyAt, judgedTargets, readsOverMcpAt } from "../cli/effects.js"
 import { DEFAULT_OUTPUT_BYTES } from "../cli/execution.js"
+import { longKindAt, mayRunLongAt } from "../cli/long.js"
 import { searchWordsAt, takesRefAt } from "../cli/mcp-marks.js"
 import type { CommandPermissions } from "../cli/permission-keys.js"
 import type { GlobalFlags, ResolveOptions, Settings } from "../cli/settings.js"
@@ -24,6 +25,7 @@ import { callQueue } from "./queue.js"
 import { envelope, PER_RUN } from "./server.js"
 import { answeredWire } from "./stdio-wire.js"
 import { answersOf, type McpCommand, registerCommands } from "./surface.js"
+import { taskStore } from "./tasks.js"
 import { agentJson } from "./text.js"
 import { answered, failed } from "./tool.js"
 
@@ -81,6 +83,9 @@ export const createAppServer = (command: Command, context: BaseContext, options:
   const fetches = fetchesOnlyAt(root)
   const targets = judgedTargets(root)
   const ref = takesRefAt(root)
+  const long = mayRunLongAt(root)
+  const kindOf = longKindAt(root)
+  const tasks = taskStore()
   const passed = Object.fromEntries(Object.entries(environment).filter(([key]) => !PER_RUN.has(key)))
   // One at a time, as on the messenger's server: the commands share the store and the run journal.
   const queue = callQueue({ note: (line) => context.renderer.note(`mcp: ${line}`) })
@@ -96,6 +101,7 @@ export const createAppServer = (command: Command, context: BaseContext, options:
     permissions: options.permissions,
     keywords: searchWordsAt(root),
     ref,
+    long,
   })
   const availability = (one: (typeof tools)[number]) => (): CommandAvailability => {
     const permitted = one.availability?.() ?? { available: true }
@@ -114,7 +120,8 @@ export const createAppServer = (command: Command, context: BaseContext, options:
         availability: availability(one),
         input: one.input,
         ...(one.output ? { answers: answersOf(one.output) } : {}),
-        run: async (input, ctx): Promise<CallToolResult> => {
+        long: (input) => kindOf(one.path, input),
+        run: async (input, ctx, how = {}): Promise<CallToolResult> => {
           const own = options.availability?.(one.path, settings.profile)
           if (own && !own.available)
             return failed(
@@ -140,9 +147,12 @@ export const createAppServer = (command: Command, context: BaseContext, options:
                   fetches,
                   permissions: options.permissions,
                   ref,
+                  long,
                   environment: passed,
                   ...(signal ? { signal } : {}),
                   ...(one.writes ? {} : { view: {} }),
+                  ...(how.background ? { background: true } : {}),
+                  ...(how.started ? { started: how.started } : {}),
                   settled,
                 }),
           )
@@ -172,12 +182,17 @@ export const createAppServer = (command: Command, context: BaseContext, options:
         }),
       },
     )
-    registerCommands(server, app.command, commands, app.errors, undefined, app.messenger)
+    registerCommands(server, app.command, commands, app.errors, undefined, app.messenger, tasks)
+    tasks.register(server)
     for (const { uri, name, title, description, mimeType, read } of skills)
       server.registerResource(name, uri, { title, description, mimeType }, read)
     return server
   }
-  return { build, drained: queue.drained, offered: Object.keys(commands) }
+  const drained = async () => {
+    tasks.stopAll()
+    await queue.drained()
+  }
+  return { build, drained, offered: Object.keys(commands) }
 }
 
 /** Serves until the client closes stdin or the process is told to stop. */

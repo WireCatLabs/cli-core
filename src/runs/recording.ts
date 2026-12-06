@@ -47,6 +47,11 @@ export interface RecordingOptions {
    * that answer's `meta.run_id` name the run `runs show` finds. Never in a server, where runs overlap.
    */
   processRun?: boolean
+  /**
+   * Keeps the run and writes it as it starts, then hands over its id: an agent told that a long run started reads it
+   * with `runs show` while it goes on.
+   */
+  opened?: (runId: string) => void
   /** The whole command, its masked arguments and the agent that started it. */
   context?: RunContext & { argvIfFailed?: string[] }
 }
@@ -127,7 +132,8 @@ export const startRecording = (options: RecordingOptions): Recording => {
       ...extra,
     })
 
-  const run = options.record ? open({ startedAt, lazy: true }) : undefined
+  const run = options.record || options.opened ? open({ startedAt, lazy: !options.opened }) : undefined
+  options.opened?.(runId)
   // Unrecorded, the newest events are held until the outcome is known, so a failure can still be kept.
   const held: DiagnosticEvent[] | undefined = !run && options.keepFailed ? [] : undefined
   const counted = { wire: 0, operation: 0 }

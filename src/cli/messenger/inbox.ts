@@ -7,6 +7,7 @@ import { modelWith } from "../../speech/hearing.js"
 import { REMOTE_READ } from "../effects.js"
 import { renderAnswer } from "../envelope.js"
 import { queryHelp } from "../list-query.js"
+import { runsLong } from "../long.js"
 import { positiveCount } from "../paging.js"
 import { pointsOf } from "./catch-up.js"
 import { catchUpQuery, INBOX_QUERY, inboxAnswer } from "./catch-up-answers.js"
@@ -32,12 +33,15 @@ export const PARTIAL_NOTE =
  * `date>2h` is a one-off look from a time of your choosing and leaves the points where they were.
  */
 export const inboxCommand = (messenger: Messenger): Command =>
-  annotate(new Command("inbox"), {
-    examples: [`${messenger.app.command} personal inbox --limit 10`],
-    effects: REMOTE_READ,
-    output: { entity: "message", view: "summary" },
-    query: INBOX_QUERY,
-  })
+  runsLong(
+    annotate(new Command("inbox"), {
+      examples: [`${messenger.app.command} personal inbox --limit 10`],
+      effects: REMOTE_READ,
+      output: { entity: "message", view: "summary" },
+      query: INBOX_QUERY,
+    }),
+    "--transcribe",
+  )
     .summary("unread chats and their newest messages")
     .description("other people's unread messages in every chat; --new for what arrived since the last check")
     .addHelpText("after", queryHelp(INBOX_QUERY))

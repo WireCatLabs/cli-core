@@ -18,6 +18,7 @@ import { storePath } from "../store/path.js"
 import {
   applyTaskCategoryEdits,
   editsFrom,
+  readSharedSection,
   readTaskCategoryEdits,
   sharedConfigPath,
   writeTaskCategoryEdits,
@@ -46,6 +47,7 @@ import {
   saveStorePhoneCountries,
   stemmersOrigin,
 } from "../store/store.js"
+import { LONG_TIMEOUT_SECTION, longTimeoutPath, readLongTimeout, writeLongTimeout } from "./long-timeout.js"
 
 const SCRIPTS: Record<string, keyof Stemmers> = {
   "search_stemmers.cyrillic": "cyrillic",
@@ -94,17 +96,23 @@ const CRM_SETTINGS = [
  */
 export const storeSettingsOf = (app: Pick<AppIdentity, "messenger">): string[] =>
   app.messenger === false
-    ? [...Object.keys(SCRIPTS), OWNER_LANGUAGES, ...CRM_SETTINGS]
-    : [...STORE_SETTINGS, `${GROUP_PREFIX}<name>`, ...CRM_SETTINGS]
+    ? [...Object.keys(SCRIPTS), OWNER_LANGUAGES, LONG_TIMEOUT_SECTION, ...CRM_SETTINGS]
+    : [...STORE_SETTINGS, LONG_TIMEOUT_SECTION, `${GROUP_PREFIX}<name>`, ...CRM_SETTINGS]
 
 export const offersStoreSetting = (app: Pick<AppIdentity, "messenger">, setting: string): boolean =>
-  app.messenger !== false || setting in SCRIPTS || setting === OWNER_LANGUAGES || parseCrmSetting(setting) !== undefined
+  app.messenger !== false ||
+  setting in SCRIPTS ||
+  setting === OWNER_LANGUAGES ||
+  setting === LONG_TIMEOUT_SECTION ||
+  parseCrmSetting(setting) !== undefined
 
 /**
  * Whose deals a CRM copy holds, what opens the owner's tasks and whether clients' activities are copied: the owner's
  * to set; an agent's run is stopped from changing them by mistake.
  */
 export const isOwnerOnlyStoreSetting = (setting: string): boolean => {
+  // An agent would lift the bound its own long runs get.
+  if (setting === LONG_TIMEOUT_SECTION) return true
   const name = parseCrmSetting(setting)?.name
   return (
     name === "scope" ||
@@ -127,6 +135,7 @@ export const isStoreSetting = (setting: string): boolean =>
   setting === AGENT_CLOSE ||
   setting === AGENT_CLOSE_MIN ||
   setting === FIRST_PASS ||
+  setting === LONG_TIMEOUT_SECTION ||
   setting.startsWith(GROUP_PREFIX) ||
   parseCrmSetting(setting) !== undefined
 
@@ -145,6 +154,15 @@ export const changeStoreSetting = async (
     return changeCategory(app, env, setting, value)
   if (setting === AGENT_CLOSE || setting === AGENT_CLOSE_MIN) return changeAgentClose(env, setting, value)
   if (setting === FIRST_PASS) return changeFirstPass(app, env, value)
+  if (setting === LONG_TIMEOUT_SECTION) {
+    writeLongTimeout(env, value?.trim())
+    return {
+      result: { file: longTimeoutPath(env), scope: "shared", setting, value: value?.trim() ?? null },
+      note:
+        "every CLI on this computer — the limit of a long command (a sync, hearing voice messages) at a terminal, " +
+        `and for an agent that does not wait on its answer; ${value === undefined ? "each kind's own default again" : "--timeout still wins"}`,
+    }
+  }
   const script = SCRIPTS[setting] as keyof Stemmers
   const store = await openStore({ env })
   try {
@@ -426,6 +444,22 @@ const categoryRows = (saved: readonly TaskCategory[] | undefined, file: string) 
   }))
 }
 
+const longTimeoutRow = (env: NodeJS.ProcessEnv) => {
+  try {
+    const saved = readLongTimeout(env)
+    return saved === undefined
+      ? { setting: LONG_TIMEOUT_SECTION, value: null, from: "default", scope: "shared" }
+      : {
+          setting: LONG_TIMEOUT_SECTION,
+          value: readSharedSection(longTimeoutPath(env), LONG_TIMEOUT_SECTION),
+          from: "shared config",
+          scope: "shared",
+        }
+  } catch {
+    return { setting: LONG_TIMEOUT_SECTION, value: null, from: "shared config unreadable", scope: "shared" }
+  }
+}
+
 /**
  * For `config show`: reads the file as it is — never creates, migrates or unseals it to say the defaults apply.
  * @experimental
@@ -515,6 +549,7 @@ export const storeSettings = async (env: NodeJS.ProcessEnv) => {
             scope: "store",
           },
         ]),
+    longTimeoutRow(env),
     ...crm.map(({ setting, value }) => ({ setting, value: crmValueText(value), from: "store", scope: "store" })),
     ...Object.entries(groups).map(([name, members]) => ({
       setting: `${GROUP_PREFIX}${name}`,
