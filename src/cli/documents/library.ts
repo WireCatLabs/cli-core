@@ -9,6 +9,7 @@ import * as v from "valibot"
 import { resolveAISettings } from "../../analysis/settings.js"
 import type { Deadline, RunBudget } from "../../background/budget.js"
 import { progressOf } from "../../background/checkpoints.js"
+import type { CodeStatusWords } from "../../code/status.js"
 import {
   catalogFiles,
   type documentIngestion,
@@ -140,6 +141,11 @@ export interface DocumentLibraryOptions<M extends SourceFile> {
    * WC-LIFE-14 shape under `tracker`, so one status answers for the one `sync`.
    */
   tracker?: boolean
+  /**
+   * The CLI's `sync` also copies a code host's repositories (gthb): `status` adds each repository's code under `code`,
+   * counted in these words, while a sync runs and after it.
+   */
+  code?: CodeStatusWords
   /** The accounts a document names, for `identities list`; none when the provider shows none. */
   people?: DocumentKnowledgePort["people"]
   /** Where a chosen folder is at the provider, for `folders list`: a Disk path. Unset: the answer has no path. */
@@ -385,6 +391,15 @@ const libraryOf = <M extends SourceFile>(
     if (!existsSync(storePath(env()))) return []
     return withStore(false, (store) =>
       trackerStatus(store, { provider: options.provider.name, account }, { profile: name }),
+    )
+  }
+  const codeRepositories = async (name: string, words: CodeStatusWords) => {
+    const account = recalled(app, env(), name)
+    if (typeof account !== "string") return null
+    const { codeStatus } = await import("../../code/status.js")
+    if (!existsSync(storePath(env()))) return []
+    return withStore(false, (store) =>
+      codeStatus(store, { provider: options.provider.name, account }, { profile: name, words }),
     )
   }
   const withStore = async <T>(write: boolean, fn: (store: MessageStore) => Promise<T>) => {
@@ -660,6 +675,7 @@ const libraryOf = <M extends SourceFile>(
           coverage: options.coverage,
           remote_checked: false,
           ...(options.tracker ? { tracker: await trackerRounds(name) } : {}),
+          ...(options.code ? { code: await codeRepositories(name, options.code) } : {}),
         }
       },
     },

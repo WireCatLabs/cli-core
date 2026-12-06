@@ -903,7 +903,11 @@ harmless.
   of new releases written. A budget-stopped round does none of these. None of it makes a request.
 - **Status per scope** (WC-LIFE-14): `syncCode`'s report gives each `(stream, scope)` its progress in `progressOf`'s
   shape (`{ job, profile, done, total, remaining, state, updated_at, cursor_age_ms }`, cli-base lifecycle.md), the
-  queue's length per repository as `remaining`, and the repository's `status`.
+  queue's length per repository as `remaining`, and the repository's `status`. Between runs and beside a running one,
+  `codeStatus` (`src/code/status.ts`) reads the same from the store alone: per repository the changes held against the
+  host's count a CLI saved with `saveCodeTotals`, the revisions held and the reads queued; `documentLibrary`'s `code`
+  option puts it in `status` under `code`. `codeHistoryFrom` tells a CLI the floor the next run walks to, so it can
+  count the commits ahead; `syncReading` and `syncNote` let it say in text what the run reads and why it is long.
 
 ### What is shared with `syncTracker`
 

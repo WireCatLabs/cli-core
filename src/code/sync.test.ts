@@ -8,7 +8,7 @@ import type { CodeRevision } from "../domain/code.js"
 import type { MessageStore } from "../store/message-store.js"
 import { openStore } from "../store/store.js"
 import type { CodeSource } from "./source.js"
-import { syncCode } from "./sync.js"
+import { codeHistoryFrom, syncCode } from "./sync.js"
 import { type CodeSyncFixture, codeSyncContract, exampleCodeRows, fakeCodeSource } from "./testing/index.js"
 
 const account = { provider: "fake-code", account: "acme" }
@@ -154,7 +154,9 @@ describe("syncCode's commit graph", () => {
     }
     const hour = 3_600_000
     const floors = []
+    const told = []
     for (let run = 0; run < 4; run += 1) {
+      told.push(codeHistoryFrom(await store.code.repository(account, "repo-2"), NOW + run * hour))
       await syncCode(source, store, account, { now: NOW + run * hour })
       const repository = await store.code.repository(account, "repo-2")
       expect(repository?.backfillDoneAt, `run ${run}`).not.toBeNull()
@@ -164,6 +166,7 @@ describe("syncCode's commit graph", () => {
       )
     }
     expect(floors).toEqual([ago(30), ago(60), NOW + 2 * hour - 90 * 86_400_000, NOW + 2 * hour - 90 * 86_400_000])
+    expect(told, "codeHistoryFrom tells a CLI each run's floor before it").toEqual(floors)
     const [low, mid, top] = await Promise.all(
       ["d-80", "d-50", "d-20"].map((id) => store.code.revision(account, "repo-2", id)),
     )

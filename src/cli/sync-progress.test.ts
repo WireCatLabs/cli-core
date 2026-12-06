@@ -5,6 +5,8 @@ import { PassThrough } from "node:stream"
 import { captureStreams } from "@wirecat/cli-base"
 import { Command } from "commander"
 import { expect, it, onTestFinished, vi } from "vitest"
+import { syncCode } from "../code/sync.js"
+import { exampleCodeRows, fakeCodeSource } from "../code/testing/index.js"
 import { addContentCommands } from "../content/cli/index.js"
 import { exampleContentRows, fakeContentSource } from "../content/testing/index.js"
 import { syncMail } from "../mail/index.js"
@@ -12,7 +14,7 @@ import { fakeMailSource } from "../mail/testing/index.js"
 import { pull } from "../meetings/index.js"
 import { fakeMeetingSource } from "../meetings/testing/index.js"
 import { findRun, listRuns, readEvents, runsDirFor } from "../runs/run.js"
-import { syncSaved, withSyncProgress } from "../runs/sync-progress.js"
+import { syncExpects, syncNote, syncReading, syncSaved, withSyncProgress } from "../runs/sync-progress.js"
 import { openStore } from "../store/store.js"
 import { commandRuns } from "./command-runs.js"
 import { startCli } from "./entry.js"
@@ -190,4 +192,61 @@ it("a long sync in text says every ten seconds how much it saved, and nothing in
 
   expect(await sync("sync")).toEqual(["sync: 8 saved so far, still reading", "sync: 10 saved so far, still reading"])
   expect(await sync("sync", "--json")).toEqual([])
+})
+
+it("a CLI says once why its sync is long and what it reads in place of the count, in text only", async () => {
+  let now = NOW
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now)
+  onTestFinished(() => clock.mockRestore())
+  const sync = async (...argv: string[]) => {
+    const said: string[] = []
+    await withSyncProgress(
+      argv,
+      {},
+      (line) => said.push(line),
+      async () => {
+        syncNote("octo-org/app has about 260 pull requests; the first sync takes a few minutes")
+        syncSaved(5)
+        now = NOW + 11_000
+        syncReading("code octo-org/app: pull requests 100/260")
+        now = NOW + 15_000
+        syncReading("code octo-org/app: pull requests 125/260")
+        now = NOW + 22_000
+        syncSaved(1)
+        syncReading(undefined)
+        now = NOW + 33_000
+        syncSaved(1)
+      },
+    )
+    return said
+  }
+
+  expect(await sync("sync")).toEqual([
+    "sync: octo-org/app has about 260 pull requests; the first sync takes a few minutes",
+    "sync: code octo-org/app: pull requests 100/260",
+    "sync: code octo-org/app: pull requests 125/260",
+    "sync: 7 saved so far, still reading",
+  ])
+  expect(await sync("sync", "--json")).toEqual([])
+})
+
+it("a code sync after a part that told its total leaves the total unknown, not the other part's", async () => {
+  const { store } = await sandbox()
+  const said: string[] = []
+  await withSyncProgress(
+    ["sync", "--json"],
+    { WIRECAT_CALLER: "desktop" },
+    (line) => said.push(line),
+    async () => {
+      syncExpects(1)
+      syncSaved(1)
+      await syncCode(fakeCodeSource({ repositories: exampleCodeRows() }), store, {
+        provider: "fake-code",
+        account: "acme",
+      })
+    },
+  )
+  const last = linesOf(said.join("\n")).at(-1)
+  expect(last.fetched).toBeGreaterThan(1)
+  expect(last.total).toBeNull()
 })
