@@ -1,4 +1,5 @@
 import { CliError } from "@wirecat/cli-base"
+import type { Lane } from "../cli/effects.js"
 
 /**
  * How long the next call waits for a command whose caller already has its answer: one its deadline or a cancel cut
@@ -10,40 +11,38 @@ export const SETTLE_MS = 60_000
 /** How soon a call refused as busy is worth trying again: a task's own poll interval. */
 export const BUSY_RETRY_MS = 5_000
 
-/**
- * The run log's readers need no connection, journal or registry, and `runs show <id>` is how a client follows a run
- * that holds the queue, so they never wait behind it.
- */
-export const outsideQueue = (path: readonly string[]): boolean =>
-  path.length === 2 && path[0] === "runs" && ["list", "show", "path"].includes(path[1] ?? "")
-
-/** How a client follows a command that holds the queue while nobody waits on it: its task, or its recorded run. */
+/** How a client follows a command that holds a lane while nobody waits on it: its task, or its recorded run. */
 export interface Following {
   task?: string
   run?: string
 }
 
+/** What a command running in the background holds: the sentence a client is told, or nothing when it holds nothing. */
+export type Holds = (following: Following) => string | undefined
+
 export interface CallQueue {
   /**
-   * Runs `work` once every earlier call has settled, and answers as soon as `work` does. `work` hands over its
-   * command's own work through `settled`; the next call waits for that too, up to the queue's limit. A command its
-   * client no longer waits on (a task, a started run) says so through `holds`: until it ends, every other call is
-   * refused at once as busy, since a client cuts a call long before such a command ends.
+   * Runs `work` once the calls it may not run beside have settled, and answers as soon as `work` does. `work` hands
+   * over its command's own work through `settled`; the next call of its lane waits for that too, up to the queue's
+   * limit. A command its client no longer waits on (a task, a started run) says so through `holds`: until it ends,
+   * every call it conflicts with is refused at once as busy, since a client cuts a call long before such a command
+   * ends. A `free` call conflicts only with another call of the same command.
    */
   run: <T>(
     name: string,
-    work: (settled: (own: Promise<void>) => void, holds: (following: Following) => void) => Promise<T>,
+    work: (settled: (own: Promise<void>) => void, holds: Holds) => Promise<T>,
+    lane?: Lane,
   ) => Promise<T>
-  /** Throws the busy refusal while a command holds the queue in the background. */
-  refuse: () => void
+  /** Throws the busy refusal while a command in the background holds what this call would need. */
+  refuse: (name: string, lane?: Lane) => void
   /** Every call queued so far has settled, or the queue's limit passed: what a server awaits before it closes. */
   drained: () => Promise<void>
 }
 
-const within = (work: Promise<void>, ms: number, late: () => void): Promise<void> => {
+const within = (work: Promise<unknown>, ms: number, late: () => void): Promise<void> => {
   let timer: NodeJS.Timeout | undefined
   return Promise.race([
-    work,
+    work.then(() => undefined),
     new Promise<void>((resolve) => {
       timer = setTimeout(() => {
         late()
@@ -54,16 +53,40 @@ const within = (work: Promise<void>, ms: number, late: () => void): Promise<void
   ]).finally(() => clearTimeout(timer))
 }
 
-const busy = (name: string, { task, run }: Following): CliError =>
+const keyOf = (name: string, lane: Lane) => (lane === "free" ? `free ${name}` : lane)
+
+const conflicts = (key: string, held: string) => key === held || key === "alone" || held === "alone"
+
+/** The calls of a lane, as a client is told which of its calls wait. */
+const what = (key: string): string =>
+  key === "writes"
+    ? "a command that writes"
+    : key === "fetch"
+      ? "a command that fetches from the service"
+      : key === "service"
+        ? "a command that calls another service"
+        : key === "alone"
+          ? "a command that runs alone (a store change, a dry run)"
+          : `another ${key.slice("free ".length)}`
+
+const unlessAlone = (key: string) => (key === "alone" ? "" : "; other commands run as usual")
+
+interface Holder {
+  name: string
+  key: string
+  following: Following
+}
+
+const busy = ({ name, key, following: { task, run } }: Holder, refused: string): CliError =>
   new CliError(
     "rate_limited",
-    `${name} is running in the background and holds this server until it ends; ` +
+    `${name} is running in the background, and ${what(refused)} cannot run beside it until it ends; ` +
       (task
         ? `tasks/get with taskId ${task} follows it, tasks/cancel stops it`
         : run
           ? `\`runs show ${run}\` follows it`
           : "its run is not recorded, so wait a while") +
-      ". Call this again once it ends",
+      `. Call this again once it ends${unlessAlone(key)}`,
     {
       reason: "mcp.busy",
       sent: false,
@@ -73,9 +96,11 @@ const busy = (name: string, { task, run }: Following): CliError =>
     },
   )
 
+const ignore = () => undefined
+
 /**
- * One call at a time: the commands of a server share the journal, the registry and the connection. A call answered
- * early still holds the queue until its command really stops.
+ * The calls of one server, each in its `Lane`. A call answered early still holds its lane until its command really
+ * stops; a `free` call holds nothing, though a server's close waits for it too.
  */
 export const callQueue = ({
   settleMs = SETTLE_MS,
@@ -84,32 +109,46 @@ export const callQueue = ({
   settleMs?: number
   note?: (line: string) => void
 } = {}): CallQueue => {
-  let tail: Promise<void> = Promise.resolve()
-  let holder: { entry: object; refusal: CliError } | undefined
-  const waiting = new Set<(refusal: CliError) => void>()
-  const refuse = () => {
-    if (holder) throw holder.refusal
+  const tails = new Map<Lane, Promise<void>>()
+  const holders = new Map<object, Holder>()
+  const waiting = new Map<(holder: Holder) => void, string>()
+  // Every call not `alone` from its arrival until it has settled; an `alone` call waits for those that came first.
+  const running = new Set<Promise<void>>()
+  // Settles once the `alone` calls queued so far have; a later call of any lane waits for it.
+  let gate: Promise<void> = Promise.resolve()
+  const refusalFor = (key: string) => {
+    const holder = [...holders.values()].find((one) => conflicts(key, one.key))
+    return holder ? busy(holder, key) : undefined
   }
   return {
-    run: (name, work) => {
-      if (holder) return Promise.reject(holder.refusal)
+    run: (name, work, lane = "writes") => {
+      const key = keyOf(name, lane)
+      const refusal = refusalFor(key)
+      if (refusal) return Promise.reject(refusal)
       const entry = {}
       let own: Promise<void> | undefined
       let refused: CliError | undefined
-      let reject: (refusal: CliError) => void = () => {}
+      let reject: (holder: Holder) => void = () => {}
       const cut = new Promise<never>((_, fail) => {
-        reject = (refusal) => {
-          refused = refusal
-          fail(refusal)
+        reject = (holder) => {
+          refused = busy(holder, key)
+          fail(refused)
         }
       })
-      waiting.add(reject)
-      const holds = (following: Following) => {
-        holder = { entry, refusal: busy(name, following) }
-        for (const one of waiting) one(holder.refusal)
-        waiting.clear()
+      waiting.set(reject, key)
+      const holds: Holds = (following) => {
+        const holder = { name, key, following }
+        holders.set(entry, holder)
+        for (const [one, waiter] of waiting)
+          if (conflicts(waiter, key)) {
+            waiting.delete(one)
+            one(holder)
+          }
+        return `Until it ends, ${what(key)} is refused as busy${unlessAlone(key)}`
       }
-      const turn = tail.then(() => {
+      const previous = lane === "alone" ? gate : lane === "free" ? undefined : tails.get(lane)
+      const before = lane === "alone" ? Promise.all([previous, ...running]) : Promise.all([gate, previous])
+      const turn = before.then(() => {
         waiting.delete(reject)
         if (refused) throw refused
         return work((given) => {
@@ -118,19 +157,32 @@ export const callQueue = ({
       })
       const late = () =>
         note?.(`${name} was still running ${Math.round(settleMs / 1000)} s after its answer; the next call starts`)
-      tail = turn
-        .then(
-          () => undefined,
-          () => undefined,
-        )
+      const ran = turn
+        .then(ignore, ignore)
         .then(() => (own ? within(own, settleMs, late) : undefined))
-        .catch(() => undefined)
-        .finally(() => {
-          if (holder?.entry === entry) holder = undefined
-        })
+        .catch(ignore)
+      // A call refused while it waited holds nothing: the calls after it wait only for those before it, or an
+      // `alone` call refused behind a sync would hold every later call until the sync ends.
+      const done = Promise.race([ran, cut.then(ignore, () => Promise.resolve(previous).then(ignore, ignore))]).finally(
+        () => {
+          holders.delete(entry)
+        },
+      )
+      if (lane !== "free") tails.set(lane, done)
+      if (lane === "alone") gate = done
+      else {
+        running.add(done)
+        void done.finally(() => running.delete(done))
+      }
       return Promise.race([turn, cut])
     },
-    refuse,
-    drained: () => within(tail, settleMs, () => note?.("a command was still running as the server closed")),
+    refuse: (name, lane = "writes") => {
+      const refusal = refusalFor(keyOf(name, lane))
+      if (refusal) throw refusal
+    },
+    drained: () =>
+      within(Promise.all([gate, ...tails.values(), ...running]), settleMs, () =>
+        note?.("a command was still running as the server closed"),
+      ),
   }
 }

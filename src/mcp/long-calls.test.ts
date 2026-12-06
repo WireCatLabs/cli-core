@@ -8,7 +8,7 @@ import { Command } from "commander"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { appMcpCommand } from "../cli/app-mcp-command.js"
 import { baseContext, environmentOf, outputFor } from "../cli/context.js"
-import { LOCAL_READ } from "../cli/effects.js"
+import { FETCH, LOCAL_READ } from "../cli/effects.js"
 import { itemOf, renderAnswer } from "../cli/envelope.js"
 import { runsLong } from "../cli/long.js"
 import { writeLongTimeout } from "../cli/long-timeout.js"
@@ -40,7 +40,7 @@ const hold = () => {
 }
 
 const sync = () =>
-  annotate(new Command("sync"), { effects: LOCAL_READ, cooperative: true, partial: true })
+  annotate(new Command("sync"), { effects: FETCH, cooperative: true, partial: true })
     .description("fetch everything")
     .action(async function (this: Command) {
       const environment = environmentOf(this)
@@ -164,11 +164,12 @@ const busyOf = (answer: Record<string, unknown>) => {
   return error
 }
 
-/** The queue frees itself a moment after the run ends. */
-const pingWhenFree = async (server: Served): Promise<Answer> => {
+/** The queue lets a command run again a moment after its run in the background ends. */
+const whenFree = async (server: Served, command: string, args: Record<string, unknown> = {}): Promise<Answer> => {
   for (;;) {
-    const answer = await server.call("ping")
-    if (!answer.result?.isError) return answer
+    const answer = await server.call(command, args)
+    const error = answer.result?.isError ? (server.text(answer).error as { reason?: string }) : undefined
+    if (error?.reason !== "mcp.busy") return answer
     await new Promise((resolve) => setImmediate(resolve))
   }
 }
@@ -231,32 +232,33 @@ describe("a long command over MCP", () => {
     const server = serve(home(), false)
     const asked = server.call("hear")
     await server.until(() => seen.length === 1)
-    // Queued while the client still waits on the command: refused once it goes on without the client.
-    const queued = server.call("ping")
+    // A read answers at once while the client still waits on the command.
+    expect(server.text(await server.call("ping")).item).toEqual({ pong: true })
     await vi.advanceTimersByTimeAsync(STARTED_AFTER_MS)
     vi.useRealTimers()
     const answer = server.text(await asked)
     const item = answer.item as { state: string; run_id: string; message: string }
     expect(item.state).toBe("started")
     expect(item.message).toContain(`runs show ${item.run_id}`)
+    expect(item.message).toContain("another hear is refused as busy; other commands run as usual")
     expect(answer.next).toEqual([expect.objectContaining({ command: "runs show", args: { run_id: item.run_id } })])
     // The record is on disk while the command still runs, so `runs show` finds it.
     expect(findRun(runsDirFor(app, server.env), item.run_id)?.metadata.status).toBe("running")
     expect(seen[0]?.deadline).toBe(5 * 60_000)
-    expect(busyOf(server.text(await queued))).toMatchObject({ run_id: item.run_id })
 
-    // The client follows the run while it holds the queue.
     const shown = server.text(await server.call("runs show", { run_id: item.run_id }))
     expect(shown.item).toMatchObject({ status: "running" })
+    expect(server.text(await server.call("ping")).item).toEqual({ pong: true })
 
-    // Any other call is refused at once rather than left waiting minutes past the client's own limit.
-    const busy = busyOf(server.text(await server.call("ping")))
+    // The same command again is refused at once rather than left waiting minutes past the client's own limit.
+    const busy = busyOf(server.text(await server.call("hear")))
     expect(busy).toMatchObject({ run_id: item.run_id, retry: { safe: true } })
     expect(busy.message).toContain(`runs show ${item.run_id}`)
+    expect(seen).toHaveLength(1)
 
     open()
     await server.until(() => findRun(runsDirFor(app, server.env), item.run_id)?.metadata.status === "success")
-    expect(server.text(await pingWhenFree(server)).item).toEqual({ pong: true })
+    expect(server.text(await whenFree(server, "hear")).item).toEqual({ heard: 2 })
     expect(await server.close()).toBe(0)
   })
 
@@ -302,25 +304,27 @@ describe("a long command over MCP", () => {
     expect(answer.next ?? []).toEqual([])
     // Recording off means no record forced to disk.
     expect(server.text(await server.call("runs list")).items).toEqual([])
-    expect(busyOf(server.text(await server.call("ping"))).message).toContain("not recorded")
+    expect(busyOf(server.text(await server.call("hear"))).message).toContain("not recorded")
     open()
-    expect(server.text(await pingWhenFree(server)).item).toEqual({ pong: true })
+    expect(server.text(await whenFree(server, "hear")).item).toEqual({ heard: 2 })
     await server.close()
   })
 
-  it("refuses other calls as busy while a task holds the server, and tasks/get still answers", async () => {
+  it("**answers other calls while a task runs**, refuses the same command as busy, and tasks/get still answers", async () => {
     hold()
     const server = serve()
     const taskId = (await server.call("sync")).result?.taskId as string
     await server.until(() => seen.length === 1)
-    expect(busyOf(server.text(await server.call("ping")))).toMatchObject({ details: { task_id: taskId } })
-    // A second long call is refused too, before a task that could only fail is made for it.
+    expect(server.text(await server.call("ping")).item).toEqual({ pong: true })
+    // A second sync is refused, before a task that could only fail is made for it.
     const second = await server.call("sync")
     expect(second.result?.resultType).not.toBe("task")
-    expect(busyOf(server.text(second)).message).toContain(taskId)
+    const refused = busyOf(server.text(second))
+    expect(refused).toMatchObject({ details: { task_id: taskId } })
+    expect(refused.message).toContain("a command that fetches from the service cannot run beside it")
     expect((await server.send("tasks/get", { taskId })).result).toMatchObject({ status: "working" })
     open()
-    expect(server.text(await pingWhenFree(server)).item).toEqual({ pong: true })
+    expect((await whenFree(server, "sync")).result?.resultType).toBe("task")
     await server.close()
   })
 
@@ -351,9 +355,8 @@ describe("a long command over MCP", () => {
     await server.until(() => seen.length === 1)
     expect(seen[0]?.deadline).toBe(20 * 60_000)
     open()
-    await pingWhenFree(server)
     hold()
-    await server.call("sync", { timeout: "2m" })
+    await whenFree(server, "sync", { timeout: "2m" })
     await server.until(() => seen.length === 2)
     expect(seen[1]?.deadline).toBe(2 * 60_000)
     open()

@@ -252,6 +252,36 @@ export const readsOverMcpAt =
   }
 
 /**
+ * What an MCP call may run beside (`callQueue`, `src/mcp/queue.ts`). `free` runs at once: it reads, from the store or
+ * over the connection, whose requests the session takes in turns (`MessengerSession`). `writes`, `fetch` and `service`
+ * each run one call at a time: sends keep their order, two syncs never fetch the same chat twice over, and a long
+ * write to another service (a model, an embedding provider) never holds the messenger's sends back. `alone` waits until
+ * no other call runs, and holds the rest until it ends: a `store` write may swap the file the others hold open, as
+ * the command server knows (`runsAlone`), and a dry run holds the write lock across awaits (`rehearse`), so a write
+ * beside it would block the thread for the whole `busy_timeout`.
+ */
+export type Lane = "free" | "writes" | "fetch" | "service" | "alone"
+
+/**
+ * The lane of one call, by the command's effects and the input it was given, never by a list of paths. A command that
+ * only fetches into the store is offered as a read (`fetchesOnly`), so `writes` alone cannot tell a sync from a search.
+ */
+export const laneAt =
+  (root: Command) =>
+  (path: readonly string[], input: Record<string, unknown>, writes: boolean): Lane => {
+    let at: Command | undefined = root
+    for (const word of path) at = at?.commands.find((one) => one.name() === word)
+    if (!at) return "writes"
+    const effects = metaOf(at).effects
+    const localWrite = effects?.local === "write"
+    if ((path[0] === "store" && writes) || (input.dry_run === true && localWrite && effects?.remote === "none"))
+      return "alone"
+    if (writes) return OTHER_SERVICE.has(at) ? "service" : "writes"
+    if ((localWrite && effects?.remote === "read") || input.sync_first === true) return "fetch"
+    return "free"
+  }
+
+/**
  * Whether `<PREFIX>_READ_ONLY` refuses the command as a change to the store. Every write that stays on this machine
  * is refused unless `destroysNothing` marks it or it is of the `propose` tier, so a new one fails closed
  * (WC-PERM-12). A fetch (`remote: "read"`) keeps receiving, a remote write is `changesMessenger`'s, and an authority

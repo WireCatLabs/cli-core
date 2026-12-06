@@ -4,8 +4,8 @@ import type { MessengerSession } from "./session.js"
 
 /**
  * The connection a call borrows from the session. A call can end while the session is still opening one, so a loan
- * that arrives late goes straight back rather than to nobody — otherwise the session would hold that connection and
- * every later call of the server would wait behind it. It goes back open: nothing used it, and the session closes an
+ * that arrives late goes straight back rather than to nobody — otherwise the session would count a user that never
+ * ends, and never renew or close that connection. It goes back open: nothing used it, and the session closes an
  * idle connection itself. A close that fails belongs to no answer: the call that asked
  * for the connection is already over, so its failure is swallowed here.
  */

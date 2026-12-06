@@ -10,7 +10,7 @@ import { McpServer, StdioServerTransport, serveStdio } from "../bundled/mcp-serv
 import { findCommand } from "../cli/command-contract.js"
 import { environmentOf } from "../cli/context.js"
 import { refuseWriteBeforeConnecting } from "../cli/early-refusal.js"
-import { changesAuthorityAt, fetchesOnlyAt, judgedTargets, readsOverMcpAt } from "../cli/effects.js"
+import { changesAuthorityAt, fetchesOnlyAt, judgedTargets, laneAt, readsOverMcpAt } from "../cli/effects.js"
 import { itemOf } from "../cli/envelope.js"
 import { DEFAULT_OUTPUT_BYTES } from "../cli/execution.js"
 import { longKindAt, mayRunLongAt } from "../cli/long.js"
@@ -40,7 +40,7 @@ import { mcpHttpMarker } from "./http/state.js"
 import { instructions } from "./instructions.js"
 import { ConnectionLoan } from "./loan.js"
 import { registerPrompts } from "./prompts.js"
-import { callQueue, outsideQueue } from "./queue.js"
+import { callQueue } from "./queue.js"
 import { registerResources } from "./resources.js"
 import { harmless, MessengerSession, type SessionOptions } from "./session.js"
 import { answeredWire } from "./stdio-wire.js"
@@ -324,8 +324,9 @@ export const createServer = (
   }
 
   /**
-   * One command at a time, on the session's connection, opened only if the command asks for it. A failure that may
-   * have been the connection's drops it, as the session does for its own calls.
+   * One command on the session's connection, opened only if the command asks for it; its requests take turns with
+   * those of the other calls (`MessengerSession`). A failure that may have been the connection's drops it, as the
+   * session does for its own calls.
    */
   const invoke = (
     one: AgentTool,
@@ -373,6 +374,7 @@ export const createServer = (
       })
     })
   const queue = callQueue({ note: (line) => context.renderer.note(`mcp: ${line}`) })
+  const laneOf = laneAt(root)
   const queued = (
     one: AgentTool,
     input: Record<string, unknown>,
@@ -381,16 +383,18 @@ export const createServer = (
     signal?: AbortSignal,
     how: RunHow = {},
   ): Promise<AgentAnswer> =>
-    // A call the client cancelled while it waited never starts: a send behind a slow read would still go out, and
-    // its answer would be thrown away, so a retry would send it twice.
-    outsideQueue(one.path)
-      ? invoke(one, input, env, caller, signal, () => {}, how)
-      : queue.run(one.command, async (settled, holds) => {
-          if (signal?.aborted)
-            return { error: errorObjectOf(new CliError("cancelled", `${one.command} was cancelled before it started`)) }
-          how.holding?.(holds)
-          return invoke(one, input, env, caller, signal, settled, how)
-        })
+    // A call the client cancelled while it waited never starts: a send behind another would still go out, and its
+    // answer would be thrown away, so a retry would send it twice.
+    queue.run(
+      one.command,
+      async (settled, holds) => {
+        if (signal?.aborted)
+          return { error: errorObjectOf(new CliError("cancelled", `${one.command} was cancelled before it started`)) }
+        how.holding?.(holds)
+        return invoke(one, input, env, caller, signal, settled, how)
+      },
+      laneOf(one.path, input, one.writes),
+    )
 
   const asCommand = (one: AgentTool, source: CallerSource): McpCommand => ({
     title: one.title,
@@ -402,7 +406,7 @@ export const createServer = (
     ...(one.output ? { output: outputOf(one.output), answers: answersOf(one.output) } : {}),
     ...(isUpkeep(findCommand(root, one.path)) ? { upkeep: true } : {}),
     long: (args) => kindOf(one.path, args),
-    ...(outsideQueue(one.path) ? {} : { refuse: queue.refuse }),
+    refuse: (args) => queue.refuse(one.command, laneOf(one.path, args, one.writes)),
     run: async (args, ctx, how) => {
       const startedAt = Date.now()
       // The caller's trace reaches the run, its send journal lines and its record, as `TRACEPARENT` does.

@@ -14,7 +14,7 @@ import type { RunCaller } from "../runs/run-context.js"
 import type { CommandAvailability } from "./agent.js"
 import { type CallerSource, callerOf, currentCaller, withCaller } from "./caller.js"
 import { leansRead } from "./lean.js"
-import type { Following } from "./queue.js"
+import type { Holds } from "./queue.js"
 import { asksForTasks, ownerOf, type TaskStore } from "./tasks.js"
 import { agentArguments } from "./text.js"
 import {
@@ -94,8 +94,8 @@ export interface McpCommand {
   checked?: boolean
   /** Why this call may run long (`longKindAt`): a client that polls tasks gets one, others a started run. */
   long?: (args: Record<string, unknown>) => LongKind | undefined
-  /** Throws while a command holds the server's queue with nobody waiting on it (`CallQueue.refuse`). */
-  refuse?: () => void
+  /** Throws while a command in the background holds what a call with these arguments needs (`CallQueue.refuse`). */
+  refuse?: (args: Record<string, unknown>) => void
   run: (args: Record<string, unknown>, ctx: ServerContext, how?: RunHow) => Promise<CallToolResult>
 }
 
@@ -106,10 +106,10 @@ export interface RunHow {
   /** Called as the run doing the work starts, with its id when it is recorded (`AgentRun.started`). */
   started?: (runId: string | undefined) => void
   /**
-   * Handed `holds` once the call's turn in the server's queue comes: called, the queue refuses every other call as
-   * busy until this one ends (`CallQueue.run`).
+   * Handed `holds` once the call's turn in the server's queue comes: called, the queue refuses the calls this one
+   * conflicts with as busy until it ends, and answers the sentence that tells the client so (`CallQueue.run`).
    */
-  holding?: (holds: (following: Following) => void) => void
+  holding?: (holds: Holds) => void
 }
 
 export const normal = (command: string): string =>
@@ -600,7 +600,7 @@ export const STARTED_AFTER_MS = 20_000
 /**
  * A long command that cannot be split, for a client that cannot poll a task: it starts, and unless it ends within
  * `STARTED_AFTER_MS` the client is told so with the run's id, whose record is on disk by then. It goes on after the
- * answer and holds the server's queue: other calls are refused as busy until it ends. The request's cancel stops it
+ * answer, and the calls it conflicts with are refused as busy until it ends (`CallQueue`). The request's cancel stops it
  * until the answer goes out; after that only the server's close does (`TaskStore.stopAll`).
  */
 const started = async (
@@ -616,7 +616,7 @@ const started = async (
   const id = new Promise<string | undefined>((resolve) => {
     opened = resolve
   })
-  let holds: ((following: Following) => void) | undefined
+  let holds: Holds | undefined
   const stop = new AbortController()
   const request = ctx?.mcpReq?.signal
   const cancel = () => stop.abort(request?.reason)
@@ -647,15 +647,16 @@ const started = async (
   if ("result" in first) return finish(first.result)
   running.catch(() => undefined)
   const { runId } = first
-  holds?.(runId ? { run: runId } : {})
-  const message = runId
-    ? "it can take minutes and goes on after this answer. `runs show " +
-      runId +
-      "` says how it is going and how it ended; then call the same command again for its answer, since what it " +
-      "finished is kept. Other calls are refused as busy until it ends"
-    : "it can take minutes and goes on after this answer. Runs are not recorded here, so nothing follows it; call " +
-      "the same command again later for its answer, since what it finished is kept. Other calls are refused as busy " +
-      "until it ends"
+  const conflicts = holds?.(runId ? { run: runId } : {})
+  const message =
+    (runId
+      ? "it can take minutes and goes on after this answer. `runs show " +
+        runId +
+        "` says how it is going and how it ended; then call the same command again for its answer, since what it " +
+        "finished is kept"
+      : "it can take minutes and goes on after this answer. Runs are not recorded here, so nothing follows it; call " +
+        "the same command again later for its answer, since what it finished is kept") +
+    (conflicts ? `. ${conflicts}` : "")
   return runnableOnly(
     answered(
       itemOf(
@@ -795,7 +796,7 @@ export const registerCommands = (
         const kind = one.long?.(input)
         if (kind && taskStore && asksForTasks(ctx)) {
           // Refused before the task exists: a task that only ever fails as busy is a worse answer.
-          one.refuse?.()
+          one.refuse?.(input)
           // The task outlives this request: only `tasks/cancel` stops it, never the request's own signal.
           return taskStore.start(ownerOf(ctx), async (signal, taskId) =>
             finish(
