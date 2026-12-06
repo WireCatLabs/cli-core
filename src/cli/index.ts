@@ -606,6 +606,7 @@ export {
 export {
   allAnswer,
   allHitItem,
+  allHitItems,
   coverageGaps,
   type HitItem,
   type MessageHitItem,

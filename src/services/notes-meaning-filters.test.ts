@@ -11,6 +11,7 @@ import { meaningWords } from "../search/lucene/meaning-parts.js"
 import { SEARCH_QUERY } from "../search/lucene/types.js"
 import { type MessageStore, openStore } from "../store/store.js"
 import { envelopeOf, take, upsert } from "../testing/records.js"
+import { LONG_PASSAGE_CHARS } from "./excerpt.js"
 import { fieldsOfQuery, searchNotes, searchNotesOf } from "./notes-search.js"
 
 const OWNER = { provider: "telegram", account: "100" }
@@ -305,7 +306,7 @@ describe("a long note found by meaning", () => {
 
     expect(hit?.found_by).toEqual(["meaning"])
     expect(hit?.excerpt).toContain("The rent is due on the 11th of each month from April.")
-    expect(hit?.excerpt.length).toBeLessThanOrEqual(322)
+    expect(hit?.excerpt.length).toBeLessThanOrEqual(LONG_PASSAGE_CHARS + 2)
     expect(hit?.excerpt.startsWith("…")).toBe(true)
   })
 
