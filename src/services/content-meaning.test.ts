@@ -91,7 +91,12 @@ describe("posts by meaning", () => {
   it("finds a post by a word of the same meaning in search all, and by words and meaning when a word matches", async () => {
     download()
     const store = await contentStore()
-    expect(await embedContent(store, { threads: 1 })).toEqual({ model: "e5-small", embedded: 3, left: false })
+    expect(await embedContent(store, { threads: 1 })).toEqual({
+      model: "e5-small",
+      embedded: 3,
+      left: false,
+      remaining: 0,
+    })
 
     const paraphrase = await posts(store, "kitten")
     expect(paraphrase.posts).toEqual({ by: "words and meaning" })

@@ -59,7 +59,12 @@ describe("notes by meaning", () => {
     const fish = await store.notes.addNote({ text: "fish fish fish" })
     await store.notes.addNote({ text: "cat dog" })
 
-    expect(await embedNotes(store, { model: "tiny", threads: 1 })).toEqual({ model: "tiny", embedded: 2, left: false })
+    expect(await embedNotes(store, { model: "tiny", threads: 1 })).toEqual({
+      model: "tiny",
+      embedded: 2,
+      left: false,
+      remaining: 0,
+    })
     expect((await embedNotes(store, { model: "tiny", threads: 1 })).embedded).toBe(0)
 
     const [best] = await nearestNotes(store, "fish", { model: "tiny", limit: 1, threads: 1 })

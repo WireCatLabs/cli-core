@@ -120,7 +120,12 @@ describe("deals and leads by the meaning of their activities", () => {
     download()
     const { store, refs } = await crmStore()
     // a1 and b1 share one text, so one vector; the task's bare "Call" is too short to embed.
-    expect(await embedCrmActivities(store, { threads: 1 })).toEqual({ model: "e5-small", embedded: 4, left: false })
+    expect(await embedCrmActivities(store, { threads: 1 })).toEqual({
+      model: "e5-small",
+      embedded: 4,
+      left: false,
+      remaining: 0,
+    })
 
     const found = await crm(store, "kitten", { scope: { crm: [PORTAL] } })
     expect(found.crm).toEqual({ by: "words and meaning" })
@@ -233,7 +238,7 @@ describe("deals and leads by the meaning of their activities", () => {
   })
 })
 
-describe("the CRM's sync --embed", () => {
+describe("the CRM's sync, which embeds the activities it saved", () => {
   const APP = { command: "crm", appName: "crm-meaning", envPrefix: "CRM", description: "", version: "1" }
 
   const cliOf = async ({ activities = true }: { activities?: boolean } = {}) => {
@@ -273,30 +278,25 @@ describe("the CRM's sync --embed", () => {
     }
   }
 
-  it("keeps the sync's report when no model is downloaded, naming it in meta.issues", async () => {
+  it("stays complete when no model is downloaded and names the download, since another sync would not get it", async () => {
     const cli = await cliOf()
-    const done = await cli("sync", "--embed")
+    const done = await cli("sync")
     expect(done.item).toMatchObject({ state: "complete" })
     expect(done.item.embeddings).toBeUndefined()
-    expect(done.meta).toMatchObject({
-      complete: false,
-      issues: [{ code: "not_found", reason: "model.not-downloaded", source: "crm:embeddings" }],
-    })
+    expect(done.meta?.complete).not.toBe(false)
+    expect(done.missing).toEqual([expect.objectContaining({ field: "embeddings" })])
   })
 
-  it("says search all found by words only and how to build the vectors, then finds by meaning once built", async () => {
-    download()
+  it("says search all found by words only while the model is missing, then a plain sync finds by meaning", async () => {
     const cli = await cliOf()
     await cli("sync")
     const before = await cli("search", "all", "kitten", "--only", "crm")
     expect(before.items).toEqual([])
-    expect(before.missing).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ field: "found_by", why: expect.stringContaining("sync --embed") }),
-      ]),
-    )
-    const synced = await cli("sync", "--embed")
-    expect(synced.item.embeddings).toEqual({ model: "e5-small", embedded: 1, left: false })
+    expect(before.missing).toEqual(expect.arrayContaining([expect.objectContaining({ field: "found_by" })]))
+    download()
+    const synced = await cli("sync")
+    expect(synced.item.embeddings).toEqual({ model: "e5-small", embedded: 1, left: false, remaining: 0 })
+    expect(synced.meta?.complete).not.toBe(false)
     const after = await cli("search", "all", "kitten", "--only", "crm")
     expect(after.items).toEqual([
       expect.objectContaining({ kind: "deal", title: "Example deal d1", found_by: ["meaning"] }),
@@ -304,14 +304,14 @@ describe("the CRM's sync --embed", () => {
     expect(after.missing ?? []).toEqual([])
   })
 
-  it("names the activities setting first when it is off, since sync --embed then has nothing to embed", async () => {
+  it("names the activities setting first when it is off, since sync then has nothing to embed", async () => {
     download()
     const cli = await cliOf({ activities: false })
     await cli("sync")
     const found = await cli("search", "all", "kitten", "--only", "crm")
     expect(found.missing).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ why: expect.stringMatching(/config set activities on`, then `.*sync --embed`/) }),
+        expect.objectContaining({ why: expect.stringMatching(/config set activities on`, then `crm sync`/) }),
       ]),
     )
   })
@@ -324,7 +324,7 @@ describe("the CRM's sync --embed", () => {
     const embedded = await syncEmbeddings(command, store, {}, APP, { max_pages: 5 })
     expect(embedded.item.embeddings).toMatchObject({ embedded: 0, left: true, remaining: 4 })
     expect(embedded.next).toEqual([
-      expect.objectContaining({ step: "crm.sync", args: { max_pages: 5, embed: true }, safe_to_auto_execute: true }),
+      expect.objectContaining({ step: "crm.sync", args: { max_pages: 5 }, safe_to_auto_execute: true }),
     ])
   })
 })

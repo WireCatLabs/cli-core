@@ -152,7 +152,7 @@ export interface NotesEmbedded {
   left: boolean
   /** The run stopped early to end in time, or was cancelled; the next run goes on. */
   stopped?: "deadline" | "cancelled"
-  /** After a stop: the chunks still without a vector, when the store can count them. */
+  /** The chunks still without a vector, when the store can count them: 0 means every chunk is found by meaning. */
   remaining?: number
   /** Records left out because one alone is over the text read budget (a very long meeting transcript). */
   tooLong?: number
@@ -236,7 +236,8 @@ export const embedChunks = async (
   } = {},
 ): Promise<NotesEmbedded> => {
   const { model, directory, key, engine } = localModel(choice, env, command)
-  if ((await source.chunksToEmbed(key, { limit: 1 })).length === 0) return { model: model.id, embedded: 0, left: false }
+  if ((await source.chunksToEmbed(key, { limit: 1 })).length === 0)
+    return { model: model.id, embedded: 0, left: false, ...(source.chunksLeft ? { remaining: 0 } : {}) }
   const until = stopsAt(deadline)
   const stopped = (slowest: number) =>
     signal?.aborted ? ("cancelled" as const) : Date.now() + slowest >= until ? ("deadline" as const) : undefined
@@ -279,7 +280,8 @@ export const embedChunks = async (
         slowest = Math.max(slowest, Date.now() - started)
       }
       const left = (await source.chunksToEmbed(key, { limit: 1, ...(after === undefined ? {} : { after }) })).length > 0
-      return { model: model.id, embedded, left }
+      const remaining = left ? await source.chunksLeft?.(key) : 0
+      return { model: model.id, embedded, left, ...(remaining === undefined ? {} : { remaining }) }
     },
     undefined,
     engine,

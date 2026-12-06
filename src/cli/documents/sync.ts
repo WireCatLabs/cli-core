@@ -1,6 +1,6 @@
-import { CliError } from "@wirecat/cli-base"
+import { CliError, type ErrorCode } from "@wirecat/cli-base"
 import { annotate, sharedCommand } from "@wirecat/cli-base/commands"
-import type { NextStep } from "@wirecat/cli-base/standards"
+import type { Missing, NextStep } from "@wirecat/cli-base/standards"
 import type { Command } from "commander"
 import type { Deadline, RunBudget } from "../../background/budget.js"
 import { storeIfHeld, syncEvents } from "../../system-events/emit.js"
@@ -8,6 +8,7 @@ import { environmentOf, runBudgetOf } from "../context.js"
 import { honoursDryRun } from "../dry-run-guard.js"
 import { FETCH, LOCAL_READ } from "../effects.js"
 import { type Body, itemOf } from "../envelope.js"
+import { formerEmbedOption } from "../sync-meaning.js"
 import { type DocumentWords, examples, positive, wordsOf } from "./words.js"
 
 /** The documents one sync reads when `--limit` does not say. */
@@ -16,11 +17,11 @@ export const DOCUMENT_SYNC_LIMIT = 200
 export interface DocumentSyncArgs {
   limit: number
   rescan?: boolean
-  /** Also index pending text for meaning search, with a model already downloaded. */
+  /** Index pending text for meaning search, with a model already downloaded: what every sync does now. */
   embed?: boolean
   /** Sized to the run's deadline; pass it to `syncDocuments` so a sync stops in time and says how to go on. */
   budget?: RunBudget
-  /** The run's hard limit; pass it to `syncDocuments`, and to `embedNotes` for `--embed`, so both end before it. */
+  /** The run's hard limit; pass it to `syncDocuments` and to `embedNotes`, so both end before it. */
   deadline?: Deadline
 }
 
@@ -34,7 +35,7 @@ export interface DocumentSyncAnswer {
   names_only?: number
   removed?: number
   unchanged?: number
-  /** What `--embed` did, as `embedNotes` answers it, or what the CLI says instead. */
+  /** What the embedding did, as `embedNotes` answers it, or what the CLI says instead. */
   embeddings?: unknown
 }
 
@@ -56,6 +57,10 @@ export interface DocumentSyncCommands {
   status(): object | Promise<object>
 }
 
+/** `embedNotes`' answer says its deadline left passages without a vector. */
+const embeddingsLeft = (embeddings: unknown): boolean =>
+  typeof embeddings === "object" && embeddings !== null && "left" in embeddings && embeddings.left === true
+
 /** `embedNotes`' answer says enrichment never had the time to send a batch. */
 const enrichmentOutOfTime = (embeddings: unknown): boolean => {
   const enrichment =
@@ -67,9 +72,25 @@ const enrichmentOutOfTime = (embeddings: unknown): boolean => {
 
 /** What a documents sync's answer tells its caller: its meta, the steps to go on and the lines for the person. */
 export interface DocumentSyncPart {
-  meta: { complete?: false; issues?: { code: "provider_error"; reason: "sync.partial"; source: string }[] }
+  meta: { complete?: false; issues?: { code: ErrorCode; reason: string; source: string }[] }
   next: NextStep[]
+  /** A model not downloaded: the sync is complete, and this names the download. */
+  missing: Missing[]
   diagnostics: string[]
+}
+
+/** In place of `embedNotes`' answer, the CLI may put the step's issue or the download it needs (`embedAfterSync`). */
+const embeddingOutcome = (embeddings: unknown) => {
+  const fields = typeof embeddings === "object" && embeddings !== null ? (embeddings as Record<string, unknown>) : {}
+  const issue =
+    typeof fields.code === "string" && typeof fields.reason === "string" && typeof fields.source === "string"
+      ? { code: fields.code as ErrorCode, reason: fields.reason, source: fields.source }
+      : undefined
+  const missing =
+    fields.step === "models.download" && typeof fields.field === "string" && typeof fields.why === "string"
+      ? { field: fields.field, why: fields.why, step: fields.step }
+      : undefined
+  return { issue, missing }
 }
 
 /**
@@ -80,20 +101,25 @@ export const documentSyncPart = (
   result: DocumentSyncAnswer,
   words: { again: string; source: string; resume: Record<string, unknown>; longer: Record<string, unknown> },
 ): DocumentSyncPart => {
-  const unfinished = result.complete === false || result.pending > 0
+  const unembedded = embeddingsLeft(result.embeddings)
+  const passLeft = result.complete === false || result.pending > 0
+  const unfinished = passLeft || unembedded
   const moved =
     (result.walk?.listed ?? 0) > 0 ||
     [result.saved, result.names_only, result.removed, result.unchanged].some((count) => (count ?? 0) > 0)
   // The same sync again, never --rescan, which would start the pass over; a run that moved nothing gets no step.
   const resume: NextStep[] =
-    unfinished && !result.errors.length && moved
+    unfinished && !result.errors.length && (moved || unembedded)
       ? [
           {
             kind: "command",
             step: "sync.run",
             command: "sync",
             args: words.resume,
-            why: "the sync stopped before the end of its pass; running it again goes on from there",
+            why: passLeft
+              ? "the sync stopped before the end of its pass; running it again goes on from there"
+              : "the sync's deadline left documents without vectors, so search may miss them by meaning; running it " +
+                "again embeds the next ones",
             safe_to_auto_execute: true,
           },
         ]
@@ -106,7 +132,7 @@ export const documentSyncPart = (
           kind: "command",
           step: "sync.longer",
           command: "sync",
-          args: { ...words.longer, embed: true, timeout: "15m" },
+          args: { ...words.longer, timeout: "15m" },
           why:
             "enrichment needs more time than this run had left, so it sent nothing; run this in a terminal, " +
             "where a sync may take 15 minutes",
@@ -119,13 +145,17 @@ export const documentSyncPart = (
     : result.errors.length || result.pending
       ? [`${result.pending} source operations remain; run ${words.again} again\n`]
       : []
+  const embedding = embeddingOutcome(result.embeddings)
+  const issues = [
+    ...(result.errors.length
+      ? [{ code: "provider_error" as const, reason: "sync.partial", source: words.source }]
+      : []),
+    ...(embedding.issue ? [embedding.issue] : []),
+  ]
   return {
-    meta: result.errors.length
-      ? { complete: false, issues: [{ code: "provider_error", reason: "sync.partial", source: words.source }] }
-      : unfinished
-        ? { complete: false }
-        : {},
+    meta: issues.length ? { complete: false, issues } : unfinished ? { complete: false } : {},
     next: [...resume, ...longer],
+    missing: embedding.missing ? [embedding.missing] : [],
     diagnostics,
   }
 }
@@ -152,8 +182,9 @@ const addDocumentSyncCommandsDefinition = (program: Command, helpers: DocumentSy
       "read every chosen folder again instead of only what changed; each --rescan starts the walk over, so run it " +
         "once and continue with a plain sync",
     )
-    .option("--embed", "also index pending text for meaning search, with a model already downloaded")
-    .action(async (args: DocumentSyncArgs, command: Command) => {
+    .addOption(formerEmbedOption())
+    .action(async (flags: DocumentSyncArgs, command: Command) => {
+      const args = { ...flags, embed: true }
       const environment = environmentOf(command)
       const deadline = environment.deadline?.()
       const events = syncEvents(storeIfHeld(environment.env ?? process.env), {
@@ -173,14 +204,10 @@ const addDocumentSyncCommandsDefinition = (program: Command, helpers: DocumentSy
       const part = documentSyncPart(result, {
         again: `${wording.app} ${helpers.profile()} sync`,
         source: wording.source,
-        resume: {
-          limit: args.limit,
-          ...(timeout === undefined ? {} : { timeout }),
-          ...(args.embed ? { embed: true } : {}),
-        },
+        resume: { limit: args.limit, ...(timeout === undefined ? {} : { timeout }) },
         longer: { limit: args.limit },
       })
-      output(itemOf(result, { meta: part.meta, next: part.next }))
+      output(itemOf(result, { meta: part.meta, next: part.next, missing: part.missing }))
       for (const line of part.diagnostics) helpers.diagnostic(line)
       if (result.errors.length)
         throw new CliError("provider_error", "sync completed partially; failed operations remain pending", {

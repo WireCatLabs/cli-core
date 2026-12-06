@@ -257,12 +257,24 @@ describe("messages sync", () => {
       chatOf(state),
       env,
     )
-    expect(first.answer).toEqual({ chat: "7", fetched: 200, complete: false, ranges: [{ from: 51, to: 250 }] })
+    expect(first.answer).toEqual({
+      chat: "7",
+      fetched: 200,
+      complete: false,
+      ranges: [{ from: 51, to: 250 }],
+      meaning: expect.objectContaining({ model_available: false, built: 1 }),
+    })
 
     state.newest = 260
     state.asked = []
     const second = await call(["messages", "sync", "7", "--pause", "1ms", "--json"], chatOf(state), env)
-    expect(second.answer).toEqual({ chat: "7", fetched: 150, complete: true, ranges: [{ from: 1, to: 260 }] })
+    expect(second.answer).toEqual({
+      chat: "7",
+      fetched: 150,
+      complete: true,
+      ranges: [{ from: 1, to: 260 }],
+      meaning: expect.objectContaining({ model_available: false }),
+    })
     // The newest page, then straight past the 51..250 already held.
     expect(state.asked).toEqual([undefined, "51"])
   })
@@ -430,6 +442,7 @@ describe("messages sync", () => {
       complete: false,
       reached_since: true,
       ranges: [{ from: 151, to: 250 }],
+      meaning: expect.objectContaining({ model_available: false }),
     })
     expect(state.asked).toEqual([undefined])
     expect((await call(["messages", "sync", "7", "--since-time", "7"], chatOf(state), setup())).code).not.toBe(0)
@@ -699,7 +712,6 @@ describe("store fetch in the background", () => {
       "1ms",
       "--last",
       "250",
-      "--no-catch-up",
       "--json",
     ])
     expect(calls[0]?.env).toMatchObject({ CHAT_PROFILE: "default", CHAT_BACKFILL_JOB: job })

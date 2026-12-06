@@ -11,12 +11,12 @@ import { queryTerms, withQuery } from "../../cli/list-query.js"
 import { terminalAsker } from "../../cli/messenger/ask.js"
 import { pagingOf } from "../../cli/paging.js"
 import { lineOf } from "../../cli/steps.js"
+import { formerEmbedOption, unembeddedWhy } from "../../cli/sync-meaning.js"
 import type { EventStore } from "../../meetings/index.js"
 import type { AppIdentity } from "../../ports/app.js"
 import { secretInput } from "../../runs/run-context.js"
 import { searchEvents } from "../../services/events-search.js"
 import { dateWindow } from "../../services/moment.js"
-import { embedEvents } from "../../services/notes-search.js"
 import { indexAfterSync } from "../../store/search-index.js"
 import type { AccountKey, MessageStore } from "../../store/store.js"
 import { BUSY_QUERY, BUSY_QUERY_NOTE, busyAnswer, busyQuery, workingHoursOf } from "../busy.js"
@@ -72,6 +72,7 @@ import { localTimesView } from "./local-times.js"
 import { addPeopleLink } from "./people-link.js"
 import { addRemind } from "./remind.js"
 import { addSearchAll } from "./search-all.js"
+import { syncEmbeddings } from "./sync-embed.js"
 
 /**
  * The selected profile's calendar, opened by the app for one command and closed once its answer is built, before
@@ -136,8 +137,6 @@ const REMOTE_READ: Effects = { remote: "read", local: "none" }
 const LOCAL_OR_REMOTE_READ: Effects = { remote: "read", local: "read" }
 const REMOTE_WRITE: Effects = { remote: "write", local: "write" }
 const GROUP: Effects = { remote: "none", local: "none" }
-/** How many pieces one `sync --embed` embeds, as drive's. */
-const EMBED_MAX = 600
 
 // A list's marker goes on each item: a host's list envelope is strict and `--jsonl` prints only the items.
 const EVENT_ITEM_UNTRUSTED = ["title", "description", "location"]
@@ -175,7 +174,6 @@ const readsOnly = (command: Command): boolean =>
   metaOf(command).effects?.local !== "write" && pathOf(command)[0] !== "search"
 
 interface CalendarSyncFlags {
-  embed?: boolean
   maxPages?: number
   rescan?: boolean
   allowDeletions?: number
@@ -340,10 +338,11 @@ const addCalendarCommandsDefinition = (program: Command, options: CalendarComman
       partial: true,
     }).description(
       "bring the synced calendars up to date: what changed since the last sync, or everything with --rescan; a run " +
-        "stops before its deadline or --max-pages and the next one goes on from there",
+        "stops before its deadline or --max-pages and the next one goes on from there; then it embeds the events " +
+        "not yet found by meaning, with a model already downloaded, until the deadline",
     ),
     "sync",
-    "sync --rescan --embed",
+    "sync --rescan",
     "sync --timeout 2m",
   )
     .option("--rescan", "list every synced calendar's window again, dropping a round in progress")
@@ -353,15 +352,13 @@ const addCalendarCommandsDefinition = (program: Command, options: CalendarComman
       "at most this many requests to the provider in this run; as many as fit the deadline if not given",
       integer,
     )
-    .option("--embed", "also index new events for meaning search, with a model already downloaded")
+    .addOption(formerEmbedOption())
     .action(async (opts: CalendarSyncFlags, command: Command) => {
       // --full is the shared program's output flag; it used to start the round over here, and silently would not now.
       if (command.optsWithGlobals<{ full?: boolean }>().full)
         throw new CliError("validation_error", "sync starts over with --rescan; --full only widens output")
       const { signal } = environmentOf(command)
-      const deadline = environmentOf(command).deadline?.()
       await within(command, async (run) => {
-        if (opts.embed && !run.messages) throw new CliError("configuration_error", "this tool cannot embed events")
         const report = await syncWithFeeds(run.source(), run.feeds?.(), run.store, {
           accountId: run.accountId,
           now: now(),
@@ -372,37 +369,31 @@ const addCalendarCommandsDefinition = (program: Command, options: CalendarComman
           ...(run.expand ? { expand: run.expand } : {}),
         })
         if (run.messages && !report.stopped) await indexAfterSync(run.messages, signal ? { signal } : {})
-        // A run its budget stopped has no time left for the model; the run that finishes the round embeds.
-        const embeddings =
-          opts.embed && !report.stopped && run.messages
-            ? await embedEvents(run.messages, {
-                maxChunks: EMBED_MAX,
-                ...(deadline ? { deadline } : {}),
-                ...(signal ? { signal } : {}),
-                ...(run.env ? { env: run.env } : {}),
-                command: options.app.command,
-              })
-            : undefined
+        const meaning = await syncEmbeddings(command, run.messages, {
+          stopped: Boolean(report.stopped),
+          app: options.app.command,
+          env: run.env,
+        })
+        const { embeddings } = meaning
         const failed = report.synced.filter((one) => one.error !== undefined)
         const timeout = command.optsWithGlobals<{ timeout?: string }>().timeout
         // The same command again, never --rescan: that would drop the round this run leaves in progress. A run that
         // moved nothing on would only repeat itself, so it gets no step; a sync sends the provider no write, so
         // running it again is safe.
         const stuck = report.state === "partial" && report.progress.steps === 0 && failed.length === 0
+        const unembedded = report.state === "partial" ? undefined : unembeddedWhy(embeddings, "event pieces")
         const why = failed.length
           ? "a calendar failed to sync; running sync again retries it"
-          : "the sync stopped before its end to answer in time; running it again goes on from there"
+          : (unembedded ?? "the sync stopped before its end to answer in time; running it again goes on from there")
         const next: NextStep[] | undefined =
-          failed.length || (report.state === "partial" && !stuck)
+          failed.length || (report.state === "partial" && !stuck) || unembedded
             ? [
                 {
                   kind: "command",
                   step: "calendar.sync",
                   command: "sync",
                   args: Object.fromEntries(
-                    Object.entries({ max_pages: opts.maxPages, timeout, embed: opts.embed }).filter(
-                      ([, value]) => value !== undefined,
-                    ),
+                    Object.entries({ max_pages: opts.maxPages, timeout }).filter(([, value]) => value !== undefined),
                   ),
                   why,
                   safe_to_auto_execute: true,
@@ -420,17 +411,22 @@ const addCalendarCommandsDefinition = (program: Command, options: CalendarComman
               : report.hint
         if (report.hint === undefined) delete report.hint
         // What the healthy calendars brought is saved and answered; each failed one is an issue (WC-OUT-7, WC-OUT-8).
-        const issues = failed.map((one) => ({
-          code: "provider_error" as const,
-          reason: "sync.partial",
-          source: `calendar:${one.calendarId}`,
-        }))
-        const partial = report.state === "partial" || issues.length > 0
+        const issues = [
+          ...failed.map(({ calendarId }) => ({
+            code: "provider_error" as const,
+            reason: "sync.partial",
+            source: `calendar:${calendarId}`,
+          })),
+          ...meaning.issues,
+        ]
+        const partial = report.state === "partial" || unembedded !== undefined || issues.length > 0
+        const steps = [...(next ?? []), ...meaning.next]
         return itemBody(
           { ...report, ...(embeddings === undefined ? {} : { embeddings }) },
           {
             ...(partial ? { meta: { complete: false, ...(issues.length ? { issues } : {}) } } : {}),
-            ...(next ? { next } : {}),
+            ...(steps.length ? { next: steps } : {}),
+            ...(meaning.missing.length ? { missing: meaning.missing } : {}),
           },
         )
       })

@@ -23,6 +23,7 @@ import {
 import { terminalAsker } from "../../cli/messenger/ask.js"
 import { addStoreMaintenanceCommands } from "../../cli/messenger/store-maintenance-command.js"
 import { lineOf } from "../../cli/steps.js"
+import { formerEmbedOption } from "../../cli/sync-meaning.js"
 import { CRM_KINDS, type CrmKind } from "../../domain/crm.js"
 import { DEAL_KINDS, DEAL_STATUSES, type DealKind } from "../../domain/deals.js"
 import { deal as dealEntity } from "../../entities/deal.js"
@@ -330,7 +331,7 @@ export type CrmWithin = (
   view?: (body: Body) => string,
 ) => Promise<void>
 
-type SyncFlags = { maxPages?: number; rescan?: boolean; embed?: boolean; allowDeletions?: number }
+type SyncFlags = { maxPages?: number; rescan?: boolean; allowDeletions?: number }
 
 const addCrmCommandsDefinition = (program: Command, options: CrmCommandOptions): void => {
   const now = () => options.now?.() ?? Date.now()
@@ -371,17 +372,16 @@ const addCrmCommandsDefinition = (program: Command, options: CrmCommandOptions):
         "after",
         `\nWith the activities setting on, it also copies the activities and tasks on the ${dealsAndLeads} it keeps. ` +
           `Then each ${hasLeads ? "deal or lead" : "deal"} that moved into a stage the stage-tasks setting names ` +
-          "opens a local task, once per move. With --embed it then indexes the activities' text with a model " +
-          "already downloaded, so search all finds their deals and leads by meaning, not only by words.",
+          "opens a local task, once per move. It then indexes the activities' text with a model already " +
+          "downloaded, until its deadline, so search all finds their deals and leads by meaning, not only by words.",
       ),
     "sync",
     "sync --rescan",
-    "sync --embed",
   )
     .option("--rescan", "list everything again, every id too, dropping a round in progress")
     .addOption(allowDeletionsOption())
     .option("--max-pages <pages>", "at most this many requests to the CRM in this run", integer(100_000))
-    .option("--embed", "also index new activities and tasks for search all by meaning, with a model already downloaded")
+    .addOption(formerEmbedOption())
     .action(async (opts: SyncFlags, command: Command) => {
       await within(command, async (run) => {
         const source = run.source()
@@ -401,7 +401,7 @@ const addCrmCommandsDefinition = (program: Command, options: CrmCommandOptions):
         const retried = failed.filter((one) => one.setting === undefined)
         const settings = [...new Set(failed.flatMap((one) => one.setting ?? []))]
         const timeout = command.optsWithGlobals<{ timeout?: string }>().timeout
-        const again = { max_pages: opts.maxPages, timeout, embed: opts.embed }
+        const again = { max_pages: opts.maxPages, timeout }
         // The same command again, never --rescan: that would drop the round this run leaves in progress.
         const stuck = report.state === "partial" && report.progress.steps === 0 && failed.length === 0
         const next: NextStep[] | undefined =
@@ -431,7 +431,7 @@ const addCrmCommandsDefinition = (program: Command, options: CrmCommandOptions):
               ? `run sync again to continue; see progress: ${progressAt}`
               : undefined
         const { hint: _hint, ...rest } = report
-        const embedded = opts.embed ? await syncEmbeddings(command, run.store, report, options.app, again) : undefined
+        const embedded = await syncEmbeddings(command, run.store, report, options.app, again)
         // What the healthy kinds brought is saved and answered; each failure and each item not kept is an issue.
         const issues = [
           ...failed.map((one) => ({
@@ -446,10 +446,19 @@ const addCrmCommandsDefinition = (program: Command, options: CrmCommandOptions):
           })),
           ...(embedded?.issues ?? []),
         ]
-        const partial = report.state === "partial" || issues.length > 0
+        const partial = report.state === "partial" || embedded?.item.embeddings?.left === true || issues.length > 0
         return itemOf(snakeKeys({ ...rest, stageTasks, ...(hint === undefined ? {} : { hint }), ...embedded?.item }), {
           ...(partial ? { meta: { complete: false, ...(issues.length ? { issues } : {}) } } : {}),
-          ...(next || embedded?.next ? { next: next ?? embedded?.next } : {}),
+          // The sync's own step goes on with the embedding too; the download is the embedding's alone.
+          ...(next || embedded?.next
+            ? {
+                next: [
+                  ...(next ?? []),
+                  ...(embedded?.next ?? []).filter((step) => !next?.some((one) => one.step === step.step)),
+                ],
+              }
+            : {}),
+          ...(embedded?.missing ? { missing: embedded.missing } : {}),
         })
       })
     })

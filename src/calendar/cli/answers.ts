@@ -80,7 +80,7 @@ export const calendarSync = v.strictObject({
     steps: count,
   }),
   hint: v.optional(text),
-  /** What `sync --embed` embedded: `embedEvents`' answer. */
+  /** What the sync embedded after it saved the events: `embedEvents`' answer. */
   embeddings: v.optional(
     v.strictObject({
       model: text,

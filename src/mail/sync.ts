@@ -13,6 +13,7 @@ import { GMAIL_ALL_MAIL, mailFolders, sentFolder } from "./folders.js"
 import { dropMissing, tooManyGone } from "./gone.js"
 import { mailHeadersOf } from "./headers.js"
 import { flagsToRefresh, proveByLocation } from "./locations.js"
+import { mboxRounds } from "./mbox-rounds.js"
 import { saveMeetingNotes } from "./meeting-notes.js"
 import { ownAddresses, SENT_LABEL, sentByOwner, settleOwnMail } from "./own.js"
 import { MAX_BODY_CHARS, type ParsedMail, parseMail } from "./parse.js"
@@ -118,8 +119,9 @@ const syncRounds = async (
   options: MailSyncOptions,
 ): Promise<MailSyncResult> => {
   const { budget, index } = options
-  if (budget === undefined || options.retryAttachments || options.account.mode === "mbox")
-    return syncRound(source, store, options)
+  if (options.account.mode === "mbox" && !options.retryAttachments)
+    return mboxRounds(() => syncRound(source, store, options), options)
+  if (budget === undefined || options.retryAttachments) return syncRound(source, store, options)
   const plan: Plan = {
     budget,
     tried: new Set(),

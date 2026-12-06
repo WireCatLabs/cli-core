@@ -358,8 +358,9 @@ describe("one sync for a tracker that holds documents too", () => {
   it("gives an agent one sync tool, with the flags it takes and without the refused --limit", () => {
     const tools = toolsFromCommands(describeProgram(setup().program)).filter((tool) => tool.path.join(" ") === "sync")
     expect(tools).toHaveLength(1)
-    expect(Object.keys(tools[0]?.input.entries ?? {})).toEqual(expect.arrayContaining(["rescan", "max_pages", "embed"]))
-    expect(Object.keys(tools[0]?.input.entries ?? {})).not.toContain("limit")
+    expect(Object.keys(tools[0]?.input.entries ?? {})).toEqual(expect.arrayContaining(["rescan", "max_pages"]))
+    // --embed is only kept for older command lines: a sync embeds by default.
+    for (const refused of ["limit", "embed"]) expect(Object.keys(tools[0]?.input.entries ?? {})).not.toContain(refused)
     expect(tools[0]?.output).toBeDefined()
   })
 
@@ -370,18 +371,15 @@ describe("one sync for a tracker that holds documents too", () => {
     expect(done.stderr).toContain("--max-pages bounds both parts")
   })
 
-  it("keeps the tracker's report when --embed finds no model, naming the embedding as its own issue", async () => {
+  it("stays complete when no model is downloaded, naming the download, since another sync would not get it", async () => {
     const { answer, env } = setup()
     env.WIRECAT_STATE_DIR = join(String(env.LIN_STATE_DIR), "wirecat")
-    const synced = await answer(["sync", "--embed"])
+    const synced = await answer(["sync"])
     expect(synced.exit).toBe(0)
-    expect(synced.item).toMatchObject({ state: "complete", complete: false, tasks: { opened: 1 } })
+    expect(synced.item).toMatchObject({ state: "complete", complete: true, tasks: { opened: 1 } })
     expect(synced.item.embeddings).toBeUndefined()
-    expect(synced.meta.issues).toContainEqual({
-      code: "not_found",
-      reason: "model.not-downloaded",
-      source: "tracker:embeddings",
-    })
+    expect(synced.meta.issues ?? []).not.toContainEqual(expect.objectContaining({ source: "tracker:embeddings" }))
+    expect(synced.missing).toContainEqual(expect.objectContaining({ field: "embeddings", step: "models.download" }))
   })
 
   it("embeds the documents and then the tracker's items within the run's deadline", async () => {
@@ -390,26 +388,24 @@ describe("one sync for a tracker that holds documents too", () => {
     await cli(["folders", "add", "root"])
     embedNotesWith.length = 0
     embedTrackerWith.length = 0
-    const synced = await answer(["sync", "--embed", "--timeout", "5m"])
+    const synced = await answer(["sync", "--timeout", "5m"])
     expect(synced.item.documents.embeddings).toMatchObject({ model: "example-model" })
     const within = expect.objectContaining({ deadline: expect.objectContaining({ ms: 300_000 }) })
     expect(embedNotesWith).toEqual([within])
     expect(embedTrackerWith).toEqual([within])
   })
 
-  it("offers sync --embed again while the tracker's items have chunks left without vectors", async () => {
+  it("answers incomplete and offers the same sync while the tracker's items have chunks left without vectors", async () => {
     const { answer, env } = setup()
     env.WIRECAT_STATE_DIR = join(String(env.LIN_STATE_DIR), "wirecat")
     trackerLeft.on = true
     try {
-      const synced = await answer(["sync", "--embed"])
+      const synced = await answer(["sync"])
       expect(synced.item.embeddings).toMatchObject({ left: true, remaining: 40 })
+      expect(synced.item.complete).toBe(false)
+      expect(synced.meta.complete).toBe(false)
       expect(synced.next).toContainEqual(
-        expect.objectContaining({
-          step: "tracker.sync",
-          args: expect.objectContaining({ embed: true }),
-          why: expect.stringContaining("40 chunks"),
-        }),
+        expect.objectContaining({ step: "tracker.sync", args: {}, why: expect.stringContaining("40 chunks") }),
       )
     } finally {
       trackerLeft.on = false

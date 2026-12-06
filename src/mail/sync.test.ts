@@ -565,14 +565,31 @@ describe("syncMail with the owner's rules", () => {
     text: "Old body",
   })
   const archive = (...mails: FakeMail[]) => ({ mails, stamp: { size: 1, mtimeMs: 1 } })
-  const fromArchive = async (env: NodeJS.ProcessEnv, held: ReturnType<typeof archive>, rules?: MailRule[]) =>
+  const fromArchive = async (
+    env: NodeJS.ProcessEnv,
+    held: ReturnType<typeof archive>,
+    rules?: MailRule[],
+    max?: number,
+  ) =>
     importMail({
       store: await store(env),
       source: fakeArchiveSource(held),
       account: { address: ME, mode: "mbox", ...(rules ? { rules } : {}) },
       since: new Date(0),
       now: () => NOW,
+      ...(max === undefined ? {} : { max }),
     })
+
+  it("reads a whole archive in one import, a round at a time, past rounds the rules skip whole", async () => {
+    const { env } = setup([])
+    const news = (id: string) => old(id, [null, "news@shop.example"])
+    const held = archive(news("7001"), news("7002"), old("7003"), old("7004"), old("7005"))
+
+    const result = await fromArchive(env, held, rules, 2)
+
+    expect(result).toMatchObject({ saved: 3, skipped: 2, complete: true })
+    expect((await emails(env)).map(({ externalId }) => externalId).sort()).toEqual(["7003", "7004", "7005"])
+  })
 
   it("adds an archive's mail to the IMAP account by Gmail id, skips by rule and deletes nothing", async () => {
     const { env } = setup([mail(1)])

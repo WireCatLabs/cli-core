@@ -1680,6 +1680,9 @@ Approved2026-10-07. These additive shared surfaces are implemented in the search
   it; `--catch-up-chunks`, `--catch-up-messages` and `--catch-up-time` bound local preparation.
   Defaults are500chunks,10,000messages and30seconds for the fetched chat. It never downloads a model
   or activates a remote embedding/analysis provider.
+- Whatever `search_catch_up` says, `messages sync` then builds and embeds on this machine, as `conversations rebuild`
+  does, every changed chat of the account (`--all`) or the chat it synced, until the command's deadline, and answers
+  `meaning` with what it did and the messages and chats left; `--no-catch-up` skips it (2026-12-06, WC-SRCH-3).
 - `store gaps plan <chat>` inspects recorded coverage locally. `store gaps repair <chat>` explicitly
   fetches interior gaps; `--max-gaps`, `--limit`, `--repair-time`, provider `--page-size` and `--pause`
   bound the operation. `--background` uses existing jobs. MCP names are `store_gaps_plan` and

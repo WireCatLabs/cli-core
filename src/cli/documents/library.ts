@@ -3,7 +3,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { CliError, type ErrorCode, isCliError, resolvePaths, writeSecurely } from "@wirecat/cli-base"
 import { annotate, metaOf } from "@wirecat/cli-base/commands"
-import type { NextStep } from "@wirecat/cli-base/standards"
+import type { Missing, NextStep } from "@wirecat/cli-base/standards"
 import { Command } from "commander"
 import * as v from "valibot"
 import { resolveAISettings } from "../../analysis/settings.js"
@@ -44,6 +44,7 @@ import { type Body, renderAnswer } from "../envelope.js"
 import { accountFileFor, profilesHere, rememberAccount } from "../messenger/accounts.js"
 import { ProfileTokenStore } from "../profile-token.js"
 import { fromFile, type Settings } from "../settings.js"
+import { embedAfterSync } from "../sync-meaning.js"
 import { DOCUMENT_UNTRUSTED, marksUntrusted } from "../untrusted-marks.js"
 import { addDocumentCatalogCommands, type DocumentCatalogCommands } from "./catalog.js"
 import { addLocalDocumentCommands, type LocalDocumentCommands } from "./documents.js"
@@ -319,6 +320,8 @@ export interface DocumentSyncOutcome {
   item: (DocumentSyncAnswer & { warnings: unknown[] }) | { skipped: string }
   meta: { complete?: false; issues?: { code: ErrorCode; reason: string; source: string }[] }
   next: NextStep[]
+  /** The download a missing model needs; the sync stays complete without it. */
+  missing?: Missing[]
   diagnostics: string[]
 }
 
@@ -630,15 +633,18 @@ const libraryOf = <M extends SourceFile>(
               })
               if (!embed) return result
               const { embedNotes } = await import("../../services/notes-search.js")
-              return {
-                ...result,
-                embeddings: await embedNotes(store, {
-                  maxChunks: 600,
-                  env: env(),
-                  command: app.command,
-                  ...(deadline ? { deadline } : {}),
-                }),
-              }
+              const signal = environmentOf(command()).signal
+              const meaning = await embedAfterSync(
+                () =>
+                  embedNotes(store, {
+                    env: env(),
+                    command: app.command,
+                    ...(deadline ? { deadline } : {}),
+                    ...(signal ? { signal } : {}),
+                  }),
+                { source: "documents:embeddings", signal },
+              )
+              return { ...result, embeddings: meaning.embeddings ?? meaning.issues[0] ?? meaning.missing[0] }
             }),
           )
         }, deadline)
@@ -843,7 +849,7 @@ const libraryOf = <M extends SourceFile>(
     const part = documentSyncPart(item, {
       again: `${app.command} ${profile()} sync`,
       source: wordsOf(options.words).source,
-      resume: { ...(timeout === undefined ? {} : { timeout }), ...(embed ? { embed: true } : {}) },
+      resume: timeout === undefined ? {} : { timeout },
       longer: {},
     })
     // The other group's answer names its parts by what they sync, as `tracker` and `documents`.
@@ -852,6 +858,7 @@ const libraryOf = <M extends SourceFile>(
       item: item as DocumentSyncOutcome["item"],
       meta: { ...part.meta, ...(issues.length ? { complete: false, issues } : {}) },
       next: part.next,
+      missing: part.missing,
       diagnostics: part.diagnostics,
     }
   }

@@ -51,6 +51,24 @@ const tasks = v.optional(
   }),
 )
 const historyLimited = v.picklist(["group_too_large", "older_than_window"])
+/**
+ * What the sync did after the fetch so search finds the messages by meaning: conversations built, chunks and messages
+ * embedded, and what is left. `messages_left` and `chats_left` both 0: every message is found by meaning.
+ */
+const meaning = v.optional(
+  v.strictObject({
+    model: text,
+    model_available: v.boolean(),
+    built: count,
+    chunks_embedded: count,
+    messages_embedded: count,
+    /** Absent when messages were not looked at: the model is not downloaded. */
+    messages_left: v.optional(count),
+    chats_left: count,
+    /** Why the step did not run or embedded nothing: the profile does not let it write, or no model. */
+    skipped: v.optional(text),
+  }),
+)
 export const messageSyncChat = v.strictObject({
   issue: v.optional(actionableError),
   resume: v.optional(v.strictObject({ before: v.optional(text) })),
@@ -67,6 +85,7 @@ export const messageSyncChat = v.strictObject({
   /** The history limits stopped the read: a group too large to read, or the window's start reached. */
   limited: v.optional(historyLimited),
   tasks,
+  meaning,
   /** `--full-history`: the chat's pushed history is now kept in full; `false` when the store does not know the chat. */
   history_included: v.optional(v.boolean()),
 })
@@ -92,6 +111,7 @@ export const messageSyncAll = v.strictObject({
   /** How many chats the history limits left unread (big groups) or read only to the window's start; muted, unread. */
   limited: v.optional(v.strictObject({ group_too_large: count, older_than_window: count, muted: v.optional(count) })),
   tasks,
+  meaning,
 })
 export const messageSyncStarted = v.strictObject({ job: id, pid: count, chat: text, log: text })
 /** `messages sync --query`: what the messenger's server returned for the query, stored. */

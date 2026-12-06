@@ -109,7 +109,12 @@ describe("calendar events by meaning", () => {
     download()
     const store = await calendarStore([...weekly("s1", "cat", 52), entry("z", "zebra", NOW + DAY)])
 
-    expect(await embedEvents(store, { threads: 1 })).toEqual({ model: "e5-small", embedded: 2, left: false })
+    expect(await embedEvents(store, { threads: 1 })).toEqual({
+      model: "e5-small",
+      embedded: 2,
+      left: false,
+      remaining: 0,
+    })
     const found = await searchEvents(store, "kitten")
 
     expect(found.by).toBe("words and meaning")
@@ -141,7 +146,12 @@ describe("calendar events by meaning", () => {
       stopped: "cancelled",
       remaining: 2,
     })
-    expect(await embedEvents(store, { threads: 1 })).toEqual({ model: "e5-small", embedded: 2, left: false })
+    expect(await embedEvents(store, { threads: 1 })).toEqual({
+      model: "e5-small",
+      embedded: 2,
+      left: false,
+      remaining: 0,
+    })
   })
 
   it("answers done, not stopped, when the last batch ends as the run is cut", async () => {
@@ -157,6 +167,7 @@ describe("calendar events by meaning", () => {
       model: "e5-small",
       embedded: 2,
       left: false,
+      remaining: 0,
     })
   })
 
