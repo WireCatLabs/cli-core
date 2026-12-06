@@ -158,6 +158,7 @@ const OTHERS: Entry[] = [
   validation("usage.unknown-command", "no command by this name; the CLI's help lists them"),
   validation("usage.unknown-option", "the command takes no option by this name; its help lists them"),
   ["query.time-limit", "timeout", "the search took longer than its time limit; the query itself is valid"],
+  ["mcp.busy", "rate_limited", "a long command holds this MCP server; follow it, then call again once it ends"],
   ["enrichment.owner-only", "permission_error", "only the owner turns enrichment on, not an agent"],
   ["search-harder.owner-only", "permission_error", "only the owner allows search all --harder, not an agent"],
   ["model.offline", "permission_error", "downloading a model needs the network; --offline was requested"],
@@ -919,6 +920,7 @@ const DETAILED: Record<string, readonly string[]> = {
   "vocabulary.consolidation-over-budget": ["table"],
   "chat-sending.ask": CHAT_SENDING_ASK_DETAILS,
   "engine.missing": ["engine", "version", "retry"],
+  "mcp.busy": ["task_id"],
   ...RECORDINGS_DETAILS,
 }
 

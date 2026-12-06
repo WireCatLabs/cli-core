@@ -128,6 +128,9 @@ AgentRun · interface · authority?: boolean;
 AgentRun · interface · botApi?: boolean;
 AgentRun · interface · caller?: RunCaller;
 AgentRun · interface · view?: AgentViewOptions;
+AgentRun · interface · settled?: (work: Promise<void>) => void;
+AgentRun · interface · background?: boolean;
+AgentRun · interface · started?: (runId: string | undefined) => void;
 AgentRun · interface · }
 AnswerOutput · interface · export interface AnswerOutput {
 AnswerOutput · interface · renderer: Renderer;
@@ -256,6 +259,7 @@ BaseContext · interface · keyring?: KeyringStore;
 BaseContext · interface · run: <T>(body: (events: EventSink) => Promise<T>, options?: {
 BaseContext · interface · unbounded?: boolean;
 BaseContext · interface · name?: string;
+BaseContext · interface · announces?: boolean;
 BaseContext · interface · }) => Promise<T>;
 BaseContext · interface · track: (closeable: Closeable) => void;
 BaseContext · interface · }
@@ -452,6 +456,7 @@ BotServerOptions · interface · fetchOnly?: (path: readonly string[]) => boolea
 BotServerOptions · interface · fetches?: (path: readonly string[]) => boolean;
 BotServerOptions · interface · env: NodeJS.ProcessEnv;
 BotServerOptions · interface · skill?: URL;
+BotServerOptions · interface · note?: (line: string) => void;
 BotServerOptions · interface · }
 BotTokenStore · class · export declare class BotTokenStore {
 BotTokenStore · class · readonly profile: string;
@@ -726,6 +731,7 @@ ConnectOptions · interface · listen?: boolean;
 ConnectOptions · interface · catchUp?: boolean;
 ConnectOptions · interface · events?: EventSink;
 ConnectOptions · interface · stored?: StoredMessages;
+ConnectOptions · interface · announces?: boolean;
 ConnectOptions · interface · }
 Contact · interface · export interface Contact {
 Contact · interface · alias?: string | null;
@@ -1398,6 +1404,7 @@ LoginQrOptions · interface · columns?: () => number | undefined;
 LoginQrOptions · interface · terminal?: boolean;
 LoginQrOptions · interface · json?: boolean;
 LoginQrOptions · interface · }
+LongKind · type · export type LongKind = "cooperative" | "resumable" | "indivisible";
 MEMO_SCENARIOS · const · export declare const MEMO_SCENARIOS: {
 MEMO_SCENARIOS · const · readonly personBrief: {
 MEMO_SCENARIOS · const · readonly tool: "wcat";
@@ -3940,6 +3947,7 @@ botContext · const · keyring?: import("@wirecat/cli-base").KeyringStore;
 botContext · const · run: <T>(body: (events: import("../index.js").EventSink) => Promise<T>, options?: {
 botContext · const · unbounded?: boolean;
 botContext · const · name?: string;
+botContext · const · announces?: boolean;
 botContext · const · }) => Promise<T>;
 botContext · const · track: (closeable: import("../deadline.js").Closeable) => void;
 botContext · const · profile: string;

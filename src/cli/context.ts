@@ -114,6 +114,21 @@ export interface AgentRun {
   caller?: RunCaller
   /** Set by cli-core's own servers on a read: the answer goes out lean (`agentView`). */
   view?: AgentViewOptions
+  /**
+   * Handed the command's own work as the run answers. A command its deadline or a cancel cut off may not watch the
+   * signal and keep going; a server that runs one call at a time waits for this before the next one starts.
+   */
+  settled?: (work: Promise<void>) => void
+  /**
+   * The client is not waiting on this call: it polls a task, or was told the run started. A long command then gets
+   * the bound a terminal gives it, not the 45 s a waiting client does.
+   */
+  background?: boolean
+  /**
+   * Called once per command as the run doing its work starts, with the id `runs show` reads once the record is on
+   * disk; with none when the owner turned recording off. Set with `background`.
+   */
+  started?: (runId: string | undefined) => void
 }
 
 export interface RelayedRun {
@@ -150,6 +165,8 @@ export const setExitCode = (command: Command, code: number): void => {
 }
 
 const environments = new WeakMap<Command, BaseEnvironment>()
+// Per agent call, not per `baseContext`: a command may build several (service-api.ts), and only one run is announced.
+const announced = new WeakSet<AgentRun>()
 
 export const provide = (program: Command, environment: BaseEnvironment): void => {
   environments.set(program, environment)
@@ -286,8 +303,13 @@ export interface BaseContext {
   /**
    * `unbounded` is for a command that ends itself at `--timeout` — `watch` — rather than failing there.
    * `name` names the run when one command runs many — each MCP tool call is its own run.
+   * `announces: false` keeps a short run before the long work from being the one an agent is told started
+   * (`AgentRun.started`): the next run is.
    */
-  run: <T>(body: (events: EventSink) => Promise<T>, options?: { unbounded?: boolean; name?: string }) => Promise<T>
+  run: <T>(
+    body: (events: EventSink) => Promise<T>,
+    options?: { unbounded?: boolean; name?: string; announces?: boolean },
+  ) => Promise<T>
   track: (closeable: Closeable) => void
 }
 
@@ -324,7 +346,7 @@ export const baseContext = (command: Command, resolveSettings: Resolve): BaseCon
     env,
     ...(environment.keyring ? { keyring: environment.keyring } : {}),
     // The deadline inside the record, so a timeout finishes the run as failed rather than leaving it running.
-    run: (body, { unbounded = false, name } = {}) => {
+    run: (body, { unbounded = false, name, announces = true } = {}) => {
       if (!environment.app)
         return withAbort(environment.commandSignal, () =>
           withDeadline(unbounded ? undefined : settings.commandTimeoutMs, closeables, () => body(() => {})),
@@ -363,6 +385,15 @@ export const baseContext = (command: Command, resolveSettings: Resolve): BaseCon
           ...(settings.keepStoreRunsForDays === undefined ? {} : { keepStoreDays: settings.keepStoreRunsForDays }),
           ...(settings.runsSizeLimitMb === undefined ? {} : { maxBytes: settings.runsSizeLimitMb * 1024 * 1024 }),
           processRun: answersFor,
+          ...(announces && environment.agent?.started && !announced.has(environment.agent)
+            ? {
+                opened: (runId: string | undefined) => {
+                  if (!environment.agent || announced.has(environment.agent)) return
+                  announced.add(environment.agent)
+                  environment.agent.started?.(runId)
+                },
+              }
+            : {}),
           format,
           streams,
           env,

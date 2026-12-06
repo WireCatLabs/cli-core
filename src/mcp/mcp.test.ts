@@ -3254,7 +3254,7 @@ describe("sending over MCP", () => {
     expect(sent).toEqual(["first", "third"])
   })
 
-  it("stops a call the client cancels while it runs, and a later call still goes through", async () => {
+  it("answers a call the client cancels at once, and starts the next only once its command has stopped", async () => {
     let open: () => void = () => {}
     const gate = new Promise<void>((resolve) => {
       open = resolve
@@ -3280,12 +3280,19 @@ describe("sending over MCP", () => {
     cancel.abort()
     // The run stops on the caller's word: the call settles while the adapter still waits below.
     await first
-    // And the queue is free: a call behind a run the client gave up on no longer waits for the adapter.
-    const third = await send("third")
-
-    expect(JSON.stringify(third.content)).toContain("third")
-    expect(sent).toEqual(["third"])
+    let started = false
+    const third = send("third").then((result) => {
+      started = true
+      return result
+    })
+    for (let turn = 0; turn < 20; turn++) await new Promise((resolve) => setImmediate(resolve))
+    // The adapter ignores the signal and still holds the connection: the next call waits for it, not beside it.
+    expect(started).toBe(false)
+    expect(sent).toEqual([])
     open()
+
+    expect(JSON.stringify((await third).content)).toContain("third")
+    expect(sent).toEqual(["first", "third"])
   })
 
   it("gives back the connection a cancelled call was still opening, and the queue goes on", async () => {

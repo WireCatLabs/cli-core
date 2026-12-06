@@ -170,7 +170,7 @@ A sync stops before its end and saves where it is; the next sync goes on from th
   the CLI's answer carries `embeddings` with enrichment stopped by `enrichment.deadline` before it sent anything, the
   shared `sync` adds the `sync.longer` step: `sync --timeout 15m`, `safe_to_auto_execute: false`.
 - **The shared `sync` is cooperative and partial**, as the calendar and CRM syncs are. Without `--timeout` it gets a
-  sync's deadline, 15 min in a terminal and 45 s over MCP, instead of a one-shot's 30 s, so its budget fits as many
+  sync's deadline, 15 min in a terminal or for an MCP client that polls a task and 45 s for one that waits, instead of a one-shot's 30 s, so its budget fits as many
   requests as that deadline allows (about 12 in 30 s with the 2 s default `requestMs`). A cancel is not cut from
   outside: the walk stops at the next folder on the run's `signal`, budget or not, the batch stops before the next
   file, and both keep their work.

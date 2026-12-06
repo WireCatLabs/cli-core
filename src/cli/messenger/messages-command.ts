@@ -13,6 +13,7 @@ import type { AccountKey } from "../../store/store.js"
 import { REMOTE_READ } from "../effects.js"
 import { itemOf, listOf, renderAnswer } from "../envelope.js"
 import { queryHelp } from "../list-query.js"
+import { runsLong } from "../long.js"
 import { AROUND_HINT, END_FLAGS, hintsFor, START_FLAGS, withOptionHints } from "../option-hints.js"
 import { positiveCount } from "../paging.js"
 import { marksUntrusted } from "../untrusted-marks.js"
@@ -57,11 +58,14 @@ export const messagesCommand = (messenger: Messenger): Command => {
 
   const history = historyQuery(messenger)
   const list = marksUntrusted(
-    annotate(messages.command("list"), {
-      examples: [`${messenger.app.command} personal messages list "Book club" --limit 20`],
-      effects: REMOTE_READ,
-      partial: true,
-    }),
+    runsLong(
+      annotate(messages.command("list"), {
+        examples: [`${messenger.app.command} personal messages list "Book club" --limit 20`],
+        effects: REMOTE_READ,
+        partial: true,
+      }),
+      "--transcribe",
+    ),
   )
     .description("a chat's messages, oldest to newest")
     .addHelpText("after", queryHelp(history))

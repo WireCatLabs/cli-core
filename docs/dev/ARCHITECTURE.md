@@ -970,7 +970,18 @@ lean (`agentView`, `src/output-detail.ts`, applied in `resolveOutput`) when the 
 a `null`, `[]`, `{}` and a flag's `false` are left out. A report, a check, a count and an empty list keep every field,
 and `page`, `next` and `meta` stay whole. A write keeps its whole receipt, and `--json` on stdout is unchanged. What only an
 agent needs comes from the command's metadata: `mcp: false` and `ownerOnlyOption` keep a command or an option off
-MCP, `grantsAuthority` offers a command only where the profile allows `mcp.authority`, `bot api` only where it allows `bot.api`, `readsStdin` turns what a command reads on stdin into an input field, `searchWords` adds words tools search finds a command by (a shared one too: its help stays cli-core's), and `takesRef` lets a CLI's own show command take its first argument as `ref`, as cli-core's do (`REF_OPENERS`, `src/mcp/agent.ts`). Before any call runs, `refuseAgentPaths`
+MCP, `grantsAuthority` offers a command only where the profile allows `mcp.authority`, `bot api` only where it allows `bot.api`, `readsStdin` turns what a command reads on stdin into an input field, `searchWords` adds words tools search finds a command by (a shared one too: its help stays cli-core's), and `takesRef` lets a CLI's own show command take its first argument as `ref`, as cli-core's do (`REF_OPENERS`, `src/mcp/agent.ts`).
+
+A long call is answered by what its client can do (WC-LIFE-5, `src/mcp/surface.ts`). A command is long when it is
+`cooperative`, or marked with `runsLong` (`src/cli/long.ts`), wholly or only with an option such as `--transcribe`;
+only such a command takes a `timeout` input. A client that declares the tasks extension on its 2026-07-28 request gets
+a task (`src/mcp/tasks.ts`, kept per server so any instance answers `tasks/get`), and the run gets a terminal's bound
+or the shared `long_command_timeout`; a long command that cannot be split tells any other client that it started,
+with the run's id, once `recorded` has written that run. Every server runs its calls through one `callQueue`
+(`src/mcp/queue.ts`): a call answered early still holds the next until its command, and the adapter calls it left
+going, have stopped, up to `SETTLE_MS`. A task, or a run told its client it started, calls the queue's `holds`: until
+it ends, every other call is refused at once with `mcp.busy`, naming the task or run to follow. Before any call
+runs, `refuseAgentPaths`
 (`src/cli/path-options.ts`, from `run()`'s `preAction`) checks every local path it names by its real path: no credential
 folder, no WireCat tool's folder, not the store. An option whose placeholder names a file or folder, and an argument so
 named, is a local path unless `notLocalPaths` says it names a remote file, a title or a command path; a test fails on

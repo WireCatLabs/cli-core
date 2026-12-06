@@ -72,6 +72,8 @@ export interface ConnectOptions {
   events?: EventSink
   /** The command's own store handle, never a second one; given on every connect the shared commands make. */
   stored?: StoredMessages
+  /** `withMessenger` only: `false` when the long work runs after this connection, in a run of its own (`run`). */
+  announces?: boolean
 }
 
 /** One store handle, opened on first use and closed once, shared by a connection's saves and its lookups. */
@@ -857,7 +859,7 @@ export const messengerContext = (
     ...(environmentOf(command).recognizer ? { recognizer: environmentOf(command).recognizer } : {}),
     engineInstall: engineInstall(command),
     guard,
-    withMessenger: (work, options = {}) =>
+    withMessenger: (work, { announces, ...options } = {}) =>
       signedInOrStored(
         () =>
           base.run(
@@ -874,7 +876,7 @@ export const messengerContext = (
                 await close()
               }
             },
-            { unbounded: options.listen === true },
+            { unbounded: options.listen === true, ...(announces === undefined ? {} : { announces }) },
           ),
         false,
       ),

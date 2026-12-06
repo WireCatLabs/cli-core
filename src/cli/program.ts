@@ -53,9 +53,7 @@ import {
   byteCount,
   DEFAULT_AGENT_COOPERATIVE_MS,
   DEFAULT_COMMAND_MS,
-  DEFAULT_COOPERATIVE_MS,
   DEFAULT_OUTPUT_BYTES,
-  DEFAULT_SYNC_MS,
   execution,
 } from "./execution.js"
 import { setupAtStart } from "./first-run.js"
@@ -64,6 +62,7 @@ import { type FirstScreen, installHelp } from "./help/first-screen.js"
 import { showInputFields } from "./input-fields.js"
 import { MAX_BUFFERED_INPUT, provideInputPolicy } from "./input-policy.js"
 import { checkJson, liftJson } from "./json-fields.js"
+import { explainLong, longBound, parsedLongKind } from "./long.js"
 import { queryAfterDashes, siblingOption } from "./option-hints.js"
 import { tooLargeSteps } from "./output-budget.js"
 import { refuseAgentPaths } from "./path-options.js"
@@ -217,6 +216,7 @@ export const createProgram = (definition: ProgramDefinition, { out, err }: Progr
     contractsChecked.add(definition)
   }
   installHelp(program, { pitch: app.description, ...firstScreen })
+  forEachCommand(program, explainLong)
 
   // Commander builds a usage line from the command tree, where the profile is not a word.
   if (firstScreen?.profile !== false)
@@ -537,7 +537,7 @@ const runOnce = async (typed: string[], definition: ProgramDefinition, options: 
           `\`${command} <profile> config set --bot permissions.${BOT_API_KEY} allow\``,
         { permission: BOT_API_KEY, sent: false },
       )
-    const { lifetime, cooperative: stopsAtItsPace, partial: answersPartial } = metaOf(action)
+    const { lifetime, cooperative: stopsAtItsPace } = metaOf(action)
     const persistent = lifetime === "persistent"
     listens = persistent
     outlivesReader = stopsAtItsPace === true
@@ -545,19 +545,20 @@ const runOnce = async (typed: string[], definition: ProgramDefinition, options: 
     const timeout = flags.timeout ?? (commandEnv[envName(definition.app, "TIMEOUT")]?.trim() || undefined)
     // A background fetch was asked to outlive the shell; only an explicit --timeout bounds it.
     const job = commandEnv[envName(definition.app, "BACKFILL_JOB")] !== undefined
+    const long = parsedLongKind(action)
+    // A client that waits on the call gets 45 s; one that polls a task, or was told the run started, does not wait.
+    const waiting = options.agent !== undefined && options.agent.background !== true
     const deadline =
       timeout === undefined
         ? persistent || interactiveLogin || job
           ? undefined
           : lifetime === "interactive"
             ? HEADLESS_INTERACTIVE_MS
-            : stopsAtItsPace === true
-              ? options.agent
+            : long !== undefined && !waiting
+              ? longBound(long, commandEnv)
+              : stopsAtItsPace === true
                 ? DEFAULT_AGENT_COOPERATIVE_MS
-                : answersPartial === true
-                  ? DEFAULT_SYNC_MS
-                  : DEFAULT_COOPERATIVE_MS
-              : DEFAULT_COMMAND_MS
+                : DEFAULT_COMMAND_MS
         : persistent
           ? undefined
           : parseDuration(timeout, flags.timeout === undefined ? envName(definition.app, "TIMEOUT") : "--timeout")
@@ -787,6 +788,8 @@ const runOnce = async (typed: string[], definition: ProgramDefinition, options: 
     }
     finished = true
     if (phaseTimer) clearTimeout(phaseTimer)
+    // Handed over first: a throw from finish must not leave the server's queue unaware of work still going.
+    options.agent?.settled?.(control.settled())
     await control.finish()
   }
 }

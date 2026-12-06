@@ -133,6 +133,13 @@ export const notDownloaded = (messenger: Messenger, model: SpeechModel): CliErro
     { reason: "model.not-downloaded", model: model.id },
   )
 
+/** Whether `hearOnline` fetches the recording for `hearLocally` rather than asking the messenger for its transcript. */
+export const hearsHere = (choice: Choice): boolean =>
+  !(
+    choice.with === "messenger" ||
+    (choice.with === "auto" && !isInstalled(choice.model, choice.directory) && !choice.localOnly)
+  )
+
 /**
  * Over an open connection: the messenger's own transcript, or the recording's bytes for a local model.
  * The model runs after the connection closes — a minute of speech should not hold a socket open.
@@ -148,7 +155,7 @@ export const hearOnline = async (
 ): Promise<Heard | Uint8Array> => {
   if (choice.refusal) throw choice.refusal
   const localReady = choice.with !== "openai" && isInstalled(choice.model, choice.directory)
-  if (choice.with === "messenger" || (choice.with === "auto" && !localReady && !choice.localOnly)) {
+  if (!hearsHere(choice)) {
     const canAsk = typeof connection.transcribe === "function"
     if (choice.with === "messenger" || canAsk) {
       try {

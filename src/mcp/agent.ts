@@ -56,6 +56,8 @@ export interface AgentContext {
   stdin?: (path: readonly string[]) => StdinField | undefined
   /** A CLI's own command that takes `ref` too (`takesRefAt`), as the catalogue offered it. */
   ref?: (path: readonly string[]) => boolean
+  /** A command marked long, as the catalogue offered it (`mayRunLongAt`). */
+  long?: (path: readonly string[]) => boolean
   /** More of the run's environment, read by the commands that look for it: the server's `spawnJob`, `embedders`. */
   environment?: Readonly<Record<string, unknown>>
   /** Who made the call (`callerOf`); the run records it rather than this server's environment. */
@@ -64,6 +66,12 @@ export interface AgentContext {
   signal?: AbortSignal
   /** The answer goes out lean (`agentView`): cli-core's own servers set it on a read. */
   view?: AgentViewOptions
+  /** Handed the command's own work, which may outlive its answer (`AgentRun.settled`). */
+  settled?: (work: Promise<void>) => void
+  /** The client does not wait on this call (`AgentRun.background`). */
+  background?: boolean
+  /** Called as the run doing the work starts, with its id when it is recorded (`AgentRun.started`). */
+  started?: (runId: string | undefined) => void
 }
 
 /** @experimental */
@@ -115,6 +123,8 @@ export interface CatalogueOptions {
   keywords?: (path: readonly string[]) => readonly string[]
   /** A CLI's own command that takes `ref` too (`takesRefAt`). */
   ref?: (path: readonly string[]) => boolean
+  /** A command marked long (`runsLong`); with a cooperative one it is offered a `timeout` (`mayRunLongAt`). */
+  long?: (path: readonly string[]) => boolean
 }
 
 const TYPES = new Map(VOCABULARY.flags.map((flag) => [flag.name, flag.type]))
@@ -266,6 +276,21 @@ const OFFLINE: Field = {
   argv: (value) => (value === true ? ["--offline"] : []),
 }
 
+const TIMEOUT: Field = {
+  name: "timeout",
+  required: false,
+  schema: v.pipe(
+    v.string(),
+    v.regex(/^\d+(ms|s|m|h|d)$/, "a duration: 90s, 10m, 1h"),
+    v.description(
+      "how long it may run: 90s, 10m, 1h. Unset, 45 s when the answer is awaited, else the owner's bound. At the " +
+        "limit it stops and keeps what it did; run it again to go on",
+    ),
+  ),
+  positional: false,
+  argv: (value) => [`--timeout=${String(value)}`],
+}
+
 const stdinField = ({ name, description, json }: StdinField): Field => ({
   name,
   required: true,
@@ -279,7 +304,13 @@ const stdinField = ({ name, description, json }: StdinField): Field => ({
 
 const fieldsOf = (
   info: CommandInfo,
-  { omit = [], offline = false, stdin, ref }: Pick<CatalogueOptions, "omit" | "offline" | "stdin" | "ref">,
+  {
+    omit = [],
+    offline = false,
+    stdin,
+    ref,
+    long,
+  }: Pick<CatalogueOptions, "omit" | "offline" | "stdin" | "ref" | "long">,
 ) => {
   const fields: Field[] = info.arguments.map((argument) => argumentField(argument, info.query))
   const read = stdin?.(info.path)
@@ -296,6 +327,8 @@ const fieldsOf = (
     if (!fields.some((existing) => existing.name === field.name)) fields.push(field)
   }
   if (offline && info.effects?.remote === "read" && info.offline !== false) fields.push(OFFLINE)
+  if ((info.cooperative === true || long?.(info.path) === true) && !fields.some((field) => field.name === "timeout"))
+    fields.push(TIMEOUT)
   return withRef(info, fields, ref?.(info.path)).filter((field) => !omit.includes(field.name))
 }
 
@@ -363,8 +396,14 @@ const argvOf = (
   profile: string,
   stdin: CatalogueOptions["stdin"],
   ref: CatalogueOptions["ref"],
+  long?: CatalogueOptions["long"],
 ): { argv: string[]; stdin?: string } => {
-  const fields = fieldsOf(info, { offline: true, ...(stdin ? { stdin } : {}), ...(ref ? { ref } : {}) })
+  const fields = fieldsOf(info, {
+    offline: true,
+    ...(stdin ? { stdin } : {}),
+    ...(ref ? { ref } : {}),
+    ...(long ? { long } : {}),
+  })
   const known = new Map(fields.map((field) => [field.name, field]))
   for (const name of Object.keys(input))
     if (!known.has(name)) throw new CliError("validation_error", `${info.path.join(" ")}: no argument "${name}"`)
@@ -433,7 +472,7 @@ export const runCommandForAgent = async (
         sent: false,
         ...(availability.permission ? { permission: availability.permission } : {}),
       })
-    const { argv, stdin } = argvOf(info, input, ctx.profile, ctx.stdin, ctx.ref)
+    const { argv, stdin } = argvOf(info, input, ctx.profile, ctx.stdin, ctx.ref, ctx.long)
     const lend = ctx.connection
     let borrowed: Promise<MessengerAdapter> | undefined
 
@@ -474,6 +513,9 @@ export const runCommandForAgent = async (
           botApi: levels !== undefined && botApiAllowed(levels),
           ...((ctx.caller ?? currentCaller()) ? { caller: ctx.caller ?? currentCaller() } : {}),
           ...(ctx.view ? { view: ctx.view } : {}),
+          ...(ctx.settled ? { settled: ctx.settled } : {}),
+          ...(ctx.background ? { background: true } : {}),
+          ...(ctx.started ? { started: ctx.started } : {}),
         },
         // Opened only when the command asks: a read the store answers never connects.
         ...(lend

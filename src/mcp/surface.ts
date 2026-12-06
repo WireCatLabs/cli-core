@@ -5,13 +5,17 @@ import { CliError } from "@wirecat/cli-base"
 import type { CommandOutput } from "@wirecat/cli-base/commands"
 import { MAX_NEXT_STEPS, type Meta, type NextStep } from "@wirecat/cli-base/standards"
 import * as v from "valibot"
-import { answerSchema, listOf } from "../cli/envelope.js"
+import { answerSchema, itemOf, listOf } from "../cli/envelope.js"
+import type { LongKind } from "../cli/long.js"
 import { nextStep } from "../cli/steps.js"
 import { ENTITIES, type EntityName } from "../entities/index.js"
 import type { AppErrors } from "../errors/reasons.js"
+import type { RunCaller } from "../runs/run-context.js"
 import type { CommandAvailability } from "./agent.js"
 import { type CallerSource, callerOf, currentCaller, withCaller } from "./caller.js"
 import { leansRead } from "./lean.js"
+import type { Following } from "./queue.js"
+import { asksForTasks, ownerOf, type TaskStore } from "./tasks.js"
 import { agentArguments } from "./text.js"
 import {
   type AnyTool,
@@ -88,7 +92,24 @@ export interface McpCommand {
   upkeep?: boolean
   /** `run` checks the arguments itself, and records a refusal. */
   checked?: boolean
-  run: (args: Record<string, unknown>, ctx: ServerContext) => Promise<CallToolResult>
+  /** Why this call may run long (`longKindAt`): a client that polls tasks gets one, others a started run. */
+  long?: (args: Record<string, unknown>) => LongKind | undefined
+  /** Throws while a command holds the server's queue with nobody waiting on it (`CallQueue.refuse`). */
+  refuse?: () => void
+  run: (args: Record<string, unknown>, ctx: ServerContext, how?: RunHow) => Promise<CallToolResult>
+}
+
+/** How a long call runs when its client does not wait on it. @experimental */
+export interface RunHow {
+  /** The client polls a task, or was told the run started: the command gets a terminal's bound, not 45 s. */
+  background?: boolean
+  /** Called as the run doing the work starts, with its id when it is recorded (`AgentRun.started`). */
+  started?: (runId: string | undefined) => void
+  /**
+   * Handed `holds` once the call's turn in the server's queue comes: called, the queue refuses every other call as
+   * busy until this one ends (`CallQueue.run`).
+   */
+  holding?: (holds: (following: Following) => void) => void
 }
 
 export const normal = (command: string): string =>
@@ -567,6 +588,98 @@ const fitted = (
   return rewritten(result, cut ?? flagged(body, size, command, one, args))
 }
 
+const withSignal = (ctx: ServerContext, signal: AbortSignal): ServerContext =>
+  ({ ...ctx, mcpReq: { ...ctx.mcpReq, signal } }) as ServerContext
+
+/**
+ * How long a client without tasks waits for a long command before it is told the command started: most such clients
+ * cut a call at about 60 s, and a run that finishes sooner answers as usual.
+ */
+export const STARTED_AFTER_MS = 20_000
+
+/**
+ * A long command that cannot be split, for a client that cannot poll a task: it starts, and unless it ends within
+ * `STARTED_AFTER_MS` the client is told so with the run's id, whose record is on disk by then. It goes on after the
+ * answer and holds the server's queue: other calls are refused as busy until it ends. The request's cancel stops it
+ * until the answer goes out; after that only the server's close does (`TaskStore.stopAll`).
+ */
+const started = async (
+  one: McpCommand,
+  input: Record<string, unknown>,
+  ctx: ServerContext,
+  caller: RunCaller,
+  finish: (result: CallToolResult) => CallToolResult,
+  offered: (command: string) => boolean,
+  taskStore: TaskStore | undefined,
+): Promise<CallToolResult> => {
+  let opened: (runId: string | undefined) => void = () => {}
+  const id = new Promise<string | undefined>((resolve) => {
+    opened = resolve
+  })
+  let holds: ((following: Following) => void) | undefined
+  const stop = new AbortController()
+  const request = ctx?.mcpReq?.signal
+  const cancel = () => stop.abort(request?.reason)
+  if (request?.aborted) cancel()
+  else request?.addEventListener("abort", cancel, { once: true })
+  const running = withCaller(caller, () =>
+    one.run(input, withSignal(ctx, stop.signal), {
+      background: true,
+      started: opened,
+      holding: (given) => {
+        holds = given
+      },
+    }),
+  )
+  taskStore?.track(stop, running)
+  let timer: NodeJS.Timeout | undefined
+  const waited = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, STARTED_AFTER_MS)
+    timer.unref?.()
+  })
+  const first = await Promise.race([
+    running.then((result) => ({ result })),
+    Promise.all([id, waited]).then(([runId]) => ({ runId })),
+  ]).finally(() => {
+    clearTimeout(timer)
+    request?.removeEventListener("abort", cancel)
+  })
+  if ("result" in first) return finish(first.result)
+  running.catch(() => undefined)
+  const { runId } = first
+  holds?.(runId ? { run: runId } : {})
+  const message = runId
+    ? "it can take minutes and goes on after this answer. `runs show " +
+      runId +
+      "` says how it is going and how it ended; then call the same command again for its answer, since what it " +
+      "finished is kept. Other calls are refused as busy until it ends"
+    : "it can take minutes and goes on after this answer. Runs are not recorded here, so nothing follows it; call " +
+      "the same command again later for its answer, since what it finished is kept. Other calls are refused as busy " +
+      "until it ends"
+  return runnableOnly(
+    answered(
+      itemOf(
+        { state: "started", ...(runId ? { run_id: runId } : {}), message },
+        runId
+          ? {
+              next: [
+                {
+                  kind: "command",
+                  step: "run.show",
+                  command: "runs show",
+                  args: { run_id: runId },
+                  why: "how the run is going, and how it ended",
+                  safe_to_auto_execute: true,
+                },
+              ],
+            }
+          : {},
+      ),
+    ),
+    offered,
+  )
+}
+
 const takesNothing = (one: McpCommand): boolean =>
   Object.values(one.input.entries).every((entry) => entry.type === "optional")
 
@@ -598,6 +711,8 @@ export const registerCommands = (
   withheld?: (command: string) => void,
   /** `AppIdentity.messenger`; left out, a catalogue with `messages` commands is taken for a messenger's. */
   isMessenger?: boolean,
+  /** The server's tasks, kept across its instances; left out, no call answers with a task. */
+  taskStore?: TaskStore,
 ) => {
   const byNormal = new Map(Object.keys(commands).map((command) => [normal(command), command]))
   const messenger = isMessenger ?? Object.keys(commands).some((command) => command.split(" ")[0] === "messages")
@@ -676,7 +791,25 @@ export const registerCommands = (
             arguments: toJsonSchema(one.input),
           })
         const input = parsed.output as Record<string, unknown>
-        return fitted(runnableOnly(await withCaller(caller, () => one.run(input, ctx)), offered), command, one, input)
+        const finish = (result: CallToolResult) => fitted(runnableOnly(result, offered), command, one, input)
+        const kind = one.long?.(input)
+        if (kind && taskStore && asksForTasks(ctx)) {
+          // Refused before the task exists: a task that only ever fails as busy is a worse answer.
+          one.refuse?.()
+          // The task outlives this request: only `tasks/cancel` stops it, never the request's own signal.
+          return taskStore.start(ownerOf(ctx), async (signal, taskId) =>
+            finish(
+              await withCaller(caller, () =>
+                one.run(input, withSignal(ctx, signal), {
+                  background: true,
+                  holding: (holds) => holds({ task: taskId }),
+                }),
+              ),
+            ),
+          ) as unknown as CallToolResult
+        }
+        if (kind === "indivisible") return await started(one, input, ctx, caller, finish, offered, taskStore)
+        return finish(await withCaller(caller, () => one.run(input, ctx)))
       } catch (error) {
         return failed(error, errors)
       }

@@ -12,8 +12,9 @@ export const DEFAULT_COOPERATIVE_MS = 5 * 60_000
  */
 export const DEFAULT_SYNC_MS = 15 * 60_000
 /**
- * The same over MCP: clients cut a tool call at about 60 s (the MCP TypeScript SDK's `DEFAULT_REQUEST_TIMEOUT_MSEC`
- * is 60000), so the command answers well before that.
+ * The same over MCP for a client that waits on the answer: such a client may cut a tool call at about 60 s (the MCP
+ * TypeScript SDK's `DEFAULT_REQUEST_TIMEOUT_MSEC` is 60000), so the command answers well before that. A client that
+ * polls a task does not wait, and gets the terminal's limit.
  */
 export const DEFAULT_AGENT_COOPERATIVE_MS = 45_000
 export const DEFAULT_OUTPUT_BYTES = 4 * 1024 * 1024
@@ -32,6 +33,8 @@ export interface Execution {
   configure: (options: { fields?: string; maxOutputBytes: number }) => void
   start: (timeoutMs?: number) => void
   race: <T>(body: () => Promise<T>) => Promise<T>
+  /** The command's own work, which a cut-off run answers without: it settles when the command really stops. */
+  settled: () => Promise<void>
   abort: (error: unknown) => void
   failure: () => unknown
   finish: () => Promise<void>
@@ -60,6 +63,7 @@ export const execution = (
   let timer: NodeJS.Timeout | undefined
   let interrupted: unknown
   let reject: (error: unknown) => void = () => {}
+  const bodies: Promise<unknown>[] = []
   const interruption = new Promise<never>((_, fail) => {
     reject = fail
   })
@@ -160,6 +164,7 @@ export const execution = (
     },
     race: async <T>(body: () => Promise<T>): Promise<T> => {
       const running = withWriteScope(writes, body)
+      bodies.push(running)
       try {
         return await Promise.race([running, interruption])
       } catch (error) {
@@ -184,6 +189,7 @@ export const execution = (
         throw interrupted ?? error
       }
     },
+    settled: () => Promise.allSettled(bodies).then(() => undefined),
     abort,
     failure: () => interrupted,
     finish: async () => {
