@@ -51,6 +51,8 @@ interface Tally {
   line: ReturnType<typeof syncProgress>
   /** The plain-text line for a person or an agent reading text; none under `--json`, whose stderr stays machine lines. */
   text?: (line: string) => void
+  /** What the caller of an engine says it is reading, in place of the bare count. */
+  reading?: string
   startedAt: number
   saidAt: number
 }
@@ -67,7 +69,7 @@ const textLine = (tally: Tally) => {
   if (!tally.text || now - tally.startedAt < TEXT_AFTER_MS || now - tally.saidAt < TEXT_EVERY_MS) return
   tally.saidAt = now
   const of = tally.unknown || tally.total === null ? "" : ` of ${tally.total}`
-  tally.text(`sync: ${tally.fetched}${of} saved so far, still reading`)
+  tally.text(tally.reading ? `sync: ${tally.reading}` : `sync: ${tally.fetched}${of} saved so far, still reading`)
 }
 
 const tallies = new AsyncLocalStorage<Tally>()
@@ -131,6 +133,23 @@ export const syncSaved = (count: number): void =>
   counted((tally) => {
     tally.fetched += count
   })
+
+/**
+ * What a long sync reads now and how much is left, in the CLI's own words (gthb: "code octo-org/app: pull requests
+ * 150/260, …"): the text line every ten seconds says it in place of the bare count; `undefined` goes back to the count.
+ * Desktop's bar and the run's log keep the counts.
+ */
+export const syncReading = (line: string | undefined): void => {
+  const tally = tallies.getStore()
+  if (!tally) return
+  tally.reading = line
+  textLine(tally)
+}
+
+/** Said once and at once to a person reading text, such as why the run ahead is long; nothing under `--json`. */
+export const syncNote = (line: string): void => {
+  tallies.getStore()?.text?.(`sync: ${line}`)
+}
 
 /** Items a sync engine is about to save; null when its source does not say. */
 export const syncExpects = (count: number | null): void =>

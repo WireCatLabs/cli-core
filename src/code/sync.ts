@@ -2,8 +2,8 @@ import { CliError, isCliError } from "@wirecat/cli-base"
 import { type BudgetStop, type RunBudget, runBudget } from "../background/budget.js"
 import { type Progress, progressOf } from "../background/checkpoints.js"
 import type { CodeComment, CodeStream } from "../domain/code.js"
-import { syncSaved } from "../runs/sync-progress.js"
-import type { CodeQueued, CodeTask } from "../store/sqlite/code.js"
+import { syncExpects, syncSaved } from "../runs/sync-progress.js"
+import type { CodeQueued, CodeStoredRepository, CodeTask } from "../store/sqlite/code.js"
 import type { MessageStore } from "../store/store.js"
 import type { AccountKey } from "../store/types.js"
 import {
@@ -68,6 +68,20 @@ const GONE = "not found: "
 /** The sync state a stream's round is kept under: `code:repositories`, `code:changes:<repository external id>`. */
 export const codeCursorName = (stream: CodeStream, repository: string | null): string =>
   repository === null ? `code:${stream}` : `code:${stream}:${repository}`
+
+/**
+ * The oldest commit time a sync without `--since-time` walks to in this repository: 30 days back on its first run, then
+ * 30 more each run after a finished backfill, down to 90. A CLI counts the commits a run has ahead from it.
+ */
+export const codeHistoryFrom = (
+  repository: Pick<CodeStoredRepository, "backfillFrom" | "backfillDoneAt"> | undefined,
+  now: number,
+): number => {
+  if (!repository || repository.backfillFrom === null) return now - FIRST_FLOOR
+  if (repository.backfillDoneAt === null) return repository.backfillFrom
+  // The store keeps a floor already lower than the step, as `--since-time` left it.
+  return Math.min(repository.backfillFrom, Math.max(now - BACKFILL, repository.backfillFrom - FLOOR_STEP))
+}
 
 export interface CodeSyncOptions {
   now?: number
@@ -150,6 +164,8 @@ export const syncCode = async (
   options: CodeSyncOptions = {},
 ): Promise<CodeSyncReport> => {
   syncSaved(0)
+  // The code's rows have no total up front: one beside the documents' would read "27 of 1 saved".
+  syncExpects(null)
   const now = options.now ?? Date.now()
   const budget = options.budget ?? runBudget()
   const passEvery = { ...PASS_EVERY, ...options.passEvery }
@@ -224,12 +240,8 @@ export const syncCode = async (
   }
   const floors = new Map<string, number>()
   /** A floor lower than the stored one re-opens the walks, as a lower `--since-time` does; a higher one keeps it. */
-  const steppedFloor = async (repository: string) => {
-    const found = await store.code.repository(account, repository)
-    if (!found || found.backfillFrom === null) return now - FIRST_FLOOR
-    if (found.backfillDoneAt === null) return found.backfillFrom
-    return Math.max(now - BACKFILL, found.backfillFrom - FLOOR_STEP)
-  }
+  const steppedFloor = async (repository: string) =>
+    codeHistoryFrom(await store.code.repository(account, repository), now)
   const floorOf = async (repository: string) => {
     const known = floors.get(repository)
     if (known !== undefined) return known

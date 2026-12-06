@@ -118,7 +118,7 @@ const setup = (
           textLimit: 100_000,
           maxEntries: 1_000,
           coverage: "the chosen projects",
-          ...(options.trackerStatus ? { tracker: true } : {}),
+          ...(options.trackerStatus ? { tracker: true, code: { changes: "pull requests", revisions: "commits" } } : {}),
         })
         const holder = new Command(app.command)
         addTrackerCommands(holder, {
@@ -178,8 +178,10 @@ describe("one sync for a tracker that holds documents too", () => {
   it("shows the tracker's rounds in the documents' status, in the shape every sync's progress has", async () => {
     const { cli, answer } = setup({ trackerStatus: true })
     expect((await answer(["status"])).item.tracker).toBeNull()
+    expect((await answer(["status"])).item.code).toBeNull()
     await cli(["folders", "add", "root"])
     await answer(["sync"])
+    expect((await answer(["status"])).item.code, "no repository synced: no code rows").toEqual([])
     const rounds = (await answer(["status"])).item.tracker
     expect(rounds.find((one: { kind: string }) => one.kind === "issue")).toMatchObject({
       kind: "issue",
