@@ -154,6 +154,18 @@ export const SHARED_ROWS: Readonly<Record<string, RowShape>> = {
       { field: "last_message_at", as: "time" },
     ],
   },
+  // A tracker's issue by its key and its state's name, not the store's ids; a comment hit by its issue's key.
+  tracker_issue: {
+    columns: [{ field: ["key", "external_id"] }, { field: "title" }, { field: ["state_name", "state"] }],
+  },
+  tracker_hit: {
+    columns: [
+      { field: ["key", "issue_key", "external_id"] },
+      { field: ["title", "name"] },
+      { field: ["state_name", "author_name"] },
+    ],
+    text: ["body", "description", "excerpt"],
+  },
   ...STATUS_ROWS,
   ...EVIDENCE_ROWS,
 }

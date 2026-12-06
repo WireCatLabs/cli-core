@@ -998,6 +998,24 @@ describe("the shared service api group", () => {
     expect(elsewhere.sent).toHaveLength(1)
   })
 
+  it("**refuses a --json field no row of the answer has**, naming the fields it has and a wrapped list's path", async () => {
+    const plain = fixture()
+    const typo = await plain.cli("work", "api", "retrieve-a-page", "--page-id", "p1", "--json=titel")
+    expect(typo.error).toMatchObject({
+      code: "validation_error",
+      message: "--json: no field titel in this answer; its fields are object, id",
+    })
+    expect((await plain.cli("work", "api", "retrieve-a-page", "--page-id", "p1", "--json=id")).json.item).toEqual({
+      id: "p1",
+    })
+    const wrapped = fixture({}, () => Response.json({ total: 1, runs: [{ id: "r1", conclusion: "success" }] }))
+    const inside = await wrapped.cli("work", "api", "retrieve-a-page", "--page-id", "p1", "--json=conclusion")
+    expect(inside.error?.message).toBe(
+      "--json: no field conclusion in this answer; its rows are under runs: --json=runs.conclusion; " +
+        "its fields are total, runs",
+    )
+  })
+
   it("**--all by page number starts where the caller says** and stops on an empty page", async () => {
     const numbered = fixture({}, ({ url }) => Response.json({ rows: url.endsWith("page=2") ? [] : ["x"] }))
     const missing = await numbered.cli("work", "api", "list-numbered", "--all", "--json")

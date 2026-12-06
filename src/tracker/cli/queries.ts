@@ -9,6 +9,13 @@ export interface TrackerWords {
   many: string
   /** `false`: the CLI lists these itself under `many`, as gthb's own `repos list` lists the chosen repositories. */
   list?: false
+  /**
+   * The query field the tracker's own users type, `repo` for GitHub's repositories: `issues list` takes it in place of
+   * `team:` or `sprint:`, and still reads the family's word.
+   */
+  field?: string
+  /** A value for the help's example, `"octo-org/app"`; quoted when it holds more than a word. */
+  example?: string
 }
 
 const NAME = termField("name", "txt", "name:billing", { relation: "part of the name; a bare word is one too" })
@@ -30,13 +37,34 @@ export const listQueryOf = (kind: TrackerKind): QueryRegistry => ({
 
 export const COMMENTS_QUERY: QueryRegistry = { entity: "tracker_comment", backend: "native", fields: [ARCHIVED] }
 
+/** The query field of a team or a sprint: the tracker's own word where it gave one. */
+export const fieldOf = (kind: "team" | "sprint", words: Record<"team" | "sprint", TrackerWords>): string =>
+  words[kind].field ?? kind
+
+const exampleOf = (kind: "team" | "sprint", words: Record<"team" | "sprint", TrackerWords>, fallback: string) => {
+  const value = words[kind].example ?? fallback
+  return `${fieldOf(kind, words)}:${/^[\w.-]+$/.test(value) ? value : JSON.stringify(value)}`
+}
+
+/** `is:open` and `is:closed`, as GitHub and most trackers' search boxes take them, by the state's type. */
+export const IS_TYPES: Record<string, readonly StateType[]> = {
+  open: STATE_TYPES.filter((type) => !["completed", "canceled", "duplicate"].includes(type)),
+  closed: ["completed", "canceled", "duplicate"],
+}
+
+/** The time fields of `issues list`, each read from the issue's own times as the tracker gave them. */
+export const ISSUE_TIMES = ["created", "updated", "closed"] as const
+
+const timeField = (name: string, example: string, relation: string) =>
+  nativeField({ name, type: "time", operators: ["term", "range"], example, relation })
+
 /** What `issues list` narrows by: each by its name or the tracker's id, as `issues show` and the lists name them. */
 export const issuesQuery = (words: Record<"team" | "sprint", TrackerWords>, milestones: boolean) =>
   ({
     entity: "tracker_issue",
     backend: "native",
     fields: [
-      termField("team", "kw", "team:ENG", {
+      termField(fieldOf("team", words), "kw", exampleOf("team", words, "ENG"), {
         relation: `the ${words.team.one}'s name, key or id, as ${words.team.many} list shows it`,
       }),
       PROJECT,
@@ -64,10 +92,17 @@ export const issuesQuery = (words: Record<"team" | "sprint", TrackerWords>, mile
         values: ["open", ...STATE_TYPES],
         relation: "open is every type before done; repeat for any of several",
       }),
+      termField("is", "enum", "is:open", {
+        values: Object.keys(IS_TYPES),
+        relation: "open is every state before done, closed is done, canceled or a duplicate",
+      }),
       termField("label", "kw", "label:Bug", { relation: "the label's name or id, as labels list shows it" }),
-      termField("sprint", "kw", "sprint:12", {
+      termField(fieldOf("sprint", words), "kw", exampleOf("sprint", words, "12"), {
         relation: `the ${words.sprint.one}'s name, number or id, as ${words.sprint.many} list shows it, or none`,
       }),
+      timeField("created", "created>=2026-11-01", "opened in this time"),
+      timeField("updated", "updated>=7d", "last changed in this time"),
+      timeField("closed", "closed:[2026-11-23 TO 2026-11-29]", "done or canceled in this time"),
       ARCHIVED,
     ],
   }) satisfies QueryRegistry
