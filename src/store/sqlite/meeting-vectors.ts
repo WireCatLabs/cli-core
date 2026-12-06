@@ -3,7 +3,7 @@ import { chunkHash, cutChunks } from "../../conversations/chunks.js"
 import { positiveReadInteger } from "./meeting-reads.js"
 import { type MeetingSelection, meetingSelectionSql } from "./meeting-selection.js"
 import type { StoreContext } from "./open.js"
-import { read, write } from "./transaction.js"
+import { read, write, writeBatch } from "./transaction.js"
 import { dropUnusedVectors } from "./vector-index.js"
 import { dot, saveVectors } from "./vectors.js"
 
@@ -249,7 +249,10 @@ export const meetingVectorsOver = (context: StoreContext): MeetingVectors => ({
     scope(input)
     const limit = limitOf(input.limit ?? 100, "limit")
     if (input.afterTranscriptId !== undefined) positiveReadInteger(input.afterTranscriptId, "afterTranscriptId")
-    return write(context.database, () => {
+    // One write over a whole page held the lock 5 to 7 s, past another process's 5 s busy_timeout. So the page is read
+    // and cut outside the lock, and each transcript gets its own short write. A transcript's rows never change once
+    // saved, so an early cut still matches; one superseded or deleted meanwhile is left alone.
+    const { found, prepared, handled, skipped } = read(context.database, () => {
       const found = context.database
         .prepare(
           "SELECT t.id,a.scope,NULL AS project_id,m.started_at FROM meeting_transcripts t JOIN meetings m ON m.id=t.meeting_id JOIN accounts a ON a.id=m.account_id WHERE m.account_id=? AND m.deleted_at IS NULL AND t.deleted_at IS NULL AND t.superseded_at IS NULL AND t.id>?" +
@@ -270,60 +273,67 @@ export const meetingVectorsOver = (context: StoreContext): MeetingVectors => ({
         if (text === "too-long") skipped++
         else prepared.push({ row, text })
       }
-      const selected = found.slice(0, handled)
-      let count = 0
-      const released: string[] = []
-      for (const { row, text } of prepared) {
-        input.signal?.throwIfAborted()
-        for (const { hash } of context.database
-          .prepare(
-            "DELETE FROM chunks WHERE chunkable_type='meeting_transcript' AND chunkable_id=? RETURNING content_hash AS hash",
+      return { found, prepared, handled, skipped }
+    })
+    const selected = found.slice(0, handled)
+    const live = context.database.prepare(
+      "SELECT 1 FROM meeting_transcripts t JOIN meetings m ON m.id=t.meeting_id WHERE t.id=? AND m.account_id=? AND m.deleted_at IS NULL AND t.deleted_at IS NULL AND t.superseded_at IS NULL",
+    )
+    const release = context.database.prepare(
+      "DELETE FROM chunks WHERE chunkable_type='meeting_transcript' AND chunkable_id=? RETURNING content_hash AS hash",
+    )
+    const insert = context.database.prepare(
+      "INSERT INTO chunks (chunkable_type,chunkable_id,position,start_offset,end_offset,content_hash,scope,account_id,project_id,occurred_at,created_at,updated_at) VALUES ('meeting_transcript',?,?,?,?,?,?,?,?,?,?,?)",
+    )
+    let count = 0
+    for (const { row, text } of prepared) {
+      input.signal?.throwIfAborted()
+      const chunks = cutChunks([{ id: String(row.id), sender: null, text: text.text }], undefined, () =>
+        input.signal?.throwIfAborted(),
+      )
+      count += writeBatch(context.database, () => {
+        if (!live.get(Number(row.id), input.accountId)) return 0
+        const released = release.all(Number(row.id)).map(({ hash }) => String(hash))
+        for (const [index, chunk] of chunks.entries())
+          insert.run(
+            Number(row.id),
+            index,
+            chunk.range?.start ?? 0,
+            chunk.range?.end ?? text.text.length,
+            chunk.hash,
+            row.scope == null ? null : String(row.scope),
+            input.accountId,
+            row.project_id == null ? null : Number(row.project_id),
+            row.started_at == null ? null : Number(row.started_at),
+            context.now(),
+            context.now(),
           )
-          .all(Number(row.id)))
-          released.push(String(hash))
-        const chunks = cutChunks([{ id: String(row.id), sender: null, text: text.text }], undefined, () =>
-          input.signal?.throwIfAborted(),
-        )
-        for (let index = 0; index < chunks.length; index++) {
-          const chunk = chunks[index]
-          if (!chunk) continue
-          context.database
-            .prepare(
-              "INSERT INTO chunks (chunkable_type,chunkable_id,position,start_offset,end_offset,content_hash,scope,account_id,project_id,occurred_at,created_at,updated_at) VALUES ('meeting_transcript',?,?,?,?,?,?,?,?,?,?,?)",
-            )
-            .run(
-              Number(row.id),
-              index,
-              chunk.range?.start ?? 0,
-              chunk.range?.end ?? text.text.length,
-              chunk.hash,
-              row.scope == null ? null : String(row.scope),
-              input.accountId,
-              row.project_id == null ? null : Number(row.project_id),
-              row.started_at == null ? null : Number(row.started_at),
-              context.now(),
-              context.now(),
-            )
-          count++
-        }
-      }
-      for (const { hash } of context.database
+        // Per transcript, not per page: a page of 1000 would drop tens of thousands of vectors in one write. A passage
+        // a later transcript of the page takes over is then embedded again, which is rare and costs only time.
+        dropUnusedVectors(context.database, released)
+        return chunks.length
+      })
+    }
+    writeBatch(context.database, () => {
+      const gone = context.database
         .prepare(
           "DELETE FROM chunks WHERE chunkable_type='meeting_transcript' AND account_id=? AND NOT EXISTS (SELECT 1 FROM meeting_transcripts t JOIN meetings m ON m.id=t.meeting_id WHERE t.id=chunks.chunkable_id AND t.deleted_at IS NULL AND t.superseded_at IS NULL AND m.deleted_at IS NULL AND m.account_id=?) RETURNING content_hash AS hash",
         )
-        .all(input.accountId, input.accountId))
-        released.push(String(hash))
-      dropUnusedVectors(context.database, released)
-      input.signal?.throwIfAborted()
-      const hasMore = found.length > handled
-      return {
-        transcripts: selected.length - skipped,
-        chunks: count,
-        ...(skipped ? { skipped } : {}),
-        hasMore,
-        ...(hasMore ? { nextTranscriptId: Number(selected.at(-1)?.id) } : {}),
-      }
+        .all(input.accountId, input.accountId)
+      dropUnusedVectors(
+        context.database,
+        gone.map(({ hash }) => String(hash)),
+      )
     })
+    input.signal?.throwIfAborted()
+    const hasMore = found.length > handled
+    return {
+      transcripts: selected.length - skipped,
+      chunks: count,
+      ...(skipped ? { skipped } : {}),
+      hasMore,
+      ...(hasMore ? { nextTranscriptId: Number(selected.at(-1)?.id) } : {}),
+    }
   },
   async chunksToEmbed(model, input) {
     scope(input)
