@@ -206,8 +206,15 @@ export const referencesTo = (
 /** A person's own search chunk is cut from the person, so it never keeps them; it goes with them. */
 const PERSON_OWN = new Set([...OWN, "chunks"])
 
-/** Who links identities without anyone deciding: ingest, imports and the matching rules. */
-const MACHINE = "('rule', 'rules', 'ingest', 'import')"
+/**
+ * Whether the owner or an agent put the identity on the person: by its link, or by a move the link does not name (a
+ * re-mapped import keeps its link's author). Any other author is a CLI, an import or a rule, which nobody decided.
+ */
+const decidedOn = (identity: string, person: string): string =>
+  `EXISTS (SELECT 1 FROM identity_links d WHERE d.identity_id = ${identity} AND d.person_id = ${person}
+    AND (d.author = 'owner' OR d.author LIKE 'agent:%'))
+  OR EXISTS (SELECT 1 FROM identity_link_events v WHERE v.identity_id = ${identity} AND v.to_person_id = ${person}
+    AND (v.author = 'owner' OR v.author LIKE 'agent:%'))`
 
 export const unreferenced = (database: CacheDatabase, table: "identities"): Set<number> =>
   new Set(
@@ -220,13 +227,14 @@ export const unreferenced = (database: CacheDatabase, table: "identities"): Set<
   )
 
 /**
- * People only the purged account had seen go with it. An identity a rule did not move stays while its person is kept
- * (the owner, a person something points at, or one linked to an identity that stays) if someone (the owner, an agent)
- * linked an identity of that person. Without such a decision it stays only on the owner, or as the one identity left
- * of a person something points at. A merge a rule made never survives, so an account imported again with corrected
- * names is matched afresh. An identity also stays while a person it was merged out of is pointed at, so that person
- * stays merged away and its references keep meaning the person it is now. A person the identity was merged out of goes
- * too, unless another identity's move or anything else still points at it.
+ * People only the purged account had seen go with it. An identity the owner or an agent put on its person, or one
+ * still on the person ingest made for it, stays while the person is kept (the owner, a person something points at,
+ * or one linked to an identity that stays) if the owner or an agent put any identity on that person. Otherwise an
+ * identity stays only on the owner as the owner's first, or as the first identity of a person something points at
+ * that would keep no other. Any other merge, by a name, an address or an account, goes, so an account imported again
+ * with corrected names is matched afresh. An identity also stays while a person it was merged out of is pointed at,
+ * so that person stays merged away and its references keep meaning the person it is now. A person the identity was
+ * merged out of goes too, unless another identity's move or anything else still points at it.
  */
 export const dropOrphanPeople = (database: CacheDatabase, unseenBefore: Set<number>) => {
   const orphans = [...unreferenced(database, "identities")].filter((id) => !unseenBefore.has(id))
@@ -236,15 +244,19 @@ export const dropOrphanPeople = (database: CacheDatabase, unseenBefore: Set<numb
   const pointedAt = `p.id IN (SELECT id FROM (${personRefs}) WHERE id IS NOT NULL)`
   const othersStay = `EXISTS (SELECT 1 FROM identity_links o WHERE o.person_id = p.id
     AND o.identity_id NOT IN (SELECT value FROM json_each(?)))`
-  const decided = `EXISTS (SELECT 1 FROM identity_links d WHERE d.person_id = p.id AND d.author NOT IN ${MACHINE})`
+  const someoneDecided = `EXISTS (SELECT 1 FROM identity_links k WHERE k.person_id = p.id
+    AND (${decidedOn("k.identity_id", "p.id")}))`
+  const first = `l.identity_id = (SELECT f.identity_id FROM identity_links f WHERE f.person_id = p.id
+    ORDER BY f.method = 'initial' DESC, f.created_at, f.identity_id LIMIT 1)`
   const kept = new Set(
     database
       .prepare(
         `SELECT DISTINCT l.identity_id AS id FROM identity_links l JOIN persons p ON p.id = l.person_id
           WHERE l.identity_id IN (SELECT value FROM json_each(?)) AND (
-            ((l.author NOT IN ${MACHINE} OR l.method = 'initial') AND ${decided}
+            ((l.method = 'initial' OR ${decidedOn("l.identity_id", "p.id")}) AND ${someoneDecided}
               AND (p.owner <> 0 OR ${pointedAt} OR ${othersStay}))
-            OR (l.method = 'initial' AND (p.owner <> 0 OR (${pointedAt} AND NOT ${othersStay})))
+            OR (l.method = 'initial' AND p.owner <> 0)
+            OR (${pointedAt} AND NOT ${othersStay} AND ${first})
             OR EXISTS (SELECT 1 FROM identity_link_events e WHERE e.identity_id = l.identity_id AND ${mergeSql("e")}
               AND e.from_person_id IN (SELECT id FROM (${personRefs}) WHERE id IS NOT NULL)))`,
       )

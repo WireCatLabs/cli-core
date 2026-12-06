@@ -40,10 +40,11 @@ In this order, and stopping at the first failure:
    the tool's `dataFiles`. **With `--keep-data`** the store is not touched: the account's messages stay, and search
    still finds them; the answer lists them under `kept`.
 
-   People the account alone brought go with it. A link the owner or an agent made stays while its person stays. A link
-   only ingest or a rule made stays only on the owner, or as the last identity of a person something else points at;
-   a merge a rule made (same name, address or account) never survives, and a person's own search chunk never keeps the
-   person. This is how a user fixes a bad import, such as an export that gave colleagues the owner's name:
+   People the account alone brought go with it. An identity the owner or an agent linked stays while its person
+   stays. Without such a decision, an identity stays only as the owner's own, or as the one identity of a person
+   something else points at. A merge by a name, an address or an account goes with the account, and a person's own
+   search chunk never keeps the person. This is how a user fixes a bad import, such as an export that gave colleagues
+   the owner's name:
    `<cli> <profile> account remove --delete-data --yes`, then import the corrected export again. The names are matched
    afresh. Importing a corrected export over the old one updates the names but does not undo a merge (CORE-75).
 

@@ -284,8 +284,12 @@ describe("purging one account", () => {
       { id: "31", name: "Carol Example" },
       { id: "41", name: "Sam Example" },
       { id: "42", name: "Sam Example" },
+      { id: "51", name: "Erin Example", email: "carol@example.com" },
     ])
     await store.people.scanMatches({ full: true })
+    expect((await store.people.personOf({ provider: "tg", id: "51" }))?.identities).toContainEqual(
+      expect.objectContaining({ id: "51", method: "same-email", linkedBy: "tg" }),
+    )
     const uidOf = async (provider: string, id: string) => (await store.people.personOf({ provider, id }))?.uid
     const carol = await uidOf("email", "carol@example.com")
     expect(await uidOf("tg", "31")).toBe(carol)
@@ -313,6 +317,22 @@ describe("purging one account", () => {
 
     expect(await uidOf("tg", "31")).not.toBe(carol)
     expect(await uidOf("tg", "42")).not.toBe(await uidOf("tg", "41"))
+  })
+
+  it("keeps the one identity of a person something points at, however it was linked", async () => {
+    const { store, db } = await seeded()
+    await store.people.savePeople(TG, [{ id: "61", name: "Kim Example" }])
+    const kim = (await store.people.personOf({ provider: "tg", id: "61" }))?.uid as string
+    await store.knowledge.addTags(null, { type: "person", id: kim }, ["client"])
+    // A person a sender bot or a record import made links its identity by `bot` or `import`, not `initial`.
+    db.prepare(
+      "UPDATE identity_links SET method = 'import', author = 'import' WHERE identity_id = " +
+        "(SELECT id FROM identities WHERE provider = 'tg' AND external_id = '61')",
+    ).run()
+
+    await store.accounts.purge(TG)
+
+    expect((await store.people.personOf({ provider: "tg", id: "61" }))?.uid).toBe(kim)
   })
 
   it("removes a CRM account's deals, leads and pipelines and leaves another portal's as they were", async () => {
