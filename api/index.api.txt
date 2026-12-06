@@ -2360,11 +2360,7 @@ RowShape · interface · sections?: Readonly<Record<string, string>>;
 RowShape · interface · whole?: readonly string[];
 RowShape · interface · hidden?: readonly string[];
 RowShape · interface · oneLine?: boolean;
-RowShape · interface · under?: {
-RowShape · interface · field: string;
-RowShape · interface · row: RowShape;
-RowShape · interface · chars?: number;
-RowShape · interface · };
+RowShape · interface · under?: UnderList | readonly UnderList[];
 RowShape · interface · }
 RunAgent · interface · export interface RunAgent {
 RunAgent · interface · kind: string;
@@ -3040,6 +3036,11 @@ Transcript · interface · export interface Transcript {
 Transcript · interface · text: string;
 Transcript · interface · pending: boolean;
 Transcript · interface · }
+UnderList · interface · export interface UnderList {
+UnderList · interface · field: string;
+UnderList · interface · row: RowShape;
+UnderList · interface · chars?: number;
+UnderList · interface · }
 UpdateEnvironment · interface · export interface UpdateEnvironment {
 UpdateEnvironment · interface · fetch?: FetchLike;
 UpdateEnvironment · interface · now?: () => number;
