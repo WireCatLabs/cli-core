@@ -128,6 +128,9 @@ AgentRun · interface · authority?: boolean;
 AgentRun · interface · botApi?: boolean;
 AgentRun · interface · caller?: RunCaller;
 AgentRun · interface · view?: AgentViewOptions;
+AgentRun · interface · settled?: (work: Promise<void>) => void;
+AgentRun · interface · background?: boolean;
+AgentRun · interface · started?: (runId: string) => void;
 AgentRun · interface · }
 AnswerOutput · interface · export interface AnswerOutput {
 AnswerOutput · interface · renderer: Renderer;
@@ -452,6 +455,7 @@ BotServerOptions · interface · fetchOnly?: (path: readonly string[]) => boolea
 BotServerOptions · interface · fetches?: (path: readonly string[]) => boolean;
 BotServerOptions · interface · env: NodeJS.ProcessEnv;
 BotServerOptions · interface · skill?: URL;
+BotServerOptions · interface · note?: (line: string) => void;
 BotServerOptions · interface · }
 BotTokenStore · class · export declare class BotTokenStore {
 BotTokenStore · class · readonly profile: string;
@@ -1398,6 +1402,7 @@ LoginQrOptions · interface · columns?: () => number | undefined;
 LoginQrOptions · interface · terminal?: boolean;
 LoginQrOptions · interface · json?: boolean;
 LoginQrOptions · interface · }
+LongKind · type · export type LongKind = "cooperative" | "resumable" | "indivisible";
 MEMO_SCENARIOS · const · export declare const MEMO_SCENARIOS: {
 MEMO_SCENARIOS · const · readonly personBrief: {
 MEMO_SCENARIOS · const · readonly tool: "wcat";

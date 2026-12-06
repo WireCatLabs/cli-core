@@ -26,6 +26,7 @@ BotServerOptions · interface · fetchOnly?: (path: readonly string[]) => boolea
 BotServerOptions · interface · fetches?: (path: readonly string[]) => boolean;
 BotServerOptions · interface · env: NodeJS.ProcessEnv;
 BotServerOptions · interface · skill?: URL;
+BotServerOptions · interface · note?: (line: string) => void;
 BotServerOptions · interface · }
 CatalogueOptions · interface · export interface CatalogueOptions {
 CatalogueOptions · interface · includeUnavailable?: boolean;
@@ -44,6 +45,7 @@ CatalogueOptions · interface · offline?: boolean;
 CatalogueOptions · interface · stdin?: (path: readonly string[]) => StdinField | undefined;
 CatalogueOptions · interface · keywords?: (path: readonly string[]) => readonly string[];
 CatalogueOptions · interface · ref?: (path: readonly string[]) => boolean;
+CatalogueOptions · interface · long?: (path: readonly string[]) => boolean;
 CatalogueOptions · interface · }
 CommandAvailability · interface · export interface CommandAvailability {
 CommandAvailability · interface · available: boolean;
@@ -58,6 +60,7 @@ answered · const · export declare const answered: (answer: object, maxBytes?: 
 createBotServer · const · export declare const createBotServer: (options: BotServerOptions) => {
 createBotServer · const · build: () => McpServer;
 createBotServer · const · tools: import("../agent.js").AgentTool[];
+createBotServer · const · drained: () => Promise<void>;
 createBotServer · const · offered: string[];
 createBotServer · const · };
 leansRead · const · export declare const leansRead: ({ writes, entity }: {
