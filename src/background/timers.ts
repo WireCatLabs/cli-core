@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync } from "node:fs"
+import { mkdirSync, readFileSync, rmSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { CliError, writeSecurely } from "@wirecat/cli-base"
 import { type AppIdentity, storeKeyOf } from "../ports/app.js"
@@ -13,12 +13,37 @@ export interface Timer {
   remove: (name: string) => Promise<void>
   /** Where the timer lives, for the owner to look at. */
   where: (name: string) => string
+  /**
+   * The words the installed timer starts, or `undefined` when none is installed. Absent where reading it costs a
+   * program start (Task Scheduler): it is asked on every command.
+   */
+  installed?: (name: string) => string[] | undefined
+  /** Makes the installed timer start `argv`, keeping its times, and keeping it stopped when the owner stopped it. */
+  repoint?: (name: string, argv: string[]) => Promise<void>
 }
 
 const systemdQuote = (value: string) =>
   `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("%", "%%").replaceAll("$", "$$$$")}"`
 
+const systemdWords = (line: string) =>
+  [...line.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(([, word = ""]) =>
+    word.replace(/\\(.)/g, "$1").replaceAll("%%", "%").replaceAll("$$", "$"),
+  )
+
 const xml = (value: string) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+
+const unxml = (value: string) => value.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&")
+
+const readText = (path: string) => {
+  try {
+    return readFileSync(path, "utf8")
+  } catch {
+    return undefined
+  }
+}
+
+const EXEC_START = /^ExecStart=.*$/m
+const PROGRAM_ARGUMENTS = /(<key>ProgramArguments<\/key>\s*<array>)([\s\S]*?)(\n\s*<\/array>)/
 
 const checked = async (system: ServerSystem, env: NodeJS.ProcessEnv, argv: string[], allowFailure = false) => {
   const ran = await system.run(argv, env)
@@ -75,6 +100,22 @@ export const systemdTimer = (app: AppIdentity, system: ServerSystem, env: NodeJS
       await checked(system, env, ["systemctl", "--user", "disable", "--now", `${unit(name)}.timer`], true)
       rmSync(join(folder, `${unit(name)}.timer`), { force: true })
       rmSync(join(folder, `${unit(name)}.service`), { force: true })
+      await checked(system, env, ["systemctl", "--user", "daemon-reload"])
+    },
+    installed: (name) => {
+      const line = EXEC_START.exec(readText(join(folder, `${unit(name)}.service`)) ?? "")?.[0]
+      return line === undefined ? undefined : systemdWords(line)
+    },
+    repoint: async (name, argv) => {
+      const path = join(folder, `${unit(name)}.service`)
+      const text = readText(path)
+      if (text === undefined || !EXEC_START.test(text)) return
+      writeSecurely(
+        path,
+        text.replace(EXEC_START, () => `ExecStart=${argv.map(systemdQuote).join(" ")}`),
+        0o644,
+      )
+      // No enable or start: a timer the owner stopped stays stopped.
       await checked(system, env, ["systemctl", "--user", "daemon-reload"])
     },
   }
@@ -139,6 +180,25 @@ export const launchdTimer = (app: AppIdentity, system: ServerSystem, env: NodeJS
     remove: async (name) => {
       await checked(system, env, ["launchctl", "bootout", `${domain}/${label(name)}`], true)
       rmSync(plist(name), { force: true })
+    },
+    installed: (name) => {
+      const block = PROGRAM_ARGUMENTS.exec(readText(plist(name)) ?? "")?.[2]
+      return block === undefined
+        ? undefined
+        : [...block.matchAll(/<string>([\s\S]*?)<\/string>/g)].map(([, word = ""]) => unxml(word))
+    },
+    repoint: async (name, argv) => {
+      const text = readText(plist(name))
+      if (text === undefined || !PROGRAM_ARGUMENTS.test(text)) return
+      const words = argv.map((word) => `\n    <string>${xml(word)}</string>`).join("")
+      // launchd reads a plist when it loads it; one the owner unloaded stays unloaded.
+      const loaded = await checked(system, env, ["launchctl", "bootout", `${domain}/${label(name)}`], true)
+      writeSecurely(
+        plist(name),
+        text.replace(PROGRAM_ARGUMENTS, (_, open: string, _old: string, close: string) => `${open}${words}${close}`),
+        0o644,
+      )
+      if (loaded.code === 0) await checked(system, env, ["launchctl", "bootstrap", domain, plist(name)])
     },
   }
 }

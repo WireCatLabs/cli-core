@@ -15,7 +15,7 @@ import { skillHint } from "@wirecat/cli-base/skill"
 import { COMPACT_FLAG, type NextStep } from "@wirecat/cli-base/standards"
 import { Command, Help } from "commander"
 import { relayCommand } from "../background/relay.js"
-import { failingNotice, scheduledRuns } from "../background/schedules.js"
+import type { ServerSystem } from "../background/system.js"
 import { parseDuration } from "../domain/duration.js"
 import { isCliFailure, isCommanderFailure, storeBusy, storeDamaged, usageReason } from "../errors/failures.js"
 import { failureContext } from "../errors/reasons.js"
@@ -72,6 +72,7 @@ import { PreviewComplete, preview } from "./preview.js"
 import { withPlan } from "./preview-plan.js"
 import { commandWords, isProfileName, liftProfile, sampleCommand, takesProfile, valuedOptions } from "./profile.js"
 import { absolutePaths, relayTarget } from "./relay-route.js"
+import { scheduleNotices } from "./schedule-notices.js"
 import {
   type GlobalFlags,
   NoProfileHere,
@@ -674,9 +675,10 @@ const runOnce = async (typed: string[], definition: ProgramDefinition, options: 
       throw new PreviewComplete()
     }
     // Not inside the scheduled run itself: its own failure is already on its way to last.json.
-    if (!flags.quiet && commandEnv[envName(definition.app, "SCHEDULED")] === undefined && path[0] !== "schedule") {
-      const notice = failingNoticeFor(definition.app, commandEnv, program)
-      if (notice) streams.diagnostic(notice)
+    if (commandEnv[envName(definition.app, "SCHEDULED")] === undefined) {
+      const status = lineOf(program, "schedule list")
+      const notice = await scheduleNotices(definition.app, commandEnv, path, status, environment.system as ServerSystem)
+      if (notice && !flags.quiet) streams.diagnostic(notice)
     }
     await definition.prepare?.(program, environment)
     if (control.signal.aborted) throw control.failure()
@@ -829,15 +831,6 @@ const quietBrokenPipes = () => {
     stream.on("error", (error: NodeJS.ErrnoException) => {
       if (error.code !== "EPIPE") throw error
     })
-}
-
-const failingNoticeFor = (app: AppIdentity, env: NodeJS.ProcessEnv, program: Command) => {
-  try {
-    const state = resolvePaths({ appName: app.appName, prefix: app.envPrefix, env }).state
-    return failingNotice(app.command, scheduledRuns(state), lineOf(program, "schedule list"))
-  } catch {
-    return undefined
-  }
 }
 
 const NO_REFRESH_COMMANDS = ["skill", "complete", "commands", "help"]

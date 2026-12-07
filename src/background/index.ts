@@ -34,10 +34,13 @@ export {
 } from "./relay.js"
 export { failingNotice, type LastRun, reasonOf, recordRun, scheduledRuns } from "./schedules.js"
 export {
+  globalRoots,
+  isGlobalInstall,
   type Ran,
   runProgram,
   type ServerSystem,
   stableNodeLink,
+  stablePackagePath,
   stablePaths,
   stableSearchPath,
   thisMachine,

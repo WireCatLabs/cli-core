@@ -1,8 +1,10 @@
 import { execFile, spawn } from "node:child_process"
 import { closeSync, mkdirSync, openSync, realpathSync } from "node:fs"
+import { homedir } from "node:os"
 import { basename, delimiter, dirname, join, resolve, sep } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { CliError } from "@wirecat/cli-base"
+import { installerOf } from "@wirecat/cli-base/update"
 
 export interface Ran {
   code: number
@@ -116,6 +118,30 @@ export const stablePackagePath = (path: string): string => {
     return path
   }
 }
+
+/**
+ * Where a global install of npm, pnpm or Bun keeps its packages. A CLI in any other node_modules belongs to a
+ * project or a tool's private folder, which can be deleted at any time.
+ */
+export const globalRoots = (env: NodeJS.ProcessEnv, execPath = process.execPath): string[] => {
+  const home = env.HOME ?? homedir()
+  const bin = dirname(execPath)
+  const npmPrefix = env.npm_config_prefix ?? env.NPM_CONFIG_PREFIX
+  return [
+    resolve(bin, "..", "lib", "node_modules"),
+    resolve(bin, "node_modules"),
+    ...(npmPrefix ? [resolve(npmPrefix, "lib", "node_modules"), resolve(npmPrefix, "node_modules")] : []),
+    "/usr/lib/node_modules",
+    "/usr/local/lib/node_modules",
+    resolve(env.PNPM_HOME ?? join(home, ".local", "share", "pnpm"), "global"),
+    resolve(env.BUN_INSTALL ?? join(home, ".bun"), "install", "global"),
+  ]
+}
+
+/** Whether the script runs from a global install of npm, pnpm or Bun, the only install a timer may be pointed at. */
+export const isGlobalInstall = (scriptPath: string, roots: string[]): boolean =>
+  ["npm", "pnpm", "bun"].includes(installerOf(scriptPath)) &&
+  roots.some((root) => scriptPath.startsWith(`${root}/`) || scriptPath.startsWith(`${root}\\`))
 
 export const thisMachine = (home = process.env.HOME): ServerSystem => {
   // Not resolved: pnpm's package link and nvm's bin link keep their names across upgrades, while the folders they
