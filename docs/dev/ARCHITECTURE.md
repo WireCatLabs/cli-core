@@ -995,7 +995,9 @@ The connection takes those calls' requests in turns (`MessengerSession`, `src/mc
 or one chunk of a download at a time, so a read goes out between two pages of a sync. A call that has answered, or
 whose deadline or cancel stopped its writes, starts no request; a request it left going keeps the turn for up to
 `SETTLE_MS`. The connection is renewed or dropped only once no call uses it, since a second one never opens beside
-it: until then a connection a failure marked for dropping is still lent. The bot server keeps one call at a time. Before any call runs, `refuseAgentPaths`
+it: until then a connection a failure marked for dropping is still lent. The bot server runs its calls in the same
+lanes (`bot mcp serve` passes `laneAt`; a `createBotServer` given none runs one call at a time). It has no shared
+connection to take turns on: each bot command opens a Bot API client of its own. Before any call runs, `refuseAgentPaths`
 (`src/cli/path-options.ts`, from `run()`'s `preAction`) checks every local path it names by its real path: no credential
 folder, no WireCat tool's folder, not the store. An option whose placeholder names a file or folder, and an argument so
 named, is a local path unless `notLocalPaths` says it names a remote file, a title or a command path; a test fails on
