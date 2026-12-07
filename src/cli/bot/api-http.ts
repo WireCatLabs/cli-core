@@ -386,7 +386,7 @@ const refusal = (
   const location = isRedirect(status) ? response.headers.get("location") : null
   // A signed call follows no redirect, so it might take the sign-in elsewhere; the address shows where the site
   // went. Its query is left out: it may carry a key. Another host's path may carry one too, so only its origin shows.
-  const to = location !== null && URL.canParse(location, from) ? new URL(location, from) : undefined
+  const to = location !== null && URL.canParse(location, from.href) ? new URL(location, from) : undefined
   const where = to ? (to.origin === from.origin ? `${to.origin}${to.pathname}` : to.origin) : "another address"
   if (writes && isRedirect(status) && !MOVED_UNDONE.has(status))
     return new CliError(
