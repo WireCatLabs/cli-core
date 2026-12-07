@@ -148,4 +148,18 @@ export const WIRECAT_TOOLS: readonly WireCatTool[] = [
     package: "@wirecat/linkedin-cli",
     does: "LinkedIn messages, connections and profile (EEA and Switzerland), searchable with your other WireCat data",
   },
+  {
+    command: "gthb",
+    appName: "github-cli",
+    envPrefix: "GTHB",
+    package: "@wirecat/github-cli",
+    does: "GitHub issues, pull requests and releases of the repositories you choose, searchable with your other data",
+  },
+  {
+    command: "slk",
+    appName: "slack-cli",
+    envPrefix: "SLACK",
+    package: "@wirecat/slack-cli",
+    does: "Slack channels, direct messages and threads, searchable with your other WireCat data",
+  },
 ]
