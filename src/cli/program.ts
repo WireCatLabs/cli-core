@@ -5,6 +5,7 @@ import {
   errorRecordOf,
   exitCodeFor,
   exitCodeOfError,
+  isCliError,
   processStreams,
   renderError,
   resolvePaths,
@@ -1028,7 +1029,7 @@ const failed = (
   })
   const { next: _named, ...said } = built.error
   // The setting a permission refusal names stays out of the printed details, whose shape callers compare whole.
-  const setting = failure instanceof CliError ? failure.details.setting : undefined
+  const setting = isCliError(failure) ? failure.details.setting : undefined
   const steps = failureSteps(program, {
     ...built.error,
     ...(typeof setting === "string" ? { details: { ...built.error.details, setting } } : {}),
