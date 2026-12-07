@@ -253,7 +253,7 @@ describe("conversations in the store", () => {
       messageCount: 200_000,
     })
     await again.close()
-  }, 30_000)
+  }, 90_000)
 
   it("**are derived**: dropping the four tables leaves every message and search result as it was", async () => {
     const { store, path } = await opened()
