@@ -7,7 +7,7 @@ import type { ErrorObject } from "@wirecat/cli-base/standards"
 import * as v from "valibot"
 import { McpServer, StdioServerTransport, serveStdio } from "../../bundled/mcp-server.js"
 import type { BotMessenger } from "../../cli/bot/port.js"
-import { changesMessenger } from "../../cli/effects.js"
+import { changesMessenger, type Lane } from "../../cli/effects.js"
 import { itemOf } from "../../cli/envelope.js"
 import { wholeList } from "../../cli/messenger/chat-answers.js"
 import type { Settings } from "../../cli/settings.js"
@@ -41,6 +41,8 @@ export interface BotServerOptions {
   fetchOnly?: (path: readonly string[]) => boolean
   /** Whether a command only fetches into the store (`fetchesOnlyAt`): setup's "read only" answer lets it run. */
   fetches?: (path: readonly string[]) => boolean
+  /** The lane a call runs in (`laneAt`); unset, every call is a write and the server runs one call at a time. */
+  lane?: (path: readonly string[], input: Record<string, unknown>, writes: boolean) => Lane
   env: NodeJS.ProcessEnv
   skill?: URL
   /** Where the server says that a command outlived its answer by longer than the queue waits. */
@@ -90,31 +92,37 @@ export const createBotServer = (options: BotServerOptions) => {
   const skills = options.skill ? skillResources(bot.app, options.skill) : []
   const skill = skills[0]
 
-  // One at a time: the commands share the journal, the registry and the local copy.
+  // In lanes, as on the messenger's server. Each command opens its own Bot API client, and the journal, the registry
+  // and the recipient list are each read and written with no await between, so only what a lane orders waits.
   const queue = callQueue(options.note ? { note: options.note } : {})
+  const laneOf = options.lane ?? ((): Lane => "writes")
   const invoke = (
     path: readonly string[],
     input: Record<string, unknown>,
+    writes: boolean,
     caller?: RunCaller,
     signal?: AbortSignal,
   ): Promise<AgentAnswer> =>
-    // A call the client cancelled while it waited never starts: a send behind a slow read would still go out, and
-    // its answer would be thrown away, so a retry would send it twice.
-    queue.run(path.join(" "), async (settled) =>
-      signal?.aborted
-        ? { error: errorObjectOf(new CliError("cancelled", `${path.join(" ")} was cancelled before it started`)) }
-        : runCommandForAgent(program, path, path[0] === "config" ? { ...input, bot: true } : input, {
-            profile: settings.profile,
-            readOnly: readOnlyLockOf(bot.app, env) !== undefined,
-            env,
-            levels,
-            ...(options.keyOf ? { keyOf: options.keyOf } : {}),
-            authority,
-            ...(options.fetches ? { fetches: options.fetches } : {}),
-            ...(caller ? { caller } : {}),
-            ...(signal ? { signal } : {}),
-            settled,
-          }),
+    // A call the client cancelled while it waited never starts: a send behind another would still go out, and its
+    // answer would be thrown away, so a retry would send it twice.
+    queue.run(
+      path.join(" "),
+      async (settled) =>
+        signal?.aborted
+          ? { error: errorObjectOf(new CliError("cancelled", `${path.join(" ")} was cancelled before it started`)) }
+          : runCommandForAgent(program, path, path[0] === "config" ? { ...input, bot: true } : input, {
+              profile: settings.profile,
+              readOnly: readOnlyLockOf(bot.app, env) !== undefined,
+              env,
+              levels,
+              ...(options.keyOf ? { keyOf: options.keyOf } : {}),
+              authority,
+              ...(options.fetches ? { fetches: options.fetches } : {}),
+              ...(caller ? { caller } : {}),
+              ...(signal ? { signal } : {}),
+              settled,
+            }),
+      laneOf(path, input, writes),
     )
 
   const build = (): McpServer => {
@@ -145,7 +153,7 @@ export const createBotServer = (options: BotServerOptions) => {
           input: tool.input,
           run: async (args, ctx) => {
             const caller = callerOf(ctx, `${command}_${tool.command.replaceAll(" ", "_")}`, callers)
-            const answer = await invoke(tool.path, args, caller, ctx?.mcpReq?.signal)
+            const answer = await invoke(tool.path, args, tool.writes, caller, ctx?.mcpReq?.signal)
             return "error" in answer
               ? (mcpErrorResult(JSON.parse(agentJson(answer.error)) as ErrorObject) as CallToolResult)
               : answered(body(tool.command, answer.result))
@@ -161,7 +169,7 @@ export const createBotServer = (options: BotServerOptions) => {
       writes: false,
       input: v.object({}),
       run: async () => {
-        const auth = await invoke(["bot", "auth", "show"], {})
+        const auth = await invoke(["bot", "auth", "show"], {}, false)
         const shown = "error" in auth ? auth.error : ((auth.result as { item?: unknown } | null)?.item ?? auth.result)
         return answered(
           itemOf({

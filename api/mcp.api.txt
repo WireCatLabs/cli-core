@@ -24,6 +24,7 @@ BotServerOptions · interface · keyOf?: (path: readonly string[]) => Permission
 BotServerOptions · interface · authority?: (path: readonly string[]) => boolean;
 BotServerOptions · interface · fetchOnly?: (path: readonly string[]) => boolean;
 BotServerOptions · interface · fetches?: (path: readonly string[]) => boolean;
+BotServerOptions · interface · lane?: (path: readonly string[], input: Record<string, unknown>, writes: boolean) => Lane;
 BotServerOptions · interface · env: NodeJS.ProcessEnv;
 BotServerOptions · interface · skill?: URL;
 BotServerOptions · interface · note?: (line: string) => void;

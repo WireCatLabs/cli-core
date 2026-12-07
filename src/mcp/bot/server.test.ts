@@ -14,7 +14,7 @@ import type { BotAdapter, BotMessenger } from "../../cli/bot/port.js"
 import { ChatRegistry } from "../../cli/bot/registry.js"
 import { BotTokenStore } from "../../cli/bot/token.js"
 import { configCommand } from "../../cli/config-command.js"
-import { changesAuthorityAt } from "../../cli/effects.js"
+import { changesAuthorityAt, laneAt } from "../../cli/effects.js"
 import { createProgram, run } from "../../cli/program.js"
 import { settingsFor } from "../../cli/settings.js"
 import type { Message } from "../../domain/models.js"
@@ -29,6 +29,7 @@ let root: string
 let env: NodeJS.ProcessEnv
 let keyring: ReturnType<typeof memoryKeyring>
 let calls: string[]
+let sending: (text: string) => Promise<void>
 
 const message = (chatId: string, id: string, text: string): Message => ({
   id,
@@ -49,6 +50,7 @@ const adapter: BotAdapter = {
   me: async () => ({ id: "42", name: "Sales", username: "sales_bot" }),
   close: async () => {},
   send: async (chat, text) => {
+    await sending(text)
     calls.push(`send ${chat} ${text}`)
     return message(chat, "100", text)
   },
@@ -87,6 +89,7 @@ beforeEach(() => {
   env = { CHAT_CONFIG_DIR: join(root, "config"), CHAT_STATE_DIR: join(root, "state") }
   keyring = memoryKeyring()
   calls = []
+  sending = async () => {}
   new BotTokenStore({ app, profile: "sales", env: {}, configDir: join(root, "config"), keyring }).write("token")
   new ChatRegistry(app, "sales", env).observe([{ id: "-100", title: "Team", kind: "group" }])
 })
@@ -98,6 +101,7 @@ afterEach(async () => {
 
 const commands = () => describeProgram(createProgram(definition))
 const authority = changesAuthorityAt(createProgram(definition))
+const lane = laneAt(createProgram(definition))
 
 const connect = async (options: Partial<BotServerOptions> = {}) => {
   const settings = config.resolveSettings({ profile: "sales" }, { env, kind: "bot" })
@@ -105,6 +109,7 @@ const connect = async (options: Partial<BotServerOptions> = {}) => {
     bot,
     program: { run: runBot, commands: commands() },
     authority,
+    lane,
     settings,
     levels: () => config.resolveSettings({ profile: "sales" }, { env, kind: "bot" }).permissions,
     env,
@@ -414,6 +419,81 @@ describe("bot mcp writes", () => {
 
     expect(sent.isError).toBe(false)
     expect(calls).toEqual(["send -100 Hi"])
+  })
+})
+
+describe("bot mcp calls side by side", () => {
+  let open: () => void
+  beforeEach(() => {
+    const gate = new Promise<void>((resolve) => {
+      open = resolve
+    })
+    sending = async (text) => {
+      if (text === "first") await gate
+    }
+  })
+  afterEach(() => open())
+
+  const turns = async (count: number) => {
+    for (let turn = 0; turn < count; turn++) await new Promise((resolve) => setImmediate(resolve))
+  }
+
+  const sendWith = (raw: Client, text: string, signal?: AbortSignal) =>
+    raw.callTool(
+      { name: "chat_bot_write", arguments: { command: "messages send", arguments: { chat: "-100", text } } },
+      signal ? { signal } : {},
+    )
+
+  it("**answers a read while a send waits on the messenger**", async () => {
+    const { client, raw } = await connect()
+    const first = sendWith(raw, "first")
+    await turns(20)
+
+    const me = await call(client, "me")
+
+    expect(me.isError, JSON.stringify(me.body)).toBe(false)
+    expect(calls).toEqual([])
+    open()
+    await first
+    expect(calls).toEqual(["send -100 first"])
+  })
+
+  it("keeps two sends to one chat in order when they arrive together", async () => {
+    const { raw } = await connect()
+    const first = sendWith(raw, "first")
+    const second = sendWith(raw, "second")
+    await turns(20)
+    expect(calls).toEqual([])
+    open()
+    await Promise.all([first, second])
+
+    expect(calls).toEqual(["send -100 first", "send -100 second"])
+  })
+
+  it("never starts a send the client cancelled while it waited behind another", async () => {
+    const started: string[] = []
+    const { raw } = await connect({
+      program: {
+        run: (argv, environment) => {
+          started.push(argv.join(" "))
+          return runBot(argv, environment)
+        },
+        commands: commands(),
+      },
+    })
+    const first = sendWith(raw, "first")
+    const cancel = new AbortController()
+    const second = sendWith(raw, "second", cancel.signal).catch(() => undefined)
+    // Until the server holds the second call in its queue: a few turns of the in-memory transport.
+    await turns(10)
+    cancel.abort()
+    await second
+    open()
+    await first
+    await sendWith(raw, "third")
+
+    expect(calls).toEqual(["send -100 first", "send -100 third"])
+    expect(started.filter((argv) => argv.includes("second"))).toEqual([])
   })
 })
 
