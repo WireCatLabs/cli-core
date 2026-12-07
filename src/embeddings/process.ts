@@ -49,7 +49,7 @@ const modelProcess = async (setup: object, engine: EngineContext = {}) => {
   const child = spawn(
     process.execPath,
     [fileURLToPath(new URL("./child.js", import.meta.url)), JSON.stringify({ ...setup, folders })],
-    { stdio: ["pipe", "pipe", "pipe"] },
+    { stdio: ["pipe", "pipe", "pipe"], windowsHide: true },
   )
   const pending = new Map<number, { resolve: (reply: Reply) => void; reject: (error: Error) => void }>()
   let said = ""

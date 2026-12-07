@@ -92,9 +92,16 @@ export const nodeRuntime = (): SqliteRuntime => ({
       env,
       stdio: "ignore",
       timeout: 10_000,
+      windowsHide: true,
     }).status === 0,
   restart: (env) =>
-    relay(spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1)], { env, stdio: "inherit" })),
+    relay(
+      spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1)], {
+        env,
+        stdio: "inherit",
+        windowsHide: true,
+      }),
+    ),
 })
 
 /**

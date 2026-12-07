@@ -760,22 +760,31 @@ describe.runIf(posix)("schedule agent", () => {
 })
 
 describe("schedule on Windows", () => {
-  it("on Windows registers a scheduled task, its values in variables rather than in the script", async () => {
+  const windowsSetup = () => {
     const { env } = setup()
+    return { env: { ...env, LOCALAPPDATA: join(env.HOME, "AppData", "Local"), SystemRoot: "C:\\Windows" } }
+  }
+
+  it("on Windows registers a task that starts node hidden, its values in variables rather than in the script", async () => {
+    const { env } = windowsSetup()
     const { system, ran } = machine("win32", ["C:\\node\\node.exe", "C:\\chat\\chat.js"])
     await call(["command", "sync", "--every", "2h", "--", "review", "--new"], env, system)
     const [registered] = ran
     expect(registered?.argv.slice(0, 2)).toEqual(["powershell.exe", "-NoProfile"])
     expect(registered?.env).toMatchObject({
-      WIRECAT_EXE: "C:\\node\\node.exe",
+      WIRECAT_EXE: join("C:\\Windows", "System32", "wscript.exe"),
       WIRECAT_KIND: "every",
       WIRECAT_MINUTES: "120",
       WIRECAT_NAME: "sync",
       WIRECAT_PATH: "\\chat-cli\\",
     })
-    expect(registered?.env.WIRECAT_ARGS).toMatch(
-      /^"C:\\chat\\chat.js" "schedule" "exec" ".*schedule.json" "[0-9a-f]{64}"$/,
+    const launcher = join(env.LOCALAPPDATA, "chat-cli", "run-hidden.js")
+    expect(registered?.env.WIRECAT_ARGS).toBe(
+      `//B //Nologo //E:JScript "${launcher}" "C:\\node\\node.exe" "C:\\chat\\chat.js" "schedule" "exec" ` +
+        `"${registered?.env.WIRECAT_ARGS?.match(/"([^"]*schedule\.json)"/)?.[1]}" ` +
+        `"${registered?.env.WIRECAT_ARGS?.match(/"([0-9a-f]{64})"$/)?.[1]}"`,
     )
+    expect(readFileSync(launcher, "utf8")).toContain('shell.Run(words.join(" "), 0, true)')
   })
 
   it("on Windows registers a weekly trigger on its day", async () => {
@@ -812,6 +821,26 @@ describe("a run", () => {
     writeFileSync(file, JSON.stringify({ ...schedule, environment: { CHAT_PROFILE: "work" }, createdAt: "" }))
     return file
   }
+
+  it("on Windows moves a task the timer started visibly onto the hidden launcher at its next run", async () => {
+    const { env } = setup()
+    const { system, ran } = machine("win32", [process.execPath, "-e", "console.log('ran')"])
+    const file = scheduled(env.CHAT_STATE_DIR, { name: "sync", kind: "command", argv: [], when: { every: 5 } })
+    const exec = (runEnv: NodeJS.ProcessEnv) =>
+      run(
+        ["schedule", "exec", file],
+        { app, commands: () => [scheduleCommand(messenger)] },
+        { streams: captureStreams(), env: runEnv, system },
+      )
+
+    expect(await exec(env)).toBe(0)
+    const registered = ran.filter((one) => one.env.WIRECAT_NAME === "sync")
+    expect(registered).toHaveLength(1)
+    expect(registered[0]?.env.WIRECAT_EXE).toContain("wscript.exe")
+
+    expect(await exec({ ...env, WIRECAT_HIDDEN_RUN: "1" })).toBe(0)
+    expect(ran.filter((one) => one.env.WIRECAT_NAME === "sync")).toHaveLength(1)
+  })
 
   it("runs an agent read-only, keeps its answer as the latest report and notifies", async () => {
     const { env } = setup()

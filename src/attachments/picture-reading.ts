@@ -99,6 +99,7 @@ const run = (
       env: pictureAgentEnv(env),
       cwd,
       stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true,
       ...(signal ? { signal } : {}),
     })
     const out: Buffer[] = []

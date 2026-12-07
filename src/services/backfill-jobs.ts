@@ -46,6 +46,7 @@ export const spawnDetached: SpawnJob = (argv, env, log) => {
       detached: true,
       stdio: ["ignore", out, out],
       env,
+      windowsHide: true,
     })
     child.unref()
     return child.pid ?? 0

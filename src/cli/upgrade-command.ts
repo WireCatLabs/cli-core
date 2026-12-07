@@ -64,6 +64,7 @@ export const restartServers = (
           shell: false,
           stdio: ["ignore", 2, 2],
           timeout: RESTART_CEILING_MS,
+          windowsHide: true,
         }).status ?? TIMEOUT_EXIT)
     ;(code === 0 ? restarted : left).push(profile)
     if (code === TIMEOUT_EXIT) timedOut.push(profile)

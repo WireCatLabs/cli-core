@@ -26,7 +26,10 @@ export const carries = (pid: number, marker: string): boolean => {
         .some((entry) => entry.endsWith(marker))
     }
     if (process.platform === "darwin") {
-      return execFileSync("ps", ["eww", "-o", "command=", "-p", String(pid)], { encoding: "utf8" }).includes(marker)
+      return execFileSync("ps", ["eww", "-o", "command=", "-p", String(pid)], {
+        encoding: "utf8",
+        windowsHide: true,
+      }).includes(marker)
     }
   } catch {
     return false
@@ -66,7 +69,13 @@ export const holdersOf = (paths: string[]): number[] | undefined => {
       .map(Number)
       .filter((pid) => pid !== process.pid)
   try {
-    return pids(execFileSync("lsof", ["-t", "--", ...paths], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }))
+    return pids(
+      execFileSync("lsof", ["-t", "--", ...paths], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+        windowsHide: true,
+      }),
+    )
   } catch (error) {
     // lsof exits 1 when some file is open by nobody, and fails to start when it is not installed.
     const { status, stdout } = error as { status?: number; stdout?: string }

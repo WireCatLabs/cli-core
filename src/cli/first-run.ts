@@ -119,7 +119,7 @@ const onPath = (command: string, env: NodeJS.ProcessEnv): boolean => {
 
 /** With the installer that installed this tool, its output on stderr so stdout stays data. */
 const installWith = (argv: string[]): boolean =>
-  spawnSync(argv[0] as string, argv.slice(1), { stdio: ["inherit", 2, 2] }).status === 0
+  spawnSync(argv[0] as string, argv.slice(1), { stdio: ["inherit", 2, 2], windowsHide: true }).status === 0
 
 const installerHere = () => {
   try {

@@ -57,7 +57,8 @@ describe.runIf(real)(`schedules on this machine's own timer (${process.platform}
     const script = join(root, "probe.mjs")
     writeFileSync(
       script,
-      "import { writeFileSync } from 'node:fs'\nwriteFileSync(process.argv[2], process.argv.slice(3).join('|'))\n",
+      "import { writeFileSync } from 'node:fs'\n" +
+        "writeFileSync(process.argv[2], [...process.argv.slice(3), process.env.WIRECAT_HIDDEN_RUN ?? 'shown'].join('|'))\n",
     )
 
     for (const [name, when] of [
@@ -75,7 +76,9 @@ describe.runIf(real)(`schedules on this machine's own timer (${process.platform}
 
     expect((await start("daily")).code).toBe(0)
     for (let tries = 0; tries < 120 && !existsSync(marker); tries++) await sleep(500)
-    expect(readFileSync(marker, "utf8")).toBe(`schedule|exec|${scheduleFile(state, "daily")}`)
+    // On Windows the task starts node through the hidden launcher, which marks the run.
+    const hidden = process.platform === "win32" ? "1" : "shown"
+    expect(readFileSync(marker, "utf8")).toBe(`schedule|exec|${scheduleFile(state, "daily")}|${hidden}`)
 
     for (const name of ["every", "daily", "once"]) {
       await timer.remove(name)

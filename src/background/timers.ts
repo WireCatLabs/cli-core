@@ -1,5 +1,5 @@
-import { rmSync } from "node:fs"
-import { join } from "node:path"
+import { mkdirSync, rmSync } from "node:fs"
+import { dirname, join } from "node:path"
 import { CliError, writeSecurely } from "@wirecat/cli-base"
 import { type AppIdentity, storeKeyOf } from "../ports/app.js"
 import type { Schedule } from "./schedules.js"
@@ -143,6 +143,26 @@ export const launchdTimer = (app: AppIdentity, system: ServerSystem, env: NodeJS
   }
 }
 
+/** What the hidden launcher sets for the run it starts, so `schedule exec` can tell an older, visible task. */
+export const HIDDEN_RUN = "WIRECAT_HIDDEN_RUN"
+
+/**
+ * Task Scheduler starts a console program such as node.exe in a console window of its own, which flashes on the
+ * owner's screen at every run. wscript.exe has no console, and `Run` with window style 0 starts the program hidden
+ * (WshShell.Run). JScript, not VBScript: Microsoft deprecated VBScript in October 2023.
+ */
+const HIDDEN_LAUNCHER = [
+  'var shell = new ActiveXObject("WScript.Shell")',
+  `shell.Environment("PROCESS")("${HIDDEN_RUN}") = "1"`,
+  "var words = []",
+  // A quoted word ending in a backslash would escape its closing quote.
+  'for (var i = 0; i < WScript.Arguments.length; i++) words.push("\\"" + WScript.Arguments(i).replace(/(\\\\+)$/, "$1$1") + "\\"")',
+  'WScript.Quit(shell.Run(words.join(" "), 0, true))',
+  "",
+].join("\r\n")
+
+const quoted = (word: string) => `"${word.replaceAll('"', '\\"')}"`
+
 /**
  * Task Scheduler through PowerShell's ScheduledTasks module. The values travel in variables, never in
  * the script, so nothing needs quoting for PowerShell; Windows has no per-task environment, which is why
@@ -150,6 +170,19 @@ export const launchdTimer = (app: AppIdentity, system: ServerSystem, env: NodeJS
  */
 export const windowsTimer = (app: AppIdentity, system: ServerSystem, env: NodeJS.ProcessEnv): Timer => {
   const path = `\\${app.appName}\\`
+  const launcher = () => {
+    const home = env.USERPROFILE ?? env.HOME
+    const local = env.LOCALAPPDATA ?? (home ? join(home, "AppData", "Local") : undefined)
+    if (!local)
+      throw new CliError(
+        "configuration_error",
+        "LOCALAPPDATA is not set, so there is nowhere to put the task's launcher",
+      )
+    const file = join(local, app.appName, "run-hidden.js")
+    mkdirSync(dirname(file), { recursive: true })
+    writeSecurely(file, HIDDEN_LAUNCHER, 0o600)
+    return file
+  }
   const powershell = (script: string, values: Record<string, string>, allowFailure = false) =>
     checked(
       system,
@@ -159,8 +192,9 @@ export const windowsTimer = (app: AppIdentity, system: ServerSystem, env: NodeJS
     )
   return {
     where: (name) => `Task Scheduler ${path}${name}`,
-    install: async (schedule, [exe = "", ...args]) => {
+    install: async (schedule, argv) => {
       const { when } = schedule
+      const wscript = join(env.SystemRoot ?? env.windir ?? "C:\\Windows", "System32", "wscript.exe")
       await powershell(
         [
           "$ErrorActionPreference = 'Stop'",
@@ -176,8 +210,8 @@ export const windowsTimer = (app: AppIdentity, system: ServerSystem, env: NodeJS
           "Register-ScheduledTask -TaskName $env:WIRECAT_NAME -TaskPath $env:WIRECAT_PATH -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null",
         ].join("\n"),
         {
-          WIRECAT_EXE: exe,
-          WIRECAT_ARGS: args.map((word) => `"${word.replaceAll('"', '\\"')}"`).join(" "),
+          WIRECAT_EXE: wscript,
+          WIRECAT_ARGS: ["//B", "//Nologo", "//E:JScript", quoted(launcher()), ...argv.map(quoted)].join(" "),
           WIRECAT_KIND:
             "every" in when
               ? "every"

@@ -939,7 +939,7 @@ export const attemptSchedule = async (
   }
   let costUsd: number | undefined
   const exitCode = await new Promise<number>((resolve) => {
-    const child = spawn(program, args, { env: childEnv, cwd: work, stdio: ["pipe", "pipe", "pipe"] })
+    const child = spawn(program, args, { env: childEnv, cwd: work, stdio: ["pipe", "pipe", "pipe"], windowsHide: true })
     // An agent that stops reading its stdin may close it first; that is no failure of the run.
     child.stdin?.on("error", () => {})
     child.stdin?.end(input)

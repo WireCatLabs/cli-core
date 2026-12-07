@@ -213,7 +213,13 @@ export const startWorker = (
       process.execPath,
       [fileURLToPath(new URL("./worker.js", import.meta.url)), JSON.stringify({ setup, place })],
       // The worker outlives this command: an inherited stdout would hold the caller's pipe open until it exits.
-      { detached: true, stdio: "ignore", cwd: "/", env: { ...kept, [MARK]: place.socket, [EMBED_WORKER_SWITCH]: "0" } },
+      {
+        detached: true,
+        stdio: "ignore",
+        cwd: "/",
+        env: { ...kept, [MARK]: place.socket, [EMBED_WORKER_SWITCH]: "0" },
+        windowsHide: true,
+      },
     )
     child.on("error", () => {})
     child.unref()
