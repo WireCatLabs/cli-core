@@ -323,8 +323,9 @@ service no longer lists. Such a loop starts with `assertOutsideWrite()`: inside 
 savepoints under one lock. `watchWrites` (`transaction.ts`) reports the rows each committed outermost write changed,
 triggers' rows included, how long it held the lock, and its caller; it sees only writes made through `write()` and
 `writeBatch()`, not a raw `BEGIN`. `src/store/write-budget.test.ts` fails when a message sync, an embed or its sweep
-writes more than 5,000 rows at once, when the sweep of a few gone messages among 150,000 holds the lock more than
-100 ms, or when a tracker or CRM sync that finds every row gone marks them in one write. The table of every write
+writes more than 5,000 rows at once, when one write of the sweep of 500 gone messages among 100,000 chunks holds the
+lock for more than a third of the sweep (a share, so a slow runner does not fail it), or when a tracker or CRM sync
+that finds every row gone marks them in one write. The table of every write
 site and whether its work is bounded is in [`STORE-WRITES.md`](STORE-WRITES.md).
 
 **Rebuildable writes commit without syncing the WAL.** With `synchronous = FULL`, a `COMMIT` syncs the WAL to disk

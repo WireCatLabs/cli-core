@@ -14,6 +14,8 @@ import {
 import type { StoreContext } from "./open.js"
 import { assertOutsideWrite, letWaitersIn, WRITE_TEXT_BYTES, withinBytes, write } from "./transaction.js"
 
+const MOVED_TRIES = 3
+
 /** Whether a row is live now, asked under the lock of one row: the candidates are read before it. */
 const LIVE: Record<keyof typeof INDEX_CODES, string> = {
   meeting_transcript_row: `SELECT 1 FROM meeting_transcript_rows r JOIN meeting_transcripts t ON t.id=r.meeting_transcript_id
@@ -45,94 +47,98 @@ export function meetingHitIndexOver({ database, now }: StoreContext): MeetingSea
       assertOutsideWrite(database)
       if (!database.prepare("SELECT 1 FROM accounts WHERE id=?").get(input.accountId))
         throw new CliError("not_found", "Meeting index account not found")
-      const state = meetingStemState(database, input.accountId)
-      const candidates = `WITH current AS (${meetingCurrentIndexRows}), queued AS (${meetingQueuedIndexRows}), candidates AS (SELECT * FROM current WHERE rid>? UNION SELECT * FROM queued)`
-      const account = input.accountId
-      const found = database
-        .prepare(`${candidates} SELECT * FROM candidates ORDER BY rid LIMIT ?`)
-        .all(account, account, account, account, state.through, limit)
-      let bytes = 0
-      for (const row of found) {
-        const size = Number(row.bytes)
-        bytes += size
-        if (!Number.isSafeInteger(size) || size < 0 || bytes > maxReadBytes)
-          throw new CliError("validation_error", "Meeting indexing exceeds its stored text byte budget")
-      }
-      const rows = withinBytes(found, (row) => Number(row.bytes), Math.min(maxReadBytes, WRITE_TEXT_BYTES))
-      const advanced = rows.reduce((through, row) => Math.max(through, Number(row.rid)), state.through)
-      const leftover = Number(
-        database
-          .prepare(`SELECT count(*) AS n FROM (${meetingCurrentIndexRows}) WHERE rid>?`)
-          .get(account, account, account, advanced)?.n ?? 0,
-      )
-      const through = leftover === 0 ? Math.max(advanced, state.watermark) : advanced
-      const indexed = write(
-        database,
-        () => {
-          checkMeetingCancelled(input.signal)
-          if (!database.prepare("SELECT 1 FROM accounts WHERE id=?").get(account))
-            throw new CliError("not_found", "Meeting index account not found")
-          const saved = database
-            .prepare("SELECT analyzer,normalizer_version,filled_through FROM search_index_state WHERE name=?")
-            .get(meetingStemStateName(account))
-          const stillThrough =
-            saved?.analyzer === state.identity && Number(saved.normalizer_version) === NORMALIZER_VERSION
-              ? Number(saved.filled_through)
-              : 0
-          if (stillThrough !== state.through) return 0
-          const remove = database.prepare("DELETE FROM meeting_words WHERE rowid=?")
-          const removeStems = database.prepare("DELETE FROM meeting_stems WHERE rowid=?")
-          const addStems = database.prepare("INSERT INTO meeting_stems(rowid,stems,scope) VALUES(?,?,?)")
-          const add = database.prepare("INSERT INTO meeting_words(rowid,normalized_text,scope) VALUES(?,?,?)")
-          const dequeue = database.prepare("DELETE FROM meeting_index_pending WHERE indexable_type=? AND id=?")
-          const live = Object.fromEntries(
-            Object.entries(LIVE).map(([kind, query]) => [kind, database.prepare(query)]),
-          ) as Record<keyof typeof INDEX_CODES, ReturnType<typeof database.prepare>>
-          for (const row of rows) {
-            checkMeetingCancelled(input.signal)
-            const kind = String(row.indexable_type) as keyof typeof INDEX_CODES
-            const id = Number(row.id)
-            remove.run(meetingRowid(kind, id))
-            removeStems.run(meetingRowid(kind, id))
-            if (live[kind].get(id, account)) {
-              let text: string
-              try {
-                text = indexedText(database, kind, id) ?? ""
-              } catch {
-                throw new CliError("invalid_response", "Stored meeting search text has invalid structured text")
-              }
-              const normalized = normalize(text)
-              const stemmed = state.stemmer?.indexText(meetingStemmableText(text))
-              if (normalized) add.run(meetingRowid(kind, id), normalized, kind)
-              if (stemmed) addStems.run(meetingRowid(kind, id), stemmed, kind)
-            }
-            dequeue.run(kind, id)
-          }
+      // Another process that indexed the account between the read and the write moves its state: read it again.
+      for (let attempt = 1; ; attempt += 1) {
+        const state = meetingStemState(database, input.accountId)
+        const candidates = `WITH current AS (${meetingCurrentIndexRows}), queued AS (${meetingQueuedIndexRows}), candidates AS (SELECT * FROM current WHERE rid>? UNION SELECT * FROM queued)`
+        const account = input.accountId
+        const found = database
+          .prepare(`${candidates} SELECT * FROM candidates ORDER BY rid LIMIT ?`)
+          .all(account, account, account, account, state.through, limit)
+        let bytes = 0
+        for (const row of found) {
+          const size = Number(row.bytes)
+          bytes += size
+          if (!Number.isSafeInteger(size) || size < 0 || bytes > maxReadBytes)
+            throw new CliError("validation_error", "Meeting indexing exceeds its stored text byte budget")
+        }
+        const rows = withinBytes(found, (row) => Number(row.bytes), Math.min(maxReadBytes, WRITE_TEXT_BYTES))
+        const advanced = rows.reduce((through, row) => Math.max(through, Number(row.rid)), state.through)
+        const leftover = Number(
           database
-            .prepare(
-              "INSERT INTO search_index_state(name,watermark,filled_through,terms_through,normalizer_version,built_at,analyzer) VALUES(?,?,?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET watermark=excluded.watermark,filled_through=excluded.filled_through,normalizer_version=excluded.normalizer_version,built_at=excluded.built_at,analyzer=excluded.analyzer",
-            )
-            .run(
-              meetingStemStateName(account),
-              state.watermark,
-              through,
-              0,
-              NORMALIZER_VERSION,
-              leftover === 0 ? now() : null,
-              state.identity,
-            )
-          return rows.length
-        },
-        { beforeCommit: () => checkMeetingCancelled(input.signal) },
-      )
-      letWaitersIn()
-      const remaining = Number(
-        database
-          .prepare(`${candidates} SELECT count(*) AS n FROM candidates`)
-          .get(account, account, account, account, through)?.n ?? 0,
-      )
-      checkMeetingCancelled(input.signal)
-      return { indexed, remaining }
+            .prepare(`SELECT count(*) AS n FROM (${meetingCurrentIndexRows}) WHERE rid>?`)
+            .get(account, account, account, advanced)?.n ?? 0,
+        )
+        const through = leftover === 0 ? Math.max(advanced, state.watermark) : advanced
+        const indexed = write(
+          database,
+          () => {
+            checkMeetingCancelled(input.signal)
+            if (!database.prepare("SELECT 1 FROM accounts WHERE id=?").get(account))
+              throw new CliError("not_found", "Meeting index account not found")
+            const saved = database
+              .prepare("SELECT analyzer,normalizer_version,filled_through FROM search_index_state WHERE name=?")
+              .get(meetingStemStateName(account))
+            const stillThrough =
+              saved?.analyzer === state.identity && Number(saved.normalizer_version) === NORMALIZER_VERSION
+                ? Number(saved.filled_through)
+                : 0
+            if (stillThrough !== state.through) return undefined
+            const remove = database.prepare("DELETE FROM meeting_words WHERE rowid=?")
+            const removeStems = database.prepare("DELETE FROM meeting_stems WHERE rowid=?")
+            const addStems = database.prepare("INSERT INTO meeting_stems(rowid,stems,scope) VALUES(?,?,?)")
+            const add = database.prepare("INSERT INTO meeting_words(rowid,normalized_text,scope) VALUES(?,?,?)")
+            const dequeue = database.prepare("DELETE FROM meeting_index_pending WHERE indexable_type=? AND id=?")
+            const live = Object.fromEntries(
+              Object.entries(LIVE).map(([kind, query]) => [kind, database.prepare(query)]),
+            ) as Record<keyof typeof INDEX_CODES, ReturnType<typeof database.prepare>>
+            for (const row of rows) {
+              checkMeetingCancelled(input.signal)
+              const kind = String(row.indexable_type) as keyof typeof INDEX_CODES
+              const id = Number(row.id)
+              remove.run(meetingRowid(kind, id))
+              removeStems.run(meetingRowid(kind, id))
+              if (live[kind].get(id, account)) {
+                let text: string
+                try {
+                  text = indexedText(database, kind, id) ?? ""
+                } catch {
+                  throw new CliError("invalid_response", "Stored meeting search text has invalid structured text")
+                }
+                const normalized = normalize(text)
+                const stemmed = state.stemmer?.indexText(meetingStemmableText(text))
+                if (normalized) add.run(meetingRowid(kind, id), normalized, kind)
+                if (stemmed) addStems.run(meetingRowid(kind, id), stemmed, kind)
+              }
+              dequeue.run(kind, id)
+            }
+            database
+              .prepare(
+                "INSERT INTO search_index_state(name,watermark,filled_through,terms_through,normalizer_version,built_at,analyzer) VALUES(?,?,?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET watermark=excluded.watermark,filled_through=excluded.filled_through,normalizer_version=excluded.normalizer_version,built_at=excluded.built_at,analyzer=excluded.analyzer",
+              )
+              .run(
+                meetingStemStateName(account),
+                state.watermark,
+                through,
+                0,
+                NORMALIZER_VERSION,
+                leftover === 0 ? now() : null,
+                state.identity,
+              )
+            return rows.length
+          },
+          { beforeCommit: () => checkMeetingCancelled(input.signal) },
+        )
+        letWaitersIn()
+        if (indexed === undefined && attempt < MOVED_TRIES) continue
+        const remaining = Number(
+          database
+            .prepare(`${candidates} SELECT count(*) AS n FROM candidates`)
+            .get(account, account, account, account, indexed === undefined ? state.through : through)?.n ?? 0,
+        )
+        checkMeetingCancelled(input.signal)
+        return { indexed: indexed ?? 0, remaining }
+      }
     },
   }
 }

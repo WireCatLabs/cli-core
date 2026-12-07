@@ -64,7 +64,7 @@ const fixture = async (count: number) => {
 const chunks = (database: CacheDatabase) =>
   Number(database.prepare("SELECT count(*) AS n FROM chunks WHERE chunkable_type = 'message'").get()?.n)
 
-it("drops the gone chunks over several pages, a bounded number per write, with their vectors", async () => {
+it("drops the gone chunks over several pages, a write per page, with their vectors", async () => {
   const { store, database } = await fixture(30)
   await store.messages.markDeleted(
     account,

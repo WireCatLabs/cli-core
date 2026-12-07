@@ -18,5 +18,5 @@
   each commit synced the WAL to disk before it released the lock: on a nearly full disk that took up to 7.8 s for one
   page of message vectors, and other processes gave up waiting. These writes hold only data the next run computes
   again, so they commit with `synchronous = NORMAL`: SQLite syncs them at the next checkpoint, outside the lock. A
-  crash of the program loses nothing; a power loss may lose the last of them, which the next embed run redoes. Every
+  crash of the program loses nothing. A power loss may lose the last of them, which the next embed run redoes. Every
   other write still syncs at commit.

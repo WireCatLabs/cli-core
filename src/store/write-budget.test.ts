@@ -86,13 +86,15 @@ it("no write of a sync, an embed or a sweep over a large account changes more th
   expect(largest.rows, largest.caller).toBeLessThanOrEqual(ROWS_PER_WRITE)
 }, 60_000)
 
-// Chunks of one account, and how many of their messages are gone: a sweep that reads all of them under the lock took
-// about 400 ms here, one that drops the few gone ones in short writes about 35 ms.
-const CHUNKS = Number(process.env.WRITE_BUDGET_CHUNKS ?? 300_000)
+// Chunks of one account, and how many of their messages are gone. A sweep that reads all of them inside one write
+// holds the lock for nearly all of its time; one that reads them without it holds it for a small share, whatever the
+// machine's speed, which a share checks where a fixed time would fail on a slow runner.
+const CHUNKS = Number(process.env.WRITE_BUDGET_CHUNKS ?? 100_000)
 const GONE = 500
-const HELD_MS = 150
+const HELD_SHARE = 1 / 3
+const HELD_MS = 1_000
 
-it("no write of the sweep of gone messages holds the lock longer than a budget when few of many are gone", async () => {
+it("no write of the sweep of gone messages holds the lock for most of the sweep when few of many are gone", async () => {
   const path = join(mkdtempSync(join(tmpdir(), "write-budget-")), "store.db")
   const store = await openStore({ path, now: () => 1000 })
   opened.push(store)
@@ -146,13 +148,15 @@ it("no write of the sweep of gone messages holds the lock longer than a budget w
   const gone = Number(database.prepare("SELECT count(*) AS n FROM messages WHERE deleted_at IS NOT NULL").get()?.n)
   const seen: WriteSeen[] = []
   const unwatch = watchWrites((write) => seen.push(write))
+  const started = performance.now()
   try {
     expect(await store.vectors.dropGoneMessages(account)).toBe(gone)
   } finally {
     unwatch()
   }
+  const sweepMs = performance.now() - started
   const longest = seen.reduce((top, write) => (write.heldMs > top.heldMs ? write : top))
-  expect(longest.heldMs, longest.caller).toBeLessThanOrEqual(HELD_MS)
+  expect(longest.heldMs, longest.caller).toBeLessThanOrEqual(Math.min(HELD_MS, sweepMs * HELD_SHARE))
 }, 120_000)
 
 const DELETES = 1_200

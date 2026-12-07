@@ -192,7 +192,10 @@ export const write = <T>(
   try {
     return transact(database, body, true, stack, beforeCommit)
   } finally {
-    restore?.()
+    // A failed restore must not take the place of the error that ended the write.
+    try {
+      restore?.()
+    } catch {}
   }
 }
 
@@ -232,7 +235,9 @@ export const letWaitersIn = (): void => void Atomics.wait(pause, 0, 0, BATCH_PAU
  * under one lock, and each pause between them would hold it too. A dry run holds the lock for its whole run anyway.
  */
 export const assertOutsideWrite = (database: CacheDatabase): void => {
-  if (connectionOf(database).depth > 0 && rehearsal.getStore() !== database)
+  const connection = connectionOf(database)
+  // Inside a read, the first write of the loop refuses itself.
+  if (connection.depth > 0 && !connection.reading && rehearsal.getStore() !== database)
     throw new Error("a write in batches cannot run inside another write")
 }
 
