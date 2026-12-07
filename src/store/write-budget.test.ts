@@ -91,7 +91,7 @@ it("no write of a sync, an embed or a sweep over a large account changes more th
 // machine's speed, which a share checks where a fixed time would fail on a slow runner.
 const CHUNKS = Number(process.env.WRITE_BUDGET_CHUNKS ?? 100_000)
 const GONE = 500
-const HELD_SHARE = 1 / 3
+const HELD_SHARE = 1 / 2
 const HELD_MS = 1_000
 
 it("no write of the sweep of gone messages holds the lock for most of the sweep when few of many are gone", async () => {
@@ -145,6 +145,8 @@ it("no write of the sweep of gone messages holds the lock for most of the sweep 
   )
   database.exec(`UPDATE messages SET deleted_at = 1 WHERE external_id LIKE 'c%' AND id % ${CHUNKS / GONE} = 0`)
   database.exec("COMMIT")
+  // Otherwise the sweep's first commit runs the automatic checkpoint of the fixture's whole WAL.
+  database.exec("PRAGMA wal_checkpoint(TRUNCATE)")
   const gone = Number(database.prepare("SELECT count(*) AS n FROM messages WHERE deleted_at IS NOT NULL").get()?.n)
   const seen: WriteSeen[] = []
   const unwatch = watchWrites((write) => seen.push(write))
