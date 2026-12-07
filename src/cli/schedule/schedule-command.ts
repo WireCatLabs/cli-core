@@ -36,6 +36,7 @@ import {
   type When,
 } from "../../background/schedules.js"
 import { type ServerSystem, stableSearchPath, thisMachine } from "../../background/system.js"
+import { HIDDEN_RUN } from "../../background/timers.js"
 import { locationVariables } from "../../background/units.js"
 import { parseDuration } from "../../domain/duration.js"
 import { shownTime } from "../../domain/moment.js"
@@ -987,6 +988,19 @@ export const scheduleCommandFor = upkeepCommand(
         // A timer left behind by a pause that could not remove it must not run the schedule.
         if (existsSync(file) && readSchedule(file).paused) return
         const checked = guardSchedule(file, { app, env: context.env, platform: system.platform, agentRuns }, { seal })
+        // A task registered before the hidden launcher starts node in a console that flashes at every run; this run
+        // registers it again so the next ones start hidden.
+        if (system.platform === "win32" && context.env[HIDDEN_RUN] !== "1") {
+          try {
+            await timer().install(readSchedule(file), [
+              ...system.entry,
+              "schedule",
+              "exec",
+              file,
+              ...(seal ? [seal] : []),
+            ])
+          } catch {}
+        }
         if ((await waits(this, file, { timed: true })) !== undefined) return
         const last = await untilChildEnds(this, (signal) =>
           runSchedule(app, system, context.env, file, {

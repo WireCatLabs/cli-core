@@ -42,7 +42,7 @@ export const runProgram = (
     const child = execFile(
       file,
       args,
-      { env, encoding: "utf8", ...(timeoutMs ? { timeout: timeoutMs } : {}) },
+      { env, encoding: "utf8", windowsHide: true, ...(timeoutMs ? { timeout: timeoutMs } : {}) },
       (error, stdout, stderr) => {
         if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") {
           reject(
@@ -132,7 +132,12 @@ export const thisMachine = (home = process.env.HOME): ServerSystem => {
       const out = openSync(log, "a", 0o600)
       try {
         const [file = "", ...rest] = entry
-        const child = spawn(file, [...rest, ...argv], { detached: true, stdio: ["ignore", out, out], env })
+        const child = spawn(file, [...rest, ...argv], {
+          detached: true,
+          stdio: ["ignore", out, out],
+          env,
+          windowsHide: true,
+        })
         child.unref()
         return child.pid ?? 0
       } finally {

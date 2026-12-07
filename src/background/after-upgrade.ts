@@ -116,7 +116,11 @@ const listProcesses = (platform: NodeJS.Platform): ProcessLine[] | undefined => 
       })
     }
     if (platform === "darwin") {
-      const listed = execFileSync("ps", ["-axww", "-o", "pid=,uid=,command="], { encoding: "utf8", timeout: 5000 })
+      const listed = execFileSync("ps", ["-axww", "-o", "pid=,uid=,command="], {
+        encoding: "utf8",
+        timeout: 5000,
+        windowsHide: true,
+      })
       return listed.split("\n").flatMap((line) => {
         const match = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line)
         return match && Number(match[2]) === uid ? [{ pid: Number(match[1]), words: words(match[3] ?? "") }] : []
@@ -166,7 +170,12 @@ export const thisSystem = (packageName: string, command: string): AfterUpgradeSy
       mkdirSync(dirname(log), { recursive: true, mode: 0o700 })
       const out = openSync(log, "a", 0o600)
       try {
-        const child = spawn(process.execPath, [entry, ...argv], { detached: true, stdio: ["ignore", out, out], env })
+        const child = spawn(process.execPath, [entry, ...argv], {
+          detached: true,
+          stdio: ["ignore", out, out],
+          env,
+          windowsHide: true,
+        })
         child.unref()
         return child.pid ?? 0
       } finally {

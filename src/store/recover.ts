@@ -49,7 +49,7 @@ const LOST_AND_FOUND = "recover_lost_and_found"
 /** Some builds leave out the page table `.recover` reads, and fail only when it runs. */
 const recovers = (program: string): boolean => {
   try {
-    execFileSync(program, [":memory:", ".recover"], { stdio: ["ignore", "ignore", "pipe"] })
+    execFileSync(program, [":memory:", ".recover"], { stdio: ["ignore", "ignore", "pipe"], windowsHide: true })
     return true
   } catch {
     return false
@@ -60,8 +60,11 @@ export const sqlite3Program = (program = "sqlite3"): { program: string; version:
   let version: string | null = null
   try {
     version =
-      execFileSync(program, ["--version"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).split(" ")[0] ??
-      null
+      execFileSync(program, ["--version"], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+        windowsHide: true,
+      }).split(" ")[0] ?? null
   } catch {
     return { program, version: null, usable: false }
   }
@@ -78,6 +81,7 @@ export const activeTimers = (): string[] | undefined => {
     return execFileSync("systemctl", ["--user", "list-timers", "--plain", "--no-legend"], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
     })
       .split("\n")
       .map((line) => line.trim().split(/\s+/).at(-2) ?? "")
@@ -367,10 +371,14 @@ export const copyReadableRows = (
       ["-readonly", path, `.recover --ignore-freelist --lost-and-found ${LOST_AND_FOUND}`],
       {
         stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
       },
     )
     // `.recover` writes a virtual table's row into the schema itself, which the shell refuses while defensive.
-    const writer = spawn(program, ["-cmd", ".dbconfig defensive off", target], { stdio: ["pipe", "ignore", "pipe"] })
+    const writer = spawn(program, ["-cmd", ".dbconfig defensive off", target], {
+      stdio: ["pipe", "ignore", "pipe"],
+      windowsHide: true,
+    })
     const errors: string[] = []
     const collect = (chunk: Buffer) => {
       for (const line of chunk.toString("utf8").split("\n"))

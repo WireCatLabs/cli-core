@@ -219,7 +219,7 @@ export const runFfmpegFile = (path: string): Promise<Pcm[]> =>
         "wav",
         "pipe:1",
       ],
-      { stdio: ["ignore", "pipe", "pipe"], timeout: FFMPEG_TIMEOUT_MS },
+      { stdio: ["ignore", "pipe", "pipe"], timeout: FFMPEG_TIMEOUT_MS, windowsHide: true },
     )
     const wav = wavStream(LONGEST_AUDIO_SECONDS * SAMPLE_RATE)
     let long = false

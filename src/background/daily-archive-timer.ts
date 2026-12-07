@@ -19,6 +19,7 @@ export const runArchiveTimerCommand = (args: string[], env: NodeJS.ProcessEnv, s
         maxBuffer: 65536,
         encoding: "utf8",
         shell: false,
+        windowsHide: true,
       },
       (error, stdout, stderr) => {
         if (!error) return resolve({ code: 0, stdout, stderr })

@@ -652,7 +652,7 @@ export const stderrTail = () => {
   let ended: Promise<void> = Promise.resolve()
   const start = (file: string, args: string[], env: NodeJS.ProcessEnv): ChildProcessWithoutNullStreams => {
     home = env.HOME ?? env.USERPROFILE
-    const child = spawn(file, args, { env, stdio: "pipe" })
+    const child = spawn(file, args, { env, stdio: "pipe", windowsHide: true })
     child.stderr.setEncoding("utf8")
     child.stderr.on("data", (chunk: string) => {
       kept = (kept + chunk).slice(-TAIL_BYTES * 4)

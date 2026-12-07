@@ -52,7 +52,11 @@ interface Child {
 
 /** A JSON-RPC client over one child's stdin and stdout, as `probeStdio` in cli-base talks to a server. */
 const startChild = (spec: ChildSpec, note: (line: string) => void, onExit: () => void): Promise<Child> => {
-  const child: ChildProcessWithoutNullStreams = spawn(spec.command, spec.args, { env: spec.env, stdio: "pipe" })
+  const child: ChildProcessWithoutNullStreams = spawn(spec.command, spec.args, {
+    env: spec.env,
+    stdio: "pipe",
+    windowsHide: true,
+  })
   const pending = new Map<number, { resolve: (value: Record<string, unknown>) => void; reject: (e: Error) => void }>()
   let next = 1
   let buffer = ""
