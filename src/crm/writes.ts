@@ -793,14 +793,35 @@ const activityUnsupported = (what: string) =>
  * Every `kind:<n>` is the copy's reference, as `deals list` and `deals show` give it and `show` reads it: a contact's
  * or company's CRM id under the same form was a different record wherever the CRM numbers its records, so a note went
  * on someone else's company. `person:crm:<id>` names one by the CRM's id; an id no reference can be (Attio's UUIDs)
- * needs no `crm:`.
+ * needs no `crm:`. `deal:crm:<id>` and `lead:crm:<id>` reach a record the copy does not keep, as a `mine` sync leaves
+ * most of them; the writer checks the CRM has it.
  */
 const activityTargetOf = async (context: CrmWriteContext, given: string): Promise<CrmActivityTarget> => {
   const at = given.indexOf(":")
   const kind = given.slice(0, at)
   const id = given.slice(at + 1)
   if (kind === "deal" || kind === "lead") {
-    const copy = await copyOf(context, kind, given.trim())
+    if (id.startsWith("crm:")) {
+      const crmId = id.slice(4)
+      if (!RECORD_ID.test(crmId))
+        throw new CliError("validation_error", `${given} names no CRM id; it is ${kind}:crm:<id>`, {
+          reason: "ref.malformed",
+          param: "--subject",
+        })
+      const ref = await context.store.crm.refOf(context.account, kind, crmId)
+      return { kind, externalId: crmId, ref, title: null }
+    }
+    let copy: Deal
+    try {
+      copy = await copyOf(context, kind, given.trim())
+    } catch (error) {
+      if (!isCliError(error) || error.code !== "not_found") throw error
+      throw new CliError(
+        "not_found",
+        `this profile's copy holds no ${given}; a ${kind} by the CRM's id, as the CRM shows it, is ${kind}:crm:<id>`,
+        { param: "--subject", sent: false },
+      )
+    }
     return { kind, externalId: copy.externalId as string, ref: copy.ref, title: copy.title }
   }
   if (kind === "person" || kind === "organization") {
@@ -831,7 +852,7 @@ const activityTargetOf = async (context: CrmWriteContext, given: string): Promis
   throw new CliError(
     "validation_error",
     `--subject takes deal:<id>, lead:<id>, person:<id> or organization:<id> as the copy's lists and deals show give ` +
-      `them, or person:crm:<id> or organization:crm:<id> by the CRM's id; got ${given}`,
+      `them, or deal:crm:<id>, lead:crm:<id>, person:crm:<id> or organization:crm:<id> by the CRM's id; got ${given}`,
     { reason: "ref.malformed", param: "--subject" },
   )
 }

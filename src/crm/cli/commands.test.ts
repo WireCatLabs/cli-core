@@ -1390,6 +1390,40 @@ describe("CRM activity writes", () => {
     expect(source.activityWrites).toHaveLength(2)
   })
 
+  it("reads deal:crm:<id> and lead:crm:<id> as the CRM's id, kept in the copy or not", async () => {
+    const { cli, ref, source } = await synced()
+    const kept = await cli("activities", "create", "comment", "--subject", "deal:crm:d1", "--text", "Example")
+    expect(kept.item).toMatchObject({ stored: true, activity: { on: [{ kind: "deal", external_id: "d1", ref }] } })
+    const empty = await setup({}, { writes: ACTIVITY_WRITES, activities: true })
+    const database = await openCache(empty.path)
+    saveCrmSetting(database, crmSettingKey(PORTAL, "activities"), "on", Date.now())
+    database.close()
+    const unkept = await empty.cli("activities", "create", "comment", "--subject", "deal:crm:d1", "--text", "Example")
+    expect(unkept.item).toMatchObject({
+      stored: false,
+      activity: { on: [{ kind: "deal", external_id: "d1", ref: null }] },
+    })
+    const person = await empty.cli("activities", "create", "comment", "--subject", "person:crm:p1", "--text", "Example")
+    expect(person.item).toMatchObject({ stored: false, activity: { on: [{ kind: "person", external_id: "p1" }] } })
+    expect(source.activityWrites).toHaveLength(1)
+    expect(empty.source.activityWrites).toHaveLength(2)
+  })
+
+  it("names the crm: form when the copy holds no such deal or lead, and never calls a lead a deal", async () => {
+    const { cli, source } = await synced()
+    await expect(
+      cli("activities", "create", "comment", "--subject", "lead:999999", "--text", "Example"),
+    ).rejects.toMatchObject({ code: "not_found", message: expect.stringContaining("lead:crm:<id>") })
+    await expect(cli("leads", "show", "lead:999999")).rejects.toMatchObject({
+      code: "not_found",
+      message: "the record lead:999999 is not in the local store",
+    })
+    await expect(
+      cli("activities", "create", "comment", "--subject", "deal:crm:", "--text", "Example"),
+    ).rejects.toMatchObject({ code: "validation_error" })
+    expect(source.activityWrites).toEqual([])
+  })
+
   it("refuses what the kind does not take, or a record it cannot name, before anything is sent", async () => {
     const { cli, ref, source } = await synced()
     const refused = [
