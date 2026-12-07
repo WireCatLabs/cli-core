@@ -159,6 +159,27 @@ export const contentStems = (query: string): Set<string> =>
 export const stemsIn = (text: string, wanted: ReadonlySet<string>): Set<string> =>
   new Set((text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).map(stemWord).filter((stem) => wanted.has(stem)))
 
+/** The most of `wanted` that stand within `span` characters of each other in the text, in any form of their stem. */
+export const stemsNear = (text: string, wanted: ReadonlySet<string>, span = SHORT_LINE): number => {
+  if (!wanted.size) return 0
+  const found = [...text.toLowerCase().matchAll(/[\p{L}\p{N}]+/gu)].flatMap((match) => {
+    const stem = stemWord(match[0])
+    return wanted.has(stem) ? [{ at: match.index, stem }] : []
+  })
+  let most = 0
+  for (const [first, { at }] of found.entries())
+    most = Math.max(
+      most,
+      new Set(
+        found
+          .slice(first)
+          .filter((one) => one.at < at + span)
+          .map(({ stem }) => stem),
+      ).size,
+    )
+  return most
+}
+
 /**
  * The line holding the most of `wanted`; of equals, the one whose words are rarest in the record, since a word on
  * every line (the subject's name) tells the lines apart least.
@@ -166,7 +187,7 @@ export const stemsIn = (text: string, wanted: ReadonlySet<string>): Set<string> 
 const bestLine = (
   text: string,
   wanted: ReadonlySet<string>,
-): { lines: string[]; at: number; stems: number } | undefined => {
+): { lines: string[]; at: number; rarity: number; rarityOf: (stems: Set<string>) => number } | undefined => {
   if (!wanted.size) return undefined
   const lines = withoutFrontMatter(text)
     .split("\n")
@@ -175,14 +196,14 @@ const bestLine = (
   const held = lines.map((line) => stemsIn(line, wanted))
   const linesWith = new Map<string, number>()
   for (const stems of held) for (const stem of stems) linesWith.set(stem, (linesWith.get(stem) ?? 0) + 1)
-  const rarity = (stems: Set<string>) => [...stems].reduce((sum, stem) => sum + 1 / (linesWith.get(stem) ?? 1), 0)
+  const rarityOf = (stems: Set<string>) => [...stems].reduce((sum, stem) => sum + 1 / (linesWith.get(stem) ?? 1), 0)
   let best: { at: number; stems: number; rarity: number } | undefined
   held.forEach((stems, at) => {
     if (!stems.size || /^#{1,6}\s/.test(lines[at] ?? "")) return
-    const score = { at, stems: stems.size, rarity: rarity(stems) }
+    const score = { at, stems: stems.size, rarity: rarityOf(stems) }
     if (!best || score.stems > best.stems || (score.stems === best.stems && score.rarity > best.rarity)) best = score
   })
-  return best && { lines, at: best.at, stems: best.stems }
+  return best && { lines, at: best.at, rarity: best.rarity, rarityOf }
 }
 
 /** The line, then the lines before and after it in turn while they fit, on one line. */
@@ -232,7 +253,9 @@ export const notePassage = (
   const line = bestLine(note.text, wanted)
   // The best chunk by meaning is often the record's opening, which names its subject but not the row or line asked
   // for (a fee in a table row at line 30 of 9 KB never showed, 2026-12-06): the line holding more of the asked words wins.
-  if (line && line.stems > stemsIn(excerpt(flat, query, PASSAGE_CHARS), wanted).size)
+  // Words count by how few lines hold them: a sheet's name stands on every row, so the header rows meaning chose
+  // held as many asked words as the discount row and hid it (document:4, 2026-12-07).
+  if (line && line.rarity > line.rarityOf(stemsIn(excerpt(flat, query, PASSAGE_CHARS), wanted)))
     return aroundLine(line.lines, line.at, query)
   // A hit the words found too keeps the line that holds them when the best chunk by meaning holds none of them.
   if (byWords && densestPlace(flat, query, PASSAGE_CHARS) === undefined) return noteExcerpt(note.text, query)

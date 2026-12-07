@@ -124,6 +124,35 @@ describe("search all's first page across kinds", () => {
     ])
   })
 
+  it("**never holds back a hit for hits that show fewer of the asked words**, past its kind's share", () => {
+    const cosines = new Map<string, number>()
+    const messages = listOf("message", [0.58, 0.57, 0.56, 0.5], cosines).map((item) => ({
+      ...item,
+      text: "the camp credit is on it",
+    }))
+    const payments = listOf("transaction", [0.48, 0.47, 0.47, 0.46, 0.46, 0.45, 0.45], cosines).map((item) => ({
+      ...item,
+      text: `Your payment to Sunnyside Holiday Camps is due. ${"Use your family account. ".repeat(4)}A credit applies.`,
+    }))
+
+    expect(refs(oneList([messages, payments], cosines, false, "camp credit")).indexOf("message:3")).toBe(4)
+    expect(refs(oneList([messages, payments], cosines)).indexOf("message:3")).toBe(10)
+  })
+
+  it("**gives one sender's mails under one subject two of ten lines** while other hits are near", () => {
+    const cosines = new Map<string, number>()
+    const summary = (n: number) =>
+      hit("mail", `mail:${n}`, {
+        title: "Your payment summary",
+        email: { from: { address: "Billing@Camp.example" } } as SearchAllRecordItem["email"],
+      })
+    const mails = [0, 1, 2, 3].map(summary)
+    for (const [n, mail] of mails.entries()) cosines.set(mail.ref, 0.7 - n / 100)
+    const notes = listOf("note", [0.62, 0.61], cosines)
+
+    expect(refs(oneList([mails, notes], cosines))).toEqual(["mail:0", "note:0", "mail:1", "note:1", "mail:2", "mail:3"])
+  })
+
   it("counts one meeting's passages as one thing", () => {
     const cosines = new Map<string, number>([["meeting:1/1", 0.8]])
     const passages: SearchAllItem[] = [0, 1, 2, 3, 4].map((n) => ({
