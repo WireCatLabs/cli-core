@@ -3,10 +3,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { CliError, captureStreams } from "@wirecat/cli-base"
 import type { ManifestOperation } from "@wirecat/cli-base/codegen"
-import { hostFetch } from "@wirecat/cli-base/http"
+import { type FetchLike, hostFetch } from "@wirecat/cli-base/http"
 import { Command } from "commander"
 import * as v from "valibot"
 import { describe, expect, it } from "vitest"
+import { writeRedirectCases } from "../kit/write-redirect.js"
 import { outputFor } from "./context.js"
 import { itemOf, renderAnswer } from "./envelope.js"
 import { rememberAccount } from "./messenger/accounts.js"
@@ -293,7 +294,7 @@ type Sent = {
 const fixture = (
   saved: Record<string, string> = {},
   answer: (sent: Sent) => Response = () => Response.json({ object: "page", id: "p1" }),
-  over: Partial<typeof api> & { signsIn?: false } & Pick<ServiceApiOptions, "failedAnswer"> = {},
+  over: Partial<typeof api> & { signsIn?: false; network?: FetchLike } & Pick<ServiceApiOptions, "failedAnswer"> = {},
 ) => {
   const root = mkdtempSync(join(tmpdir(), "service-api-"))
   const env = {
@@ -319,25 +320,27 @@ const fixture = (
     fetch: () =>
       hostFetch({
         hosts: ["api.pages.test"],
-        fetch: async (input, init) => {
-          const headers = new Headers(init?.headers)
-          const authorization = headers.get("authorization")
-          const key = headers.get("x-api-key")
-          const version = headers.get("markdown-version")
-          const one: Sent = {
-            method: init?.method ?? "GET",
-            url: String(input),
-            ...(typeof init?.body === "string" ? { body: init.body } : {}),
-            ...(init?.body instanceof Uint8Array
-              ? { bytes: [...init.body], type: headers.get("content-type") ?? "" }
-              : {}),
-            ...(authorization ? { authorization } : {}),
-            ...(key ? { key, redirect: String(init?.redirect) } : {}),
-            ...(version ? { version } : {}),
-          }
-          sent.push(one)
-          return answer(one)
-        },
+        fetch:
+          over.network ??
+          (async (input, init) => {
+            const headers = new Headers(init?.headers)
+            const authorization = headers.get("authorization")
+            const key = headers.get("x-api-key")
+            const version = headers.get("markdown-version")
+            const one: Sent = {
+              method: init?.method ?? "GET",
+              url: String(input),
+              ...(typeof init?.body === "string" ? { body: init.body } : {}),
+              ...(init?.body instanceof Uint8Array
+                ? { bytes: [...init.body], type: headers.get("content-type") ?? "" }
+                : {}),
+              ...(authorization ? { authorization } : {}),
+              ...(key ? { key, redirect: String(init?.redirect) } : {}),
+              ...(version ? { version } : {}),
+            }
+            sent.push(one)
+            return answer(one)
+          }),
       }),
     ...(over.signsIn === false ? {} : { token: () => "page-token" }),
     headers: () => ({ "pages-version": "2026-03-11" }),
@@ -1248,5 +1251,47 @@ describe("a raw answer in a scheduled agent's run", () => {
     const { item } = JSON.parse(streams.stdout.join(""))
     expect(item.object).toBe(`⟦untrusted:${MARK} source=object id=p1⟧page⟦/untrusted:${MARK}⟧`)
     expect(item.id).toBe(marked("p1"))
+  })
+})
+
+describe("a write and a redirect (cli-core#3798)", () => {
+  let network: FetchLike = async () => Response.json({})
+  const { cli } = fixture({ api: "allow", "documents.delete": "allow" }, undefined, {
+    network: (input, init) => network(input, init),
+  })
+  const failed = async (args: string[]) => {
+    const { error } = await cli(...args, "--json")
+    const details = (error as { details?: Record<string, unknown> } | undefined)?.details ?? {}
+    if (error) throw new CliError(error.code as never, error.message, details)
+  }
+  const movedTo = "https://api.pages.test/v1/pages/p2?key=k"
+  const through = {
+    "the api group": ["work", "api", "patch-page", "--page-id", "p1", "--body", "{}"],
+    serviceApiWriter: ["work", "write", "update-post", "--id", "5", "--body", '{"title":"t"}'],
+  }
+  for (const [path, args] of Object.entries(through))
+    for (const { name, run: check } of writeRedirectCases({
+      movedTo,
+      write: async (fetch) => {
+        network = fetch
+        await failed(args)
+      },
+    }))
+      it(`through ${path}: ${name}`, check)
+
+  it("**keeps the key in the moved address out of the message**, and a read still follows", async () => {
+    network = async () => new Response(null, { status: 301, headers: { location: movedTo } })
+    const { error } = await cli("work", "api", "patch-page", "--page-id", "p1", "--body", "{}", "--json")
+    expect(error?.message).toContain("moved patch-page to https://api.pages.test/v1/pages/p2 (HTTP 301)")
+    expect(error?.message).not.toContain("key=k")
+    const asked: string[] = []
+    network = async (input) => {
+      asked.push(String(input))
+      return asked.length === 1
+        ? new Response(null, { status: 301, headers: { location: "https://api.pages.test/v1/pages/p2" } })
+        : Response.json({ object: "page", id: "p2" })
+    }
+    expect((await cli("work", "api", "retrieve-a-page", "--page-id", "p1", "--json")).code).toBe(0)
+    expect(asked).toEqual(["https://api.pages.test/v1/pages/p1", "https://api.pages.test/v1/pages/p2"])
   })
 })

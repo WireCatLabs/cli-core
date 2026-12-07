@@ -81,6 +81,14 @@ SyncAfterInstallOptions · interface · variable: string;
 SyncAfterInstallOptions · interface · keys: readonly string[];
 SyncAfterInstallOptions · interface · };
 SyncAfterInstallOptions · interface · }
+WriteRedirectCase · interface · export interface WriteRedirectCase {
+WriteRedirectCase · interface · name: string;
+WriteRedirectCase · interface · run(): Promise<void>;
+WriteRedirectCase · interface · }
+WriteRedirectOptions · interface · export interface WriteRedirectOptions {
+WriteRedirectOptions · interface · write: (fetch: FetchLike) => Promise<unknown>;
+WriteRedirectOptions · interface · movedTo: string;
+WriteRedirectOptions · interface · }
 argvLogSetup · const · export declare const argvLogSetup: () => void;
 contractCases · const · export declare const contractCases: ({ connect, ids, orderBy, waitMs, history, }: ContractOptions) => ContractCase[];
 contractSeed · const · export declare const contractSeed: ({ ids, loggedIn }?: {
@@ -97,3 +105,4 @@ seedSearchRecipes · const · export declare const seedSearchRecipes: (store: Me
 setupFileProblems · const · export declare const setupFileProblems: (setup: Setup, packageRoot: string | URL) => string[];
 syncAfterInstallCases · const · export declare const syncAfterInstallCases: (options: SyncAfterInstallOptions) => SyncAfterInstallCase[];
 validateSkill · const · export declare const validateSkill: (content: string, options?: SkillValidation) => string[];
+writeRedirectCases · const · export declare const writeRedirectCases: (options: WriteRedirectOptions) => WriteRedirectCase[];

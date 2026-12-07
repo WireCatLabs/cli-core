@@ -225,13 +225,16 @@ export const httpApiExchange =
       endpointTemplate: template,
       transport: "http",
     })
+    // A followed redirect sends a PATCH again, body and sign-in included, to wherever it points: GitHub answers a
+    // transferred issue with 301, so the write would land in a repository nobody chose (cli-core#3798).
+    const redirect = writes ? "manual" : request.redirect
     let response: Response
     try {
       response = await options.fetch(command)(request.url, {
         method: request.method,
         headers: request.headers,
         ...(request.body === undefined ? {} : { body: request.body }),
-        ...(request.redirect === undefined ? {} : { redirect: request.redirect }),
+        ...(redirect === undefined ? {} : { redirect }),
       })
     } catch (error) {
       const failed = unanswered(options.service, writes, error)
@@ -249,11 +252,12 @@ export const httpApiExchange =
       }
     }
     if (!response.ok) {
+      // A CLI's own refusal of a moved write could drop where it moved to, which is what the owner must check.
       const failed =
-        status >= 500 && writes
-          ? refusal(options.service, operation, response, writes)
+        writes && (status >= 500 || isRedirect(status))
+          ? refusal(options.service, operation, response, writes, request.url)
           : (options.failure?.(status, answer, operation) ??
-            refusal(options.service, operation, response, writes, innerStatus(answer)))
+            refusal(options.service, operation, response, writes, request.url, innerStatus(answer)))
       end({ status, error: failed })
       throw failed
     }
@@ -338,11 +342,21 @@ const innerStatus = (answer: unknown): number | undefined => {
   return find(answer, 0, false)
 }
 
+// 304 answers a conditional read; it points nowhere.
+const isRedirect = (status: number) => status >= 300 && status < 400 && status !== 304
+
+/**
+ * 301, 307 and 308 say the resource is elsewhere, so the service did nothing. 302 and 303 may answer a write the
+ * service made, pointing at its result (post-redirect-get), so that write is in doubt.
+ */
+const MOVED_UNDONE = new Set([301, 307, 308])
+
 const refusal = (
   service: string,
   operation: ManifestOperation,
   response: Response,
   writes: boolean,
+  from: URL,
   inner?: number,
 ): CliError => {
   const { status } = response
@@ -369,20 +383,31 @@ const refusal = (
       reason: "access.denied",
       status,
     })
-  const location = status >= 300 && status < 400 ? response.headers.get("location") : null
+  const location = isRedirect(status) ? response.headers.get("location") : null
   // A signed call follows no redirect, so it might take the sign-in elsewhere; the address shows where the site
-  // went. Its query is left out: it may carry a key.
-  if (location !== null) {
-    const to = URL.canParse(location, response.url || undefined)
-      ? new URL(location, response.url || undefined)
-      : undefined
-    const where = to ? `${to.origin}${to.pathname}` : "another address"
+  // went. Its query is left out: it may carry a key. Another host's path may carry one too, so only its origin shows.
+  const to = location !== null && URL.canParse(location, from.href) ? new URL(location, from) : undefined
+  const where = to ? (to.origin === from.origin ? `${to.origin}${to.pathname}` : to.origin) : "another address"
+  if (writes && isRedirect(status) && !MOVED_UNDONE.has(status))
     return new CliError(
-      statusToCode(status),
-      `${service} moved ${operation.command} to ${where} (HTTP ${status}); nothing was sent there`,
+      "outcome_unknown",
+      `${service} answered a write with a redirect to ${where} (HTTP ${status}), which may point at what it made; ` +
+        "check it before repeating the write",
       { status, retryable: false },
     )
-  }
+  if (location !== null)
+    return new CliError(
+      statusToCode(status),
+      `${service} moved ${operation.command} to ${where} (HTTP ${status}); nothing was sent there` +
+        (writes ? ": the write changed nothing; check where it moved before writing again" : ""),
+      { status, retryable: false, ...(writes ? { sent: false } : {}) },
+    )
+  if (writes && isRedirect(status))
+    return new CliError(statusToCode(status), `${service} redirected ${operation.command} (HTTP ${status})`, {
+      status,
+      retryable: false,
+      sent: false,
+    })
   return new CliError(statusToCode(status), `${service} refused ${operation.command} (HTTP ${status})`, {
     status,
     retryable: status >= 500,
