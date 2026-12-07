@@ -330,7 +330,7 @@ Search guide: https://github.com/WireCatLabs/cli-core/blob/main/docs/search/quer
           command: "sync",
           args: { query },
           why: `${waiting} of the server's finds are not stored; this stores them, and a search then finds them in the store`,
-          safe_to_auto_execute: true,
+          safe_to_auto_execute: false,
         },
         ...(answer.next ?? []),
       ].slice(0, MAX_NEXT_STEPS)

@@ -513,7 +513,7 @@ export const meetingsSyncStep = (args: { query?: string; meeting?: string }, why
   command: "meetings sync",
   args: Object.fromEntries(Object.entries(args).filter(([, value]) => value !== undefined && value !== "")),
   why,
-  safe_to_auto_execute: true,
+  safe_to_auto_execute: false,
 })
 
 /** `meetings list`'s answer with the step that stores its unstored meetings, when it has any; `query` as typed. */

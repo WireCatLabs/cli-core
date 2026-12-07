@@ -205,7 +205,7 @@ describe("mail server search", () => {
       step: "mail.sync",
       command: "sync",
       args: { query: "invoice from:ann" },
-      safe_to_auto_execute: true,
+      safe_to_auto_execute: false,
     })
     expect(found.meta.complete).toBe(true)
     expect(mailbox.queried).toEqual([

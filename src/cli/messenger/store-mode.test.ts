@@ -378,10 +378,12 @@ describe("a messenger whose history is read from the store", () => {
     const steps = async (history?: "store", own: Partial<Messenger> = {}) => {
       const { code, stdout } = await call(["store", "check", "--json"], env, connect, history, false, own)
       expect(code).toBe(0)
-      return (JSON.parse(stdout).next ?? []).filter((one: { step: string }) => one.step === "messages.sync")
+      return (JSON.parse(stdout).next ?? []).filter((one: { step: string }) => one.step.startsWith("messages.sync"))
     }
 
-    expect(await steps()).toEqual([expect.objectContaining({ step: "messages.sync" })])
+    expect(await steps()).toEqual([
+      expect.objectContaining({ step: "messages.sync-again", safe_to_auto_execute: true }),
+    ])
     expect(await steps("store")).toEqual([])
     expect(await steps("store", { historyOnDemand: true })).toEqual([
       expect.objectContaining({ step: "messages.sync", args: { chat: "20" } }),

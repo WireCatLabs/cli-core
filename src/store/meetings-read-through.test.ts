@@ -221,7 +221,7 @@ describe("meetings list reads the service and the store at once", () => {
     const narrowed = await run("list", "provider_id:svc-1", "--json")
     expect(titles(narrowed)).toEqual([["Example roadmap review", "server"]])
     expect(narrowed.next).toEqual([
-      expect.objectContaining({ args: { query: "provider_id:svc-1" }, safe_to_auto_execute: true }),
+      expect.objectContaining({ args: { query: "provider_id:svc-1" }, safe_to_auto_execute: false }),
     ])
     const byNumber = await run("list", "id:1", "--json")
     expect(titles(byNumber)).toEqual([["Example weekly sync", "both"]])
@@ -615,7 +615,7 @@ describe("meetings show reads the meeting again from the service", () => {
     })
     expect(answer.missing).toEqual([{ field: "transcripts", why: expect.stringContaining("1 line(s)") }])
     expect(answer.next).toEqual([
-      expect.objectContaining({ step: "meetings.sync", args: { meeting: "svc-9" }, safe_to_auto_execute: true }),
+      expect.objectContaining({ step: "meetings.sync", args: { meeting: "svc-9" }, safe_to_auto_execute: false }),
     ])
     expect(await store.meetings.meetingByExternalId?.(accountId, "svc-9")).toBeNull()
 

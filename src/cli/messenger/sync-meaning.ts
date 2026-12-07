@@ -39,7 +39,7 @@ export const meaningAnswer = (
   return {
     incomplete: left > 0,
     next: [
-      ...(left > 0 ? [nextStep("messages.sync", { args: again })] : []),
+      ...(left > 0 ? [nextStep("messages.sync-again", { args: again })] : []),
       ...(download ? [nextStep("models.download", { args: { model: meaning.model } })] : []),
     ],
     missing: [
@@ -48,7 +48,7 @@ export const meaningAnswer = (
             {
               field: "meaning",
               why: `${meaning.messagesLeft ?? 0} messages and ${meaning.chatsLeft} chats are not yet found by meaning`,
-              step: "messages.sync",
+              step: "messages.sync-again",
             },
           ]
         : []),

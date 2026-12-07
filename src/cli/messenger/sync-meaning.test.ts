@@ -221,8 +221,8 @@ it("a sync's answer with messages left is incomplete and runs the same sync next
   const meaning = { model: "e5-small", modelAvailable: true, built: 1, chunksEmbedded: 2, messagesEmbedded: 3 }
   expect(meaningAnswer({ ...meaning, messagesLeft: 9, chatsLeft: 0 }, { chat: "7" })).toMatchObject({
     incomplete: true,
-    next: [{ step: "messages.sync", args: { chat: "7" } }],
-    missing: [{ field: "meaning", step: "messages.sync" }],
+    next: [{ step: "messages.sync-again", args: { chat: "7" } }],
+    missing: [{ field: "meaning", step: "messages.sync-again" }],
   })
   const absent = { ...meaning, modelAvailable: false, messagesLeft: 0, chatsLeft: 0, skipped: "not downloaded" }
   expect(meaningAnswer(absent, { all: true })).toMatchObject({
