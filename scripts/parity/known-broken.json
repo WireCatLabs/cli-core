@@ -1,14 +1,1 @@
-[
-  {
-    "repo": "mail-cli",
-    "pr": 3810,
-    "until": "2026-12-14",
-    "reason": "On purpose (#3810): mail search's gap sync step is now mail.sync-found with safe_to_auto_execute false, so the agent asks the owner first. mail-cli's src/server-search.test.ts 'asks INBOX, Sent and Archive with UID SEARCH' still expects mail.sync and true. Its next cli-core bump updates the expectation."
-  },
-  {
-    "repo": "gcal-cli",
-    "pr": 3810,
-    "until": "2026-12-14",
-    "reason": "Not from cli-core: gcal-cli's src/meetings.test.ts 'a sync held 25 days by a transcript still pending says so' fails on its own main with cli-core 3.15.5 too. Its fixture calls are dated 2026-11, and a cursor held 26 days before today now passes them, so the sync is no longer held. The test needs dates relative to now."
-  }
-]
+[]
