@@ -62,6 +62,7 @@ import { type FirstScreen, installHelp } from "./help/first-screen.js"
 import { showInputFields } from "./input-fields.js"
 import { MAX_BUFFERED_INPUT, provideInputPolicy } from "./input-policy.js"
 import { checkJson, liftJson } from "./json-fields.js"
+import { assertDeclaredPaths, buildLazy, buildsWhole, declaredPaths, isUnbuilt, namesGroup } from "./lazy-command.js"
 import { explainLong, longBound, parsedLongKind } from "./long.js"
 import { queryAfterDashes, siblingOption } from "./option-hints.js"
 import { tooLargeSteps } from "./output-budget.js"
@@ -156,25 +157,25 @@ const contractsChecked = new WeakSet<ProgramDefinition>()
  * The command tree, built fresh on each call. Commander is global state by default —
  * `exitOverride` and the write hooks turn it into a value a test can drive.
  */
-export const createProgram = (definition: ProgramDefinition, { out, err }: ProgramOptions = {}): Command => {
+export const createProgram = (definition: ProgramDefinition, { out, err }: ProgramOptions = {}): Command =>
+  programFor(definition, undefined, { out, err })
+
+/** `createProgram` for typed words, as `run()` builds it: a `lazyCommand` group not named stays unbuilt. @experimental */
+export const programFor = (
+  definition: ProgramDefinition,
+  words: readonly string[] | undefined,
+  { out, err }: ProgramOptions = {},
+): Command => {
   const { app, commands, configure, firstScreen } = definition
   const program = new Command()
-  const mounted = commands()
+  const listed = commands()
   const messenger = app.messenger !== false
   const found = messenger ? "found messages" : "found items"
   const content = messenger ? "message content" : "content"
-  const sample = messenger ? "chats list" : sampleCommand(mounted)
-  // A CLI where every command is profile-free has nothing to show a profile with, so it says nothing about one.
-  const profileHelp = sample
-    ? `\n\nThe first word is the profile whenever it is not a command — \`${app.command} personal ${sample}\`.\n` +
-      `\`${app.envPrefix}_PROFILE\` says the same thing for a whole shell session.\n` +
-      "No profile is assumed: without one, a command that uses an account stops and lists the profiles here."
-    : ""
 
   program
     .name(app.command)
     .usage("[profile] [options] <command>")
-    .description(`${app.description}${profileHelp}`)
     .version(app.version, "-V, --version")
     .option(
       "-v, --verbose",
@@ -207,13 +208,34 @@ export const createProgram = (definition: ProgramDefinition, { out, err }: Progr
     .option("--no-record", "do not keep this run, even if it fails")
     .showHelpAfterError()
 
+  const whole = buildsWhole(words, listed, valuedOptions(program))
+  const lazy: { built: Command; declared: readonly (readonly string[])[] }[] = []
+  const mounted = listed.map((command) => {
+    if (!isUnbuilt(command) || !(whole || namesGroup(words ?? [], command))) return command
+    const built = buildLazy(command)
+    lazy.push({ built, declared: declaredPaths(command) })
+    return built
+  })
+  const sample = messenger ? "chats list" : sampleCommand(mounted)
+  // A CLI where every command is profile-free has nothing to show a profile with, so it says nothing about one.
+  const profileHelp = sample
+    ? `\n\nThe first word is the profile whenever it is not a command — \`${app.command} personal ${sample}\`.\n` +
+      `\`${app.envPrefix}_PROFILE\` says the same thing for a whole shell session.\n` +
+      "No profile is assumed: without one, a command that uses an account stops and lists the profiles here."
+    : ""
+  program.description(`${app.description}${profileHelp}`)
+
   for (const command of mounted) program.addCommand(command)
   configure?.(program)
   addStoreMigrate(program, app)
+  // A run that left a group unbuilt checks only part of the tree; the next whole build checks it all.
   if (!contractsChecked.has(definition)) {
     if (definition.rows) entityRows(definition.rows)
     assertSharedContracts(program)
-    contractsChecked.add(definition)
+    if (!mounted.some(isUnbuilt)) {
+      for (const { built, declared } of lazy) assertDeclaredPaths(built, declared)
+      contractsChecked.add(definition)
+    }
   }
   installHelp(program, { pitch: app.description, ...firstScreen })
   forEachCommand(program, explainLong)
@@ -358,7 +380,7 @@ const runOnce = async (typed: string[], definition: ProgramDefinition, options: 
   const { command } = definition.app
   // Commander's own error lines are replaced by ours; its help for a missing subcommand is kept for a person.
   let help = ""
-  const program = createProgram(definition, {
+  const program = programFor(definition, argv, {
     out: (text) => control.streams.data(text.replace(/\n$/, "")),
     err: (text) => {
       help += text

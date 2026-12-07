@@ -513,6 +513,7 @@ export {
   type JsonRequest,
   liftJson,
 } from "./json-fields.js"
+export { type LazyGroup, lazyCommand } from "./lazy-command.js"
 export {
   commandPath,
   LIST_QUERY_GUIDE,
@@ -675,7 +676,14 @@ export {
 } from "./profile.js"
 export { openProfileStore, type ProfileStore, type ProfileStoreOptions } from "./profile-store.js"
 export { ProfileTokenStore, type ProfileTokenStoreOptions, type TokenStorage } from "./profile-token.js"
-export { createProgram, type ProgramDefinition, type ProgramOptions, type RunOptions, run } from "./program.js"
+export {
+  createProgram,
+  type ProgramDefinition,
+  type ProgramOptions,
+  programFor,
+  type RunOptions,
+  run,
+} from "./program.js"
 export {
   type ProjectTextHints,
   projectAnswerParts,
@@ -729,6 +737,7 @@ export {
   type ServiceApiWrite,
   serviceApiKeys,
   serviceApiOperations,
+  serviceApiPaths,
   serviceApiPermissions,
   serviceApiWriter,
   withoutFields,

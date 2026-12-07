@@ -163,8 +163,13 @@ const withoutPhones = (word: string): string =>
  * shape cannot be somebody's words — a number short of a phone's length, a duration, a date, `true`, one of the
  * option's declared choices — and its option or argument is not named for content (`--text`, `<phone>`). Anything
  * else, a positional after `--` or an argument no command declares, is `[redacted]`: a chat is often typed by title.
+ * `open` gives a command's real subcommands where the program holds a placeholder (a lazy group left unbuilt).
  */
-export const maskArgv = (program: Command, words: readonly string[], { keep = false } = {}): MaskedArgv => {
+export const maskArgv = (
+  program: Command,
+  words: readonly string[],
+  { keep = false, open = (command: Command) => command }: { keep?: boolean; open?: (command: Command) => Command } = {},
+): MaskedArgv => {
   const argv: string[] = []
   let unknownCommand: string | undefined
   let current = program
@@ -231,7 +236,7 @@ export const maskArgv = (program: Command, words: readonly string[], { keep = fa
       const sub = current.commands.find((one) => one.name() === word || one.aliases().includes(word))
       if (sub) {
         argv.push(word)
-        current = sub
+        current = open(sub)
         continue
       }
       if (current === program && !profileSeen) {

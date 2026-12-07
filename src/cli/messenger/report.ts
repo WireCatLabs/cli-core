@@ -6,6 +6,7 @@ import { LOG_ATTRIBUTES } from "../../runs/log-attributes.js"
 import { findRun, listRuns, type RunMetadata, readEvents } from "../../runs/run.js"
 import { maskArgv } from "../../runs/run-context.js"
 import type { SendEntry } from "../../sends/journal.js"
+import { detachedGroup, isUnbuilt } from "../lazy-command.js"
 
 const RECENT_SENDS = 20
 
@@ -118,7 +119,10 @@ const maskedRun = (metadata: RunMetadata, label: (id: string) => string, program
   const { agent, mcp, partial, traceId } = metadata
   return {
     ...metadata,
-    ...(metadata.argv ? { argv: maskArgv(program, metadata.argv).argv } : {}),
+    // The report's own run left a lazy group unbuilt; the stored run may have been inside it.
+    ...(metadata.argv
+      ? { argv: maskArgv(program, metadata.argv, { open: (one) => (isUnbuilt(one) ? detachedGroup(one) : one) }).argv }
+      : {}),
     ...(traceId ? { traceId: label(traceId) } : {}),
     ...(agent
       ? {

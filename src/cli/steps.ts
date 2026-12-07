@@ -11,6 +11,7 @@ import type { Command } from "commander"
 import { IMAGE_MODELS } from "../images/picture/models.js"
 import { typedCommand } from "../runs/scope.js"
 import { judgedTargets } from "./effects.js"
+import { detachedGroup, isUnbuilt } from "./lazy-command.js"
 
 /**
  * Every step an answer or an error may name. A step's command must exist in tg and max alike, and its
@@ -304,8 +305,10 @@ export const typedCommandPath = (program: Command, rest: string[]): string => {
 /** The command a path names in this program, or nothing when this CLI does not have it. */
 export const commandAt = (root: Command, path: string): Command | undefined => {
   let at: Command | undefined = root
-  for (const word of path.split(" "))
+  for (const word of path.split(" ")) {
     at = at?.commands.find((one) => one.name() === word || one.aliases().includes(word))
+    if (at && isUnbuilt(at)) at = detachedGroup(at)
+  }
   return at === root ? undefined : at
 }
 

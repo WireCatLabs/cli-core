@@ -11,6 +11,7 @@ import { type Command, InvalidArgumentError, Option } from "commander"
 import { type AppIdentity, readOnlyLockOf, readOnlyRefusal } from "../ports/app.js"
 import { keyForCommand } from "../sends/permissions.js"
 import { environmentOf } from "./context.js"
+import { detachedGroup, isUnbuilt } from "./lazy-command.js"
 
 /** Reads the messenger; a page it keeps on the way is incidental. */
 export const REMOTE_READ: Effects = { remote: "read", local: "read" }
@@ -405,8 +406,21 @@ const judgedStepEffects = (effects: Effects | undefined): Effects | undefined =>
 /** `stepTargets`, with each command's effects judged for running unasked. @experimental */
 export const judgedTargets = (root: Command): NonNullable<StepInput["targets"]> => {
   const targets = stepTargets(root)
+  const apart = new Map<Command, ReturnType<typeof stepTargets>>()
+  // A step into a lazy group this run left unbuilt is read from the group built apart, only when a step names it.
+  const targetOf = (command: string) => {
+    const [top] = command.split(" ")
+    const group = root.commands.find((one) => one.name() === top)
+    if (!group || !isUnbuilt(group)) return targets(command)
+    let inner = apart.get(group)
+    if (!inner) {
+      inner = stepTargets(detachedGroup(group).parent as Command)
+      apart.set(group, inner)
+    }
+    return inner(command)
+  }
   return (command) => {
-    const target = targets(command)
+    const target = targetOf(command)
     if (!target) return undefined
     const effects = judgedStepEffects(target.effects)
     return { names: target.names, ...(effects ? { effects } : {}) }
