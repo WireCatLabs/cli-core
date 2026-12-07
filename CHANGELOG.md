@@ -5,6 +5,25 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.17.1 — 08.12.2026
+
+### Added
+
+- **Round videos are heard like voice messages.** `messages transcribe` and `--transcribe` take a Telegram round video
+  (attachment kind `video_note`): the messenger's own recognition where the account has it, else the local model on
+  its sound, which ffmpeg takes out of the MP4. Before, both said the message had no voice message.
+- **`activities create --subject deal:crm:<id>` and `lead:crm:<id>` reach a deal or lead by the CRM's id**, as
+  `person:crm:<id>` already did for a contact, so a comment goes on a record the local copy does not keep (a `mine`
+  sync leaves most of them out). The CLI's writer checks that the CRM has the record. A record the copy keeps answers
+  with its copy's reference, as before.
+
+### Fixed
+
+- **A deal or lead the copy does not hold names the `crm:` form.** `activities create --subject lead:<n>` with a
+  missing `lead:<n>` now says that a lead by the CRM's id is `lead:crm:<id>`, and the store calls a missing deal or
+  lead "the record", not "the deal". `lead:<n>` is still the copy's reference only: the copy's numbers and the CRM's ids
+  differ, so a fallback to the CRM's id would put a comment on another lead.
+
 ## 3.17.0 — 07.12.2026
 
 ### Added
