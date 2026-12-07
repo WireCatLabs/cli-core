@@ -1811,6 +1811,7 @@ NoticeOptions · interface · tty?: boolean;
 NoticeOptions · interface · environment?: UpdateEnvironment;
 NoticeOptions · interface · env?: NodeJS.ProcessEnv;
 NoticeOptions · interface · }
+OWNER_RUNS_IT · const · export declare const OWNER_RUNS_IT = "the owner runs the fix (a terminal, or WireCat Desktop); an agent shows this line and does not run it";
 OfficialChatStats · type · export type OfficialChatStats = OfficialGroupStats | OfficialChannelStats;
 Operated · type · export type Operated<T> = T & {
 Operated · type · operationId: string;
@@ -3088,6 +3089,7 @@ WCAT_SCENARIOS · const · readonly name: "decision-trail";
 WCAT_SCENARIOS · const · readonly title: "What did we decide about X, across every source";
 WCAT_SCENARIOS · const · };
 WCAT_SCENARIOS · const · };
+WRITES_SETTINGS · const · export declare const WRITES_SETTINGS: string[];
 WaitingStep · interface · export interface WaitingStep {
 WaitingStep · interface · ref: string;
 WaitingStep · interface · rule: string;
@@ -3987,6 +3989,19 @@ bufferedInput · const · export declare const bufferedInput: (input: NodeJS.Rea
 bufferedInput · const · maxBytes?: number;
 bufferedInput · const · signal?: AbortSignal;
 bufferedInput · const · }) => Promise<Buffer>;
+ceilingRefusal · const · export declare const ceilingRefusal: (key: PermissionKey, command: string, source?: string) => CliError;
+changeWrites · const · export declare const changeWrites: (app: AppIdentity, env: NodeJS.ProcessEnv, setting: string, value: string | undefined, { agent, terminal }: {
+changeWrites · const · agent: boolean;
+changeWrites · const · terminal: boolean;
+changeWrites · const · }) => {
+changeWrites · const · result: {
+changeWrites · const · file: string;
+changeWrites · const · scope: string;
+changeWrites · const · setting: string;
+changeWrites · const · value: string;
+changeWrites · const · };
+changeWrites · const · note: string;
+changeWrites · const · };
 changesAuthority · const · export declare const changesAuthority: (command: Command) => boolean;
 changesAuthorityAt · const · export declare const changesAuthorityAt: (root: Command) => (path: readonly string[]) => boolean;
 chatsCommand · const · export declare const chatsCommand: (messenger: import("./index.js").Messenger) => import("commander").Command;
@@ -4451,6 +4466,7 @@ inputPolicy · const · export declare const inputPolicy: (input: NodeJS.Readabl
 isBody · const · export declare const isBody: (value: unknown) => value is Body;
 isFolderProvider · const · export declare const isFolderProvider: (provider: string) => boolean;
 isStoreChange · const · export declare const isStoreChange: (command: Command) => boolean;
+isWritesSetting · const · export declare const isWritesSetting: (setting: string) => boolean;
 issueMessage · const · export declare const issueMessage: (issues: readonly ConfigIssue[], doctor?: string) => string;
 itemOf · const · export declare const itemOf: <T>(item: T, { next, missing, meta }?: {
 itemOf · const · next?: NextStep[];
@@ -4880,8 +4896,12 @@ settingsFor · const · }, (issue: v.StrictObjectIssue) => string>;
 settingsFor · const · permissions?: CommandPermissions | undefined;
 settingsFor · const · };
 setupCommand · const · export declare const setupCommand: (setup: import("./index.js").Setup) => import("commander").Command;
-setupPermissionCeiling · const · export declare const setupPermissionCeiling: (env?: NodeJS.ProcessEnv) => Level | undefined;
+setupPermissionCeiling · const · export declare const setupPermissionCeiling: (env?: NodeJS.ProcessEnv, command?: string) => Level | undefined;
 setupProblems · const · export declare const setupProblems: (document: unknown, { settings, v1 }?: ProblemOptions) => string[];
+setupWritesSwitches · const · export declare const setupWritesSwitches: (env?: NodeJS.ProcessEnv, command?: string) => {
+setupWritesSwitches · const · all: boolean;
+setupWritesSwitches · const · tool: boolean;
+setupWritesSwitches · const · };
 sharedCommandTemplate · const · export declare const sharedCommandTemplate: (app: AppIdentity, name: "commands" | "doctor" | "mcp" | "search" | "notes" | "session" | "setup" | "meetings") => Command;
 sharedStoreCommand · const · export declare const sharedStoreCommand: (app?: {
 sharedStoreCommand · const · command: string;
@@ -5023,3 +5043,15 @@ withTimeLimit · const · export declare const withTimeLimit: <T>(ms: number, ru
 writeNewFile · const · export declare const writeNewFile: (path: string, content: string) => Promise<void>;
 writesNewFileOnlyWith · const · export declare const writesNewFileOnlyWith: <T extends Command>(command: T, option: string) => T;
 writesOwnerFiles · const · export declare const writesOwnerFiles: <T extends Command>(command: T) => T;
+writesRows · const · export declare const writesRows: (app: Pick<AppIdentity, "command">, env: NodeJS.ProcessEnv) => {
+writesRows · const · setting: string;
+writesRows · const · value: string;
+writesRows · const · from: string;
+writesRows · const · scope: string;
+writesRows · const · }[];
+writesState · const · export declare const writesState: (app: Pick<AppIdentity, "command">, env: NodeJS.ProcessEnv) => {
+writesState · const · on: boolean;
+writesState · const · all: "off" | "on";
+writesState · const · tool: "off" | "on";
+writesState · const · fix?: string | undefined;
+writesState · const · };
