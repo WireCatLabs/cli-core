@@ -27,7 +27,7 @@ import { driveDocumentOf, driveFileTarget, logFileLink } from "./files.js"
 import { identityOf } from "./identities.js"
 import { reviewLink } from "./link-reviews.js"
 import type { StoreContext } from "./open.js"
-import { read, write } from "./transaction.js"
+import { letWaitersIn, read, write } from "./transaction.js"
 
 type Row = Record<string, unknown>
 
@@ -133,6 +133,7 @@ const REVIEWS =
   "SELECT r.*, CASE WHEN r.linkable_type = 'calendar_entry' THEN " +
   "(SELECT calendar_id FROM calendar_entries WHERE id = r.linkable_id) END AS calendar_id FROM link_reviews r"
 
+const RESTORE_BATCH = 500
 const TRACKED = ["title", "starts_at", "ends_at", "location", "status", "recurrence", "recurrence_ends_at"] as const
 
 const flag = (value: boolean | undefined) => (value ? 1 : 0)
@@ -780,21 +781,31 @@ export const eventStoreOver = (context: StoreContext): EventStore => {
           if (eventId !== null) refreshEvent(eventId, now)
         return marked.length
       }),
-    restoreUnseen: async (calendarId, windowAt, now) =>
-      write(database, () => {
-        const restored = database
-          .prepare("SELECT * FROM calendar_entries WHERE calendar_id = ? AND deleted_at IS NOT NULL")
-          .all(calendarId)
-          .map(entryOf)
-          .filter((entry) => !entryInWindow(entry, windowAt(entry.deletedAt as number)))
-        const restore = database.prepare("UPDATE calendar_entries SET deleted_at = NULL, updated_at = ? WHERE id = ?")
-        for (const { id } of restored) restore.run(now, id)
-        refreshAround(
-          restored.map(({ id }) => id),
-          now,
-        )
-        return restored.length
-      }),
+    restoreUnseen: async (calendarId, windowAt, now) => {
+      // Every deleted entry of the calendar is read on each sync, so without the lock; most syncs restore none and
+      // then take no lock at all. A row deleted again or restored meanwhile is skipped under the lock.
+      const restored = database
+        .prepare("SELECT * FROM calendar_entries WHERE calendar_id = ? AND deleted_at IS NOT NULL")
+        .all(calendarId)
+        .map(entryOf)
+        .filter((entry) => !entryInWindow(entry, windowAt(entry.deletedAt as number)))
+      const restore = database.prepare(
+        "UPDATE calendar_entries SET deleted_at = NULL, updated_at = ? WHERE id = ? AND deleted_at = ? RETURNING id",
+      )
+      let count = 0
+      for (let at = 0; at < restored.length; at += RESTORE_BATCH) {
+        write(database, () => {
+          const ids = restored
+            .slice(at, at + RESTORE_BATCH)
+            .filter(({ id, deletedAt }) => restore.get(now, id, deletedAt as number))
+            .map(({ id }) => id)
+          refreshAround(ids, now)
+          count += ids.length
+        })
+        letWaitersIn()
+      }
+      return count
+    },
     entry: async (calendarId, externalId) =>
       read(database, () => {
         const row = database

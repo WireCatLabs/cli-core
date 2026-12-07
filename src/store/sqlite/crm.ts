@@ -58,7 +58,7 @@ import { companyFields, holdCompanyIdentifiers } from "./organization-domains.js
 import { markOwnByCrm } from "./organizations.js"
 import { type ReportedRelation, type ReportedScope, syncReportedIn } from "./reported-relations.js"
 import { clearState, syncStateOf, writeState } from "./sync.js"
-import { write } from "./transaction.js"
+import { letWaitersIn, write } from "./transaction.js"
 
 /**
  * A relationship the CRM reported that the store did not write: a contact, company or user not synced yet (tried
@@ -135,6 +135,8 @@ interface Tally {
 const PENDING = "crm:pending-relations"
 const PENDING_DAYS = 30
 const PENDING_MOST = 5000
+/** Rows one write of a removal marks gone. */
+const REMOVE_BATCH = 500
 
 /**
  * A CRM account's copies in the store, written as the CRM has them: nothing waits for review (WC-DATA-6). Rows
@@ -862,29 +864,47 @@ export const crmCopiesOver = (context: StoreContext, people: AccountPeople): Crm
     return { saved: users.length, skipped: [], ...relationNotes(tally) }
   }
 
-  const stored = (key: AccountKey, kind: CrmKind): Row[] => {
+  /** The account's live rows of the kind, or only those among `only`. Read without the lock by the removals. */
+  const stored = (key: AccountKey, kind: CrmKind, only?: readonly string[]): Row[] => {
     const accountId = findAccountPk(context, key)
     if (accountId === undefined || kind === "person") return []
+    const among = only === undefined ? "" : " AND external_id IN (SELECT value FROM json_each(?))"
+    const params = only === undefined ? [accountId] : [accountId, JSON.stringify(only)]
     return kind === "organization"
       ? database
           .prepare(
             "SELECT id, external_id, updated_at FROM records WHERE account_id = ? AND type = 'organization' " +
-              "AND deleted_at IS NULL",
+              `AND deleted_at IS NULL${among}`,
           )
-          .all(accountId)
+          .all(...params)
       : database
           .prepare(
             `SELECT id, external_id, updated_at, json_extract(metadata, '$.assignee') AS assignee FROM ${TABLES[kind]} ` +
-              "WHERE account_id = ? AND deleted_at IS NULL",
+              `WHERE account_id = ? AND deleted_at IS NULL${among}`,
           )
-          .all(accountId)
+          .all(...params)
   }
 
-  const markDeleted = (key: AccountKey, kind: CrmKind, rows: Row[]) => {
+  /**
+   * Marks rows read without the lock gone, `REMOVE_BATCH` per write with a pause between. Each row is checked again
+   * under the lock: one deleted meanwhile is skipped, and with `before`, one a sync saved again since.
+   */
+  const removeInBatches = (key: AccountKey, kind: CrmKind, rows: Row[], before?: number): number => {
+    let removed = 0
+    for (let at = 0; at < rows.length; at += REMOVE_BATCH) {
+      removed += write(database, () => markDeleted(key, kind, rows.slice(at, at + REMOVE_BATCH), before))
+      letWaitersIn()
+    }
+    return removed
+  }
+
+  const markDeleted = (key: AccountKey, kind: CrmKind, candidates: Row[], before?: number) => {
     const table = kind === "organization" ? "records" : TABLES[kind as DealKind]
-    const mark = database.prepare(`UPDATE ${table} SET deleted_at = ? WHERE id = ?`)
+    const mark = database.prepare(
+      `UPDATE ${table} SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL AND (? IS NULL OR updated_at < ?) RETURNING id`,
+    )
     const at = now()
-    for (const row of rows) mark.run(at, Number(row.id))
+    const rows = candidates.filter((row) => mark.get(at, Number(row.id), before ?? null, before ?? null))
     if (kind === "lead") forgetLeadPhones(database, key, rows, at)
     const accountId = findAccountPk(context, key)
     if (kind === "organization" && accountId !== undefined)
@@ -980,27 +1000,18 @@ export const crmCopiesOver = (context: StoreContext, people: AccountPeople): Crm
     saveOrganizations: async (key, organizations) => saveOrganizations(key, organizations),
     saveFields: async (key, kind, fields) => saveFields(key, kind, fields),
     fields: async (key, kind) => fieldsOf(key, kind),
-    remove: async (key, kind, externalIds) =>
-      write(database, () => {
-        const gone = new Set(externalIds)
-        return markDeleted(
-          key,
-          kind,
-          stored(key, kind).filter((row) => gone.has(String(row.external_id))),
-        )
-      }),
-    removeUnlisted: async (key, kind, listed, before, { dryRun, users } = {}) =>
-      write(database, () => {
-        const held = new Set(listed)
-        const scope = users && new Set(users.map((id) => crmIdentityId(key, id, "user")))
-        const gone = stored(key, kind).filter(
-          (row) =>
-            !held.has(String(row.external_id)) &&
-            Number(row.updated_at) < before &&
-            (!scope || row.assignee == null || scope.has(String(row.assignee))),
-        )
-        return dryRun ? gone.length : markDeleted(key, kind, gone)
-      }),
+    remove: async (key, kind, externalIds) => removeInBatches(key, kind, stored(key, kind, externalIds)),
+    removeUnlisted: async (key, kind, listed, before, { dryRun, users } = {}) => {
+      const held = new Set(listed)
+      const scope = users && new Set(users.map((id) => crmIdentityId(key, id, "user")))
+      const gone = stored(key, kind).filter(
+        (row) =>
+          !held.has(String(row.external_id)) &&
+          Number(row.updated_at) < before &&
+          (!scope || row.assignee == null || scope.has(String(row.assignee))),
+      )
+      return dryRun ? gone.length : removeInBatches(key, kind, gone, before)
+    },
     scope: async (key) => crmScope(database, key),
     ownUser: async (key) => crmOwnUser(database, key),
     saveOwnUser: async (key, userId) => saveCrmSetting(database, crmSettingKey(key, "self"), userId, now()),
@@ -1020,20 +1031,11 @@ export const crmCopiesOver = (context: StoreContext, people: AccountPeople): Crm
     activitiesOf: async (key, kind, externalId, limit) => activityStore.of(key, kind, externalId, limit),
     activityChunks: crmActivityChunksOver(context),
     ...crmReadsOver(context),
-    removeOutOfScope: async (key, kind, userIds, { dryRun } = {}) =>
-      write(database, () => {
-        const keep = new Set(userIds.map((id) => crmIdentityId(key, id, "user")))
-        const accountId = findAccountPk(context, key)
-        if (accountId === undefined) return 0
-        const rows = database
-          .prepare(
-            `SELECT id, external_id, json_extract(metadata, '$.assignee') AS assignee FROM ${TABLES[kind]} ` +
-              "WHERE account_id = ? AND deleted_at IS NULL",
-          )
-          .all(accountId)
-          .filter((row) => row.assignee != null && !keep.has(String(row.assignee)))
-        return dryRun ? rows.length : markDeleted(key, kind, rows)
-      }),
+    removeOutOfScope: async (key, kind, userIds, { dryRun } = {}) => {
+      const keep = new Set(userIds.map((id) => crmIdentityId(key, id, "user")))
+      const rows = stored(key, kind).filter((row) => row.assignee != null && !keep.has(String(row.assignee)))
+      return dryRun ? rows.length : removeInBatches(key, kind, rows)
+    },
     removeContacts: async (key, options) =>
       removeCrmContacts(context, key, {
         ...options,

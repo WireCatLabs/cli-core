@@ -1,6 +1,7 @@
 import type { CacheDatabase } from "../driver.js"
 import { dropAttachmentChunks } from "./email-index.js"
 import { flag } from "./events.js"
+import { letWaitersIn, write } from "./transaction.js"
 import { dropUnusedVectors } from "./vector-index.js"
 
 export const recountEmailThread = (database: CacheDatabase, threadId: number, now: number) =>
@@ -122,25 +123,50 @@ export const markOwnMail = (
       )
       .all(accountId, JSON.stringify(mailboxes)))
       if (typeof row.address === "string" && row.address !== "") own.add(row.address)
-  if (own.size > 0)
-    database
-      .prepare(
-        `UPDATE emails SET outgoing = 1, updated_at = ? WHERE account_id = ? AND outgoing IS NOT 1
-           AND from_identity_id IN (SELECT id FROM identities WHERE provider = 'email'
-             AND external_id IN (SELECT value FROM json_each(?)))`,
-      )
-      .run(now, accountId, JSON.stringify([...own]))
   const disowned = removed.map((address) => address.trim().toLowerCase()).filter((address) => !own.has(address))
+  const from = `AND from_identity_id IN (SELECT id FROM identities WHERE provider = 'email'
+    AND external_id IN (SELECT value FROM json_each(?)))`
+  if (own.size > 0)
+    markInBatches(database, 1, now, `account_id = ? AND outgoing IS NOT 1 ${from}`, [
+      accountId,
+      JSON.stringify([...own]),
+    ])
   if (disowned.length > 0)
-    database
-      .prepare(
-        `UPDATE emails SET outgoing = 0, updated_at = ? WHERE account_id = ? AND outgoing = 1
-           AND from_identity_id IN (SELECT id FROM identities WHERE provider = 'email'
-             AND external_id IN (SELECT value FROM json_each(?)))
-           AND NOT EXISTS (SELECT 1 FROM email_mailboxes m JOIN mailboxes b ON b.id = m.mailbox_id
-             WHERE m.email_id = emails.id AND b.account_id = emails.account_id
-               AND b.external_id IN (SELECT value FROM json_each(?)))`,
-      )
-      .run(now, accountId, JSON.stringify(disowned), JSON.stringify(mailboxes))
+    markInBatches(
+      database,
+      0,
+      now,
+      `account_id = ? AND outgoing = 1 ${from}
+        AND NOT EXISTS (SELECT 1 FROM email_mailboxes m JOIN mailboxes b ON b.id = m.mailbox_id
+          WHERE m.email_id = emails.id AND b.account_id = emails.account_id
+            AND b.external_id IN (SELECT value FROM json_each(?)))`,
+      [accountId, JSON.stringify(disowned), JSON.stringify(mailboxes)],
+    )
   return [...own].sort()
+}
+
+const OWN_MAIL_BATCH = 2_000
+
+/**
+ * Sets `outgoing` on the emails `where` picks: found without the lock, since the first sync of a Sent mailbox marks
+ * all of its mail, then `OWN_MAIL_BATCH` per write with `where` checked again under the lock.
+ */
+const markInBatches = (
+  database: CacheDatabase,
+  outgoing: number,
+  now: number,
+  where: string,
+  params: (string | number)[],
+): void => {
+  const ids = database
+    .prepare(`SELECT id FROM emails WHERE ${where}`)
+    .all(...params)
+    .map(({ id }) => Number(id))
+  const mark = database.prepare(
+    `UPDATE emails SET outgoing = ?, updated_at = ? WHERE id IN (SELECT value FROM json_each(?)) AND ${where}`,
+  )
+  for (let at = 0; at < ids.length; at += OWN_MAIL_BATCH) {
+    write(database, () => mark.run(outgoing, now, JSON.stringify(ids.slice(at, at + OWN_MAIL_BATCH)), ...params))
+    letWaitersIn()
+  }
 }

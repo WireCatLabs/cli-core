@@ -1018,7 +1018,7 @@ export const mailStoreOver = (
     })
   },
   setFlags: async (accountId, flags, now) => write(database, () => setEmailFlags(database, accountId, flags, now)),
-  markOwnMail: async (accountId, own, at) => write(database, () => markOwnMail(database, accountId, own, at)),
+  markOwnMail: async (accountId, own, at) => markOwnMail(database, accountId, own, at),
   backfillSentAt: async (accountId, limit) => write(database, () => backfillSentAt(database, accountId, limit)),
   folderEmails: async (accountId, folder, uidvalidity) => folderEmails(database, accountId, folder, uidvalidity),
   setLocations: async (accountId, folder, uidvalidity, found) =>

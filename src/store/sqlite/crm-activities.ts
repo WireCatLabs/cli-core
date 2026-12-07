@@ -8,7 +8,7 @@ import { type CopyViewer, viewerSql } from "./copy-viewer.js"
 import { ACTIVITY_RECORD, dropCrmActivityChunks, rechunkCrmActivities } from "./crm-activity-chunks.js"
 import { crmAccountPrefix, crmIdentityId, SOURCE, TABLES, textOf } from "./crm-rows.js"
 import type { StoreContext } from "./open.js"
-import { write } from "./transaction.js"
+import { letWaitersIn, write } from "./transaction.js"
 
 export { ACTIVITY_RECORD }
 
@@ -39,6 +39,7 @@ export const forgetActivitiesOn = (
 }
 
 /** A CRM's text field holds what people typed or pasted, a whole e-mail thread too. */
+const REMOVE_BATCH = 500
 const MOST_BODY = 20_000
 const MOST_SUBJECT = 500
 /** The kinds that record something already done rather than ask for it. */
@@ -243,18 +244,30 @@ export const crmActivitiesOver = (context: StoreContext) => {
       return { saved, outOfScope }
     })
 
-  const remove = (key: AccountKey, externalIds: readonly string[]): number =>
-    write(database, () => {
-      const forgotten = database
-        .prepare(
-          "UPDATE records SET deleted_at = ? WHERE account_id = ? AND type = ? AND deleted_at IS NULL " +
-            "AND external_id IN (SELECT value FROM json_each(?)) RETURNING id",
-        )
-        .all(now(), accountPk(context, key), ACTIVITY_RECORD, JSON.stringify(externalIds))
-        .map(({ id }) => Number(id))
-      dropCrmActivityChunks(database, forgotten)
-      return forgotten.length
-    })
+  // A batch per write: a CRM that stopped listing every activity of an account would otherwise mark all of them in one.
+  const remove = (key: AccountKey, externalIds: readonly string[]): number => {
+    let removed = 0
+    for (let from = 0; from < Math.max(externalIds.length, 1); from += REMOVE_BATCH) {
+      removed += write(database, () => {
+        const forgotten = database
+          .prepare(
+            "UPDATE records SET deleted_at = ? WHERE account_id = ? AND type = ? AND deleted_at IS NULL " +
+              "AND external_id IN (SELECT value FROM json_each(?)) RETURNING id",
+          )
+          .all(
+            now(),
+            accountPk(context, key),
+            ACTIVITY_RECORD,
+            JSON.stringify(externalIds.slice(from, from + REMOVE_BATCH)),
+          )
+          .map(({ id }) => Number(id))
+        dropCrmActivityChunks(database, forgotten)
+        return forgotten.length
+      })
+      if (from + REMOVE_BATCH < externalIds.length) letWaitersIn()
+    }
+    return removed
+  }
 
   const removeUnlisted = (
     key: AccountKey,

@@ -29,7 +29,7 @@ import {
   trackerChunkWriter,
   trackerEmbedded,
 } from "./tracker-chunks.js"
-import { read, write } from "./transaction.js"
+import { letWaitersIn, write } from "./transaction.js"
 import { dropUnusedVectors } from "./vector-index.js"
 import { wordQueryOf } from "./word-query.js"
 import { SOURCE_WORDS } from "./words.js"
@@ -236,6 +236,9 @@ const scopeParams = (kind: TrackerKind, accountId: number, scope: string) =>
 /** How many rows the index may offer one search; each is read and its words checked. */
 const CANDIDATES = 2_000
 const PAGE = 200
+/** Items one write of a sync marks gone or out of scope. */
+const UNLISTED_BATCH = 500
+const SCOPE_BATCH = 1_000
 
 type Row = Record<string, unknown>
 
@@ -506,37 +509,50 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
     const found = findAccountPk(context, key)
     if (found === undefined && (dryRun || !state)) return 0
     const keep = new Set(listed)
-    return (dryRun ? read : write)(database, () => {
-      const accountId = found ?? accountPk(context, key)
-      const mark = database.prepare("UPDATE tracker_items SET deleted_at = ? WHERE id = ?")
-      let removed = 0
-      const marked: number[] = []
-      const issues: string[] = []
-      const keys: string[] = []
-      for (const row of database
-        .prepare(
-          "SELECT id, external_id, key_folded FROM tracker_items WHERE account_id = ? AND kind = ? AND deleted_at IS NULL " +
-            `AND synced_at < ?${scope === undefined ? "" : inScope(kind)}`,
-        )
-        .all(accountId, kind, before, ...(scope === undefined ? [] : scopeParams(kind, accountId, scope)))) {
-        if (keep.has(String(row.external_id))) continue
-        if (!dryRun) {
-          mark.run(now, Number(row.id))
-          marked.push(Number(row.id))
+    // The account's live items of the kind are read without the lock: a large account's whole list read inside the
+    // write held it for as long as the read took. Each batch checks its rows again under the lock.
+    const unlisted =
+      found === undefined
+        ? []
+        : database
+            .prepare(
+              "SELECT id, external_id FROM tracker_items WHERE account_id = ? AND kind = ? AND deleted_at IS NULL " +
+                `AND synced_at < ?${scope === undefined ? "" : inScope(kind)}`,
+            )
+            .all(found, kind, before, ...(scope === undefined ? [] : scopeParams(kind, found, scope)))
+            .filter((row) => !keep.has(String(row.external_id)))
+            .map((row) => Number(row.id))
+    if (dryRun) return unlisted.length
+    const mark = database.prepare(
+      "UPDATE tracker_items SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL AND synced_at < ? " +
+        "RETURNING external_id, key_folded",
+    )
+    let removed = 0
+    for (let at = 0; at < unlisted.length; at += UNLISTED_BATCH) {
+      write(database, () => {
+        const marked: number[] = []
+        const issues: string[] = []
+        const keys: string[] = []
+        for (const id of unlisted.slice(at, at + UNLISTED_BATCH)) {
+          const row = mark.get(now, id, before)
+          if (!row) continue
+          marked.push(id)
           if (kind === "issue") issues.push(String(row.external_id))
           if (kind === "issue" && row.key_folded) keys.push(String(row.key_folded))
         }
-        removed += 1
-      }
-      if (isChunkedTrackerKind(kind)) dropTrackerChunks(database, marked)
-      deleteComments(database, accountId, issues, now)
-      if (!dryRun) {
+        if (isChunkedTrackerKind(kind)) dropTrackerChunks(database, marked)
+        deleteComments(database, found as number, issues, now)
         relinkTrackerKeys(database, now, keys)
-        restoreListed(accountId, kind, listed, now)
-        saveStates(accountId, state)
-      }
-      return removed
+        removed += marked.length
+      })
+      letWaitersIn()
+    }
+    write(database, () => {
+      const accountId = found ?? accountPk(context, key)
+      restoreListed(accountId, kind, listed, now)
+      saveStates(accountId, state)
     })
+    return removed
   }
 
   const scopeOut = (
@@ -548,38 +564,50 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
   ) => {
     const found = findAccountPk(context, key)
     if (found === undefined && !state) return 0
-    return write(database, () => {
-      const accountId = found ?? accountPk(context, key)
-      const keys = new Set<string>()
-      const changed = (rows: Row[]) => {
-        for (const row of rows) if (row.kind === "issue" && row.key_folded) keys.add(String(row.key_folded))
-        return rows.length
-      }
-      // Reads the marked rows through their partial index, so a sync with nothing out of scope reads none.
-      let count = changed(
-        database
-          .prepare(
-            "UPDATE tracker_items SET out_of_scope_at = NULL WHERE account_id = ? AND out_of_scope_at IS NOT NULL AND " +
-              "(kind NOT IN (SELECT value FROM json_each(?)) OR coalesce(CASE kind WHEN 'team' THEN external_id " +
-              "WHEN 'comment' THEN (SELECT i.parent_id FROM tracker_items i WHERE i.account_id = " +
-              "tracker_items.account_id AND i.kind = 'issue' AND i.external_id = tracker_items.parent_id) ELSE " +
-              "parent_id END, '') NOT IN (SELECT value FROM json_each(?))) RETURNING kind, key_folded",
-          )
-          .all(accountId, JSON.stringify(kinds), JSON.stringify(out)),
+    let count = 0
+    // A container that leaves scope marks every item in it: each write marks at most `SCOPE_BATCH` of them, so a
+    // repository of many thousand issues is marked over several writes rather than one.
+    const inBatches = (sql: string, params: () => (string | number | null)[]) => {
+      if (found === undefined) return
+      const step = database.prepare(
+        `UPDATE tracker_items SET out_of_scope_at = ? WHERE id IN (SELECT id FROM tracker_items WHERE ${sql}
+          LIMIT ${SCOPE_BATCH}) RETURNING kind, key_folded`,
       )
-      // Every sync, so a row written into a container after it left (`issues create`) is marked too.
-      for (const kind of kinds) {
-        const mark = database.prepare(
-          "UPDATE tracker_items SET out_of_scope_at = ? WHERE account_id = ? AND kind = ? " +
-            `AND out_of_scope_at IS NULL${inScope(kind)} RETURNING kind, key_folded`,
-        )
-        for (const scope of out)
-          count += changed(mark.all(now, accountId, kind, ...scopeParams(kind, accountId, scope)))
+      for (;;) {
+        const rows = write(database, () => {
+          const changed = step.all(...params())
+          relinkTrackerKeys(
+            database,
+            now,
+            changed.flatMap((row) => (row.kind === "issue" && row.key_folded ? [String(row.key_folded)] : [])),
+          )
+          return changed.length
+        })
+        count += rows
+        if (rows < SCOPE_BATCH) return
+        letWaitersIn()
       }
-      relinkTrackerKeys(database, now, [...keys])
-      saveStates(accountId, state)
-      return count
-    })
+    }
+    // Reads the marked rows through their partial index, so a sync with nothing out of scope reads none.
+    inBatches(
+      "account_id = ? AND out_of_scope_at IS NOT NULL AND " +
+        "(kind NOT IN (SELECT value FROM json_each(?)) OR coalesce(CASE kind WHEN 'team' THEN external_id " +
+        "WHEN 'comment' THEN (SELECT i.parent_id FROM tracker_items i WHERE i.account_id = " +
+        "tracker_items.account_id AND i.kind = 'issue' AND i.external_id = tracker_items.parent_id) ELSE " +
+        "parent_id END, '') NOT IN (SELECT value FROM json_each(?)))",
+      () => [null, found as number, JSON.stringify(kinds), JSON.stringify(out)],
+    )
+    // Every sync, so a row written into a container after it left (`issues create`) is marked too.
+    for (const kind of kinds)
+      for (const scope of out)
+        inBatches(`account_id = ? AND kind = ? AND out_of_scope_at IS NULL${inScope(kind)}`, () => [
+          now,
+          found as number,
+          kind,
+          ...scopeParams(kind, found as number, scope),
+        ])
+    write(database, () => saveStates(found ?? accountPk(context, key), state))
+    return count
   }
 
   const list = <K extends TrackerKind>(key: AccountKey, kind: K, filter: TrackerFilter = {}) => {
