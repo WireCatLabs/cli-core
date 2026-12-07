@@ -39,17 +39,17 @@ export const changeWrites = (
   const lock = readOnlyLockOf(app, env)
   if (lock) throw readOnlyRefusal(lock, "change the write switches")
   const profileLock = envName(app, "PROFILE_LOCK")
-  if (env[profileLock])
+  if (on && env[profileLock])
     throw new CliError(
       "permission_error",
-      `this process is locked to one profile (${profileLock}) — ${setting} changes every profile`,
+      `this process is locked to one profile (${profileLock}) — turning ${setting} on lifts every profile's limit`,
     )
   if (on && (agent || agentOf(env) || !(terminal || viaOf(env) === "desktop")))
     throw new CliError(
       "permission_error",
       `only the owner turns WireCat writes on: at a terminal (\`${app.command} config set ${setting} on\`) or with ` +
         "the switch in WireCat Desktop; an agent's run, or a script without a terminal, cannot",
-      { reason: "permission.ceiling", setting },
+      { reason: "permission.owner-only" },
     )
   const path = sharedConfigPath(storePath(env), env)
   switchWrites(path, on, setting === WRITES_ALL ? undefined : app.command)

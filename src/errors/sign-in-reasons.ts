@@ -64,4 +64,5 @@ export const SIGN_IN: Entry[] = [
   ["permission.level", "permission_error", "the profile's permission level does not let this command write"],
   ["permission.ceiling", "permission_error", "the owner switched WireCat writes off, for every tool or for this one"],
   ["permission.read-only-lock", "permission_error", "the process was started read-only; whoever starts it decides"],
+  ["permission.owner-only", "permission_error", "only the owner, at a terminal or in WireCat Desktop, lifts this"],
 ]

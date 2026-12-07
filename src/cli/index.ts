@@ -783,6 +783,7 @@ export {
   type PermissionAnswer,
   readSetupAnswers,
   type SetupAnswers,
+  setupCeilingSource,
   setupPermissionCeiling,
   setupWritesSwitches,
 } from "./setup-answers.js"

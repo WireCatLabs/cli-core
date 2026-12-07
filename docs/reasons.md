@@ -426,6 +426,10 @@ headings.
 | `output.one-object` | `validation_error` | a report is one JSON object; --jsonl streams lists only |  |
 | `output.unknown-field` | `validation_error` | the answer has no field by that name |  |
 | `period.ambiguous` | `validation_error` | the period can be read more than one way |  |
+| `permission.ceiling` | `permission_error` | the owner switched WireCat writes off, for every tool or for this one |  |
+| `permission.level` | `permission_error` | the profile's permission level does not let this command write |  |
+| `permission.owner-only` | `permission_error` | only the owner, at a terminal or in WireCat Desktop, lifts this |  |
+| `permission.read-only-lock` | `permission_error` | the process was started read-only; whoever starts it decides |  |
 | `person.erase-blocked` | `validation_error` | an invoice, order, subscription or a row the person wrote still names them; change those first, nothing was deleted |  |
 | `person.from-required` | `validation_error` | say whom the identity leaves: --from person:<uid>, or person:me for the owner |  |
 | `person.no-doubt` | `not_found` | nothing about that person is in doubt; people links check lists who is |  |

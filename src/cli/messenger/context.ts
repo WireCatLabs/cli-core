@@ -20,7 +20,7 @@ import { storeKeyOf } from "../../ports/app.js"
 import type { MessengerAdapter } from "../../ports/messenger.js"
 import type { EventSink, Warn, WarningEvent } from "../../runs/events.js"
 import { FloodMemory, floodPathFor } from "../../sends/flood.js"
-import { type Asker, ceilingRefusal, guardFor, type SendGuard } from "../../sends/guard.js"
+import { type Asker, ceilingRefusal, guardFor, OWNER_RUNS_IT, type SendGuard } from "../../sends/guard.js"
 import { DEFAULT_PACE, type PaceRate, Pacer, pacePathFor } from "../../sends/pace.js"
 import { CEILING_KEY, fetchesUnder, levelFor, type PermissionKey, readKeysForCommand } from "../../sends/permissions.js"
 import { RecipientList, recipientsPathFor } from "../../sends/recipients.js"
@@ -769,7 +769,7 @@ export const refuseLocalWrite = (context: MessengerContext, command: string, per
   throw new CliError(
     level === "ask" ? "confirmation_required" : "permission_error",
     `profile ${settings.profile} does not let ${permission} write (permissions.${key} is ${level}, from the ` +
-      `${settings.permissionSources[key ?? ""] ?? "default"}); to allow it: ` +
+      `${settings.permissionSources[key ?? ""] ?? "default"}); ${OWNER_RUNS_IT}; to allow it: ` +
       `${command} ${settings.profile} config set permissions.${permission} allow`,
     level === "ask" ? { permission } : { permission, reason: "permission.level", setting: `permissions.${permission}` },
   )

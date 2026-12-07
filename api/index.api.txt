@@ -4895,6 +4895,7 @@ settingsFor · const · }, (issue: v.StrictObjectIssue) => string>, undefined>;
 settingsFor · const · }, (issue: v.StrictObjectIssue) => string>;
 settingsFor · const · permissions?: CommandPermissions | undefined;
 settingsFor · const · };
+setupCeilingSource · const · export declare const setupCeilingSource: (env?: NodeJS.ProcessEnv, command?: string) => string;
 setupCommand · const · export declare const setupCommand: (setup: import("./index.js").Setup) => import("commander").Command;
 setupPermissionCeiling · const · export declare const setupPermissionCeiling: (env?: NodeJS.ProcessEnv, command?: string) => Level | undefined;
 setupProblems · const · export declare const setupProblems: (document: unknown, { settings, v1 }?: ProblemOptions) => string[];

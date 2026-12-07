@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, expectTypeOf, it } from "vitest"
 import { levelFor } from "../sends/permissions.js"
 import { transcribeUrlAllowed } from "../speech/engine-names.js"
 import { settingsFor } from "./settings.js"
+import { readSetupAnswers, switchWrites } from "./setup-answers.js"
 
 const { changeSetting, configuredProfiles, resolveSettings } = settingsFor({
   command: "app",
@@ -278,6 +279,19 @@ describe("setup's permission answer", () => {
     expect(off.permissionSources["*"]).toBe("writes switch for app")
     const other = resolveSettings({ profile: "agent" }, { env: answered({ writes_off: ["drive"] }), configDir })
     expect(levelFor(other.permissions, "messages.send").level).toBe("allow")
+  })
+
+  it("**a broken per-tool list never lifts the owner's read only for every tool**", () => {
+    withConfig(JSON.stringify({ profiles: { agent: { permissions: { "messages.send": "allow" } } } }))
+    const env = answered({ permissions: "readonly", writes_off: "app" })
+    const { permissions, permissionSources } = resolveSettings({ profile: "agent" }, { env, configDir })
+    expect(levelFor(permissions, "messages.send").level).toBe("readonly")
+    expect(permissionSources["*"]).toBe("setup answer")
+    switchWrites(join(env.WIRECAT_CONFIG_DIR, "config.json"), false, "app")
+    expect(readSetupAnswers(join(env.WIRECAT_CONFIG_DIR, "config.json"))).toEqual({
+      permissions: "readonly",
+      writes_off: ["app"],
+    })
   })
 
   it('leaves profiles as they are for "allow"; a config file cannot write the ceiling', () => {

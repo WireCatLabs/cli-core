@@ -76,15 +76,18 @@ export const permissionCeiling = (path: string, command?: string): Level | undef
  * as `permissionCeiling`. Desktop's switches and `config set writes` read and write these.
  */
 export const writesSwitches = (path: string, command?: string): { all: boolean; tool: boolean } => {
-  let answers: SetupAnswers
+  let section: unknown
   try {
-    answers = readSetupAnswers(path)
+    section = readSharedSection(path, SECTION)
   } catch {
     return { all: true, tool: true }
   }
+  // Read apart, so a broken per-tool list cannot lift the owner's "read only" for every tool.
+  const answers = section !== null && typeof section === "object" ? (section as Record<string, unknown>) : {}
+  const off = Array.isArray(answers.writes_off) ? answers.writes_off : []
   return {
     all: answers.permissions !== "readonly",
-    tool: command === undefined || !(answers.writes_off ?? []).includes(command),
+    tool: command === undefined || !off.includes(command),
   }
 }
 
@@ -92,24 +95,31 @@ export const writesSwitches = (path: string, command?: string): { all: boolean; 
 export const ceilingSource = (path: string, command?: string): string =>
   writesSwitches(path, command).all ? `writes switch for ${command}` : "setup answer"
 
-/** Turns writes on or off for every tool (`command` left out) or for one. */
+/** Keeps what the switches do not own, and drops only a broken value of the switch it writes. */
 export const switchWrites = (path: string, on: boolean, command?: string): void => {
+  const section = readSharedSection(path, SECTION)
+  const kept =
+    section !== null && typeof section === "object" && !Array.isArray(section)
+      ? (section as Record<string, unknown>)
+      : {}
   if (command === undefined) {
-    writeSetupAnswers(path, { permissions: on ? "allow" : "readonly" })
+    writeSharedSection(path, SECTION, { ...kept, permissions: on ? "allow" : "readonly" })
     return
   }
-  let off: string[] = []
-  try {
-    off = readSetupAnswers(path).writes_off ?? []
-  } catch {}
+  const off = Array.isArray(kept.writes_off)
+    ? kept.writes_off.filter((tool): tool is string => typeof tool === "string")
+    : []
   const next = on ? off.filter((tool) => tool !== command) : [...new Set([...off, command])]
-  writeSetupAnswers(path, { writes_off: next })
+  writeSharedSection(path, SECTION, { ...kept, writes_off: next })
 }
 
 /** `permissionCeiling` of this machine's shared config, for a tool that keeps its own levels: add it as `CEILING_KEY`. */
 export const setupPermissionCeiling = (env: NodeJS.ProcessEnv = process.env, command?: string): Level | undefined =>
   permissionCeiling(sharedConfigPath(storePath(env), env), command)
 
-/** `writesSwitches` of this machine's shared config. */
 export const setupWritesSwitches = (env: NodeJS.ProcessEnv = process.env, command?: string) =>
   writesSwitches(sharedConfigPath(storePath(env), env), command)
+
+/** For a tool that adds the ceiling itself: pass it to `ceilingRefusal`, so the refusal names the switch that is off. */
+export const setupCeilingSource = (env: NodeJS.ProcessEnv = process.env, command?: string): string =>
+  ceilingSource(sharedConfigPath(storePath(env), env), command)

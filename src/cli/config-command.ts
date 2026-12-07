@@ -159,7 +159,7 @@ export const configCommand = upkeepCommand(
           const environment = environmentOf(this)
           const changed = changeWrites(app, env, setting, action === "set" ? String(given) : undefined, {
             agent: environment.agent !== undefined,
-            terminal: environment.streams ? environment.tty === true : process.stdin.isTTY === true,
+            terminal: environment.tty ?? process.stdin.isTTY === true,
           })
           renderAnswer(this, context, itemOf(changed.result))
           renderer.note(changed.note)

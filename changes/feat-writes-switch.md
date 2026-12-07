@@ -9,7 +9,7 @@
   the shared config file, which older tools ignore. Tools with their own levels pass their name:
   `setupPermissionCeiling(env, command)`, `setupWritesSwitches`, `writesState`, `changeWrites`, `writesRows`.
 
-### Changed
+### Changed — may break callers
 
 - **A refused write names its fix.** A permission level, a write switch and the read-only lock refuse with the
   reasons `permission.level`, `permission.ceiling` and `permission.read-only-lock`. The message holds the line the
@@ -17,3 +17,5 @@
   on`), and says an agent shows it and does not run it. `permission.level` and `permission.ceiling` also carry a
   `next` step (`permission.allow`, `permission.writes-on`), never `safe_to_auto_execute`. The ceiling refusal no
   longer sends the owner to `setup`. The MCP instructions tell an agent to show that line to the owner word for word.
+  A caller that matched the old refusal text sees new words before `to allow it:`; the line after it is unchanged.
+  Turning a write switch on from an agent's run is refused with `permission.owner-only`.
