@@ -1027,8 +1027,11 @@ const failed = (
     ...(effects ? { effects } : {}),
   })
   const { next: _named, ...said } = built.error
+  // The setting a permission refusal names stays out of the printed details, whose shape callers compare whole.
+  const setting = failure instanceof CliError ? failure.details.setting : undefined
   const steps = failureSteps(program, {
     ...built.error,
+    ...(typeof setting === "string" ? { details: { ...built.error.details, setting } } : {}),
     next: [...(built.error.next ?? []), ...hints, ...budgetSteps(program, path, failure)],
   })
   const object: typeof built = { ...built, error: { ...said, ...(steps.length > 0 ? { next: steps } : {}) } }

@@ -139,6 +139,4 @@ export const MESSENGER_CHANGE_REFUSAL = "send, react, change chats or change the
 
 /** The one wording for a write `<PREFIX>_READ_ONLY` stops: `what` finishes "it cannot …". */
 export const readOnlyRefusal = (lock: string, what: string): CliError =>
-  new CliError("permission_error", `this process is read-only (${lock}) — it cannot ${what}`, {
-    reason: "permission.read-only-lock",
-  })
+  new CliError("permission_error", `this process is read-only (${lock}) — it cannot ${what}`)

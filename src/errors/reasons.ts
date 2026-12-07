@@ -946,7 +946,6 @@ export const DETAILS = [
   "script",
   "sent",
   "sent_count",
-  "setting",
   "settlement_failed",
   "span",
   "sqlite",
