@@ -5,6 +5,37 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.16.5 — 07.12.2026
+
+### Added
+
+- **gthb and slk are WireCat tools.** `@wirecat/github-cli` (`gthb`) and `@wirecat/slack-cli` (`slk`) are in
+  `WIRECAT_TOOLS`: the "Works with" line and the first run's list of other tools name them, and no other tool sends a
+  file from their folders, where their GitHub and Slack tokens may be kept.
+
+### Fixed
+
+- **A long document's snippet shows the row that holds the asked word, not the header rows.** When the best chunk by
+  meaning held as many asked words as a line further down, the chunk won, and a sheet whose name stands on every row
+  showed its header rows instead of the row with the value ("Discount; B: Renewal quote; C: 15"). Asked words now
+  count by how few lines of the record hold them, so a rare word (the discount) outweighs the sheet's name.
+- **`search all` no longer holds back a hit for hits that show fewer of the asked words close together.** A kind past
+  its share of a block of ten waited for any other kind near its cosine: a one-line message saying "camp credit" fell
+  from 6th to 11th behind card payments to a camp and payment notices with the two words a paragraph apart. A hit now
+  waits only for one that shows at least as many asked words within a short line of each other.
+- **One sender's mails under one subject take at most two lines of a block of ten** while other hits are near: a run
+  of "Your payment summary" notices took up to seven of twenty lines. The rest move down the page, not off it.
+- **No black console windows flash on Windows.** Every program a tool starts (PowerShell for schedules and
+  notifications, the embedding and model processes, ffmpeg, sqlite3, a background server, a schedule's command) now
+  starts with `windowsHide`. Started without a console of its own, as WireCat Desktop starts every tool, each of them
+  opened a console window for a moment. A test fails when a new start leaves `windowsHide` out.
+- **A schedule's Task Scheduler task starts node hidden.** The task runs `wscript.exe` with a small JScript launcher
+  (`%LOCALAPPDATA%\<app>\run-hidden.js`) that starts the command with a hidden window, so a sync every few minutes no
+  longer opens a console window at each run. A task registered by an older version moves to the launcher at its next
+  run.
+- **`search all` is faster on long lists.** It counted the asked words close together in every hit of every source;
+  it now counts them only in the first 30, the only hits whose order it rearranges.
+
 ## 3.16.4 — 07.12.2026
 
 ### Fixed
