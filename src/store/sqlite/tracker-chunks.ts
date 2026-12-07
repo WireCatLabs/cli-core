@@ -1,5 +1,6 @@
 import { CHUNK_CHARS, chunkHash, splitText } from "../../conversations/chunks.js"
 import { type CacheDatabase, isQueryOnly } from "../driver.js"
+import { dropGoneChunks } from "./gone-chunks.js"
 import { noteIndexText } from "./index-text.js"
 import { backfillByBytes, write } from "./transaction.js"
 import { dropUnusedVectors, searchIndex } from "./vector-index.js"
@@ -159,17 +160,10 @@ export const refreshTrackerChunks = (
   until: () => boolean = () => false,
 ): { dropped: number; added: number; left: boolean } => {
   if (isQueryOnly(database)) return { dropped: 0, added: 0, left: false }
-  const dropped = write(database, () => {
-    const gone = database
-      .prepare(
-        `DELETE FROM chunks WHERE chunkable_type = '${TRACKER_CHUNK}' AND NOT EXISTS (SELECT 1 FROM tracker_items t
-          WHERE t.id = chunkable_id AND t.deleted_at IS NULL AND t.kind IN ${CHUNKED_SQL})
-          RETURNING content_hash AS hash`,
-      )
-      .all()
-      .map(({ hash }) => String(hash))
-    dropUnusedVectors(database, gone)
-    return gone.length
+  const dropped = dropGoneChunks(database, {
+    type: TRACKER_CHUNK,
+    live: `EXISTS (SELECT 1 FROM tracker_items t WHERE t.id = k.chunkable_id AND t.deleted_at IS NULL
+      AND t.kind IN ${CHUNKED_SQL})`,
   })
   const chunk = trackerChunkWriter(database)
   let added = 0

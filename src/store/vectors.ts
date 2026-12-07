@@ -149,6 +149,7 @@ export const accountVectorsOver = (context: StoreContext, mail: () => MailStore)
       const chatKey = chatKeyOf(key, chatId)
       if (accountPk === undefined || chatKey === undefined) return
       write(database, () => imageChunks.saveImageChunks(context, accountPk, chatKey, chunks, keep))
+      imageChunks.dropGoneImageChunks(context, accountPk)
     },
 
     nearestImages: async (key, { chatId, model, since, limit, query }) => {
@@ -208,6 +209,7 @@ export const accountVectorsOver = (context: StoreContext, mail: () => MailStore)
         )
         imageChunks.savePictureChunks(context, accountPk, pictures)
       })
+      imageChunks.dropGonePictureChunks(context, accountPk)
     },
 
     nearestPictures: async (key, { chatId, model, since, limit, query }) => {
@@ -241,25 +243,25 @@ export const accountVectorsOver = (context: StoreContext, mail: () => MailStore)
     saveMessageVectors: async (key, model, dims, messages) => {
       const accountPk = findAccountPk(key)
       if (accountPk === undefined) return
-      write(database, () => {
-        vectors.saveVectors(
-          context,
-          model,
-          dims,
-          messages.map(({ hash, vector }) => ({ hash, vector })),
-        )
-        messageChunks.saveMessageChunks(context, accountPk, messages)
-      })
+      write(
+        database,
+        () => {
+          vectors.saveVectors(
+            context,
+            model,
+            dims,
+            messages.map(({ hash, vector }) => ({ hash, vector })),
+          )
+          messageChunks.saveMessageChunks(context, accountPk, messages)
+        },
+        { rebuildable: true },
+      )
     },
 
     dropGoneMessages: async (key) => {
       const accountPk = findAccountPk(key)
       if (accountPk === undefined) return 0
-      let dropped = 0
-      write(database, () => {
-        dropped = messageChunks.dropGoneMessageChunks(context, accountPk)
-      })
-      return dropped
+      return messageChunks.dropGoneMessageChunks(context, accountPk)
     },
 
     hasMessageVectors: async (key, model) => {
@@ -431,7 +433,7 @@ export const accountVectorsOver = (context: StoreContext, mail: () => MailStore)
 export const vectorsStoreOver = (context: StoreContext, keyed: AccountVectors): VectorsStore => ({
   ...keyed,
   saveVectors: async (model, dims, rows) => {
-    write(context.database, () => vectors.saveVectors(context, model, dims, rows))
+    write(context.database, () => vectors.saveVectors(context, model, dims, rows), { rebuildable: true })
   },
   embeddedHashes: async (model, hashes) => imageChunks.embeddedHashes(context, model, hashes),
   vectorCounts: async (models) => vectors.vectorCounts(context, models),

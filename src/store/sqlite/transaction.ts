@@ -58,7 +58,7 @@ const CALLER_FRAMES = 4
  * `reportHold` itself.
  */
 const stackBelow = (entry: (...args: never[]) => unknown): string | undefined => {
-  if (!process.env.WIRECAT_LOCK_SLOW_MS) return undefined
+  if (!process.env.WIRECAT_LOCK_SLOW_MS && watchers.size === 0) return undefined
   const target: { stack?: string } = {}
   Error.captureStackTrace(target, entry)
   return target.stack
@@ -104,6 +104,23 @@ const reportHold = (hold: Hold | undefined, outcome: "commit" | "rollback" | "bu
     process.stderr.write(`${parts.join(", ")}: ${callerOf(hold.stack)}\n`)
   } catch {}
 }
+
+/** One committed outermost write: the rows it changed, triggers' rows included, and how long it held the lock. */
+export type WriteSeen = { rows: number; heldMs: number; caller: string }
+
+const watchers = new Set<(seen: WriteSeen) => void>()
+
+/**
+ * Calls `watcher` after each outermost write commits, until the returned function is called. A test over a large store
+ * uses it to fail any write whose rows grow with the store: one such write held the lock 13 s on a 5.5 GB store.
+ */
+export const watchWrites = (watcher: (seen: WriteSeen) => void): (() => void) => {
+  watchers.add(watcher)
+  return () => void watchers.delete(watcher)
+}
+
+const totalChanges = (database: CacheDatabase): number =>
+  Number(Object.values(database.prepare("SELECT total_changes()").get() ?? {})[0])
 
 const rehearsal = new AsyncLocalStorage<CacheDatabase>()
 
@@ -168,8 +185,33 @@ const connectionOf = (database: CacheDatabase): Connection => {
 export const write = <T>(
   database: CacheDatabase,
   body: () => T,
-  { beforeCommit }: { beforeCommit?: () => void } = {},
-) => transact(database, body, true, stackBelow(write), beforeCommit)
+  { beforeCommit, rebuildable }: { beforeCommit?: () => void; rebuildable?: boolean } = {},
+) => {
+  const stack = stackBelow(write)
+  const restore = rebuildable && connectionOf(database).depth === 0 ? syncOnlyAtCheckpoint(database) : undefined
+  try {
+    return transact(database, body, true, stack, beforeCommit)
+  } finally {
+    // A failed restore must not take the place of the error that ended the write.
+    try {
+      restore?.()
+    } catch {}
+  }
+}
+
+/**
+ * For a `rebuildable` write, one whose rows the next run computes again (vectors, chunks): `synchronous = NORMAL` until
+ * it commits. With the default FULL, `COMMIT` syncs the WAL to disk while it still holds the write lock; on a busy disk
+ * that took up to 2.7 s, and another process waited 4.4 s for the lock (cli-testing performance/store/lock-hold/
+ * commit-under-lock). With NORMAL the WAL is synced at the next checkpoint, which runs without the lock. A power loss
+ * may then lose the last such writes, never the store's consistency. The next FULL commit syncs them with its own.
+ */
+const syncOnlyAtCheckpoint = (database: CacheDatabase): (() => void) | undefined => {
+  const level = Number(Object.values(database.prepare("PRAGMA synchronous").get() ?? {})[0])
+  if (!(level > 1)) return undefined
+  database.exec("PRAGMA synchronous = NORMAL")
+  return () => database.exec(`PRAGMA synchronous = ${level}`)
+}
 
 /**
  * A write to tables that queue no derived work, in a loop that budgets its lock time or reports what it did: a fill,
@@ -187,6 +229,17 @@ const BATCH_PAUSE_MS = 2
  * loop that begins again at once leaves it a gap of microseconds, so it waits out its 5 s however short each write is.
  */
 export const letWaitersIn = (): void => void Atomics.wait(pause, 0, 0, BATCH_PAUSE_MS)
+
+/**
+ * Throws when a loop of short writes starts inside another write: its writes would become savepoints of that one, all
+ * under one lock, and each pause between them would hold it too. A dry run holds the lock for its whole run anyway.
+ */
+export const assertOutsideWrite = (database: CacheDatabase): void => {
+  const connection = connectionOf(database)
+  // Inside a read, the first write of the loop refuses itself.
+  if (connection.depth > 0 && !connection.reading && rehearsal.getStore() !== database)
+    throw new Error("a write in batches cannot run inside another write")
+}
 
 /** Text one write of a backfill may cut into chunks: a page of 200 long rows held the lock for seconds. */
 export const WRITE_TEXT_BYTES = 1024 * 1024
@@ -243,7 +296,9 @@ export const backfillByBytes = (
     found = found.slice(taken.length)
     const more = found.length > 0 || full
     const lastId = Number(last.id)
-    write(database, () => handle(rows.all(JSON.stringify(taken.map(({ id }) => Number(id)))), { more, lastId }))
+    write(database, () => handle(rows.all(JSON.stringify(taken.map(({ id }) => Number(id)))), { more, lastId }), {
+      rebuildable: true,
+    })
     if (!more) return false
     cursor = lastId
     letWaitersIn()
@@ -270,6 +325,7 @@ const transact = <T>(
     throw error
   }
   if (hold) hold.began = hold.at = performance.now()
+  const watched = outer && watchers.size > 0 ? { rows: totalChanges(database), began: performance.now() } : undefined
   if (outer) droppedWrites(database)
   else database.exec(`SAVEPOINT ${name}`)
   connection.depth += 1
@@ -293,6 +349,14 @@ const transact = <T>(
     // (https://www.sqlite.org/c3ref/wal_hook.html): a long commit part may not have kept anyone waiting.
     lap(hold, "commit")
     if (outer) committedWrites(database)
+    if (watched) {
+      const seen = {
+        rows: totalChanges(database) - watched.rows,
+        heldMs: performance.now() - watched.began,
+        caller: callerOf(stack),
+      }
+      for (const watcher of watchers) watcher(seen)
+    }
     if (hold) connection.released = hold.at
     reportHold(hold, "commit")
     // A write that had to wait has others waiting behind it, and its caller's next write would begin before they see

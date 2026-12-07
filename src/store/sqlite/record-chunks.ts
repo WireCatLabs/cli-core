@@ -1,6 +1,7 @@
 import { CHUNK_CHARS, chunkHash } from "../../conversations/chunks.js"
 import { moneyLabel } from "../../domain/money.js"
 import type { CacheDatabase } from "../driver.js"
+import { dropGoneChunks } from "./gone-chunks.js"
 import type { StoreContext } from "./open.js"
 import { write } from "./transaction.js"
 import { dropUnusedVectors } from "./vector-index.js"
@@ -79,6 +80,15 @@ const LIVE_IDS: Record<ChunkedRecordKind, string> = {
   person: "SELECT id FROM persons WHERE owner = 0 AND name IS NOT NULL",
 }
 
+/** The same rows as `LIVE_IDS`, asked of one chunk `k`: a lookup by key rather than a list of every live id. */
+const LIVE_OWNER: Record<ChunkedRecordKind, string> = {
+  payment: "SELECT 1 FROM payments x WHERE x.id = k.chunkable_id AND x.deleted_at IS NULL AND x.review <> 'rejected'",
+  transaction:
+    "SELECT 1 FROM financial_transactions x WHERE x.id = k.chunkable_id AND x.deleted_at IS NULL AND x.review <> 'rejected'",
+  task: "SELECT 1 FROM tasks x WHERE x.id = k.chunkable_id AND x.deleted_at IS NULL",
+  person: "SELECT 1 FROM persons x WHERE x.id = k.chunkable_id AND x.owner = 0 AND x.name IS NOT NULL",
+}
+
 const KINDS = Object.keys(RECORD_CHUNK_TYPES) as ChunkedRecordKind[]
 
 const given = (value: unknown): string | undefined =>
@@ -149,20 +159,12 @@ const occurredOf = (kind: ChunkedRecordKind, row: Row): number => {
 }
 
 /**
- * Inside the caller's write: drops the chunks of records gone, deleted or rejected, with the vectors nothing else
- * uses. No trigger does it: these chunks are cut when they are embedded.
+ * Drops the chunks of records gone, deleted or rejected, with the vectors nothing else uses. No trigger does it: these
+ * chunks are cut when they are embedded.
  */
 const dropGone = (database: CacheDatabase): void => {
-  const released: string[] = []
   for (const kind of KINDS)
-    for (const row of database
-      .prepare(
-        `DELETE FROM chunks WHERE chunkable_type = '${RECORD_CHUNK_TYPES[kind]}' ` +
-          `AND chunkable_id NOT IN (${LIVE_IDS[kind]}) RETURNING content_hash AS hash`,
-      )
-      .all())
-      released.push(String(row.hash))
-  dropUnusedVectors(database, released)
+    dropGoneChunks(database, { type: RECORD_CHUNK_TYPES[kind], live: `EXISTS (${LIVE_OWNER[kind]})` })
 }
 
 /**
@@ -175,7 +177,7 @@ export const recordsToEmbed = (
   limit: number,
 ): { items: RecordToEmbed[]; total: number } => {
   const { database } = context
-  write(database, () => dropGone(database))
+  dropGone(database)
   const items: RecordToEmbed[] = []
   let total = 0
   for (const kind of KINDS) {
@@ -211,33 +213,37 @@ export const saveRecordVectors = (
   records: (Omit<RecordToEmbed, "text"> & { length: number; vector: Float32Array })[],
 ): void => {
   const { database, now } = context
-  write(database, () => {
-    saveVectors(
-      context,
-      model,
-      dims,
-      records.map(({ hash, vector }) => ({ hash, vector })),
-    )
-    const at = now()
-    const old = database.prepare(
-      "SELECT content_hash AS hash FROM chunks WHERE chunkable_type = ? AND chunkable_id = ? AND position = 0",
-    )
-    const drop = database.prepare("DELETE FROM chunks WHERE chunkable_type = ? AND chunkable_id = ?")
-    const insert = database.prepare(
-      "INSERT INTO chunks (chunkable_type, chunkable_id, position, start_offset, end_offset, content_hash, scope, " +
-        "account_id, occurred_at, created_at, updated_at) VALUES (?, ?, 0, 0, ?, ?, NULL, NULL, ?, ?, ?)",
-    )
-    const released: string[] = []
-    for (const { kind, id, hash, length, occurredAt } of records) {
-      const type = RECORD_CHUNK_TYPES[kind]
-      const held = old.get(type, id)
-      if (held?.hash === hash) continue
-      if (held) released.push(String(held.hash))
-      drop.run(type, id)
-      insert.run(type, id, length, hash, occurredAt, at, at)
-    }
-    dropUnusedVectors(database, released)
-  })
+  write(
+    database,
+    () => {
+      saveVectors(
+        context,
+        model,
+        dims,
+        records.map(({ hash, vector }) => ({ hash, vector })),
+      )
+      const at = now()
+      const old = database.prepare(
+        "SELECT content_hash AS hash FROM chunks WHERE chunkable_type = ? AND chunkable_id = ? AND position = 0",
+      )
+      const drop = database.prepare("DELETE FROM chunks WHERE chunkable_type = ? AND chunkable_id = ?")
+      const insert = database.prepare(
+        "INSERT INTO chunks (chunkable_type, chunkable_id, position, start_offset, end_offset, content_hash, scope, " +
+          "account_id, occurred_at, created_at, updated_at) VALUES (?, ?, 0, 0, ?, ?, NULL, NULL, ?, ?, ?)",
+      )
+      const released: string[] = []
+      for (const { kind, id, hash, length, occurredAt } of records) {
+        const type = RECORD_CHUNK_TYPES[kind]
+        const held = old.get(type, id)
+        if (held?.hash === hash) continue
+        if (held) released.push(String(held.hash))
+        drop.run(type, id)
+        insert.run(type, id, length, hash, occurredAt, at, at)
+      }
+      dropUnusedVectors(database, released)
+    },
+    { rebuildable: true },
+  )
 }
 
 /** Whether any record of these kinds has a vector of `model`. */

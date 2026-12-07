@@ -181,11 +181,24 @@ export const knownPeople = (database: CacheDatabase): KnownPerson[] => {
   return [...people.values()]
 }
 
+// `outgoing` is a flag: 0, 1 or unknown.
+const OUTGOING = ["outgoing = 0", "outgoing = 1", "outgoing IS NULL"]
+
+/**
+ * The chat's senders, one seek each in `messages_by_chat_id_outgoing_sender_identity_id` per `outgoing` value: reading
+ * every message of a large chat took seconds, inside the write that saved a page of it.
+ */
+const SENDERS = OUTGOING.map(
+  (outgoing, n) =>
+    `s${n}(id) AS (SELECT -1 UNION ALL SELECT (SELECT min(sender_identity_id) FROM messages ` +
+    `WHERE chat_id = ?1 AND ${outgoing} AND sender_identity_id > s${n}.id) FROM s${n} WHERE s${n}.id IS NOT NULL)`,
+).join(", ")
+
 /** Who wrote in a chat, as people: a name alone is linked by rule only to someone the chat already holds. */
 export const participants = (database: CacheDatabase) => {
   const query = database.prepare(
-    "SELECT DISTINCT l.person_id FROM messages m JOIN identity_links l ON l.identity_id = m.sender_identity_id " +
-      "WHERE m.chat_id = ?",
+    `WITH RECURSIVE ${SENDERS} SELECT DISTINCT l.person_id FROM identity_links l WHERE l.identity_id IN ` +
+      `(${OUTGOING.map((_, n) => `SELECT id FROM s${n}`).join(" UNION ")})`,
   )
   const cached = new Map<number, Set<number>>()
   return (chat: number): Set<number> => {

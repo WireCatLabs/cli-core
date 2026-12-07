@@ -6,7 +6,7 @@ import { accountPk, findAccountPk } from "./accounts.js"
 import { SOURCE, TABLES } from "./crm-rows.js"
 import type { CrmStageMove } from "./crm-settings.js"
 import type { StoreContext } from "./open.js"
-import { write } from "./transaction.js"
+import { assertOutsideWrite, letWaitersIn, write } from "./transaction.js"
 
 export const STAGE_ENTRY_RECORD = "crm.stage-entry"
 
@@ -15,6 +15,7 @@ export const STAGE_ENTRY_DAYS = 90
 /** A stage entered longer ago than this opens no task: the copy missed the deal for more than a sync or two. */
 const STAGE_TASK_DAYS = 7
 const DAY = 86_400_000
+const EXPIRE_BATCH = 500
 const SECOND = 1000
 
 /** One stage a deal or lead entered, from the CRM's own history (`exact`) or from the copy's diffs between syncs. */
@@ -162,24 +163,39 @@ export const crmStageEntriesOver = (context: StoreContext) => {
     })
 
   /** Entries no stored row has claimed for `STAGE_ENTRY_DAYS`: their deal is outside the copy for good. */
-  const expire = (key: AccountKey): number =>
-    write(database, () => {
-      const accountId = findAccountPk(context, key)
-      if (accountId === undefined) return 0
-      const at = now()
-      return database
-        .prepare(
-          "UPDATE records SET deleted_at = ? WHERE account_id = ? AND type = ? AND deleted_at IS NULL " +
-            "AND json_extract(fields, '$.handled') IS NULL AND json_extract(fields, '$.at') < ? " +
-            "AND NOT EXISTS (SELECT 1 FROM record_relations rr JOIN deals d ON rr.target_type = 'deal' " +
-            "AND d.account_id = records.account_id AND d.external_id = rr.target_external_id " +
-            "WHERE rr.record_id = records.id) " +
-            "AND NOT EXISTS (SELECT 1 FROM record_relations rr JOIN leads l ON rr.target_type = 'lead' " +
-            "AND l.account_id = records.account_id AND l.external_id = rr.target_external_id " +
-            "WHERE rr.record_id = records.id)",
-        )
-        .run(at, accountId, STAGE_ENTRY_RECORD, at - STAGE_ENTRY_DAYS * DAY).changes
-    })
+  const expire = (key: AccountKey): number => {
+    assertOutsideWrite(database)
+    const accountId = findAccountPk(context, key)
+    if (accountId === undefined) return 0
+    const at = now()
+    const expired =
+      "account_id = ? AND type = ? AND deleted_at IS NULL " +
+      "AND json_extract(fields, '$.handled') IS NULL AND json_extract(fields, '$.at') < ? " +
+      "AND NOT EXISTS (SELECT 1 FROM record_relations rr JOIN deals d ON rr.target_type = 'deal' " +
+      "AND d.account_id = records.account_id AND d.external_id = rr.target_external_id " +
+      "WHERE rr.record_id = records.id) " +
+      "AND NOT EXISTS (SELECT 1 FROM record_relations rr JOIN leads l ON rr.target_type = 'lead' " +
+      "AND l.account_id = records.account_id AND l.external_id = rr.target_external_id " +
+      "WHERE rr.record_id = records.id)"
+    const params = [accountId, STAGE_ENTRY_RECORD, at - STAGE_ENTRY_DAYS * DAY] as const
+    // Found without the lock, every entry of the account read; each batch is checked again under it.
+    const ids = database
+      .prepare(`SELECT id FROM records WHERE ${expired}`)
+      .all(...params)
+      .map(({ id }) => Number(id))
+    const mark = database.prepare(
+      `UPDATE records SET deleted_at = ? WHERE id IN (SELECT value FROM json_each(?)) AND ${expired}`,
+    )
+    let count = 0
+    for (let from = 0; from < ids.length; from += EXPIRE_BATCH) {
+      count += write(
+        database,
+        () => mark.run(at, JSON.stringify(ids.slice(from, from + EXPIRE_BATCH)), ...params).changes,
+      )
+      letWaitersIn()
+    }
+    return count
+  }
 
   return { save, pending, handled, expire }
 }

@@ -1,4 +1,5 @@
 import { sql } from "./drizzle/core.js"
+import { dropGoneChunks } from "./gone-chunks.js"
 import type { StoreContext } from "./open.js"
 import { dropUnusedVectors, searchIndex } from "./vector-index.js"
 import { dot } from "./vectors.js"
@@ -75,17 +76,12 @@ export const saveMessageChunks = (
  * Drops the chunks of the account's messages that are gone, deleted or emptied, with the vectors nothing else
  * uses: no trigger does it for messages, and a deleted message keeps no trace of its text.
  */
-export const dropGoneMessageChunks = (context: StoreContext, accountPk: number): number => {
-  const gone = sql`chunkable_type = 'message' AND account_id = ${accountPk} AND NOT EXISTS (SELECT 1 FROM messages m
-    WHERE m.id = chunkable_id AND m.deleted_at IS NULL AND trim(m.text) <> '')`
-  const dropped = context.orm.all<{ hash: string }>(sql`SELECT content_hash AS hash FROM chunks WHERE ${gone}`)
-  context.orm.run(sql`DELETE FROM chunks WHERE ${gone}`)
-  dropUnusedVectors(
-    context.database,
-    dropped.map(({ hash }) => hash),
-  )
-  return dropped.length
-}
+export const dropGoneMessageChunks = ({ database }: StoreContext, accountPk: number): number =>
+  dropGoneChunks(database, {
+    type: "message",
+    live: "EXISTS (SELECT 1 FROM messages m WHERE m.id = k.chunkable_id AND m.deleted_at IS NULL AND trim(m.text) <> '')",
+    where: `k.account_id = ${Number(accountPk)}`,
+  })
 
 /** Whether any message of the account has a vector of `model`. */
 export const hasMessageVectors = ({ orm }: StoreContext, accountPk: number, model: string): boolean =>

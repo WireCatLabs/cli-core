@@ -5,6 +5,7 @@ import type { AccountKey } from "../types.js"
 import { findAccountPk } from "./accounts.js"
 import { type CopyViewer, viewerSql } from "./copy-viewer.js"
 import { TABLES } from "./crm-rows.js"
+import { dropGoneChunks } from "./gone-chunks.js"
 import { noteIndexText } from "./index-text.js"
 import type { StoreContext } from "./open.js"
 import { backfillByBytes, write } from "./transaction.js"
@@ -152,17 +153,10 @@ export const refreshCrmActivityChunks = (
   until: () => boolean = () => false,
 ): { dropped: number; added: number; left: boolean } => {
   if (isQueryOnly(database)) return { dropped: 0, added: 0, left: false }
-  const dropped = write(database, () => {
-    const gone = database
-      .prepare(
-        `DELETE FROM chunks WHERE chunkable_type = '${CRM_ACTIVITY_CHUNK}' AND NOT EXISTS (SELECT 1 FROM records r
-          WHERE r.id = chunkable_id AND r.type = '${ACTIVITY_RECORD}' AND r.deleted_at IS NULL)
-          RETURNING content_hash AS hash`,
-      )
-      .all()
-      .map(({ hash }) => String(hash))
-    dropUnusedVectors(database, gone)
-    return gone.length
+  const dropped = dropGoneChunks(database, {
+    type: CRM_ACTIVITY_CHUNK,
+    live: `EXISTS (SELECT 1 FROM records r WHERE r.id = k.chunkable_id AND r.type = '${ACTIVITY_RECORD}'
+      AND r.deleted_at IS NULL)`,
   })
   const chunk = crmActivityChunkWriter(database)
   // An activity too short to embed never gets a chunk: reading it again at every embed would find nothing.
