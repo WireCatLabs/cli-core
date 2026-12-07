@@ -3,7 +3,8 @@
 **Status: the tables (store version 83, G4-1), the port and source kit, `store.code` and `syncCode` with its contract
 are built (G4-3); search by words, the `code` lane of `search all`, `code:` refs, the `search`/`show` command kit and
 the lists of changes, revisions and releases with their query fields are built (part of G4-5); meaning search, the
-other query fields, the other reads and mentions are design.** Each part's implementation notes below say what was
+other query fields, the other reads and mentions are design; [writes](#writes) to a change's conversation, review
+threads, status, labels and assignees are built.** Each part's implementation notes below say what was
 built and where it departs from this page:
 [G4-1](#implementation-notes-g4-1), [port and kit](#implementation-notes-port-and-kit),
 [store writer](#implementation-notes-store-writer-and-reads), [sync engine](#implementation-notes-sync-engine),
@@ -977,6 +978,40 @@ the provider registry: cli-base cannot import cli-core, and a registry entry's `
 not what a CLI syncs. For `code` it requires `codeSourceContract` and `codeSyncContract` once the installed cli-core
 exports them from `@wirecat/cli-core/code/testing` or `/testing`, so a CLI built before the code domain is not held
 back. github-cli's DESIGN.md says `- **Kinds:** tracker, documents, code`.
+
+## Writes
+
+A code host CLI that passes `writes` to `addCodeCommands` gets, for each write its `CodeWriter` takes
+(`src/code/writer.ts`), a command under its word for a change: `<many> comments create <change> --text` (`comment`),
+`<many> comments reply <change> <comment> --text` (`reply`) and `<many> update <change>` (`update`, with `--status open`
+or `closed`, `--add-label`, `--remove-label`, `--add-assignee`, `--remove-assignee`, each repeatable). They run
+`commentCodeChange`, `replyCodeComment` and `updateCodeChange` (`src/code/writes.ts`) over the `CodeWrites` the open
+profile's `CodeRun.codeWrites(command)` builds: the writer, the app and the profile's levels. There is no merge, no
+review verdict and no line comment that names a commit and a position: a CLI cannot mount them from here.
+
+- **Off by default.** Each write checks its command path, `<many>.comments.create`, `<many>.comments.reply` or
+  `<many>.update` (`codeWriteKeys`), through the profile's guard (`profileWrite` in `src/sends/profile-writes.ts`,
+  shared with the tracker's writes). Each is `deny` built in (`codeWriteDefaults`): every one notifies the people on
+  the change (WC-PERM-22). Built-in levels only tighten (WC-PERM-7), so a broad `pulls: allow` keeps them denied; the
+  owner turns one on with its own key (`config set permissions.pulls.comments.create ask`). At `ask` a terminal asks
+  once and a run without one needs `--yes`; over MCP `ask` goes ahead (WC-MCP-7), so `deny` is what stops an agent.
+- **Targets from the copy only.** `<change>` is `owner/name#n` or the change's `code:` ref, found in the copy; a change
+  the copy does not hold is refused with the hint to sync, so a write never reaches a repository the profile does not
+  copy. A reply names the external id `<many> show` prints of the line comment that starts the thread; a reply to a
+  reply is refused with the thread's first comment as `thread`, and a conversation comment, which has no thread, is
+  refused too.
+- **Refused before any request**, `validation_error` with `sent: false`: an empty comment, a status other than open or
+  closed, a merged change's status, a name both added and taken away, an update with nothing to change. Whether a
+  change is already open or closed is left to the host: the copy may be older than the host.
+- **Journal and repeats.** The write's journal line carries the answer's `operation_id`. No write is retried: a lost
+  answer is `outcome_unknown`, and the owner syncs and looks at the change before writing again. A writer error with
+  `sent: true` (the host made the write in part, such as a label it dropped without saying) tells the owner to sync and
+  not to write again.
+- **The answer** is the change's repository, number, title and status (after an update, the labels and assignees the
+  host answered), or the comment's external id, body and address, with the host's fields named in `untrusted`. The
+  copy has it after the next sync.
+- **`--dry-run`** finds the target in the copy as the write does, sends nothing, and shows `plan` with the target, the
+  changes and `refused_by` when the profile's level refuses the key.
 
 ## Identities and people
 

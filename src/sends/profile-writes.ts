@@ -1,8 +1,9 @@
-import { CliError } from "@wirecat/cli-base"
+import { CliError, isCliError } from "@wirecat/cli-base"
 import { type AppIdentity, envName } from "../ports/app.js"
 import { profilesHere } from "../ports/profiles.js"
 import type { Warn } from "../runs/events.js"
 import { type Asker, type GuardSettings, guardFor, type SendGuard } from "./guard.js"
+import { guardedWrite } from "./guarded.js"
 import { keyedGuard } from "./keyed-guard.js"
 import { DEFAULT_PERMISSIONS, type Level, levelFor, type PermissionKey } from "./permissions.js"
 
@@ -81,4 +82,56 @@ export const askedKeys = (
 ): PermissionKey[] => {
   const { settings, defaults } = levelsOf(writes, builtIn)
   return keys.filter((key) => levelFor(settings.permissions, key, defaults).level === "ask")
+}
+
+export interface ProfileWrite {
+  writes: ProfileWrites
+  ask: Asker
+  builtIn: Readonly<Record<PermissionKey, Level>>
+  /** The command's own key, its path. */
+  key: PermissionKey
+  /** Keys the write's fields imply, checked with it. */
+  extra?: readonly PermissionKey[]
+  operationId: string
+  /** Where to look before writing again: "the tracker". */
+  where: string
+}
+
+/**
+ * One write of a domain writer (a tracker's, a code host's) through the profile's guard: refused, asked or let through
+ * by its keys, journaled on every outcome, and sent once. `act` gets the keys asked here, so a writer over the `api`
+ * group does not ask them again. An error with `sent: true` (the service wrote, then its answer could not be used)
+ * and a lost answer both tell the owner to look before writing again.
+ */
+export const profileWrite = async <T>(write: ProfileWrite, act: (confirmed: PermissionKey[]) => Promise<T>) => {
+  const { writes, ask, builtIn, key, operationId } = write
+  const extra = write.extra ?? []
+  try {
+    const confirmed = askedKeys(writes, builtIn, [key, ...extra])
+    const done = await guardedWrite(
+      profileWriteGuard(writes, ask, builtIn, extra),
+      { chatId: null, kind: "edit", key, operationId },
+      async () => {
+        try {
+          return { record: await act(confirmed), unread: null }
+        } catch (error) {
+          if (isCliError(error) && error.details.sent === true) return { record: null, unread: error }
+          throw error
+        }
+      },
+    )
+    if (done.unread)
+      throw new CliError(done.unread.code, `${done.unread.message} — sync to store it, do not write it again`, {
+        ...done.unread.details,
+        operation_id: operationId,
+      })
+    return done.record as T
+  } catch (error) {
+    if (!isCliError(error) || error.code !== "outcome_unknown") throw error
+    throw new CliError(
+      "outcome_unknown",
+      `${error.message} — sync and look at ${write.where} before writing again: a repeat may write it twice`,
+      { ...error.details, operation_id: operationId },
+    )
+  }
 }

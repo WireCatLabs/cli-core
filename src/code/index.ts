@@ -52,3 +52,15 @@ export {
   codeHistoryFrom,
   syncCode,
 } from "./sync.js"
+export {
+  CODE_WRITES,
+  type CodeChangeFields,
+  type CodeWrite,
+  type CodeWriteOptions,
+  type CodeWriter,
+  type CodeWrites,
+  type CodeWriteTarget,
+  type CodeWritten,
+  codeWriteDefaults,
+  codeWriteKeys,
+} from "./writer.js"

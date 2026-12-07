@@ -26,12 +26,16 @@ import { codeLane } from "../../services/search-all-code.js"
 import type { CodeWindow } from "../../store/sqlite/code.js"
 import type { CodeHit, MessageStore } from "../../store/store.js"
 import type { AccountKey } from "../../store/types.js"
+import type { CodeWrite, CodeWrites } from "../writer.js"
+import { addCodeWriteCommands } from "./writes.js"
 
 /** The selected profile's code host account, opened for one command: `TrackerRun` fits, so a CLI passes its own. */
 export interface CodeRun {
   account: AccountKey
   store: MessageStore
   close?: () => Promise<void>
+  /** The host's writer and the profile's levels, for a CLI whose `writes` name any; built for the command run. */
+  codeWrites?: (command: Command) => CodeWrites
 }
 
 export interface CodeCommandOptions {
@@ -48,6 +52,11 @@ export interface CodeCommandOptions {
   revisions?: { one: string; many: string }
   /** Mounts `<many> list` of the copied releases under the host's words (gthb: releases); left out, no such list. */
   releases?: { one: string; many: string }
+  /**
+   * The writes the host's writer takes (`CodeRun.codeWrites`): `<many> update`, `<many> comments create` and
+   * `<many> comments reply` are mounted for these, each `deny` until the owner turns its key on. Left out, none.
+   */
+  writes?: readonly CodeWrite[]
 }
 
 const MOST = 500
@@ -544,6 +553,9 @@ const addCodeCommandsDefinition = (program: Command, options: CodeCommandOptions
       return showChange(run, numbered[1] as string, `#${numbered[2]}`, trimmed)
     })
   })
+
+  if (options.writes?.length)
+    addCodeWriteCommands(group, { writes: options.writes, words: options.words, open: options.open, within, example })
 }
 
 /**
