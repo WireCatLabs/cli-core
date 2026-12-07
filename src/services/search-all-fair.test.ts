@@ -139,6 +139,19 @@ describe("search all's first page across kinds", () => {
     expect(refs(oneList([messages, payments], cosines)).indexOf("message:3")).toBe(10)
   })
 
+  it("leaves the hits past the head in their merged order, words or not", () => {
+    const cosines = new Map<string, number>()
+    const documents = listOf(
+      "document",
+      Array.from({ length: 40 }, (_, n) => 0.8 - n / 1000),
+      cosines,
+    ).map((item, n) => (n >= 30 ? { ...item, text: "the camp credit" } : item))
+
+    expect(refs(oneList([documents], cosines, false, "camp credit")).slice(30)).toEqual(
+      documents.slice(30).map(({ ref }) => ref),
+    )
+  })
+
   it("**gives one sender's mails under one subject two of ten lines** while other hits are near", () => {
     const cosines = new Map<string, number>()
     const summary = (n: number) =>
