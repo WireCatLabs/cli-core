@@ -390,6 +390,55 @@ describe("config", () => {
     })
   })
 
+  it("**the write switches**: off from anywhere, on only from a terminal or Desktop, never from an agent's run", async () => {
+    const tool = { ...app, messenger: false }
+    const own = settingsFor(tool)
+    const root = mkdtempSync(join(tmpdir(), "config-"))
+    const env = {
+      CHAT_CONFIG_DIR: join(root, "config"),
+      WIRECAT_CONFIG_DIR: join(root, "shared"),
+      MESSAGING_STORE: join(root, "w.db"),
+    }
+    const shared = () => JSON.parse(readFileSync(join(root, "shared", "config.json"), "utf8")).setup
+    const call = async (
+      argv: string[],
+      { extra = {}, tty = false }: { extra?: NodeJS.ProcessEnv; tty?: boolean } = {},
+    ) => {
+      const streams = captureStreams()
+      const code = await run(
+        ["work", "config", ...argv],
+        { app: tool, commands: () => [configCommand(tool, own)] },
+        { streams, tty, env: { ...env, ...extra } },
+      )
+      return { code, stdout: streams.stdout.join(""), stderr: streams.stderr.join("") }
+    }
+
+    expect((await call(["set", "writes", "off"])).code).toBe(0)
+    expect(shared()).toEqual({ writes_off: ["chat"] })
+    expect((await call(["set", "writes.all", "off"])).code).toBe(0)
+    expect(shared()).toMatchObject({ permissions: "readonly", writes_off: ["chat"] })
+
+    const shown = JSON.parse((await call(["show", "--json"])).stdout).item.store_settings
+    expect(shown).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ setting: "writes", value: "off" }),
+        expect.objectContaining({ setting: "writes.all", value: "off" }),
+      ]),
+    )
+
+    const script = await call(["set", "writes", "on"])
+    expect(script.code).toBe(5)
+    expect(script.stderr).toContain("only the owner turns WireCat writes on")
+    expect((await call(["set", "writes", "on"], { tty: true, extra: { CLAUDECODE: "1" } })).code).toBe(5)
+    expect((await call(["set", "writes", "off"], { extra: { CHAT_READ_ONLY: "1" } })).code).toBe(5)
+    expect(shared()).toMatchObject({ writes_off: ["chat"] })
+
+    expect((await call(["set", "writes", "on"], { tty: true })).code).toBe(0)
+    expect((await call(["unset", "writes.all"], { extra: { WIRECAT_CALLER: "desktop" } })).code).toBe(0)
+    expect(shared()).toMatchObject({ permissions: "allow", writes_off: [] })
+    expect((await call(["set", "writes", "maybe"], { tty: true })).code).toBe(2)
+  })
+
   it("**refuses every change under the read-only lock**, and still shows the settings", async () => {
     const root = mkdtempSync(join(tmpdir(), "config-"))
     const env = { CHAT_CONFIG_DIR: join(root, "config"), CHAT_PROFILE: "work", CHAT_READ_ONLY: "1" }

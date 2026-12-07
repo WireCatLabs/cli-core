@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest"
 import { REASONS } from "../errors/reasons.js"
 import { expected, type Manifest } from "../parity/manifest.js"
 import { botCommand } from "./bot/command.js"
+import { configCommand } from "./config-command.js"
 import { storeCommand } from "./messenger/archive-commands.js"
 import { attachmentsCommand } from "./messenger/attachments-command.js"
 import { chatsCommand } from "./messenger/chats-command.js"
@@ -59,6 +60,7 @@ const program = createProgram({
     skillCommand(app, new URL("file:///synthetic/SKILL.md")),
     mcpCommand(messenger),
     serverCommand(messenger),
+    configCommand(app, settingsFor(app)),
     botCommand({
       app,
       provider: "chat",

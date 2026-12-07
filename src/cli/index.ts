@@ -202,6 +202,7 @@ export {
 } from "../runs/scope.js"
 export { LANGUAGES } from "../search/languages.js"
 export { guardedApp, guardedPress, guardedStart, type Pressed } from "../sends/buttons.js"
+export { ceilingRefusal, OWNER_RUNS_IT } from "../sends/guard.js"
 export { guardedClose, guardedCreatePoll, guardedVote } from "../sends/polls.js"
 export type { InboxReader } from "../services/inbox.js"
 export { INBOX_CHATS, newIn, REVIEW_CHATS, reviewIn, unreadIn } from "../services/inbox.js"
@@ -778,7 +779,14 @@ export {
   type Source,
   settingsFor,
 } from "./settings.js"
-export { type PermissionAnswer, readSetupAnswers, type SetupAnswers, setupPermissionCeiling } from "./setup-answers.js"
+export {
+  type PermissionAnswer,
+  readSetupAnswers,
+  type SetupAnswers,
+  setupCeilingSource,
+  setupPermissionCeiling,
+  setupWritesSwitches,
+} from "./setup-answers.js"
 export { AGENTS, type Agent, agentFor, screenFor } from "./setup-screen.js"
 export {
   accountCommand,
@@ -882,3 +890,4 @@ export {
   tokenSessionCommand,
 } from "./token-session.js"
 export { restartServers, type UpgradeContext } from "./upgrade-command.js"
+export { changeWrites, isWritesSetting, WRITES_SETTINGS, writesRows, writesState } from "./writes-switch.js"

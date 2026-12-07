@@ -39,23 +39,28 @@ import { profilesHere, profilesWithAccounts } from "./messenger/accounts.js"
 import type { CommandPermissions } from "./permission-keys.js"
 import { usableProfileName } from "./profile.js"
 import { type DeclaredSetting, withSettingDefaults } from "./setting-defaults.js"
-import { permissionCeiling } from "./setup-answers.js"
+import { ceilingSource, permissionCeiling } from "./setup-answers.js"
 
 const DEFAULT_LIMIT = DEFAULT_CONFIG.defaults.limit
 const DEFAULT_KEEP_RUNS_FOR_DAYS = DEFAULT_CONFIG.defaults.keep_runs_for_days
 /** On by default: a limit that is off protects nobody from a loop. */
 const DEFAULT_SENDS_PER_HOUR = DEFAULT_CONFIG.defaults.sends_per_hour
 
-/** The first-run answer caps every profile; a config file cannot name its key, so only `setup` writes it. */
+/**
+ * The owner's write switches cap every profile, for every tool and for this one; a config file cannot name their key,
+ * so only `setup` and `config set writes` write them.
+ */
 const withCeiling = (
   permissions: { levels: Record<PermissionKey, Level>; sources: Record<PermissionKey, Source> },
   env: NodeJS.ProcessEnv,
+  command: string,
 ) => {
-  const ceiling = permissionCeiling(sharedConfigPath(storePath(env), env))
+  const path = sharedConfigPath(storePath(env), env)
+  const ceiling = permissionCeiling(path, command)
   return ceiling
     ? {
         levels: { ...permissions.levels, [CEILING_KEY]: ceiling },
-        sources: { ...permissions.sources, [CEILING_KEY]: "setup answer" },
+        sources: { ...permissions.sources, [CEILING_KEY]: ceilingSource(path, command) },
       }
     : permissions
 }
@@ -737,7 +742,7 @@ export const settingsFor = <T extends object = Record<never, never>>(
     ])
     const overrides = permissionOverrides(flags.permission, declared ? COMMAND_PATH_KEY : RESOURCE_KEY)
     assertOverridesTighten(overrides, layerPermissions(fileLayers).levels, declared?.defaults)
-    const permissions = withCeiling(layerPermissions([["flag", overrides], ...fileLayers]), env)
+    const permissions = withCeiling(layerPermissions([["flag", overrides], ...fileLayers]), env, app.command)
     const updateCheck = first(
       [
         [
