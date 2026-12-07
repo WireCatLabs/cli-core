@@ -44,8 +44,8 @@ export interface RowShape {
   oneLine?: boolean
   /**
    * A list in each item drawn under its row, one indented line per entry led by the list's name: a search hit's
-   * `later` records. Each line's text is cut to `chars` (default 200), and kept whole with `--full`. Several lists
-   * draw in the order given.
+   * `later` records, or a summary's `next_steps` texts. Each line's text is cut to `chars` (default 200), and kept
+   * whole with `--full`. Several lists draw in the order given.
    */
   under?: UnderList | readonly UnderList[]
 }
@@ -139,6 +139,35 @@ const EVIDENCE_ROWS: Readonly<Record<string, RowShape>> = {
   },
 }
 
+/**
+ * `meetings show` and `meetings summary`: a summary is what a person opens the meeting to read, a note a recordings
+ * rule wrote included, so its text is whole and its sections and next steps follow it; who took part is one row each.
+ */
+const MEETING_ROWS: Readonly<Record<string, RowShape>> = {
+  meeting_details: {
+    columns: [],
+    sections: { participants: "meeting_details.participant", summaries: "meeting_summary" },
+  },
+  "meeting_details.participant": {
+    columns: [{ field: "name" }, { field: "email" }, { field: "role" }, { field: "person.ref" }],
+  },
+  meeting_summary: {
+    columns: [
+      { field: "id", prefix: "summary" },
+      { field: "source" },
+      { field: "updated_at", as: "day" },
+      { field: "title" },
+      { field: "overview" },
+    ],
+    text: ["content"],
+    chars: 0,
+    under: [
+      { field: "sections", row: { columns: [{ field: "label" }], text: ["text"] } },
+      { field: "next_steps", row: { columns: [] } },
+    ],
+  },
+}
+
 /** Rows for cli-core's shared entities. @experimental */
 export const SHARED_ROWS: Readonly<Record<string, RowShape>> = {
   message: messageRow,
@@ -176,6 +205,7 @@ export const SHARED_ROWS: Readonly<Record<string, RowShape>> = {
   },
   ...STATUS_ROWS,
   ...EVIDENCE_ROWS,
+  ...MEETING_ROWS,
 }
 
 /** Any record: what names it, what it is called, what state it is in, then what it says. @experimental */
@@ -509,7 +539,9 @@ const underOf = (
   const list = at(item, under.field)
   if (!Array.isArray(list)) return []
   const limit = chars === 0 ? 0 : Math.min(chars, under.chars ?? UNDER_CHARS)
-  return list.filter(isFields).map((entry) => {
+  return list.flatMap((entry) => {
+    if (typeof entry === "string") return present(entry) ? [`  ${clean(under.field)}: ${cut(clean(entry), limit)}`] : []
+    if (!isFields(entry)) return []
     const parts = under.row.columns.map((column) => cellOf(entry, column, clock))
     for (const cell of parts) if (cell?.date) dates.push(cell.date)
     const texts = parts.map((cell) => cell?.text)

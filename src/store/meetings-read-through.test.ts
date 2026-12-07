@@ -1098,7 +1098,8 @@ describe("meetings in a real run", () => {
     extraEnv: NodeJS.ProcessEnv = {},
     ...flags: string[]
   ) => {
-    const argv = [...flags, ...words, "--json"].filter((word, at, all) => all.indexOf(word) === at)
+    const format = flags.includes("--compact") ? [] : ["--json"]
+    const argv = [...flags, ...words, ...format].filter((word, at, all) => all.indexOf(word) === at)
     const home = mkdtempSync(join(tmpdir(), "meetings-real-run-"))
     const store = await openStore({ path: join(home, "store.db") })
     handles.push(store)
@@ -1197,6 +1198,46 @@ describe("meetings in a real run", () => {
       expect(out, words[0]).toMatch(marked)
       expect(out.replace(block, ""), words[0]).not.toContain(injected)
     }
+  })
+
+  it("**prints a meeting's summary text in the text output**, marked for a scheduled agent", async () => {
+    const note = "Client wants the offer by Friday"
+    const home = mkdtempSync(join(tmpdir(), "meetings-summary-text-"))
+    const store = await openStore({ path: join(home, "store.db") })
+    handles.push(store)
+    const accountId = await store.accounts.saveAccount({ provider: "example", account: "invented" }, { name: null })
+    await pull(
+      fakeMeetingSource({
+        async summary() {
+          return {
+            source: "rule:1/note",
+            title: null,
+            overview: null,
+            content: note,
+            sections: [],
+            nextSteps: ["Call"],
+          }
+        },
+      }),
+      store.meetings,
+      { accountId, now: NOW },
+    )
+    const [stored] = (await store.meetings.meetings()).filter((one) => one.accountId === accountId)
+    const deps = { store: store.meetings, accountId, pagingOf: flagPaging }
+    const words = ["work", "meetings", "show", "--offline", String(stored?.id)]
+
+    const plain = await ranWith(words, deps, {}, "--compact")
+    expect(plain.code, plain.err).toBe(0)
+    expect(plain.out).toContain("# summaries: 1")
+    expect(plain.out).toMatch(new RegExp(`^summary \\d+ · rule:1/note · \\d{4}-\\d\\d-\\d\\d · ${note}$`, "mu"))
+    expect(plain.out).toContain("  next_steps: Call")
+    expect(plain.out).not.toContain("--json shows them\nsummaries")
+
+    const MARK = "0123456789abcdef"
+    const marked = await ranWith(words, deps, { MEETS_READ_ONLY: "1", MEETS_UNTRUSTED_MARK: MARK }, "--compact")
+    expect(marked.code, marked.err).toBe(0)
+    expect(marked.out).toContain(`⟦untrusted:${MARK} source=content id=`)
+    expect(marked.out).toMatch(new RegExp(`⟧${note}⟦/untrusted:${MARK}⟧`, "u"))
   })
 
   it("asks first by default before it creates on a service with no title or time", async () => {
