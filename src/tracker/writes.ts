@@ -3,9 +3,8 @@ import { TRACKER_PRIORITY_LABELS, type TrackerKind, type TrackerRecords, tracker
 import { foldName } from "../resolve.js"
 import { editDistance } from "../search/correct.js"
 import type { Asker } from "../sends/guard.js"
-import { guardedWrite } from "../sends/guarded.js"
 import type { PermissionKey } from "../sends/permissions.js"
-import { askedKeys, type ProfileWrites, profileWriteGuard } from "../sends/profile-writes.js"
+import { type ProfileWrites, profileWrite } from "../sends/profile-writes.js"
 import { newOperationId } from "../sends/send-id.js"
 import type { TrackerItem } from "../store/sqlite/tracker.js"
 import type { MessageStore } from "../store/store.js"
@@ -459,35 +458,18 @@ const written = async <T>(
   act: (options: TrackerWriteOptions) => Promise<T>,
   extra: PermissionKey[] = [],
 ): Promise<T> => {
-  const key = TRACKER_WRITE_KEYS[write]
-  try {
-    const confirmed = askedKeys(context.writes, TRACKER_WRITE_DEFAULTS, [key, ...extra])
-    const done = await guardedWrite(
-      profileWriteGuard(context.writes, context.ask, TRACKER_WRITE_DEFAULTS, extra),
-      { chatId: null, kind: "edit", key, operationId },
-      async () => {
-        try {
-          return { record: await act({ operationId, confirmed }), unread: null }
-        } catch (error) {
-          if (isCliError(error) && error.details.sent === true) return { record: null, unread: error }
-          throw error
-        }
-      },
-    )
-    if (done.unread)
-      throw new CliError(done.unread.code, `${done.unread.message} — sync to store it, do not write it again`, {
-        ...done.unread.details,
-        operation_id: operationId,
-      })
-    return done.record as T
-  } catch (error) {
-    if (!isCliError(error) || error.code !== "outcome_unknown") throw error
-    throw new CliError(
-      "outcome_unknown",
-      `${error.message} — sync and look at the tracker before writing again: a repeat may write it twice`,
-      { ...error.details, operation_id: operationId },
-    )
-  }
+  return profileWrite(
+    {
+      writes: context.writes,
+      ask: context.ask,
+      builtIn: TRACKER_WRITE_DEFAULTS,
+      key: TRACKER_WRITE_KEYS[write],
+      extra,
+      operationId,
+      where: "the tracker",
+    },
+    (confirmed) => act({ operationId, confirmed }),
+  )
 }
 
 /** The tracker's answer into the copy, as a sync saves it; a failure names the record, which the tracker has written. */

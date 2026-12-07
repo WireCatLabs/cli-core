@@ -12,7 +12,7 @@ import { pathToFileURL } from "node:url"
  * reasons; the transcription engine itself loads on first use. Then 11.33 MB with system events, 11.49 MB with the
  * recordings runner, 11.61 MB with its destinations. 2026-12-05: 11.70 MB with the device-flow sign-in, 11.75 MB
  * with posts by meaning, then 11.78 MB with code search, its lane and commands. 2026-12-06: 11.86 MB with the code
- * lists. 2026-12-07: 11.91 MB with lazy top-level groups.
+ * lists. 2026-12-07: 11.91 MB with lazy top-level groups, then the code writes.
  */
 export const ENTRY_BYTES = { index: 11_950_000, start: 200_000 }
 

@@ -614,6 +614,7 @@ const OTHERS: Entry[] = [
   validation("code.repository-required", "a code stream other than repositories is saved one repository at a time"),
   validation("code.reference", "a repository, revision or change no row of the code copy has"),
   validation("code.ambiguous", "a repository name or a revision prefix more than one row of the code copy has"),
+  validation("code.write", "a code write the host cannot make or does not take, refused before any request"),
   validation(
     "code.queue",
     "a code sync task that moved on, that has no parts, or a stream with no deletion pass or no comment kind",
