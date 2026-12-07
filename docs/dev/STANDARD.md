@@ -1757,7 +1757,7 @@ is indexed as a complete result. Existing PDF/Word optional packages remain opti
 [WC-PERM-3]: https://github.com/WireCatLabs/cli-base/blob/main/docs/standards/permissions.md#wc-perm-3--a-key-is-a-command-path-and-the-most-specific-key-wins
 [WC-PERM-4]: https://github.com/WireCatLabs/cli-base/blob/main/docs/standards/permissions.md#wc-perm-4--a-command-that-shows-messages-is-checked-as-messages
 [WC-PERM-5]: https://github.com/WireCatLabs/cli-base/blob/main/docs/standards/permissions.md#wc-perm-5--housekeeping-is-never-gated
-[WC-PERM-6]: https://github.com/WireCatLabs/cli-base/blob/main/docs/standards/permissions.md#wc-perm-6--the-built-in-defaults-ask-only-before-what-cannot-be-undone
+[WC-PERM-6]: https://github.com/WireCatLabs/cli-base/blob/main/docs/standards/permissions.md#wc-perm-6--the-built-in-defaults-ask-only-before-what-reaches-past-the-owners-own-messages
 [WC-PERM-7]: https://github.com/WireCatLabs/cli-base/blob/main/docs/standards/permissions.md#wc-perm-7--a-built-in-default-only-ever-tightens
 [WC-PERM-11]: https://github.com/WireCatLabs/cli-base/blob/main/docs/standards/permissions.md#wc-perm-11--some-limits-no-level-lifts
 [WC-PERM-13]: https://github.com/WireCatLabs/cli-base/blob/main/docs/standards/permissions.md#wc-perm-13--every-write-passes-the-write-guard-before-it-leaves

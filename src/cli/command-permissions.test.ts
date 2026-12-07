@@ -147,6 +147,41 @@ describe("a CLI that declares its own permission keys", () => {
     expect(called).not.toHaveBeenCalled()
   })
 
+  it("**a refused write names its fix**: the owner's line with the real profile, a step never safe to run unasked", async () => {
+    const { cal, env } = fixture({ "api.call": "readonly" })
+    const level = await cal("work", "api", "call", "calendar.events.insert", "--json")
+    expect(level.error).toMatchObject({
+      reason: "permission.level",
+      message: expect.stringMatching(
+        /the owner runs the fix .*an agent shows this line and does not run it; to allow it: cal work config set permissions\.api\.call allow$/,
+      ),
+      next: [
+        expect.objectContaining({
+          step: "permission.allow",
+          command: "config set",
+          args: { setting: "permissions.api.call", value: "allow" },
+          safe_to_auto_execute: false,
+        }),
+      ],
+    })
+
+    const shared = mkdtempSync(join(tmpdir(), "command-permissions-shared-"))
+    writeFileSync(join(shared, "config.json"), JSON.stringify({ setup: { writes_off: ["cal"] } }))
+    writeFileSync(join(env.CAL_CONFIG_DIR, "config.json"), JSON.stringify({ profiles: { work: {} } }))
+    const streams = captureStreams()
+    const definition = fixture().definition
+    await run(["work", "api", "call", "x", "--json"], definition, {
+      streams,
+      env: { ...env, WIRECAT_CONFIG_DIR: shared },
+      tty: false,
+    })
+    expect(JSON.parse(streams.stderr.join("\n")).error).toMatchObject({
+      reason: "permission.ceiling",
+      message: expect.stringMatching(/WireCat writes are off for cal; .*; to turn them on: cal config set writes on$/),
+      next: [expect.objectContaining({ args: { setting: "writes", value: "on" }, safe_to_auto_execute: false })],
+    })
+  })
+
   it("**refuses a write to the service under readonly**", async () => {
     const { cal, called } = fixture({ "api.call": "readonly" })
     const refused = await cal("work", "api", "call", "calendar.events.insert", "--json")

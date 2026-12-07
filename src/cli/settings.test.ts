@@ -268,6 +268,18 @@ describe("setup's permission answer", () => {
     expect(permissionSources["*"]).toBe("setup answer")
   })
 
+  it("**caps only the tool whose own switch is off**, and names that switch as the source", () => {
+    withConfig(JSON.stringify({ profiles: { agent: { permissions: { "messages.send": "allow" } } } }))
+    const off = resolveSettings(
+      { profile: "agent" },
+      { env: answered({ permissions: "allow", writes_off: ["app"] }), configDir },
+    )
+    expect(levelFor(off.permissions, "messages.send").level).toBe("readonly")
+    expect(off.permissionSources["*"]).toBe("writes switch for app")
+    const other = resolveSettings({ profile: "agent" }, { env: answered({ writes_off: ["drive"] }), configDir })
+    expect(levelFor(other.permissions, "messages.send").level).toBe("allow")
+  })
+
   it('leaves profiles as they are for "allow"; a config file cannot write the ceiling', () => {
     withConfig(JSON.stringify({ profiles: { agent: {} } }))
     const { permissions } = resolveSettings(

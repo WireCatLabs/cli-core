@@ -765,13 +765,13 @@ export const refuseLocalWrite = (context: MessengerContext, command: string, per
   const { level, key } = levelFor(settings.permissions, permission)
   if (level === "allow" || (level === "ask" && context.agent)) return
   if (fetchesUnder(level, permission)) return
-  if (key === CEILING_KEY) throw ceilingRefusal(permission, command)
+  if (key === CEILING_KEY) throw ceilingRefusal(permission, command, settings.permissionSources[CEILING_KEY])
   throw new CliError(
     level === "ask" ? "confirmation_required" : "permission_error",
     `profile ${settings.profile} does not let ${permission} write (permissions.${key} is ${level}, from the ` +
       `${settings.permissionSources[key ?? ""] ?? "default"}); to allow it: ` +
       `${command} ${settings.profile} config set permissions.${permission} allow`,
-    { permission },
+    level === "ask" ? { permission } : { permission, reason: "permission.level", setting: `permissions.${permission}` },
   )
 }
 

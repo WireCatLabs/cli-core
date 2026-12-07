@@ -24,6 +24,7 @@ import {
   storeSettingsOf,
 } from "./store-settings.js"
 import { upkeepCommand } from "./upkeep.js"
+import { changeWrites, isWritesSetting, WRITES_SETTINGS, writesRows } from "./writes-switch.js"
 
 /**
  * The settings in force and where each came from, and changing them. Printed whole: no field the
@@ -98,7 +99,10 @@ export const configCommand = upkeepCommand(
                 ...(declared ? { default: declared.default, description: declared.description } : {}),
               }
             }),
-          store_settings: (await storeSettings(env)).filter(({ setting }) => offersStoreSetting(app, setting)),
+          store_settings: [
+            ...writesRows(app, env),
+            ...(await storeSettings(env)).filter(({ setting }) => offersStoreSetting(app, setting)),
+          ],
         }),
       )
 
@@ -123,7 +127,10 @@ export const configCommand = upkeepCommand(
           examples: [`${app.command} personal config ${action} limit${action === "set" ? " 20" : ""}`],
         }),
       )
-        .argument("<setting>", `one of: ${[...config.allSettings, ...storeSettingsOf(app)].join(", ")}`)
+        .argument(
+          "<setting>",
+          `one of: ${[...config.allSettings, ...WRITES_SETTINGS, ...storeSettingsOf(app)].join(", ")}`,
+        )
         .option("--defaults", "change what every profile gets, rather than this profile")
         .addOption(kindOption("--personal", "only for personal accounts — the personal section of the file"))
         .addOption(kindOption("--bot", "only for bots — the bot section of the file"))
@@ -143,6 +150,21 @@ export const configCommand = upkeepCommand(
           config.resolveSettings(flags, { ...options, needsProfile: false, withIssues: true }),
         )
         const { settings, renderer, env } = context
+        if (isWritesSetting(setting)) {
+          if (everyone || personal || bot)
+            throw new CliError(
+              "validation_error",
+              `${setting} is for the whole computer — --defaults, --personal and --bot do not apply`,
+            )
+          const environment = environmentOf(this)
+          const changed = changeWrites(app, env, setting, action === "set" ? String(given) : undefined, {
+            agent: environment.agent !== undefined,
+            terminal: environment.streams ? environment.tty === true : process.stdin.isTTY === true,
+          })
+          renderAnswer(this, context, itemOf(changed.result))
+          renderer.note(changed.note)
+          return
+        }
         if (isStoreSetting(setting) && !offersStoreSetting(app, setting))
           throw new CliError(
             "validation_error",

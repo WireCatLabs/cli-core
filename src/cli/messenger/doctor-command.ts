@@ -26,6 +26,7 @@ import { skillSourceOf } from "../skill-command.js"
 import { skillReport } from "../skill-refresh.js"
 import { nextStep, rootOf } from "../steps.js"
 import { upkeepCommand } from "../upkeep.js"
+import { writesState } from "../writes-switch.js"
 import { recalledAccount } from "./accounts.js"
 import { type DoctorCheck, type Messenger, messengerContext } from "./context.js"
 import { type PrivateFiles, privateFiles, withSqliteSidecars } from "./private-files.js"
@@ -50,6 +51,8 @@ export const doctorCommand = upkeepCommand((messenger: Messenger): Command => {
         ? skillReport(app, environmentOf(this).env ?? process.env)
         : undefined
       if (skill !== undefined) report.skill = skill && { targets: skill.targets }
+      const writes = writesState(app, environmentOf(this).env ?? process.env)
+      report.writes = writes
       let deprecated: Deprecation[] = []
       if (online && renderer) {
         const found = deprecations(this, messenger)
@@ -74,6 +77,8 @@ export const doctorCommand = upkeepCommand((messenger: Messenger): Command => {
       )
       for (const fix of fixes) (renderer ?? output.renderer).note(`to make it private: ${fix}`)
       if (skill?.problem) (renderer ?? output.renderer).note(`for AI agents: ${skill.problem}`)
+      if (writes.fix)
+        (renderer ?? output.renderer).note(`WireCat writes are off for ${app.command}; to turn them on: ${writes.fix}`)
       for (const line of damageNotes(report.store)) (renderer ?? output.renderer).note(line)
       for (const one of deprecated) (renderer ?? output.renderer).warn(deprecationLine(one))
       const block = report[messenger.provider]

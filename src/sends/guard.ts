@@ -131,15 +131,24 @@ const timeOf = (entry: Pick<SendEntry, "at" | "scheduledFor">): number => {
   return Number.isNaN(scheduled) ? Date.parse(entry.at) : scheduled
 }
 
-/** A write the profile's level refuses, worded alike by the guard and by the check before connecting. */
-/** A write the first-run answer stops, whatever the profile allows. */
-export const ceilingRefusal = (key: PermissionKey, command: string): CliError =>
-  new CliError(
+/** Who may run a permission fix: an agent that ran it would be lifting its own limit. */
+export const OWNER_RUNS_IT =
+  "the owner runs the fix (a terminal, or WireCat Desktop); an agent shows this line and does not run it"
+
+/**
+ * A write the owner's write switch stops, whatever the profile allows: the switch for every WireCat tool (the setup
+ * answer) or the one for this tool. `source` is the ceiling's, as `withCeiling` names it.
+ */
+export const ceilingRefusal = (key: PermissionKey, command: string, source = "setup answer"): CliError => {
+  const all = source === "setup answer"
+  const setting = all ? "writes.all" : "writes"
+  return new CliError(
     "permission_error",
-    `${key} is not allowed: setup's answer keeps every WireCat tool read-only; ` +
-      `the owner changes it at a terminal with \`${command} setup\``,
-    { permission: key },
+    `${key} is not allowed: WireCat writes are off ${all ? "for every tool" : `for ${command}`}; ${OWNER_RUNS_IT}; ` +
+      `to turn them on: ${command} config set ${setting} on`,
+    { permission: key, reason: "permission.ceiling", setting },
   )
+}
 
 export const levelRefusal = (
   refused: {
@@ -150,15 +159,20 @@ export const levelRefusal = (
     named: PermissionKey | null | undefined
     permissionSources: Readonly<Record<PermissionKey, string>>
   },
-  fix = `${refused.command} ${refused.profile} config set permissions.${refused.key} allow`,
+  fix?: string,
 ): CliError =>
   refused.named === CEILING_KEY
-    ? ceilingRefusal(refused.key, refused.command)
+    ? ceilingRefusal(refused.key, refused.command, refused.permissionSources[CEILING_KEY])
     : new CliError(
         "permission_error",
         `profile ${refused.profile} does not let ${refused.key} write (permissions.${refused.named} is ${refused.level}, ` +
-          `from the ${refused.permissionSources[refused.named ?? ""] ?? "default"}); to allow it: ${fix}`,
-        { permission: refused.key },
+          `from the ${refused.permissionSources[refused.named ?? ""] ?? "default"}); ${OWNER_RUNS_IT}; to allow it: ` +
+          `${fix ?? `${refused.command} ${refused.profile} config set permissions.${refused.key} allow`}`,
+        {
+          permission: refused.key,
+          reason: "permission.level",
+          ...(fix === undefined ? { setting: `permissions.${refused.key}` } : {}),
+        },
       )
 
 /**

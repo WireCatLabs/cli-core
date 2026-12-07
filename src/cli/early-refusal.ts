@@ -3,7 +3,7 @@ import { metaOf } from "@wirecat/cli-base/commands"
 import { writes } from "@wirecat/cli-base/standards"
 import type { Command } from "commander"
 import { type AppIdentity, MESSENGER_CHANGE_REFUSAL, readOnlyLockOf, readOnlyRefusal } from "../ports/app.js"
-import { ceilingRefusal, levelRefusal } from "../sends/guard.js"
+import { ceilingRefusal, levelRefusal, OWNER_RUNS_IT } from "../sends/guard.js"
 import { SendJournal, sendsPathFor } from "../sends/journal.js"
 import { CEILING_KEY, keyForCommand, levelFor, writeOfKey } from "../sends/permissions.js"
 import { newOperationId } from "../sends/send-id.js"
@@ -131,12 +131,13 @@ export const refuseByCommandPermissions = (
   if (dryRun || settings.sources?.profile === NONE_NAMED) return
   const { level, key: named } = levelFor(settings.permissions, key, permissions.defaults)
   if (level === "deny") {
-    if (named === CEILING_KEY) throw ceilingRefusal(key, app.command)
+    if (named === CEILING_KEY) throw ceilingRefusal(key, app.command, settings.permissionSources[CEILING_KEY])
     throw new CliError(
       "permission_error",
       `profile ${settings.profile} denies ${key} (permissions.${named} is deny, from the ` +
-        `${settings.permissionSources[named ?? ""] ?? "default"})`,
-      { permission: key },
+        `${settings.permissionSources[named ?? ""] ?? "default"}); ${OWNER_RUNS_IT}; to allow it: ` +
+        `${app.command} ${settings.profile} config set permissions.${key} allow`,
+      { permission: key, reason: "permission.level", setting: `permissions.${key}` },
     )
   }
   if (level === "readonly" && writes(effects) && !fetchesOnly(action))

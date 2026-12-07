@@ -244,6 +244,24 @@ export const STEPS = defineSteps([
     why: "the entry names one Node version's path; after switching or upgrading Node, print it again",
   },
   {
+    id: "permission.allow",
+    command: "config set",
+    args: [
+      { name: "setting", required: true },
+      { name: "value", required: true },
+    ],
+    why: "the owner allows this write; an agent shows this line to the owner and does not run it",
+  },
+  {
+    id: "permission.writes-on",
+    command: "config set",
+    args: [
+      { name: "setting", required: true },
+      { name: "value", required: true },
+    ],
+    why: "the owner turns WireCat writes back on; an agent shows this line to the owner and does not run it",
+  },
+  {
     id: "server.restart",
     command: "server restart",
     args: [],
@@ -346,8 +364,20 @@ export const failureSteps = (
         ]
       : error.reason === "store.damaged"
         ? [nextStep("store.recover", {})]
-        : []
-  return runnable(root, [...(error.next ?? []), ...own])
+        : permissionStep(error)
+  return runnable(root, [...(error.next ?? []), ...own]).map((step) =>
+    step.step.startsWith("permission.") ? { ...step, safe_to_auto_execute: false } : step,
+  ) as NextStep[]
+}
+
+/** The owner's fix for a refused write: never safe to run unasked, since it lifts the limit that refused it. */
+const permissionStep = (error: { reason?: string; details?: Record<string, unknown> }): NextStep[] => {
+  const setting = error.details?.setting
+  if (typeof setting !== "string") return []
+  if (error.reason === "permission.level") return [nextStep("permission.allow", { args: { setting, value: "allow" } })]
+  if (error.reason === "permission.ceiling")
+    return [nextStep("permission.writes-on", { args: { setting, value: "on" } })]
+  return []
 }
 
 /**
