@@ -60,9 +60,12 @@ export interface Choice {
   engines?: VoiceEngines
 }
 
-/** A voice note, or an audio file someone sent — an iPhone recording reaches WhatsApp as `audio/mp4`. */
+/**
+ * A voice note, a round video (its sound is heard, ffmpeg takes it out of the MP4), or an audio file someone sent — an
+ * iPhone recording reaches WhatsApp as `audio/mp4`.
+ */
 export const isAudioFile = ({ kind, mime }: { kind: string; mime?: string | undefined }): boolean =>
-  kind === "voice" || kind === "audio" || (mime?.startsWith("audio/") ?? false)
+  kind === "voice" || kind === "video_note" || kind === "audio" || (mime?.startsWith("audio/") ?? false)
 
 /** The flag, then the profile's `transcribeWith`, `speechModel` and `transcribeModel`, then `auto` and the CLI's first model. */
 export const choose = (

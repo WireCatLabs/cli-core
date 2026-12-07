@@ -127,6 +127,7 @@ describe("hearing voice messages in a list", () => {
     expect(withTranscript(voice("1"), hearing)).toMatchObject({ text: "", transcript: "hello" })
     expect(spoken(withTranscript({ ...voice("1"), text: "listen" }, hearing)).text).toBe("listen\n🎤 hello")
     expect(isVoice({ ...voice("1"), attachments: [{ kind: "photo" }] })).toBe(false)
+    expect(isVoice({ ...voice("1"), attachments: [{ kind: "video_note", mime: "video/mp4" }] })).toBe(true)
   })
 
   it("**keeps transcripts in the shared store, for the account the profile logged in as**", async () => {
