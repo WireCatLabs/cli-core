@@ -348,6 +348,16 @@ describe("hearing a voice message", () => {
     expect(await hearOnline(messenger, sent, "7", "5", choice())).toEqual(tone)
   })
 
+  it("**fetches a round video's file**, whose sound is what was said", async () => {
+    const round = { ...voice, kind: "video_note", mime: "video/mp4" }
+    const sent = {
+      transcribe: refusing,
+      download: async () => ({ files: [round], skipped: [] }),
+    } as unknown as MessengerAdapter
+
+    expect(await hearOnline(messenger, sent, "7", "5", choice())).toEqual(tone)
+  })
+
   it("never asks the messenger with --local, and never falls back when told to use the messenger", async () => {
     let asked = false
     const counting = adapter(async () => {

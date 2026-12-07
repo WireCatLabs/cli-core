@@ -37,9 +37,9 @@ export interface Hearing {
 
 export const keyOf = ({ chatId, messageId }: Voice): string => `${chatId}/${messageId}`
 
-/** Telegram says `voice`; MAX says `audio` with Ogg in it. */
+/** Telegram says `voice`, or `video_note` for a round video people send to talk; MAX says `audio` with Ogg in it. */
 export const isVoice = (message: Message): boolean =>
-  message.attachments.some(({ kind, mime }) => kind === "voice" || mime === "audio/ogg")
+  message.attachments.some(({ kind, mime }) => kind === "voice" || kind === "video_note" || mime === "audio/ogg")
 
 /** `messages transcribe` hears any audio file; `--transcribe` hears only voice notes, or every song in a chat. */
 export const hasAudio = (message: Message): boolean => message.attachments.some(isAudioFile)
