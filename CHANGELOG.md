@@ -14,6 +14,8 @@ shape of this file.
   token may be kept.
 - **`createBotServer` takes `lane`**, the lane each call runs in: pass `laneAt(root)` for the bot server to run reads
   beside a send or a sync, as `bot mcp serve` does. Without it the server keeps one call at a time.
+- **`writeRedirectCases` in `@wirecat/cli-core/testing`.** Each CLI runs it over its own write path to prove a write
+  is sent once and never where a redirect points.
 
 ### Fixed
 
@@ -43,6 +45,13 @@ shape of this file.
   the owner already runs stays safe too: a resume after a partial run, and the new id `messages.sync-again`, which
   `messages sync` now uses for messages it left without vectors, and `store check` when the store is behind the chats
   the owner syncs (WC-CMD-17, [#3777](https://github.com/WireCatLabs/cli-core/issues/3777)).
+- **A write never follows a redirect.** A 3xx to a write through the `api` group, `serviceApiWriter`,
+  `serviceApiSend` or a GraphQL mutation is now an error, and nothing is sent where it points. A 301, 307 or 308 names
+  the new address (without its query) with `sent: false`; a 302 or 303, which may point at what the service made, is
+  `outcome_unknown`. Before, a PATCH answered with a redirect went again, body and sign-in
+  included, to wherever it pointed: GitHub answers a transferred issue with 301, so a write could land in a repository
+  the owner never chose. A read still follows a redirect on the same host.
+  ([REFERENCE.md](docs/REFERENCE.md), [cli-core#3798](https://github.com/WireCatLabs/cli-core/issues/3798))
 
 ## 3.16.1 — 06.12.2026
 
