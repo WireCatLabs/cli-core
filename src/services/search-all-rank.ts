@@ -150,7 +150,7 @@ export const oneList = (
       const cosine = own === undefined ? Math.min(above + gain(item), wordsFloor) : own + gain(item)
       if (gain(item) && Number.isFinite(cosine)) wordsFloor = Math.min(wordsFloor, cosine)
       const held = place.get(key)
-      if (!held || rank < held.rank) place.set(key, { item, rank, cosine, lane, words: shown(item) })
+      if (!held || rank < held.rank) place.set(key, { item, rank, cosine, lane, words: 0 })
     })
   }
   const placed = [...place.values()]
@@ -164,9 +164,10 @@ export const oneList = (
       Number.NEGATIVE_INFINITY,
     )
   const head = ({ rank, cosine, lane }: Placed) => (rank === 0 && leads(cosine, others(lane)) ? 0 : 1)
-  return fairBlocks(placed.sort((a, b) => head(a) - head(b) || b.cosine - a.cosine || a.rank - b.rank)).map(
-    ({ item }) => item,
-  )
+  const sorted = placed.sort((a, b) => head(a) - head(b) || b.cosine - a.cosine || a.rank - b.rank)
+  // Only the head is rearranged, so only its hits are stemmed: a lane reads 100 deep under a named period.
+  for (const one of sorted.slice(0, FAIR_DEPTH)) one.words = shown(one.item)
+  return fairBlocks(sorted).map(({ item }) => item)
 }
 
 /** `words`: the most asked words the hit's title or text shows close together, in any form of their stem. */
