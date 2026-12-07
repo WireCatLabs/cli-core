@@ -202,7 +202,7 @@ describe("mail server search", () => {
     expect(found.items.map(({ ref }: { ref: string }) => idOf(ref)).at(-1)).toBe("m1")
     expect(found.items.filter(({ found_in }: { found_in?: string }) => found_in === "server")).toHaveLength(2)
     expect(found.next[0]).toMatchObject({
-      step: "mail.sync",
+      step: "mail.sync-found",
       command: "sync",
       args: { query: "invoice from:ann" },
       safe_to_auto_execute: false,
@@ -228,7 +228,7 @@ describe("mail server search", () => {
     const after = await json("search", "messages", "invoice", "from:ann")
     expect(byRef(after.items)).toEqual({ m1: "both", m2: "both", m3: "both" })
     expect(after.items.some(({ found_in }: { found_in?: string }) => found_in === "server")).toBe(false)
-    expect(after.next ?? []).not.toContainEqual(expect.objectContaining({ step: "mail.sync" }))
+    expect(after.next ?? []).not.toContainEqual(expect.objectContaining({ step: "mail.sync-found" }))
   })
 
   it("pages through the server's finds first, then the store's", async () => {

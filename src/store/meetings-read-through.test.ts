@@ -215,7 +215,7 @@ describe("meetings list reads the service and the store at once", () => {
       found_in: "server",
     })
     expect(answer.next).toEqual([
-      expect.objectContaining({ step: "meetings.sync", args: { query: "started_at:[* TO *]" } }),
+      expect.objectContaining({ step: "meetings.sync-found", args: { query: "started_at:[* TO *]" } }),
     ])
 
     const narrowed = await run("list", "provider_id:svc-1", "--json")
@@ -615,7 +615,7 @@ describe("meetings show reads the meeting again from the service", () => {
     })
     expect(answer.missing).toEqual([{ field: "transcripts", why: expect.stringContaining("1 line(s)") }])
     expect(answer.next).toEqual([
-      expect.objectContaining({ step: "meetings.sync", args: { meeting: "svc-9" }, safe_to_auto_execute: false }),
+      expect.objectContaining({ step: "meetings.sync-found", args: { meeting: "svc-9" }, safe_to_auto_execute: false }),
     ])
     expect(await store.meetings.meetingByExternalId?.(accountId, "svc-9")).toBeNull()
 
@@ -1276,7 +1276,9 @@ describe("the MCP meetings_list and meeting_show read the service as the CLI doe
 
     const roadmap = answer.items.find(({ title }) => title === "Example roadmap review")
     expect(roadmap).toMatchObject({ id: null, found_in: "server" })
-    expect(listed.structuredContent).toMatchObject({ next: [expect.objectContaining({ step: "meetings.sync" })] })
+    expect(listed.structuredContent).toMatchObject({
+      next: [expect.objectContaining({ step: "meetings.sync-found", safe_to_auto_execute: false })],
+    })
     const weekly = answer.items.find(({ title }) => title === "Example weekly sync")
     const shown = await tool("meeting_show", { meeting: Number(weekly?.id) }, store, { source, accountId })
     expect(shown.structuredContent).toMatchObject({

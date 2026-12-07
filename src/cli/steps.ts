@@ -349,10 +349,11 @@ export const failureSteps = (
 
 /**
  * The steps whose sync widens what the store holds: history or a query the owner never synced. They can pull months
- * of mail or messages, so they wait for the owner (WC-CMD-17, cli-core#3777). A step that goes on with a sync the
- * owner already runs (`messages.sync-again`, a resume) has its own id and stays safe.
+ * of mail or messages, so they wait for the owner (WC-CMD-17, cli-core#3777). Effects cannot tell them from a resume,
+ * so the id does: a step that goes on with a sync the owner already runs (`messages.sync-again`, and a CLI's own
+ * `mail.sync` or `meetings.sync` resume) has another id and stays safe.
  */
-const WIDENS_STORE = new Set(["messages.sync", "mail.sync", "meetings.sync"])
+const WIDENS_STORE = new Set(["messages.sync", "mail.sync-found", "meetings.sync-found"])
 
 /**
  * Each command step judged by its command's effects: safe to run unasked only when it writes nothing remotely and

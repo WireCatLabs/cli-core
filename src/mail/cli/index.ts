@@ -326,7 +326,7 @@ Search guide: https://github.com/WireCatLabs/cli-core/blob/main/docs/search/quer
       answer.next = [
         {
           kind: "command" as const,
-          step: "mail.sync",
+          step: "mail.sync-found",
           command: "sync",
           args: { query },
           why: `${waiting} of the server's finds are not stored; this stores them, and a search then finds them in the store`,

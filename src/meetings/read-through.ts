@@ -509,7 +509,7 @@ const EVERY_MEETING = "started_at:[* TO *]"
 /** The step that stores what a read showed from the service and did not store. */
 export const meetingsSyncStep = (args: { query?: string; meeting?: string }, why: string): NextStep => ({
   kind: "command",
-  step: "meetings.sync",
+  step: "meetings.sync-found",
   command: "meetings sync",
   args: Object.fromEntries(Object.entries(args).filter(([, value]) => value !== undefined && value !== "")),
   why,

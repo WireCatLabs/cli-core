@@ -190,5 +190,8 @@ describe("the next-step registry", () => {
     const gap = nextStep("messages.sync", { args: { chat: "7", full_history: true } })
     const again = nextStep("messages.sync-again", { args: { chat: "7" } })
     expect(runnable(program, [gap, again]).map((step) => step.safe_to_auto_execute)).toEqual([false, true])
+    // mail-cli and gcal-cli resume their own syncs under these ids.
+    const resumes = ["mail.sync", "meetings.sync"].map((id) => ({ ...again, step: id }))
+    expect(runnable(program, resumes).map((step) => step.safe_to_auto_execute)).toEqual([true, true])
   })
 })
