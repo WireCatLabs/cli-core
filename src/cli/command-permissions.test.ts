@@ -150,7 +150,7 @@ describe("a CLI that declares its own permission keys", () => {
   it("**a refused write names its fix**: the owner's line with the real profile, a step never safe to run unasked", async () => {
     const { cal, env } = fixture({ "api.call": "readonly" })
     const level = await cal("work", "api", "call", "calendar.events.insert", "--json")
-    expect(level.error.details).toEqual({ permission: "api.call" })
+    expect((level.error as { details?: unknown } | undefined)?.details).toEqual({ permission: "api.call" })
     expect(level.error).toMatchObject({
       reason: "permission.level",
       message: expect.stringMatching(
