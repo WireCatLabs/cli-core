@@ -10,5 +10,5 @@
 
 ### Added
 
-- **`followInstall`, `globalRoots`, `isGlobalInstall` and `stablePackagePath`** are exported, so a CLI's own timers
-  follow the install the same way.
+- **`globalRoots`, `isGlobalInstall` and `stablePackagePath`** are exported, so a CLI's own timers follow the install
+  the same way.

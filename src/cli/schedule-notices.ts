@@ -1,6 +1,6 @@
+import { existsSync } from "node:fs"
 import { resolvePaths } from "@wirecat/cli-base"
-import { followInstallNotice } from "../background/follow-install.js"
-import { failingNotice, scheduledRuns } from "../background/schedules.js"
+import { failingNotice, scheduledRuns, schedulesDir } from "../background/schedules.js"
 import type { ServerSystem } from "../background/system.js"
 import type { AppIdentity } from "../ports/app.js"
 
@@ -11,6 +11,18 @@ const failingNoticeFor = (app: AppIdentity, env: NodeJS.ProcessEnv, statusComman
   } catch {
     return undefined
   }
+}
+
+const followInstall = async (app: AppIdentity, env: NodeJS.ProcessEnv, system: ServerSystem | undefined) => {
+  try {
+    if (!existsSync(schedulesDir(resolvePaths({ appName: app.appName, prefix: app.envPrefix, env }).state)))
+      return undefined
+  } catch {
+    return undefined
+  }
+  // Loaded only where schedules exist: every command of every CLI pays for what loads before it.
+  const { followInstallNotice } = await import("../background/follow-install.js")
+  return followInstallNotice(app, env, system)
 }
 
 /**
@@ -24,7 +36,7 @@ export const scheduleNotices = async (
   statusCommand: string,
   system: ServerSystem | undefined,
 ): Promise<string | undefined> => {
-  const moved = path.join(" ") === "schedule exec" ? undefined : await followInstallNotice(app, env, system)
+  const moved = path.join(" ") === "schedule exec" ? undefined : await followInstall(app, env, system)
   const failing = path[0] === "schedule" ? undefined : failingNoticeFor(app, env, statusCommand)
   return [moved, failing].filter(Boolean).join("\n") || undefined
 }
