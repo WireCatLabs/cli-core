@@ -21,6 +21,7 @@ export {
 } from "./checkpoints.js"
 export type { DailyArchiveTimer, DailyArchiveTimerInput } from "./daily-archive-timer.js"
 export { dailyArchiveTimer, manageDailyArchiveTimer } from "./daily-archive-timer.js"
+export { followInstall, type Repointed } from "./follow-install.js"
 export { holdLock, type Lock, lockPath, readLock, releaseLock, servingProfiles, takeLock } from "./lock.js"
 export { alive, carries, holdersOf } from "./processes.js"
 export {
@@ -34,10 +35,13 @@ export {
 } from "./relay.js"
 export { failingNotice, type LastRun, reasonOf, recordRun, scheduledRuns } from "./schedules.js"
 export {
+  globalRoots,
+  isGlobalInstall,
   type Ran,
   runProgram,
   type ServerSystem,
   stableNodeLink,
+  stablePackagePath,
   stablePaths,
   stableSearchPath,
   thisMachine,

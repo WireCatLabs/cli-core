@@ -596,6 +596,83 @@ describe.runIf(posix)("schedule on Linux", () => {
   })
 })
 
+describe.runIf(posix)("a timer whose install moved", () => {
+  const installed = (home: string) => {
+    const node = join(home, "node", "bin", "node")
+    const script = join(home, ".local", "share", "pnpm", "global", "5", "node_modules", "chat", "dist", "chat.js")
+    for (const path of [node, script]) {
+      mkdirSync(dirname(path), { recursive: true })
+      writeFileSync(path, "")
+    }
+    return [node, script]
+  }
+  const gone = ["/gone/node", "/gone/lib/node_modules/chat/dist/chat.js"]
+
+  it("**points a systemd unit whose program is gone at the global install running now**, keeping its seal and leaving the timer as it was", async () => {
+    const { env } = setup()
+    await call(["command", "health", "--every", "1h", "--", "doctor"], env, machine("linux", gone).system)
+    const service = join(env.XDG_CONFIG_HOME, "systemd", "user", "chat-schedule-health.service")
+    const before = readFileSync(service, "utf8")
+    const seal = /"([0-9a-f]{64})"$/m.exec(before)?.[1]
+
+    const entry = installed(env.HOME)
+    const { system, ran } = machine("linux", entry)
+    const listed = await call(["list"], env, system)
+
+    expect(readFileSync(service, "utf8")).toBe(
+      before.replace(`"${gone[0]}" "${gone[1]}"`, `"${entry[0]}" "${entry[1]}"`),
+    )
+    expect(seal).toBeDefined()
+    expect(ran.map(({ argv }) => argv.join(" "))).toEqual(["systemctl --user daemon-reload"])
+    expect(listed.err).toContain(`chat: schedule health started ${gone.join(" ")}, which is gone; it now starts`)
+
+    await call(["list"], env, system)
+    expect(ran).toHaveLength(1)
+  })
+
+  it("leaves the unit alone from a checkout, and while its program still exists", async () => {
+    const { env, root } = setup()
+    await call(["command", "health", "--every", "1h", "--", "doctor"], env, machine("linux", gone).system)
+    const service = join(env.XDG_CONFIG_HOME, "systemd", "user", "chat-schedule-health.service")
+    const before = readFileSync(service, "utf8")
+
+    const checkout = join(root, "checkout", "dist", "chat.js")
+    mkdirSync(dirname(checkout), { recursive: true })
+    writeFileSync(checkout, "")
+    const fromCheckout = machine("linux", [process.execPath, checkout])
+    await call(["list"], env, fromCheckout.system)
+    expect(readFileSync(service, "utf8")).toBe(before)
+    expect(fromCheckout.ran).toEqual([])
+
+    const entry = installed(env.HOME)
+    await call(["command", "health", "--every", "1h", "--", "doctor"], env, machine("linux", entry).system)
+    const working = readFileSync(service, "utf8")
+    const other = machine("linux", [entry[0] ?? "", checkout.replace(root, join(env.HOME, ".local/share/pnpm/global"))])
+    await call(["list"], env, other.system)
+    expect(readFileSync(service, "utf8")).toBe(working)
+    expect(other.ran).toEqual([])
+  })
+
+  it("rewrites a launch agent's program and loads it again only when it was loaded", async () => {
+    const { env } = setup()
+    await call(["command", "health", "--every", "1h", "--", "doctor"], env, machine("darwin", gone).system)
+    const plist = join(env.HOME, "Library", "LaunchAgents", "chat-cli.schedule.health.plist")
+    const before = readFileSync(plist, "utf8")
+
+    const entry = installed(env.HOME)
+    const { system, ran } = machine("darwin", entry)
+    await call(["list"], env, system)
+
+    expect(readFileSync(plist, "utf8")).toBe(
+      before.replace(
+        `<string>${gone[0]}</string>\n    <string>${gone[1]}</string>`,
+        `<string>${entry[0]}</string>\n    <string>${entry[1]}</string>`,
+      ),
+    )
+    expect(ran.map(({ argv }) => argv[1])).toEqual(["bootout", "bootstrap"])
+  })
+})
+
 describe.runIf(posix)("schedule under the read-only lock", () => {
   it("**refuses to add, replace or remove a schedule**, and still lists them", async () => {
     const { env } = setup()
