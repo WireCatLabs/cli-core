@@ -17,7 +17,12 @@ export const GONE_DROP_BATCH = 500
  */
 export const dropGoneChunks = (
   database: CacheDatabase,
-  { type, live, where = "1" }: { type: string; live: string; where?: string },
+  {
+    type,
+    live,
+    where = "1",
+    scanPage = GONE_SCAN_PAGE,
+  }: { type: string; live: string; where?: string; scanPage?: number },
 ): number => {
   const page = database.prepare(
     `SELECT k.id, k.chunkable_id AS owner, k.position, NOT (${live}) AS gone FROM chunks k
@@ -30,20 +35,24 @@ export const dropGoneChunks = (
   )
   let dropped = 0
   for (let owner = -1, position = -1; ; ) {
-    const rows = page.all(type, owner, position, GONE_SCAN_PAGE)
+    const rows = page.all(type, owner, position, scanPage)
     const gone = rows.filter((row) => Number(row.gone)).map((row) => Number(row.id))
     for (let from = 0; from < gone.length; from += GONE_DROP_BATCH) {
-      write(database, () => {
-        const hashes = drop
-          .all(JSON.stringify(gone.slice(from, from + GONE_DROP_BATCH)))
-          .map(({ hash }) => String(hash))
-        dropUnusedVectors(database, hashes)
-        dropped += hashes.length
-      })
+      write(
+        database,
+        () => {
+          const hashes = drop
+            .all(JSON.stringify(gone.slice(from, from + GONE_DROP_BATCH)))
+            .map(({ hash }) => String(hash))
+          dropUnusedVectors(database, hashes)
+          dropped += hashes.length
+        },
+        { rebuildable: true },
+      )
       letWaitersIn()
     }
     const last = rows.at(-1)
-    if (!last || rows.length < GONE_SCAN_PAGE) return dropped
+    if (!last || rows.length < scanPage) return dropped
     owner = Number(last.owner)
     position = Number(last.position)
   }

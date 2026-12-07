@@ -185,8 +185,30 @@ const connectionOf = (database: CacheDatabase): Connection => {
 export const write = <T>(
   database: CacheDatabase,
   body: () => T,
-  { beforeCommit }: { beforeCommit?: () => void } = {},
-) => transact(database, body, true, stackBelow(write), beforeCommit)
+  { beforeCommit, rebuildable }: { beforeCommit?: () => void; rebuildable?: boolean } = {},
+) => {
+  const stack = stackBelow(write)
+  const restore = rebuildable && connectionOf(database).depth === 0 ? syncOnlyAtCheckpoint(database) : undefined
+  try {
+    return transact(database, body, true, stack, beforeCommit)
+  } finally {
+    restore?.()
+  }
+}
+
+/**
+ * For a `rebuildable` write, one whose rows the next run computes again (vectors, chunks): `synchronous = NORMAL` until
+ * it commits. With the default FULL, `COMMIT` syncs the WAL to disk while it still holds the write lock; on a busy disk
+ * that took up to 2.7 s, and another process waited 4.4 s for the lock (cli-testing performance/store/lock-hold/
+ * commit-under-lock). With NORMAL the WAL is synced at the next checkpoint, which runs without the lock. A power loss
+ * may then lose the last such writes, never the store's consistency. The next FULL commit syncs them with its own.
+ */
+const syncOnlyAtCheckpoint = (database: CacheDatabase): (() => void) | undefined => {
+  const level = Number(Object.values(database.prepare("PRAGMA synchronous").get() ?? {})[0])
+  if (!(level > 1)) return undefined
+  database.exec("PRAGMA synchronous = NORMAL")
+  return () => database.exec(`PRAGMA synchronous = ${level}`)
+}
 
 /**
  * A write to tables that queue no derived work, in a loop that budgets its lock time or reports what it did: a fill,
@@ -260,7 +282,9 @@ export const backfillByBytes = (
     found = found.slice(taken.length)
     const more = found.length > 0 || full
     const lastId = Number(last.id)
-    write(database, () => handle(rows.all(JSON.stringify(taken.map(({ id }) => Number(id)))), { more, lastId }))
+    write(database, () => handle(rows.all(JSON.stringify(taken.map(({ id }) => Number(id)))), { more, lastId }), {
+      rebuildable: true,
+    })
     if (!more) return false
     cursor = lastId
     letWaitersIn()

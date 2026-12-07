@@ -300,3 +300,31 @@ describe("opening a current store while another connection holds the write lock"
     }
   })
 })
+
+describe("a rebuildable write", () => {
+  const synchronous = (database: CacheDatabase) => Number(database.prepare("PRAGMA synchronous").get()?.synchronous)
+
+  it("commits without syncing the WAL, and the connection syncs every other write again after it", async () => {
+    const database = await fresh()
+    const before = synchronous(database)
+    expect(before).toBeGreaterThan(1)
+    expect(write(database, () => synchronous(database), { rebuildable: true })).toBe(1)
+    expect(synchronous(database)).toBe(before)
+    expect(() =>
+      write(
+        database,
+        () => {
+          throw new Error("invented failure")
+        },
+        { rebuildable: true },
+      ),
+    ).toThrow("invented failure")
+    expect(synchronous(database)).toBe(before)
+  })
+
+  it("inside another write is that write's part, synced as it is", async () => {
+    const database = await fresh()
+    const before = synchronous(database)
+    expect(write(database, () => write(database, () => synchronous(database), { rebuildable: true }))).toBe(before)
+  })
+})
