@@ -141,4 +141,11 @@ export const WIRECAT_TOOLS: readonly WireCatTool[] = [
     package: "@wirecat/hubspot-cli",
     does: "HubSpot CRM: deals, contacts, companies and pipelines, searchable with your other WireCat data",
   },
+  {
+    command: "lnkd",
+    appName: "linkedin-cli",
+    envPrefix: "LNKD",
+    package: "@wirecat/linkedin-cli",
+    does: "LinkedIn messages, connections and profile (EEA and Switzerland), searchable with your other WireCat data",
+  },
 ]
