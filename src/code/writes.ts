@@ -55,7 +55,7 @@ const refuse = (message: string, param?: string, details: Record<string, unknown
 const supported = (context: CodeWriteContext, write: CodeWrite) => {
   if (!context.writes.writer.writes.includes(write))
     throw new CliError("validation_error", `this host takes no ${context.words.many} ${write}`, {
-      reason: "code.write-unsupported",
+      reason: "code.write",
       sent: false,
     })
 }

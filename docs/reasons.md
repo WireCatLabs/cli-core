@@ -86,6 +86,7 @@ headings.
 | `code.reference` | `validation_error` | a repository, revision or change no row of the code copy has |  |
 | `code.repository-required` | `validation_error` | a code stream other than repositories is saved one repository at a time |  |
 | `code.unknown-field` | `validation_error` | a code record holds a key no type of the code domain has, such as a raw node_id |  |
+| `code.write` | `validation_error` | a code write the host cannot make or does not take, refused before any request |  |
 | `config.unreadable` | `configuration_error` | the config file cannot be read |  |
 | `config.unrepairable` | `configuration_error` | the settings file's damage has more than one reading; nothing was changed, so it is fixed by hand |  |
 | `content.already-published` | `validation_error` | a published post cannot be scheduled; unpublish it first |  |

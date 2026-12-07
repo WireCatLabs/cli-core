@@ -97,7 +97,7 @@ export const addCodeWriteCommands = (group: Command, options: CodeWriteCommandOp
       const writes = writesOf(run, command)
       if (!writes.writer.writes.includes(write))
         throw new CliError("validation_error", `this host takes no ${many} ${write}`, {
-          reason: "code.write-unsupported",
+          reason: "code.write",
           sent: false,
         })
       const plan = await work(run)
