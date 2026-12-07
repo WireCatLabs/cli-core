@@ -318,9 +318,23 @@ process ([cli-testing](https://github.com/WireCatLabs/cli-testing/tree/main/perf
 on a 5.5 GB store (`dropGoneMessages`, cli-core 3.16.1). A sweep reads what it will change without the lock, in pages,
 then writes a bounded batch per transaction with the condition checked again under the lock, and calls `letWaitersIn()`
 between batches: `dropGoneChunks` (`src/store/sqlite/gone-chunks.ts`) does it for the chunks of gone owners,
-`backfillByBytes` for text cut into chunks. `watchWrites` (`transaction.ts`) reports the rows each committed outermost
-write changed, triggers' rows included, and its caller. `src/store/write-budget.test.ts` runs a sync, an embed and the
-sweeps over a large synthetic account and fails when one write changes more than 5,000 rows.
+`backfillByBytes` for text cut into chunks, and the removals of the tracker, CRM, mail and calendar syncs for rows the
+service no longer lists. Such a loop starts with `assertOutsideWrite()`: inside another write its batches would become
+savepoints under one lock. `watchWrites` (`transaction.ts`) reports the rows each committed outermost write changed,
+triggers' rows included, how long it held the lock, and its caller; it sees only writes made through `write()` and
+`writeBatch()`, not a raw `BEGIN`. `src/store/write-budget.test.ts` fails when a message sync, an embed or its sweep
+writes more than 5,000 rows at once, when the sweep of a few gone messages among 150,000 holds the lock more than
+100 ms, or when a tracker or CRM sync that finds every row gone marks them in one write. The table of every write
+site and whether its work is bounded is in [`STORE-WRITES.md`](STORE-WRITES.md).
+
+**Rebuildable writes commit without syncing the WAL.** With `synchronous = FULL`, a `COMMIT` syncs the WAL to disk
+before it releases the write lock; on a nearly full disk one commit of a page of vectors took 7.8 s and other
+processes gave up waiting ([cli-testing](https://github.com/WireCatLabs/cli-testing/tree/main/performance/store/lock-hold/commit-under-lock)).
+`write(…, { rebuildable: true })` commits with `synchronous = NORMAL` instead: the vectors and chunks of an embed, the
+gone-chunk sweeps and the byte-bounded backfills. SQLite syncs them at the next checkpoint, outside the lock. In WAL
+mode that keeps the file consistent; an application crash loses nothing, and a power loss may roll back the last
+unsynced commits ([pragma synchronous](https://www.sqlite.org/pragma.html#pragma_synchronous)), whose rows the next
+embed computes again. Every other write keeps FULL: what the owner or a sync wrote must survive a power loss.
 
 Opening a store also fills `messages.normalized_text` where it is missing, when at most
 5,000 of them wait (`BACKFILL_ON_OPEN`, about 40 ms); a larger file keeps working and waits for the
