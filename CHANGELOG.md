@@ -5,6 +5,45 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.16.2 — 07.12.2026
+
+### Added
+
+- **lnkd is one of the WireCat tools.** `@wirecat/linkedin-cli` (`lnkd`) is in `WIRECAT_TOOLS`: the "Works with" line
+  and the first run's list of other tools name it, and no other tool sends a file from its folders, where its LinkedIn
+  token may be kept.
+- **`createBotServer` takes `lane`**, the lane each call runs in: pass `laneAt(root)` for the bot server to run reads
+  beside a send or a sync, as `bot mcp serve` does. Without it the server keeps one call at a time.
+
+### Fixed
+
+- **An MCP server runs calls side by side; a sync no longer blocks a search.** A read, from the store or from the
+  messenger, now runs at once, even while a sync of up to 15 minutes runs in the background. Only calls that really
+  conflict wait: writes go one at a time (two sends keep their order, and a send cancelled while it waits never goes
+  out), fetches go one at a time (two syncs never read the same chat twice over), so do writes to another service such
+  as a model download, and a `store` write or a local dry run runs alone. A command running in the background refuses as busy (`mcp.busy`) only the calls it conflicts with:
+  for a sync, another fetch; for a long read such as `messages transcribe`, the same command again. The messenger's
+  connection still carries one request at a time, but now per request and per page, so a live read goes out between
+  two pages of a sync. A call that has already answered starts no new request on the connection.
+  ([ARCHITECTURE.md](docs/dev/ARCHITECTURE.md), follows
+  [cli-core#3787](https://github.com/WireCatLabs/cli-core/pull/3787) and
+  [cli-core#3773](https://github.com/WireCatLabs/cli-core/issues/3773))
+- **The bot MCP server (`bot mcp serve`) runs calls side by side too.** A read, such as `me` or `messages list`, now
+  answers at once while a slow send or a `bot messages sync` is still running. Sends and other writes still go one at
+  a time, so two sends to one chat keep their order and a send cancelled while it waits never goes out; syncs go one
+  at a time too.
+  ([ARCHITECTURE.md](docs/dev/ARCHITECTURE.md), follows
+  [cli-core#3806](https://github.com/WireCatLabs/cli-core/pull/3806))
+- **A next step that fills a gap in the store now waits for the owner.** Mail search's `sync --query`, a messenger
+  answer's `messages sync` for history or chats the store does not hold, and `meetings sync` after a read from the
+  service were marked `safe_to_auto_execute: true`, so an agent could pull months of mail or messages into the store
+  unasked. They are now `false`, as the wcat skill already says: ask the owner, then sync and search again. cli-core
+  tells the two cases apart by the step id, so the mail and meetings steps have new ids, `mail.sync-found` and
+  `meetings.sync-found`; a CLI's own `mail.sync` or `meetings.sync` resume stays safe. A step that goes on with a sync
+  the owner already runs stays safe too: a resume after a partial run, and the new id `messages.sync-again`, which
+  `messages sync` now uses for messages it left without vectors, and `store check` when the store is behind the chats
+  the owner syncs (WC-CMD-17, [#3777](https://github.com/WireCatLabs/cli-core/issues/3777)).
+
 ## 3.16.1 — 06.12.2026
 
 ### Fixed
