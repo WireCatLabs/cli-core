@@ -397,12 +397,12 @@ export const mcpGroup = upkeepCommand((host: McpHost): Command => {
           examples: [`${app.command} personal mcp add codex --allow-writes`],
         }),
       )
-        .description("add this profile's local MCP server to Codex or Claude Code")
-        .argument("<client>", "codex or claude-code")
+        .description("add this profile's local MCP server to Codex, Claude Code or Hermes Agent")
+        .argument("<client>", "codex, claude-code or hermes")
         .option("--allow-writes", "acknowledge that this profile offers writing tools"),
     ).action(async function (this: Command, client: string) {
-      if (client !== "codex" && client !== "claude-code")
-        throw new CliError("validation_error", "choose codex or claude-code")
+      if (client !== "codex" && client !== "claude-code" && client !== "hermes")
+        throw new CliError("validation_error", "choose codex, claude-code or hermes")
       const context = host.context(this)
       const { settings, env } = context
       const given = environmentOf<McpEnvironment>(this).mcp ?? {}
