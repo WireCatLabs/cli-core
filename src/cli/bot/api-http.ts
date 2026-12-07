@@ -225,13 +225,16 @@ export const httpApiExchange =
       endpointTemplate: template,
       transport: "http",
     })
+    // A followed redirect sends a PATCH again, body and sign-in included, to wherever it points: GitHub answers a
+    // transferred issue with 301, so the write would land in a repository nobody chose (cli-core#3798).
+    const redirect = writes ? "manual" : request.redirect
     let response: Response
     try {
       response = await options.fetch(command)(request.url, {
         method: request.method,
         headers: request.headers,
         ...(request.body === undefined ? {} : { body: request.body }),
-        ...(request.redirect === undefined ? {} : { redirect: request.redirect }),
+        ...(redirect === undefined ? {} : { redirect }),
       })
     } catch (error) {
       const failed = unanswered(options.service, writes, error)
@@ -249,8 +252,9 @@ export const httpApiExchange =
       }
     }
     if (!response.ok) {
+      // A CLI's own refusal of a moved write could drop where it moved to, which is what the owner must check.
       const failed =
-        status >= 500 && writes
+        writes && (status >= 500 || isRedirect(status))
           ? refusal(options.service, operation, response, writes)
           : (options.failure?.(status, answer, operation) ??
             refusal(options.service, operation, response, writes, innerStatus(answer)))
@@ -338,6 +342,9 @@ const innerStatus = (answer: unknown): number | undefined => {
   return find(answer, 0, false)
 }
 
+// 304 answers a conditional read; it points nowhere.
+const isRedirect = (status: number) => status >= 300 && status < 400 && status !== 304
+
 const refusal = (
   service: string,
   operation: ManifestOperation,
@@ -369,7 +376,9 @@ const refusal = (
       reason: "access.denied",
       status,
     })
-  const location = status >= 300 && status < 400 ? response.headers.get("location") : null
+  const location = isRedirect(status) ? response.headers.get("location") : null
+  // The service acts on no request it redirects, so a write it moved changed nothing.
+  const unsent = writes && isRedirect(status) ? { sent: false } : {}
   // A signed call follows no redirect, so it might take the sign-in elsewhere; the address shows where the site
   // went. Its query is left out: it may carry a key.
   if (location !== null) {
@@ -379,10 +388,17 @@ const refusal = (
     const where = to ? `${to.origin}${to.pathname}` : "another address"
     return new CliError(
       statusToCode(status),
-      `${service} moved ${operation.command} to ${where} (HTTP ${status}); nothing was sent there`,
-      { status, retryable: false },
+      `${service} moved ${operation.command} to ${where} (HTTP ${status}); nothing was sent there` +
+        (writes ? ": check that address is the one meant, then write there by name" : ""),
+      { status, retryable: false, ...unsent },
     )
   }
+  if (writes && isRedirect(status))
+    return new CliError(statusToCode(status), `${service} redirected ${operation.command} (HTTP ${status})`, {
+      status,
+      retryable: false,
+      ...unsent,
+    })
   return new CliError(statusToCode(status), `${service} refused ${operation.command} (HTTP ${status})`, {
     status,
     retryable: status >= 500,

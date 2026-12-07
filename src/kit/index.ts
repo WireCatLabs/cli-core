@@ -9,3 +9,4 @@ export { neverAnswers, type RunScopeCase, type RunScopeOptions, runScopeCases } 
 export { type SearchRecipes, searchRecipes, seedSearchRecipes } from "./search-recipes.js"
 export { BUSY_PAGE, contractSeed, digitIds, type IdKind, type IdMaker, type Seed, wordIds } from "./seed.js"
 export { type SyncAfterInstallCase, type SyncAfterInstallOptions, syncAfterInstallCases } from "./sync-after-install.js"
+export { type WriteRedirectCase, type WriteRedirectOptions, writeRedirectCases } from "./write-redirect.js"

@@ -426,6 +426,13 @@ export const API = {
   `serviceApiWriter` returns the result without them too, with no `missing`. `withoutFields(value, fields)` is the same
   removal for a CLI's own commands.
 - `serviceApiCall`, a source's reads from code, applies no limits: what a source keeps is its own mapping's choice.
+- **A write never follows a redirect** (cli-core#3798), on every path: the `api` group, `serviceApiWriter`,
+  `serviceApiSend` and a GraphQL mutation. A followed 3xx would send a PATCH again, body and sign-in included, to
+  wherever it points: GitHub answers a transferred issue with 301. The 3xx is the shared refusal, never the CLI's
+  `failure`: it names the new address without its query, with `sent: false`, and nothing is sent there. A read still
+  follows a redirect on the same host. A CLI proves its own write path with `writeRedirectCases` from
+  `@wirecat/cli-core/testing`: `for (const { name, run } of writeRedirectCases({ movedTo, write: (fetch) => … }))`,
+  where `write` makes one of its writes over that fetch.
 
 ## Command discovery
 

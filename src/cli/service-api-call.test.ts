@@ -1,6 +1,7 @@
 import type { ManifestOperation } from "@wirecat/cli-base/codegen"
 import { describe, expect, it } from "vitest"
-import { serviceApiCall } from "./service-api-call.js"
+import { writeRedirectCases } from "../kit/write-redirect.js"
+import { hostsFetch, serviceApiCall, serviceApiSend } from "./service-api-call.js"
 import { nextPage, underBase } from "./service-api-manifest.js"
 
 const listPosts: ManifestOperation = {
@@ -126,6 +127,34 @@ describe("a source's read through the manifest", () => {
     expect(refused.message).not.toContain("key=k")
     expect(asked).toEqual([{ url: "https://host.test/blog/wp-json/wp/v2/posts", redirect: "manual" }])
   })
+
+  const writers = {
+    "an HTTP write": {
+      operation: createPost,
+      server: "https://api.host.test/wp-json",
+    },
+    "a GraphQL mutation": {
+      operation: {
+        ...createPost,
+        id: "issue-create",
+        command: "issue-create",
+        binding: { kind: "graphql", operation: "mutation", field: "issueCreate", variables: {}, selection: "id" },
+        parameters: [],
+      } as ManifestOperation,
+      server: "https://api.host.test/graphql",
+    },
+  }
+  for (const [what, { operation, server }] of Object.entries(writers))
+    for (const { name, run } of writeRedirectCases({
+      movedTo: "https://api.host.test/elsewhere?token=t",
+      write: (fetch) =>
+        serviceApiSend({
+          manifest: { operations: [operation], servers: [{ url: server }] },
+          service: "Host",
+          fetch: hostsFetch(["api.host.test"], fetch),
+        })(operation.id, input),
+    }))
+      it(`${what} through serviceApiSend: ${name}`, run)
 
   it("keeps a site's address by its path: host/blog never reaches host/other or host/blogx", () => {
     const base = "https://host.test/blog/wp-json"
