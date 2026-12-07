@@ -416,7 +416,7 @@ export const dealOperationsOver = (context: StoreContext) => {
     }
 
   const rowOf = (reference: string): { kind: DealKind; row: Row } => {
-    const thing = requiredThing(database, reference.includes(":") ? reference : `deal:${reference}`, "the deal")
+    const thing = requiredThing(database, reference.includes(":") ? reference : `deal:${reference}`, "the record")
     if (thing.type !== "deal" && thing.type !== "lead")
       return refuse(`${reference} is not a deal or a lead`, "deal.ref")
     return { kind: thing.type, row: database.prepare(`${itemsSql(thing.type)} WHERE d.id = ?`).get(thing.id) as Row }
