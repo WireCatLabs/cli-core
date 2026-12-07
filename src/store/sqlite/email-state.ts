@@ -1,7 +1,7 @@
 import type { CacheDatabase } from "../driver.js"
 import { dropAttachmentChunks } from "./email-index.js"
 import { flag } from "./events.js"
-import { letWaitersIn, write } from "./transaction.js"
+import { assertOutsideWrite, letWaitersIn, write } from "./transaction.js"
 import { dropUnusedVectors } from "./vector-index.js"
 
 export const recountEmailThread = (database: CacheDatabase, threadId: number, now: number) =>
@@ -158,6 +158,7 @@ const markInBatches = (
   where: string,
   params: (string | number)[],
 ): void => {
+  assertOutsideWrite(database)
   const ids = database
     .prepare(`SELECT id FROM emails WHERE ${where}`)
     .all(...params)

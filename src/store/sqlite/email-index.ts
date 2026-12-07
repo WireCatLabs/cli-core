@@ -5,7 +5,7 @@ import { type CacheDatabase, isQueryOnly } from "../driver.js"
 import { storeMailTypes, typeSavedMail } from "./email-types.js"
 import { int, str } from "./events.js"
 import { CORPORA, drainCorpus, indexQueued } from "./note-index.js"
-import { letWaitersIn, withinBytes, write } from "./transaction.js"
+import { assertOutsideWrite, letWaitersIn, withinBytes, write } from "./transaction.js"
 import { dropUnusedVectors } from "./vector-index.js"
 
 export const titleOf = (subject: string | null): string | null =>
@@ -193,6 +193,7 @@ export const drainEmailIndex = (
   until: () => boolean = () => false,
 ): number => {
   if (isQueryOnly(database)) return 0
+  assertOutsideWrite(database)
   cutCurrently(database)
   const unqueued = `FROM email_index_pending q JOIN emails e ON e.id = q.id
     WHERE q.indexable_type = 'email' AND e.email_thread_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM email_index_pending t

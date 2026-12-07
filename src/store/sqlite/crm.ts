@@ -58,7 +58,7 @@ import { companyFields, holdCompanyIdentifiers } from "./organization-domains.js
 import { markOwnByCrm } from "./organizations.js"
 import { type ReportedRelation, type ReportedScope, syncReportedIn } from "./reported-relations.js"
 import { clearState, syncStateOf, writeState } from "./sync.js"
-import { letWaitersIn, write } from "./transaction.js"
+import { assertOutsideWrite, letWaitersIn, write } from "./transaction.js"
 
 /**
  * A relationship the CRM reported that the store did not write: a contact, company or user not synced yet (tried
@@ -890,6 +890,7 @@ export const crmCopiesOver = (context: StoreContext, people: AccountPeople): Crm
    * under the lock: one deleted meanwhile is skipped, and with `before`, one a sync saved again since.
    */
   const removeInBatches = (key: AccountKey, kind: CrmKind, rows: Row[], before?: number): number => {
+    assertOutsideWrite(database)
     let removed = 0
     for (let at = 0; at < rows.length; at += REMOVE_BATCH) {
       removed += write(database, () => markDeleted(key, kind, rows.slice(at, at + REMOVE_BATCH), before))

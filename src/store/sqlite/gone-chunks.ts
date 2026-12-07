@@ -1,5 +1,5 @@
 import type { CacheDatabase } from "../driver.js"
-import { letWaitersIn, write } from "./transaction.js"
+import { assertOutsideWrite, letWaitersIn, write } from "./transaction.js"
 import { dropUnusedVectors } from "./vector-index.js"
 
 /** Chunks one read looks at: outside the lock, so its size bounds only how long the event loop waits. */
@@ -24,6 +24,7 @@ export const dropGoneChunks = (
     scanPage = GONE_SCAN_PAGE,
   }: { type: string; live: string; where?: string; scanPage?: number },
 ): number => {
+  assertOutsideWrite(database)
   const page = database.prepare(
     `SELECT k.id, k.chunkable_id AS owner, k.position, NOT (${live}) AS gone FROM chunks k
       WHERE k.chunkable_type = ? AND (k.chunkable_id, k.position) > (?, ?) AND ${where}

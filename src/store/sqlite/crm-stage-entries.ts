@@ -6,7 +6,7 @@ import { accountPk, findAccountPk } from "./accounts.js"
 import { SOURCE, TABLES } from "./crm-rows.js"
 import type { CrmStageMove } from "./crm-settings.js"
 import type { StoreContext } from "./open.js"
-import { letWaitersIn, write } from "./transaction.js"
+import { assertOutsideWrite, letWaitersIn, write } from "./transaction.js"
 
 export const STAGE_ENTRY_RECORD = "crm.stage-entry"
 
@@ -164,6 +164,7 @@ export const crmStageEntriesOver = (context: StoreContext) => {
 
   /** Entries no stored row has claimed for `STAGE_ENTRY_DAYS`: their deal is outside the copy for good. */
   const expire = (key: AccountKey): number => {
+    assertOutsideWrite(database)
     const accountId = findAccountPk(context, key)
     if (accountId === undefined) return 0
     const at = now()

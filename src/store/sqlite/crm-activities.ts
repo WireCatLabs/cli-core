@@ -8,7 +8,7 @@ import { type CopyViewer, viewerSql } from "./copy-viewer.js"
 import { ACTIVITY_RECORD, dropCrmActivityChunks, rechunkCrmActivities } from "./crm-activity-chunks.js"
 import { crmAccountPrefix, crmIdentityId, SOURCE, TABLES, textOf } from "./crm-rows.js"
 import type { StoreContext } from "./open.js"
-import { letWaitersIn, write } from "./transaction.js"
+import { assertOutsideWrite, letWaitersIn, write } from "./transaction.js"
 
 export { ACTIVITY_RECORD }
 
@@ -246,6 +246,7 @@ export const crmActivitiesOver = (context: StoreContext) => {
 
   // A batch per write: a CRM that stopped listing every activity of an account would otherwise mark all of them in one.
   const remove = (key: AccountKey, externalIds: readonly string[]): number => {
+    assertOutsideWrite(database)
     let removed = 0
     for (let from = 0; from < Math.max(externalIds.length, 1); from += REMOVE_BATCH) {
       removed += write(database, () => {

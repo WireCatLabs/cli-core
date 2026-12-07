@@ -227,6 +227,15 @@ const BATCH_PAUSE_MS = 2
  */
 export const letWaitersIn = (): void => void Atomics.wait(pause, 0, 0, BATCH_PAUSE_MS)
 
+/**
+ * Throws when a loop of short writes starts inside another write: its writes would become savepoints of that one, all
+ * under one lock, and each pause between them would hold it too. A dry run holds the lock for its whole run anyway.
+ */
+export const assertOutsideWrite = (database: CacheDatabase): void => {
+  if (connectionOf(database).depth > 0 && rehearsal.getStore() !== database)
+    throw new Error("a write in batches cannot run inside another write")
+}
+
 /** Text one write of a backfill may cut into chunks: a page of 200 long rows held the lock for seconds. */
 export const WRITE_TEXT_BYTES = 1024 * 1024
 

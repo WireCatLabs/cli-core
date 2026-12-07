@@ -29,7 +29,7 @@ import {
   trackerChunkWriter,
   trackerEmbedded,
 } from "./tracker-chunks.js"
-import { letWaitersIn, write } from "./transaction.js"
+import { assertOutsideWrite, letWaitersIn, write } from "./transaction.js"
 import { dropUnusedVectors } from "./vector-index.js"
 import { wordQueryOf } from "./word-query.js"
 import { SOURCE_WORDS } from "./words.js"
@@ -470,8 +470,9 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
    * Linear moves no `updatedAt` when an issue leaves the trash, so the id pass listing a deleted row again is the
    * only sign it is back. A comment stays deleted while its issue is: Linear lists a trashed issue's comments.
    */
-  const restoreListed = (accountId: number, kind: TrackerKind, listed: readonly string[], now: number) => {
-    const found = database
+  /** The deleted items among `listed`: one seek per listed id, so read before the write that restores them. */
+  const deletedAmong = (accountId: number, kind: TrackerKind, listed: readonly string[]): Row[] =>
+    database
       .prepare(
         "SELECT t.id, t.external_id, t.deleted_at, t.key_folded FROM tracker_items t WHERE t.account_id = ? AND t.kind = ? " +
           "AND t.deleted_at IS NOT NULL AND t.external_id IN (SELECT value FROM json_each(?)) " +
@@ -479,22 +480,23 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
           "AND i.kind = 'issue' AND i.external_id = t.parent_id AND i.deleted_at IS NOT NULL))",
       )
       .all(accountId, kind, JSON.stringify(listed))
+
+  const restoreListed = (accountId: number, kind: TrackerKind, found: Row[], now: number) => {
     const restore = database.prepare(
       "UPDATE tracker_items SET deleted_at = NULL, data = CASE WHEN json_extract(data, '$.deleted') IS NULL " +
-        "THEN data ELSE json_set(data, '$.deleted', json('false')) END WHERE id = ?",
+        "THEN data ELSE json_set(data, '$.deleted', json('false')) END WHERE id = ? AND deleted_at = ? RETURNING id",
     )
     const comments = database.prepare(
       "UPDATE tracker_items SET deleted_at = NULL WHERE account_id = ? AND kind = 'comment' AND parent_id = ? " +
         "AND deleted_at = ?",
     )
-    for (const row of found) {
-      restore.run(Number(row.id))
-      if (kind === "issue") comments.run(accountId, String(row.external_id), Number(row.deleted_at))
-    }
+    const restored = found.filter((row) => restore.get(Number(row.id), Number(row.deleted_at)))
+    if (kind === "issue")
+      for (const row of restored) comments.run(accountId, String(row.external_id), Number(row.deleted_at))
     relinkTrackerKeys(
       database,
       now,
-      found.flatMap((row) => (row.key_folded ? [String(row.key_folded)] : [])),
+      restored.flatMap((row) => (row.key_folded ? [String(row.key_folded)] : [])),
     )
   }
 
@@ -523,6 +525,7 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
             .filter((row) => !keep.has(String(row.external_id)))
             .map((row) => Number(row.id))
     if (dryRun) return unlisted.length
+    assertOutsideWrite(database)
     const mark = database.prepare(
       "UPDATE tracker_items SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL AND synced_at < ? " +
         "RETURNING external_id, key_folded",
@@ -547,9 +550,10 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
       })
       letWaitersIn()
     }
+    const back = found === undefined ? [] : deletedAmong(found, kind, listed)
     write(database, () => {
       const accountId = found ?? accountPk(context, key)
-      restoreListed(accountId, kind, listed, now)
+      restoreListed(accountId, kind, back, now)
       saveStates(accountId, state)
     })
     return removed
@@ -564,18 +568,23 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
   ) => {
     const found = findAccountPk(context, key)
     if (found === undefined && !state) return 0
+    assertOutsideWrite(database)
     let count = 0
-    // A container that leaves scope marks every item in it: each write marks at most `SCOPE_BATCH` of them, so a
-    // repository of many thousand issues is marked over several writes rather than one.
-    const inBatches = (sql: string, params: () => (string | number | null)[]) => {
+    // A container that leaves scope marks every item in it, and each sync reads the container again: the ids are read
+    // without the lock, and each write marks at most `SCOPE_BATCH` of them, checked again under the lock.
+    const inBatches = (sql: string, setTo: number | null, params: (string | number)[]) => {
       if (found === undefined) return
+      const ids = database
+        .prepare(`SELECT id FROM tracker_items WHERE ${sql}`)
+        .all(...params)
+        .map(({ id }) => Number(id))
       const step = database.prepare(
-        `UPDATE tracker_items SET out_of_scope_at = ? WHERE id IN (SELECT id FROM tracker_items WHERE ${sql}
-          LIMIT ${SCOPE_BATCH}) RETURNING kind, key_folded`,
+        `UPDATE tracker_items SET out_of_scope_at = ? WHERE id IN (SELECT value FROM json_each(?)) AND ${sql}
+          RETURNING kind, key_folded`,
       )
-      for (;;) {
-        const rows = write(database, () => {
-          const changed = step.all(...params())
+      for (let at = 0; at < ids.length; at += SCOPE_BATCH) {
+        count += write(database, () => {
+          const changed = step.all(setTo, JSON.stringify(ids.slice(at, at + SCOPE_BATCH)), ...params)
           relinkTrackerKeys(
             database,
             now,
@@ -583,8 +592,6 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
           )
           return changed.length
         })
-        count += rows
-        if (rows < SCOPE_BATCH) return
         letWaitersIn()
       }
     }
@@ -595,13 +602,13 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
         "WHEN 'comment' THEN (SELECT i.parent_id FROM tracker_items i WHERE i.account_id = " +
         "tracker_items.account_id AND i.kind = 'issue' AND i.external_id = tracker_items.parent_id) ELSE " +
         "parent_id END, '') NOT IN (SELECT value FROM json_each(?)))",
-      () => [null, found as number, JSON.stringify(kinds), JSON.stringify(out)],
+      null,
+      [found as number, JSON.stringify(kinds), JSON.stringify(out)],
     )
     // Every sync, so a row written into a container after it left (`issues create`) is marked too.
     for (const kind of kinds)
       for (const scope of out)
-        inBatches(`account_id = ? AND kind = ? AND out_of_scope_at IS NULL${inScope(kind)}`, () => [
-          now,
+        inBatches(`account_id = ? AND kind = ? AND out_of_scope_at IS NULL${inScope(kind)}`, now, [
           found as number,
           kind,
           ...scopeParams(kind, found as number, scope),

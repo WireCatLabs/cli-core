@@ -27,7 +27,7 @@ import { driveDocumentOf, driveFileTarget, logFileLink } from "./files.js"
 import { identityOf } from "./identities.js"
 import { reviewLink } from "./link-reviews.js"
 import type { StoreContext } from "./open.js"
-import { letWaitersIn, read, write } from "./transaction.js"
+import { assertOutsideWrite, letWaitersIn, read, write } from "./transaction.js"
 
 type Row = Record<string, unknown>
 
@@ -782,6 +782,7 @@ export const eventStoreOver = (context: StoreContext): EventStore => {
         return marked.length
       }),
     restoreUnseen: async (calendarId, windowAt, now) => {
+      assertOutsideWrite(database)
       // Every deleted entry of the calendar is read on each sync, so without the lock; most syncs restore none and
       // then take no lock at all. A row deleted again or restored meanwhile is skipped under the lock.
       const restored = database
