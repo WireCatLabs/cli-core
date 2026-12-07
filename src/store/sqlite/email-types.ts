@@ -133,19 +133,28 @@ export const typesCurrent = (database: CacheDatabase): boolean =>
  */
 export const storeMailTypes = (database: CacheDatabase, until: () => boolean = () => false): boolean => {
   if (isQueryOnly(database)) return typesCurrent(database)
-  if (rulesOf(database) !== TYPE_RULES)
-    writeBatch(database, () => {
-      if (rulesOf(database) === TYPE_RULES) return
-      database
-        .prepare("UPDATE emails SET mail_type = NULL, reach = NULL, type_signal = NULL WHERE mail_type IS NOT NULL")
-        .run()
+  if (rulesOf(database) !== TYPE_RULES) {
+    // Every typed email of the store, so `BATCH` per write by id; an interrupted reset starts again from the first.
+    const reset = database.prepare(
+      "UPDATE emails SET mail_type = NULL, reach = NULL, type_signal = NULL WHERE id IN (SELECT id FROM emails " +
+        "WHERE id > ? AND mail_type IS NOT NULL ORDER BY id LIMIT ?) RETURNING id",
+    )
+    for (let after = 0; ; ) {
+      const ids = writeBatch(database, () =>
+        rulesOf(database) === TYPE_RULES ? [] : reset.all(after, BATCH).map(({ id }) => Number(id)),
+      )
+      if (ids.length < BATCH) break
+      after = Math.max(...ids)
+    }
+    writeBatch(database, () =>
       database
         .prepare(
           "INSERT INTO store_settings (key, value, at) VALUES (?, ?, ?) " +
             "ON CONFLICT (key) DO UPDATE SET value = excluded.value, at = excluded.at",
         )
-        .run(RULES_KEY, TYPE_RULES, Date.now())
-    })
+        .run(RULES_KEY, TYPE_RULES, Date.now()),
+    )
+  }
   if (anyUnchecked(database)) {
     const clear = database.prepare(
       `UPDATE emails SET mail_type = NULL, reach = NULL, type_signal = NULL WHERE id IN (${UNCHECKED} LIMIT ?)`,

@@ -149,6 +149,7 @@ export const accountVectorsOver = (context: StoreContext, mail: () => MailStore)
       const chatKey = chatKeyOf(key, chatId)
       if (accountPk === undefined || chatKey === undefined) return
       write(database, () => imageChunks.saveImageChunks(context, accountPk, chatKey, chunks, keep))
+      imageChunks.dropGoneImageChunks(context, accountPk)
     },
 
     nearestImages: async (key, { chatId, model, since, limit, query }) => {
@@ -208,6 +209,7 @@ export const accountVectorsOver = (context: StoreContext, mail: () => MailStore)
         )
         imageChunks.savePictureChunks(context, accountPk, pictures)
       })
+      imageChunks.dropGonePictureChunks(context, accountPk)
     },
 
     nearestPictures: async (key, { chatId, model, since, limit, query }) => {

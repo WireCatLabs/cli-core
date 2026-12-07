@@ -1,4 +1,5 @@
 import { type SQL, sql } from "./drizzle/core.js"
+import { dropGoneChunks } from "./gone-chunks.js"
 import type { StoreContext } from "./open.js"
 import { dropUnusedVectors, searchIndex } from "./vector-index.js"
 import { dot } from "./vectors.js"
@@ -107,9 +108,8 @@ export const saveImageChunks = (
   const old = new Set<string>()
   const inChat = sql`chunkable_id IN (SELECT a.id FROM attachments a JOIN messages m
     ON a.attachable_type = 'message' AND m.id = a.attachable_id WHERE m.chat_id = ${chatKey})`
-  const gone: SQL = sql`chunkable_type = 'image' AND (
-    (${inChat} AND position = 0 AND chunkable_id NOT IN (SELECT value FROM json_each(${JSON.stringify(keep)})))
-    OR (account_id = ${accountPk} AND NOT EXISTS (SELECT 1 FROM attachments a WHERE a.id = chunkable_id)))`
+  const gone: SQL = sql`chunkable_type = 'image' AND ${inChat} AND position = 0
+    AND chunkable_id NOT IN (SELECT value FROM json_each(${JSON.stringify(keep)}))`
   for (const { hash } of orm.all<{ hash: string }>(sql`SELECT content_hash AS hash FROM chunks WHERE ${gone}`))
     old.add(hash)
   orm.run(sql`DELETE FROM chunks WHERE ${gone}`)
@@ -276,6 +276,26 @@ export const picturesToEmbed = (
       ORDER BY a.id LIMIT ${limit}`,
   )
 
+/** Drops the account's image chunks whose attachment is gone, in short writes outside the caller's; how many. */
+export const dropGoneImageChunks = ({ database }: StoreContext, accountPk: number): number =>
+  dropGoneChunks(database, {
+    type: "image",
+    live: "EXISTS (SELECT 1 FROM attachments a WHERE a.id = k.chunkable_id)",
+    where: `k.account_id = ${Number(accountPk)}`,
+  })
+
+/**
+ * Drops the account's picture chunks whose message is gone or deleted, in short writes outside the caller's: a
+ * deleted message keeps no trace of its picture, as it keeps none of its text.
+ */
+export const dropGonePictureChunks = ({ database }: StoreContext, accountPk: number): number =>
+  dropGoneChunks(database, {
+    type: "image",
+    live: `EXISTS (SELECT 1 FROM attachments a JOIN messages m ON a.attachable_type = 'message'
+      AND m.id = a.attachable_id WHERE a.id = k.chunkable_id AND m.deleted_at IS NULL)`,
+    where: `k.position = ${PICTURE_POSITION} AND k.account_id = ${Number(accountPk)}`,
+  })
+
 /** Makes each hash the picture chunk of its image; the vectors are saved apart, by `saveVectors`. */
 export const savePictureChunks = (
   { orm, now, database }: StoreContext,
@@ -285,11 +305,7 @@ export const savePictureChunks = (
   const at = now()
   const scope =
     orm.get<{ scope: string | null }>(sql`SELECT scope FROM accounts WHERE id = ${accountPk}`)?.scope ?? null
-  // A deleted message keeps no trace of its picture, as it keeps none of its text.
-  const gone = sql`chunkable_type = 'image' AND position = ${PICTURE_POSITION} AND account_id = ${accountPk}
-    AND NOT EXISTS (SELECT 1 FROM attachments a JOIN messages m ON a.attachable_type = 'message'
-      AND m.id = a.attachable_id WHERE a.id = chunkable_id AND m.deleted_at IS NULL)`
-  const released = orm.all<{ hash: string }>(sql`DELETE FROM chunks WHERE ${gone} RETURNING content_hash AS hash`)
+  const released: { hash: string }[] = []
   for (const { attachmentPk, hash, bytes, occurredAt } of pictures) {
     const replaced = orm.get<{ hash: string }>(
       sql`DELETE FROM chunks WHERE chunkable_type = 'image' AND chunkable_id = ${attachmentPk}
