@@ -429,8 +429,9 @@ export const API = {
 - **A write never follows a redirect** (cli-core#3798), on every path: the `api` group, `serviceApiWriter`,
   `serviceApiSend` and a GraphQL mutation. A followed 3xx would send a PATCH again, body and sign-in included, to
   wherever it points: GitHub answers a transferred issue with 301. The 3xx is the shared refusal, never the CLI's
-  `failure`: it names the new address without its query, with `sent: false`, and nothing is sent there. A read still
-  follows a redirect on the same host. A CLI proves its own write path with `writeRedirectCases` from
+  `failure`, and nothing is sent where it points. A 301, 307 or 308 changed nothing: the error names the new address
+  without its query (another host's by its origin only), with `sent: false`. A 302 or 303 may point at what the
+  service made (post-redirect-get), so it is `outcome_unknown`. A read still follows a redirect on the same host. A CLI proves its own write path with `writeRedirectCases` from
   `@wirecat/cli-core/testing`: `for (const { name, run } of writeRedirectCases({ movedTo, write: (fetch) => … }))`,
   where `write` makes one of its writes over that fetch.
 
