@@ -11,13 +11,7 @@ import { fixVerb } from "./config-issues.js"
 import { baseContext, environmentOf } from "./context.js"
 import { grantsAuthority, LOCAL_READ, LOCAL_WRITE } from "./effects.js"
 import { itemOf, renderAnswer } from "./envelope.js"
-import {
-  knownBeside,
-  knownPermissionKeys,
-  type PermissionKeySource,
-  renamedPermissionKeys,
-  unknownPermissionIssues,
-} from "./permission-keys.js"
+import { knownBeside, type PermissionKeySource, permissionKeysFor, unknownPermissionIssues } from "./permission-keys.js"
 import { profileFree } from "./profile.js"
 import { type Configuration, fromFile, NONE_NAMED, type Settings } from "./settings.js"
 import { nextStep } from "./steps.js"
@@ -356,12 +350,11 @@ export const refuseUnknownKey = (
       ? objectKeys(value)
       : []
   if (keys.length === 0) return
-  const known = knownPermissionKeys(command, permissionKey)
-  const renamed = renamedPermissionKeys(command)
+  const { known, renamed } = permissionKeysFor(command, permissionKey, keys)
   for (const key of keys) {
     if (known.has(key)) continue
     const beside = knownBeside(key, known)
-    const now = renamed.get(key)
+    const now = renamed().get(key)
     throw new CliError(
       "validation_error",
       `permissions.${key} names no command` +

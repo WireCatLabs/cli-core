@@ -389,10 +389,28 @@ const API_QUERY = {
  * What the `api` group and `serviceApiWriter` share, so a write from code passes the very guard a command's does: the
  * offered operations, the server, the sign-in, the levels, and the guarded send.
  */
+const offeredOperations = ({ manifest, limits }: Pick<ServiceApiOptions, "manifest" | "limits">) =>
+  serviceApiOperations(manifest).offered.filter((operation) => !limitedOut(operation, limits))
+
+/**
+ * Every command path of `serviceApiCommand`'s group, from the manifest alone, for `lazyCommand`: `["api"]`,
+ * `["api", "list"]`, `["api", "pulls"]`, `["api", "pulls", "list"]`. A command the CLI adds to the group is its own.
+ * @experimental
+ */
+export const serviceApiPaths = (options: Pick<ServiceApiOptions, "manifest" | "limits">): string[][] => {
+  const paths = new Map<string, string[]>()
+  for (const path of [[], ["list"], ["show"], ...offeredOperations(options).map(apiPathOf)])
+    for (let end = 0; end <= path.length; end++) {
+      const one = ["api", ...path.slice(0, end)]
+      paths.set(one.join(" "), one)
+    }
+  return [...paths.values()]
+}
+
 const serviceApiCore = (options: ServiceApiOptions) => {
   const { app, configuration, manifest } = options
   const usable = serviceApiOperations(manifest)
-  const operations = usable.offered.filter((operation) => !limitedOut(operation, options.limits))
+  const operations = offeredOperations(options)
   const left = [
     ...usable.left,
     ...usable.offered.flatMap((operation) => {
