@@ -27,8 +27,12 @@ export const REFRESH_BOUNDS = { maxChats: 20, maxChunks: 2_000 }
 
 export { messagePassage } from "./message-vectors.js"
 
-/** Chunks per batch for one local session; one short transaction writes each batch. */
-const PER_SESSION = 8
+/**
+ * Chunks per batch for one local session; one short transaction writes each batch. 128, not 8: the session runs texts
+ * of one token count together, and 8 texts rarely share one (1.36x on short texts at 256, cli-testing
+ * `performance/search/embedding-speed`).
+ */
+const PER_SESSION = 128
 /** Texts per remote request; `concurrency` of them run at once. */
 const PER_REQUEST = 256
 /** e5's tokenizer reads ~3.7 characters a token in Russian; 3 keeps the bound above the real count. */

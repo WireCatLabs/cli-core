@@ -9,8 +9,8 @@ import { localModel, type NotesEmbedded, type NotesEmbedOptions, stopsAt, withLo
 /** Messages read per page while looking for those without a current vector. */
 const MESSAGE_PAGE = 5_000
 
-/** Messages one local batch embeds: one short transaction writes each. */
-const PER_BATCH = 8
+/** Messages one local batch embeds: one short transaction writes each. Many, so some share a token count. */
+const PER_BATCH = 128
 
 export interface MessageVector {
   messagePk: number

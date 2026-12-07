@@ -36,6 +36,15 @@ tokenizer = {
 json.dump(tokenizer, open("tiny/tokenizer.json", "w"))
 json.dump({}, open("tiny/tokenizer_config.json", "w"))
 
+# tiny-batch/: the same model with a free batch dimension, as real embedding models have, so texts run together.
+os.makedirs("tiny-batch/onnx", exist_ok=True)
+for value in [*model.graph.input, *model.graph.output]:
+    value.type.tensor_type.shape.dim[0].dim_param = "batch"
+onnx.checker.check_model(model)
+onnx.save(model, "tiny-batch/onnx/model.onnx")
+json.dump(tokenizer, open("tiny-batch/tokenizer.json", "w"))
+json.dump({}, open("tiny-batch/tokenizer_config.json", "w"))
+
 # tiny-rerank/: a cross-encoder of the same tokenizer whose score is how often cat or kitten occurs in the pair.
 os.makedirs("tiny-rerank/onnx", exist_ok=True)
 weights = [0, 1, 0, 0, 0, 0, 1, 0]

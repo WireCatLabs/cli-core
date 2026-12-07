@@ -141,6 +141,11 @@ chat kinds use query terms. CLI and MCP both accept only canonical argument name
   hand the model 8 texts a call (`NOTE_BATCH`, `PER_SESSION`). Sorting alone gains nothing here, since one text a run
   pads nothing. A 2,000-text sweep was stopped by memory pressure and not repeated. Page and script:
   cli-testing `performance/agents/knowledge-graph-memory/embedding-batches/` (e5c0a53).
+- **Same-length batches built (2026-12-07).** The drift comes from padding: texts of one token count run together
+  with no padding give a lowest cosine of 0.99999 against one a run, so `embed()` now groups by token count, and
+  conversations and message vectors pass 128 texts a call. About 1.3x on EmbeddingGemma at 128-256 a call. More
+  sessions and more threads did not help on this laptop under load; 24 threads was 3x slower. Page and script:
+  cli-testing `performance/search/embedding-speed/`.
 
 ## CORE-23
 

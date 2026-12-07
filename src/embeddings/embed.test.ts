@@ -1,12 +1,19 @@
 import { fileURLToPath } from "node:url"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { type Embedder, meanOf, openEmbedder, truncated, unit, warmEmbedders } from "./embed.js"
+import { type Embedder, meanOf, openEmbedder, sameLength, truncated, unit, warmEmbedders } from "./embed.js"
 import type { TextModel } from "./models.js"
 
 describe("embedding arithmetic", () => {
   it("**cuts a long text** to the model's limit, keeping the closing special token", () => {
     expect(truncated([101, 1, 2, 3, 4, 102], 4)).toEqual([101, 1, 2, 102])
     expect(truncated([101, 1, 102], 4)).toEqual([101, 1, 102])
+  })
+
+  it("**runs only texts of one token count together**, within the row and token limits", () => {
+    const ids = [[1, 2], [3], [4, 5], [6], [7, 8], [9, 9, 9, 9]]
+    expect(sameLength(ids)).toEqual([[0, 2, 4], [1, 3], [5]])
+    expect(sameLength(ids, { rows: 2 })).toEqual([[0, 2], [4], [1, 3], [5]])
+    expect(sameLength(ids, { tokens: 4 })).toEqual([[0, 2], [4], [1, 3], [5]])
   })
 
   it("averages the tokens' vectors", () => {
@@ -44,6 +51,25 @@ describe("openEmbedder", () => {
       expect(rounded(catDog)).toEqual(["0.7071", "0.7071", "0.0000", "0.0000"])
       expect(rounded(cut)).toEqual(["0.4472", "0.8944", "0.0000", "0.0000"])
       expect(rounded((await embedder.embed(["cat"], "query"))[0])).toEqual(["0.7071", "0.0000", "0.7071", "0.0000"])
+    } finally {
+      await embedder.close()
+    }
+  })
+
+  it.each([
+    ["a free batch dimension", "tiny-batch"],
+    ["a batch of one", "tiny"],
+  ])("**gives each text the vector it gets alone**, on a model with %s", async (_, id) => {
+    const embedder = await openEmbedder({ ...tiny, id }, fileURLToPath(new URL("./fixtures", import.meta.url)), {
+      threads: 1,
+    })
+    try {
+      const texts = ["cat dog", "dog", "dog cat", "cat", "fish dog"]
+      const together = await embedder.embed(texts, "passage")
+      const alone = []
+      for (const text of texts) alone.push((await embedder.embed([text], "passage"))[0])
+      expect(together.map(rounded)).toEqual(alone.map(rounded))
+      expect(rounded(together[2])).toEqual(["0.7071", "0.7071", "0.0000", "0.0000"])
     } finally {
       await embedder.close()
     }
