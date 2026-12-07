@@ -910,6 +910,8 @@ table. "Not" lists the words a term replaces. How `cli-dev lint` runs over a CLI
 | `--milestone` | `<milestone>` | string | the project milestone it belongs to: its name or id |  |
 | `--add-label` | `<label>` | string | a label to add, keeping the others |  |
 | `--remove-label` | `<label>` | string | a label to take away, keeping the others |  |
+| `--add-assignee` | `<login>` | string | a person to assign, keeping the others |  |
+| `--remove-assignee` | `<login>` | string | a person to unassign, keeping the others |  |
 | `--clone` | `<dir>` | path | the folder of the user's own local clone of a code repository, read with git, never written or fetched |  |
 
 <!-- flags: end -->
