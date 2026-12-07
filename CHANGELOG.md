@@ -5,6 +5,44 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.16.4 — 07.12.2026
+
+### Fixed
+
+- **Dropping the chunks of gone messages no longer holds the store's write lock for seconds.** Each embed run looked
+  for messages that were deleted or emptied by reading every chunk of the account inside one write: on a 5.5 GB store
+  that held the lock 13 s, and another process gave up after its 5 s wait with "database is locked". The search now
+  reads in pages without the lock, then drops the gone chunks 500 at a time, checking each again under the lock, so a
+  message that came back in between keeps its chunk. Tracker items, business records, content posts, CRM activities,
+  images and pictures drop their gone chunks the same way.
+- **Syncs that remove or move many rows write in short batches.** A tracker, CRM or mail sync read every live row of
+  the account inside one write to find what the service no longer lists, or which mail is the owner's. The reads now
+  run without the lock and each write marks at most 500 to 2,000 rows, checked again under the lock: tracker items gone
+  or out of scope, CRM deals, leads, organizations and activities gone or out of scope, CRM stage entries that expired,
+  own mail, and calendar entries restored. A sync with nothing to change takes no write for them.
+- **Upkeep writes stay short on a large store.** The mail index queues threads 2,000 per write, log pruning deletes
+  1,000 rows per write, meeting word indexing reads its candidates and counts without the lock, and the mention drain
+  finds a chat's senders by index instead of reading every message of the chat.
+- **Vectors, chunks and backfills no longer wait for the disk while they hold the lock.** With `synchronous = FULL`,
+  each commit synced the WAL to disk before it released the lock: on a nearly full disk that took up to 7.8 s for one
+  page of message vectors, and other processes gave up waiting. These writes hold only data the next run computes
+  again, so they commit with `synchronous = NORMAL`: SQLite syncs them at the next checkpoint, outside the lock. A
+  crash of the program loses nothing. A power loss may lose the last of them, which the next embed run redoes. Every
+  other write still syncs at commit.
+- **`meetings show` prints its summaries in the text output, not only under `--json`.** Each summary is a row with
+  its source (`rule:1/note`), day, title and overview, then its whole text (a note a recordings rule wrote is
+  `content`), and its sections and next steps on indented lines below. Who took part is one row each (name, email,
+  role, person). `meetings summary` draws its summaries the same way. The text is one line, as every text in this
+  output is, so it cannot pass for a line of the answer's own. Wherever this text is drawn under an untrusted mark,
+  the summary stays between the run's markers. The other lists (transcripts, chat, attachments, documents) still
+  print their count; `--json` has them whole.
+- **The built-in `crm-note` prompt (en and ru) asks for three things a review of real notes found missing.** It
+  takes the next step from the end of the call (who, what, when, through which channel; a time that changed is the
+  last one, marked to confirm). It no longer marks a number as doubtful when the call confirms it again, and it checks
+  numbers against each other (profit is not above turnover, payback is price divided by profit). It writes only what
+  was said in the call and leaves out personal requests unrelated to the deal. Notes already written keep the old
+  text; `rules run --replace` writes them again with the new prompt.
+
 ## 3.16.3 — 07.12.2026
 
 ### Added
