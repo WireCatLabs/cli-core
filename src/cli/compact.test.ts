@@ -4,10 +4,19 @@ import { Command } from "commander"
 import * as v from "valibot"
 import { describe, expect, it } from "vitest"
 import { answerEntity } from "./answer-entity.js"
-import { compactText, entityRows, GENERIC_ROW, type RowShape, rowShapeOf, SHARED_ROWS } from "./compact.js"
+import {
+  compactText,
+  entityRows,
+  GENERIC_ROW,
+  type RowShape,
+  rowShapeOf,
+  rowsOfEntity,
+  SHARED_ROWS,
+} from "./compact.js"
 import { outputFor } from "./context.js"
 import { type Body, itemOf, listOf, renderAnswer } from "./envelope.js"
 import { run } from "./program.js"
+import { withUntrustedMarked } from "./untrusted-marks.js"
 
 const zone = { timezone: "Europe/Madrid" }
 const message = SHARED_ROWS.message as RowShape
@@ -247,6 +256,54 @@ describe("compactText", () => {
       "# messages: 2 · ref: msg:max/500/-1001/<id> · chat_title: Книжный клуб · sender_name: Анна",
       "#1 · 2026-10-01 09:11 +02:00 · Встречаемся в четверг?",
       "#2 · 2026-10-01 09:12 +02:00 · Встречаемся в четверг?",
+    ])
+  })
+
+  it("**prints a meeting's summaries whole, marked as others' text**, and its people as rows", () => {
+    const mark = "0123456789abcdef"
+    const note = `Client wants the offer by Friday. ${"Budget is fixed. ".repeat(30)}`.trim()
+    const meeting = {
+      ref: "meeting:29/8406",
+      title: "Call with Acme",
+      participants: [
+        { name: "Ana", email: "ana@acme.test", role: "attendee", person: { ref: "person:7", name: "Ana" } },
+        { name: "Bob", email: null, role: "host", person: null },
+      ],
+      transcripts: [{ ref: "meeting:29/8406/t1", source: "zoom", language: "en", lines_count: 40 }],
+      summaries: [
+        {
+          id: "12",
+          meeting: "meeting:29/8406",
+          source: "rule:1/note",
+          title: null,
+          overview: null,
+          sections: [{ label: "Decisions", text: "Ship in May" }],
+          next_steps: ["Send the offer"],
+          content: note,
+          url: null,
+          created_at: "2026-12-07T10:00:00.000Z",
+          updated_at: "2026-12-07T10:05:00.000Z",
+          untrusted: ["title", "overview", "sections.label", "sections.text", "next_steps", "content"],
+        },
+      ],
+    }
+    const shape = SHARED_ROWS.meeting_details as RowShape
+    const text = compactText(itemOf(withUntrustedMarked(meeting, mark)), shape, zone, rowsOfEntity())
+    const open = (source: string) => `⟦untrusted:${mark} source=${source} id=12⟧`
+    const close = `⟦/untrusted:${mark}⟧`
+
+    expect(text.split("\n")).toEqual([
+      "ref: meeting:29/8406",
+      "title: Call with Acme",
+      "transcripts: 1 — --json shows them",
+      "# 2026-12-07 · Europe/Madrid",
+      "# participants: 2",
+      "Ana · ana@acme.test · attendee · person:7",
+      "Bob · host",
+      "# summaries: 1",
+      `summary 12 · rule:1/note · 2026-12-07 · ${open("content")}${note}${close}`,
+      `  sections: ${open("sections.label")}Decisions${close} · ${open("sections.text")}Ship in May${close}`,
+      `  next_steps: ${open("next_steps")}Send the offer${close}`,
     ])
   })
 

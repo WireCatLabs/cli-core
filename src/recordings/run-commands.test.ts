@@ -785,7 +785,9 @@ describe("a Bitrix24 source", () => {
     expect(draft.item?.steps).toEqual([
       expect.objectContaining({
         step: "note",
-        prompt: expect.stringMatching(/check every price and sum[\s\S]*one and a half million for the order/),
+        prompt: expect.stringMatching(
+          /check every price and sum[\s\S]*next step from the end of the call[\s\S]*check numbers against each other[\s\S]*leave out personal requests[\s\S]*one and a half million for the order/,
+        ),
       }),
     ])
   })
