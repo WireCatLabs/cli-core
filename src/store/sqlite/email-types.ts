@@ -144,7 +144,7 @@ export const storeMailTypes = (database: CacheDatabase, until: () => boolean = (
         rulesOf(database) === TYPE_RULES ? [] : reset.all(after, BATCH).map(({ id }) => Number(id)),
       )
       if (ids.length < BATCH) break
-      after = Math.max(...ids)
+      after = ids.reduce((top, id) => Math.max(top, id), after)
     }
     writeBatch(database, () =>
       database
