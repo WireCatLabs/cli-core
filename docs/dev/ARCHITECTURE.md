@@ -314,6 +314,14 @@ one waiting. Another process waits 5 s for the lock (`busy_timeout`), so a hold 
 [`bench/store-lock-hold`](../../bench/store-lock-hold/run.ts) uses it to measure a large tracker sync against a second
 process ([cli-testing](https://github.com/WireCatLabs/cli-testing/tree/main/performance/store/lock-hold)).
 
+**A write's work never grows with the store.** A write that reads or changes every row of an account held the lock 13 s
+on a 5.5 GB store (`dropGoneMessages`, cli-core 3.16.1). A sweep reads what it will change without the lock, in pages,
+then writes a bounded batch per transaction with the condition checked again under the lock, and calls `letWaitersIn()`
+between batches: `dropGoneChunks` (`src/store/sqlite/gone-chunks.ts`) does it for the chunks of gone owners,
+`backfillByBytes` for text cut into chunks. `watchWrites` (`transaction.ts`) reports the rows each committed outermost
+write changed, triggers' rows included, and its caller. `src/store/write-budget.test.ts` runs a sync, an embed and the
+sweeps over a large synthetic account and fails when one write changes more than 5,000 rows.
+
 Opening a store also fills `messages.normalized_text` where it is missing, when at most
 5,000 of them wait (`BACKFILL_ON_OPEN`, about 40 ms); a larger file keeps working and waits for the
 maintenance command that fills it in batches.

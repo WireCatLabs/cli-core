@@ -255,11 +255,7 @@ export const accountVectorsOver = (context: StoreContext, mail: () => MailStore)
     dropGoneMessages: async (key) => {
       const accountPk = findAccountPk(key)
       if (accountPk === undefined) return 0
-      let dropped = 0
-      write(database, () => {
-        dropped = messageChunks.dropGoneMessageChunks(context, accountPk)
-      })
-      return dropped
+      return messageChunks.dropGoneMessageChunks(context, accountPk)
     },
 
     hasMessageVectors: async (key, model) => {

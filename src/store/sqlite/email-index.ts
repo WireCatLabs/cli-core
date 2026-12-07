@@ -181,6 +181,9 @@ const cutCurrently = (database: CacheDatabase) => {
 
 const ATTACHMENT_EMAILS = 50
 
+/** Threads one write queues for cutting. */
+const QUEUE_THREADS = 2_000
+
 /** How long one write of the word drain may go on taking batches: well inside another writer's 5 s wait. */
 const DRAIN_BUDGET_MS = 250
 
@@ -194,14 +197,15 @@ export const drainEmailIndex = (
   const unqueued = `FROM email_index_pending q JOIN emails e ON e.id = q.id
     WHERE q.indexable_type = 'email' AND e.email_thread_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM email_index_pending t
       WHERE t.indexable_type = 'email_thread' AND t.id = e.email_thread_id)`
-  if (database.prepare(`SELECT 1 ${unqueued} LIMIT 1`).get())
-    write(database, () =>
-      database
-        .prepare(
-          `INSERT OR IGNORE INTO email_index_pending (indexable_type, id) SELECT DISTINCT 'email_thread', e.email_thread_id ${unqueued}`,
-        )
-        .run(),
-    )
+  // Read without the lock: after a first sync the queue holds every email of the account.
+  const unqueuedThreads = database
+    .prepare(`SELECT DISTINCT e.email_thread_id AS id ${unqueued}`)
+    .all()
+    .map(({ id }) => Number(id))
+  for (let at = 0; at < unqueuedThreads.length; at += QUEUE_THREADS) {
+    write(database, () => queueThreads(database, unqueuedThreads.slice(at, at + QUEUE_THREADS)))
+    letWaitersIn()
+  }
   // Attachments saved before their text was cut into pieces get them here, once. The ones without pieces are picked
   // from the indexes first: checking the text of every attachment read about 50 MB of a large store at each search.
   const unchunked = database
@@ -239,7 +243,7 @@ export const drainEmailIndex = (
   )
   const done = database.prepare("DELETE FROM email_index_pending WHERE indexable_type = 'email_thread' AND id = ?")
   let threads = 0
-  while (!until() && next.all().length > 0)
+  while (!until() && next.all().length > 0) {
     threads += write(database, () => {
       const ids = next.all().map(({ id }) => Number(id))
       for (const id of ids) {
@@ -248,6 +252,8 @@ export const drainEmailIndex = (
       }
       return ids.length
     })
+    letWaitersIn()
+  }
   return emails + threads
 }
 

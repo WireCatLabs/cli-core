@@ -58,7 +58,7 @@ const CALLER_FRAMES = 4
  * `reportHold` itself.
  */
 const stackBelow = (entry: (...args: never[]) => unknown): string | undefined => {
-  if (!process.env.WIRECAT_LOCK_SLOW_MS) return undefined
+  if (!process.env.WIRECAT_LOCK_SLOW_MS && watchers.size === 0) return undefined
   const target: { stack?: string } = {}
   Error.captureStackTrace(target, entry)
   return target.stack
@@ -104,6 +104,23 @@ const reportHold = (hold: Hold | undefined, outcome: "commit" | "rollback" | "bu
     process.stderr.write(`${parts.join(", ")}: ${callerOf(hold.stack)}\n`)
   } catch {}
 }
+
+/** One committed outermost write: the rows it changed, triggers' rows included, and how long it held the lock. */
+export type WriteSeen = { rows: number; heldMs: number; caller: string }
+
+const watchers = new Set<(seen: WriteSeen) => void>()
+
+/**
+ * Calls `watcher` after each outermost write commits, until the returned function is called. A test over a large store
+ * uses it to fail any write whose rows grow with the store: one such write held the lock 13 s on a 5.5 GB store.
+ */
+export const watchWrites = (watcher: (seen: WriteSeen) => void): (() => void) => {
+  watchers.add(watcher)
+  return () => void watchers.delete(watcher)
+}
+
+const totalChanges = (database: CacheDatabase): number =>
+  Number(Object.values(database.prepare("SELECT total_changes()").get() ?? {})[0])
 
 const rehearsal = new AsyncLocalStorage<CacheDatabase>()
 
@@ -270,6 +287,7 @@ const transact = <T>(
     throw error
   }
   if (hold) hold.began = hold.at = performance.now()
+  const watched = outer && watchers.size > 0 ? { rows: totalChanges(database), began: performance.now() } : undefined
   if (outer) droppedWrites(database)
   else database.exec(`SAVEPOINT ${name}`)
   connection.depth += 1
@@ -293,6 +311,14 @@ const transact = <T>(
     // (https://www.sqlite.org/c3ref/wal_hook.html): a long commit part may not have kept anyone waiting.
     lap(hold, "commit")
     if (outer) committedWrites(database)
+    if (watched) {
+      const seen = {
+        rows: totalChanges(database) - watched.rows,
+        heldMs: performance.now() - watched.began,
+        caller: callerOf(stack),
+      }
+      for (const watcher of watchers) watcher(seen)
+    }
     if (hold) connection.released = hold.at
     reportHold(hold, "commit")
     // A write that had to wait has others waiting behind it, and its caller's next write would begin before they see
