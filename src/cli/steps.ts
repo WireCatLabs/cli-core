@@ -38,6 +38,15 @@ export const STEPS = defineSteps([
     why: "the local copy is missing messages; syncing brings them in",
   },
   {
+    id: "messages.sync-again",
+    command: "messages sync",
+    args: [
+      { name: "chat", required: false },
+      { name: "all", required: false },
+    ],
+    why: "the sync is not done with the chats it already keeps; running it again goes on with them",
+  },
+  {
     id: "search.server",
     command: "search messages",
     args: [
@@ -305,8 +314,7 @@ type Targets = NonNullable<StepInput["targets"]>
 
 /**
  * The steps this CLI can run, at most two: a step naming a command it lacks is dropped, never printed. Whether a
- * step may run unasked is judged here, where the command tree is known: only when its command writes nothing
- * remotely.
+ * step may run unasked is judged here, where the command tree is known (`withSafety`).
  * @experimental
  */
 export const runnable = (root: Command, steps: readonly NextStep[] | undefined): NextStep[] =>
@@ -340,14 +348,26 @@ export const failureSteps = (
 }
 
 /**
- * Each command step judged by its command's effects: safe to run unasked only when it writes nothing remotely.
+ * The steps whose sync widens what the store holds: history or a query the owner never synced. They can pull months
+ * of mail or messages, so they wait for the owner (WC-CMD-17, cli-core#3777). Effects cannot tell them from a resume,
+ * so the id does: a step that goes on with a sync the owner already runs (`messages.sync-again`, and a CLI's own
+ * `mail.sync` or `meetings.sync` resume) has another id and stays safe.
+ */
+const WIDENS_STORE = new Set(["messages.sync", "mail.sync-found", "meetings.sync-found"])
+
+/**
+ * Each command step judged by its command's effects: safe to run unasked only when it writes nothing remotely and
+ * does not widen what the store holds.
  * @experimental
  */
 export const withSafety = (steps: readonly NextStep[], targets: Targets): NextStep[] =>
   steps.map((step) => {
     if (step.kind === "user_action") return step
     const effects = targets(step.command)?.effects
-    return { ...step, safe_to_auto_execute: effects !== undefined && !writes(effects) }
+    return {
+      ...step,
+      safe_to_auto_execute: effects !== undefined && !writes(effects) && !WIDENS_STORE.has(step.step),
+    }
   })
 
 /** Each command step with `line`, the whole command to type — only the CLI knows the profile, so MCP gets none. */

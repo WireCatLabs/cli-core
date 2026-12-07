@@ -2616,7 +2616,7 @@ describe("the shared read commands", () => {
     expect(answer.next[0]).toMatchObject({
       step: "messages.sync",
       args: { query: "chapter" },
-      safe_to_auto_execute: true,
+      safe_to_auto_execute: false,
       line: expect.stringContaining("messages sync --query chapter"),
     })
     expect(searchMessages).toHaveBeenCalledWith({ text: "chapter" }, expect.objectContaining({ limit: 100 }))

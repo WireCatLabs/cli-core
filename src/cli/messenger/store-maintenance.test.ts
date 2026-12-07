@@ -210,7 +210,7 @@ describe("store check", () => {
       foreign_key_violations: 0,
       search_indexes: { messages_fts: "ok", chats_fts: "ok", identities_fts: "ok" },
     })
-    expect(body.next).toContainEqual(expect.objectContaining({ step: "messages.sync" }))
+    expect(body.next).toContainEqual(expect.objectContaining({ step: "messages.sync-again" }))
   })
 
   it("names a note left on a deleted message, and a pointer of an unknown type, as orphans", async () => {

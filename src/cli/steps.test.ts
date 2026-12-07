@@ -178,11 +178,20 @@ describe("the next-step registry", () => {
   })
 
   it("lets a step run unasked only when its command writes nothing to the messenger", () => {
-    const sync = nextStep("messages.sync", { args: { chat: "7" } })
+    const again = nextStep("messages.sync-again", { args: { chat: "7" } })
     const scheduled = nextStep("messages.scheduled", { args: { chat: "7" } })
-    expect([sync, scheduled].map((step) => step.safe_to_auto_execute)).toEqual([false, false])
-    expect(runnable(program, [sync, scheduled]).map((step) => step.safe_to_auto_execute)).toEqual([true, true])
-    const send: CommandStep = { ...sync, command: "messages send", args: { chat: "7" } } as CommandStep
+    expect([again, scheduled].map((step) => step.safe_to_auto_execute)).toEqual([false, false])
+    expect(runnable(program, [again, scheduled]).map((step) => step.safe_to_auto_execute)).toEqual([true, true])
+    const send: CommandStep = { ...again, command: "messages send", args: { chat: "7" } } as CommandStep
     expect(runnable(program, [send])[0]?.safe_to_auto_execute).toBe(false)
+  })
+
+  it("asks the owner first for a sync that fills a gap, and not for one that goes on with a sync", () => {
+    const gap = nextStep("messages.sync", { args: { chat: "7", full_history: true } })
+    const again = nextStep("messages.sync-again", { args: { chat: "7" } })
+    expect(runnable(program, [gap, again]).map((step) => step.safe_to_auto_execute)).toEqual([false, true])
+    // mail-cli and gcal-cli resume their own syncs under these ids.
+    const resumes = ["mail.sync", "meetings.sync"].map((id) => ({ ...again, step: id }))
+    expect(runnable(program, resumes).map((step) => step.safe_to_auto_execute)).toEqual([true, true])
   })
 })

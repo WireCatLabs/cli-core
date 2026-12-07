@@ -365,7 +365,7 @@ const checkCommand = (owner: StoreOwner): Command =>
       if (stems?.cause === "stemmer_changed") step("store.reindex")
       else if (stems && !stems.ready) step("store.migrate")
       const behind = answer.chatsBehind.find((chat) => chat.provider === owner.provider)
-      if (behind && owner.history !== "store") step("messages.sync")
+      if (behind && owner.history !== "store") step("messages.sync-again")
       else if (behind && syncsOneChat(owner)) step("messages.sync", { chat: behind.chat })
       result(this, answer, [...next.values()])
       if (answer.schema.version < SPEAKS) {
