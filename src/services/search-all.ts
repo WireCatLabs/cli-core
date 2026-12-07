@@ -965,7 +965,9 @@ export const searchAll = async (
         command: [command, "store migrate"].filter(Boolean).join(" "),
       }
     : undefined
-  const merged = newerFirst(oneList(await withMeetingDocuments(store, lists, meetingAccountsRead), cosines, !discover))
+  const merged = newerFirst(
+    oneList(await withMeetingDocuments(store, lists, meetingAccountsRead), cosines, !discover, request.text),
+  )
   const found = new Map(merged.map((item) => [item.ref, item]))
   const top = personHits.map((item) => found.get(item.ref) ?? item)
   const refs = new Set(top.map(({ ref }) => ref))

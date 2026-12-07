@@ -7,6 +7,8 @@ import { SEARCH_QUERY } from "../search/lucene/types.js"
 import type { Period } from "../search/question-period.js"
 import { isFunctionWord, words as plainWords } from "../search/question-plan.js"
 import { type WordsQuery, wordsQueryOf } from "../search/words-query.js"
+import { normalize } from "../store/normalize.js"
+import { contentStems, stemsNear } from "./excerpt.js"
 import type { SearchAllItem, SearchAllRecordItem } from "./search-all.js"
 
 export const QUICK_WORDS_ONLY = "--quick searches words only"
@@ -124,10 +126,17 @@ export const EVERY_WORD_GAIN = 0.05
  * cosine misses, so it passes a hit meaning alone scored only just higher. A question finds by any one word, so its
  * hits gain nothing.
  */
-export const oneList = (lists: SearchAllItem[][], cosines: Map<string, number>, everyWord = false): SearchAllItem[] => {
+export const oneList = (
+  lists: SearchAllItem[][],
+  cosines: Map<string, number>,
+  everyWord = false,
+  query?: string,
+): SearchAllItem[] => {
   const place = new Map<string, Placed>()
   const gain = (item: SearchAllItem) =>
     everyWord && item.foundBy?.some((by) => by !== "meaning") ? EVERY_WORD_GAIN : 0
+  const wanted = query === undefined ? new Set<string>() : contentStems(query)
+  const shown = (item: SearchAllItem) => Math.max(stemsNear(item.title ?? "", wanted), stemsNear(item.text, wanted))
   for (const [lane, list] of lists.entries()) {
     let above = Number.NEGATIVE_INFINITY
     // A hit only words found never passes a hit its source ranked above it that words found too: both hold the
@@ -141,7 +150,7 @@ export const oneList = (lists: SearchAllItem[][], cosines: Map<string, number>, 
       const cosine = own === undefined ? Math.min(above + gain(item), wordsFloor) : own + gain(item)
       if (gain(item) && Number.isFinite(cosine)) wordsFloor = Math.min(wordsFloor, cosine)
       const held = place.get(key)
-      if (!held || rank < held.rank) place.set(key, { item, rank, cosine, lane })
+      if (!held || rank < held.rank) place.set(key, { item, rank, cosine, lane, words: shown(item) })
     })
   }
   const placed = [...place.values()]
@@ -160,7 +169,8 @@ export const oneList = (lists: SearchAllItem[][], cosines: Map<string, number>, 
   )
 }
 
-type Placed = { item: SearchAllItem; rank: number; cosine: number; lane: number }
+/** `words`: the most asked words the hit's title or text shows close together, in any form of their stem. */
+type Placed = { item: SearchAllItem; rank: number; cosine: number; lane: number; words: number }
 
 /**
  * How far under the list's best cosine a source's best hit may be and still lead the page, and how close another
@@ -187,12 +197,26 @@ const leads = (cosine: number, best: number) => cosine === Number.NEGATIVE_INFIN
  */
 const thingOf = (item: SearchAllItem) => (item.kind === "meeting" ? `meeting:${item.meetingId}` : item.ref)
 
+/** A share of a block like a kind's: mails one sender sends again and again under one subject. */
+export const TEMPLATE_SHARE = 2
+
+/**
+ * One sender's mails under one subject ("Your payment summary", a notice) are one template: they took 249 slots of
+ * 555 benchmark pages beyond the first of each (stage1-misses, 2026-12-07) and pushed other records off page one.
+ */
+const templateOf = (item: SearchAllItem): string | undefined => {
+  if (item.kind !== "mail" || !("email" in item) || !item.email?.from?.address || !item.title) return undefined
+  return `template\u0000${item.email.from.address.toLowerCase()}\u0000${normalize(item.title)}`
+}
+
 /**
  * The head of the list in blocks of ten, each kind holding at most three things of a block while another kind has a
  * hit within `LEAD_MARGIN` of the one it would push down; what waits fills the block's end, or leads the next.
  * Documents had taken six of ten lines and left the mail that answered on page two (wcat-3.10.31-failures,
  * 2026-12-05). A hit with no cosine (its lane had no model) has no distance to measure, so it neither waits nor
- * makes another wait, as before.
+ * makes another wait, as before. A hit never waits for one that shows fewer of the asked words close together: a
+ * one-line message saying "camp credit" waited behind card payments to a camp and payment notices with the two words
+ * a paragraph apart, from rank 6 to 11 (2026-12-07).
  */
 export const fairBlocks = (ordered: Placed[]): Placed[] => {
   const out: Placed[] = []
@@ -200,9 +224,16 @@ export const fairBlocks = (ordered: Placed[]): Placed[] => {
   while (rest.length) {
     const block: Placed[] = []
     const things = new Map<string, Set<string>>()
-    const full = (kind: string, thing: string) => {
-      const held = things.get(kind)
-      return held !== undefined && !held.has(thing) && held.size >= KIND_SHARE
+    const over = (group: string, thing: string, share: number) => {
+      const held = things.get(group)
+      return held !== undefined && !held.has(thing) && held.size >= share
+    }
+    const full = (item: SearchAllItem) => {
+      const template = templateOf(item)
+      return (
+        over(item.kind, thingOf(item), KIND_SHARE) ||
+        (template !== undefined && over(template, thingOf(item), TEMPLATE_SHARE))
+      )
     }
     const waiting: Placed[] = []
     const later: Placed[] = []
@@ -212,12 +243,16 @@ export const fairBlocks = (ordered: Placed[]): Placed[] => {
         continue
       }
       const thing = thingOf(one.item)
-      if (Number.isFinite(one.cosine) && full(one.item.kind, thing)) {
+      const template = templateOf(one.item)
+      if (Number.isFinite(one.cosine) && full(one.item)) {
         const rival = rest
           .slice(index + 1)
           .some(
-            ({ item, cosine }) =>
-              item.kind !== one.item.kind && !full(item.kind, thingOf(item)) && cosine >= one.cosine - LEAD_MARGIN,
+            ({ item, cosine, words }) =>
+              (item.kind !== one.item.kind || templateOf(item) !== template) &&
+              !full(item) &&
+              words >= one.words &&
+              cosine >= one.cosine - LEAD_MARGIN,
           )
         if (rival) {
           waiting.push(one)
@@ -225,7 +260,8 @@ export const fairBlocks = (ordered: Placed[]): Placed[] => {
         }
       }
       block.push(one)
-      things.set(one.item.kind, (things.get(one.item.kind) ?? new Set()).add(thing))
+      for (const group of [one.item.kind, template])
+        if (group !== undefined) things.set(group, (things.get(group) ?? new Set()).add(thing))
     }
     const room = FAIR_BLOCK - block.length
     for (const one of [...block, ...waiting.slice(0, room)]) out.push(one)

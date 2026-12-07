@@ -61,6 +61,30 @@ describe("a long note's passage", () => {
     expect(shown).not.toContain("\u00a34,708")
   })
 
+  it("**shows the row of a sheet that holds the rare asked word**, not the header rows that hold only its name", () => {
+    const sheet = [
+      "# Sheet1",
+      "Row 2: Brindle renewal: Account overview",
+      "Row 4: Brindle renewal: Account; B: Owner; C: Service area; D: Current position",
+      "Row 5: Brindle renewal: Brindle Analytics; B: Jackie Drummond; C: Customer operations",
+      "",
+      "# Commercial outline",
+      "Row 4: Commercial outline: Annual value; B: Renewal quote; C: £115,500; D: Jackie Drummond",
+      "Row 5: Commercial outline: Discount; B: Renewal quote; C: 15; D: Jackie Drummond",
+      ...Array.from(
+        { length: 20 },
+        (_, n) => `Row ${n + 6}: Brindle review: Item ${n}; B: Renewal terms; C: Jackie Drummond; D: Keep it practical`,
+      ),
+    ].join("\n")
+    const header = { start: "Brindle renewal\n\n".length, end: "Brindle renewal\n\n".length + 300 }
+
+    const shown = notePassage({ title: "Brindle renewal", text: sheet }, header, "Brindle renewal qoute discount", {
+      byWords: true,
+    })
+
+    expect(shown).toContain("Discount; B: Renewal quote; C: 15")
+  })
+
   it("leaves a short note whole", () => {
     expect(notePassage({ title: "x", text: "Tidewater test fee \u00a34,708" }, { start: 0, end: 10 }, "test fee")).toBe(
       "Tidewater test fee \u00a34,708",
