@@ -471,7 +471,16 @@ describe("bot mcp calls side by side", () => {
   })
 
   it("never starts a send the client cancelled while it waited behind another", async () => {
-    const { raw } = await connect()
+    const started: string[] = []
+    const { raw } = await connect({
+      program: {
+        run: (argv, environment) => {
+          started.push(argv.join(" "))
+          return runBot(argv, environment)
+        },
+        commands: commands(),
+      },
+    })
     const first = sendWith(raw, "first")
     const cancel = new AbortController()
     const second = sendWith(raw, "second", cancel.signal).catch(() => undefined)
@@ -484,6 +493,7 @@ describe("bot mcp calls side by side", () => {
     await sendWith(raw, "third")
 
     expect(calls).toEqual(["send -100 first", "send -100 third"])
+    expect(started.filter((argv) => argv.includes("second"))).toEqual([])
   })
 })
 
