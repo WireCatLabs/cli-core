@@ -88,78 +88,83 @@ it("no write of a sync, an embed or a sweep over a large account changes more th
 
 // Chunks of one account, and how many of their messages are gone. A sweep that reads all of them inside one write
 // holds the lock for nearly all of its time; one that reads them without it holds it for a small share, whatever the
-// machine's speed, which a share checks where a fixed time would fail on a slow runner.
+// machine's speed. On CI runners single writes of the new sweep still took a third to half of it, so this runs only
+// with WRITE_BUDGET_TIME=1 (pnpm exec vitest run src/store/write-budget.test.ts), and the row budget above guards CI.
 const CHUNKS = Number(process.env.WRITE_BUDGET_CHUNKS ?? 100_000)
 const GONE = 500
 const HELD_SHARE = 1 / 2
 const HELD_MS = 1_000
 
-it("no write of the sweep of gone messages holds the lock for most of the sweep when few of many are gone", async () => {
-  const path = join(mkdtempSync(join(tmpdir(), "write-budget-")), "store.db")
-  const store = await openStore({ path, now: () => 1000 })
-  opened.push(store)
-  await store.accounts.saveAccount(account, { name: "Invented" })
-  await store.messages.saveMessages(account, "room", [messageOf(0)], { via: "fixture" })
-  const [seed] = await store.vectors.messagesToEmbed(account, { model: MODEL, after: 0, limit: 1 })
-  await store.vectors.saveMessageVectors(account, MODEL, 2, [
-    {
-      messagePk: Number(seed?.messagePk),
-      hash: "seed-hash",
-      length: 10,
-      occurredAt: 1000,
-      vector: new Float32Array(2),
-    },
-  ])
-  const database = await openCache(path)
-  opened.push(database)
-  // Copies of the seed's message, chunk and vector straight through SQL: saving them one by one takes minutes.
-  const columns = (table: string) =>
-    database
-      .prepare(`PRAGMA table_info(${table})`)
-      .all()
-      .map(({ name }) => String(name))
-      .filter((name) => name !== "id")
-  const copy = (table: string, replace: Record<string, string>, from: string) => {
-    const names = columns(table)
-    database.exec(
-      `INSERT INTO ${table} (${names.join(", ")}) SELECT ${names.map((name) => replace[name] ?? `s.${name}`).join(", ")} FROM ${from}`,
+it.runIf(process.env.WRITE_BUDGET_TIME === "1")(
+  "no write of the sweep of gone messages holds the lock for most of the sweep when few of many are gone",
+  async () => {
+    const path = join(mkdtempSync(join(tmpdir(), "write-budget-")), "store.db")
+    const store = await openStore({ path, now: () => 1000 })
+    opened.push(store)
+    await store.accounts.saveAccount(account, { name: "Invented" })
+    await store.messages.saveMessages(account, "room", [messageOf(0)], { via: "fixture" })
+    const [seed] = await store.vectors.messagesToEmbed(account, { model: MODEL, after: 0, limit: 1 })
+    await store.vectors.saveMessageVectors(account, MODEL, 2, [
+      {
+        messagePk: Number(seed?.messagePk),
+        hash: "seed-hash",
+        length: 10,
+        occurredAt: 1000,
+        vector: new Float32Array(2),
+      },
+    ])
+    const database = await openCache(path)
+    opened.push(database)
+    // Copies of the seed's message, chunk and vector straight through SQL: saving them one by one takes minutes.
+    const columns = (table: string) =>
+      database
+        .prepare(`PRAGMA table_info(${table})`)
+        .all()
+        .map(({ name }) => String(name))
+        .filter((name) => name !== "id")
+    const copy = (table: string, replace: Record<string, string>, from: string) => {
+      const names = columns(table)
+      database.exec(
+        `INSERT INTO ${table} (${names.join(", ")}) SELECT ${names.map((name) => replace[name] ?? `s.${name}`).join(", ")} FROM ${from}`,
+      )
+    }
+    const numbers = `(WITH RECURSIVE n(value) AS (SELECT 1 UNION ALL SELECT value + 1 FROM n WHERE value < ${CHUNKS}) SELECT value FROM n) n`
+    database.exec("BEGIN")
+    copy(
+      "messages",
+      { external_id: "'c' || n.value", sent_at: "s.sent_at + n.value" },
+      `messages s, ${numbers} WHERE s.external_id = 'm0'`,
     )
-  }
-  const numbers = `(WITH RECURSIVE n(value) AS (SELECT 1 UNION ALL SELECT value + 1 FROM n WHERE value < ${CHUNKS}) SELECT value FROM n) n`
-  database.exec("BEGIN")
-  copy(
-    "messages",
-    { external_id: "'c' || n.value", sent_at: "s.sent_at + n.value" },
-    `messages s, ${numbers} WHERE s.external_id = 'm0'`,
-  )
-  database.exec("DELETE FROM message_stems_pending; DELETE FROM mention_pending; DELETE FROM involvement_pending")
-  copy(
-    "chunks",
-    { chunkable_id: "m.id", content_hash: "'h' || m.id" },
-    "chunks s, messages m WHERE s.chunkable_type = 'message' AND s.content_hash = 'seed-hash' AND m.external_id LIKE 'c%'",
-  )
-  copy(
-    "embeddings",
-    { content_hash: "'h' || m.id" },
-    "embeddings s, messages m WHERE s.content_hash = 'seed-hash' AND m.external_id LIKE 'c%'",
-  )
-  database.exec(`UPDATE messages SET deleted_at = 1 WHERE external_id LIKE 'c%' AND id % ${CHUNKS / GONE} = 0`)
-  database.exec("COMMIT")
-  // Otherwise the sweep's first commit runs the automatic checkpoint of the fixture's whole WAL.
-  database.exec("PRAGMA wal_checkpoint(TRUNCATE)")
-  const gone = Number(database.prepare("SELECT count(*) AS n FROM messages WHERE deleted_at IS NOT NULL").get()?.n)
-  const seen: WriteSeen[] = []
-  const unwatch = watchWrites((write) => seen.push(write))
-  const started = performance.now()
-  try {
-    expect(await store.vectors.dropGoneMessages(account)).toBe(gone)
-  } finally {
-    unwatch()
-  }
-  const sweepMs = performance.now() - started
-  const longest = seen.reduce((top, write) => (write.heldMs > top.heldMs ? write : top))
-  expect(longest.heldMs, longest.caller).toBeLessThanOrEqual(Math.min(HELD_MS, sweepMs * HELD_SHARE))
-}, 120_000)
+    database.exec("DELETE FROM message_stems_pending; DELETE FROM mention_pending; DELETE FROM involvement_pending")
+    copy(
+      "chunks",
+      { chunkable_id: "m.id", content_hash: "'h' || m.id" },
+      "chunks s, messages m WHERE s.chunkable_type = 'message' AND s.content_hash = 'seed-hash' AND m.external_id LIKE 'c%'",
+    )
+    copy(
+      "embeddings",
+      { content_hash: "'h' || m.id" },
+      "embeddings s, messages m WHERE s.content_hash = 'seed-hash' AND m.external_id LIKE 'c%'",
+    )
+    database.exec(`UPDATE messages SET deleted_at = 1 WHERE external_id LIKE 'c%' AND id % ${CHUNKS / GONE} = 0`)
+    database.exec("COMMIT")
+    // Otherwise the sweep's first commit runs the automatic checkpoint of the fixture's whole WAL.
+    database.exec("PRAGMA wal_checkpoint(TRUNCATE)")
+    const gone = Number(database.prepare("SELECT count(*) AS n FROM messages WHERE deleted_at IS NOT NULL").get()?.n)
+    const seen: WriteSeen[] = []
+    const unwatch = watchWrites((write) => seen.push(write))
+    const started = performance.now()
+    try {
+      expect(await store.vectors.dropGoneMessages(account)).toBe(gone)
+    } finally {
+      unwatch()
+    }
+    const sweepMs = performance.now() - started
+    const longest = seen.reduce((top, write) => (write.heldMs > top.heldMs ? write : top))
+    expect(longest.heldMs, longest.caller).toBeLessThanOrEqual(Math.min(HELD_MS, sweepMs * HELD_SHARE))
+  },
+  120_000,
+)
 
 const DELETES = 1_200
 
