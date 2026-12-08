@@ -421,10 +421,20 @@ export const API = {
 - `removedFields` takes fields out of every answer before it is printed, at any depth and inside lists: a bare name
   wherever an object has it, a dotted one (`config.secret`) only under that parent. It covers the CLI and MCP, every
   output format and `--all`, and runs before `--json=<fields>`, `--full` and the large-answer file, so no flag brings
-  a field back. The answer's `missing` names each field it removed, with no value; a field the answer did not hold is
-  not named. A CLI's `failure` and `failedAnswer` get the answer without them, so a refusal cannot quote one.
-  `serviceApiWriter` returns the result without them too, with no `missing`. `withoutFields(value, fields)` is the same
-  removal for a CLI's own commands.
+  a field back. The answer's `missing` names each field it removed by the path it had (`files.patch`,
+  `commit.verification.payload`), with no value; a field the answer did not hold is not named. A CLI's `failure` and
+  `failedAnswer` get the answer without them, so a refusal cannot quote one. `serviceApiWriter` returns the result
+  without them too, with no `missing`. `withoutFields(value, fields)` is the same removal for a CLI's own commands,
+  and answers the paths as `at`.
+- `keptFields`, by operation id, names removed fields those answers keep because there they mean something else:
+  GitHub's events keep `payload` (what happened), while a deployment's `payload` (what its deployer sent) stays out.
+  The other removed fields still leave from inside a kept one.
+- `mostResults`, by operation id, is the most results the service serves of a list however many match (GitHub's
+  search: 1,000). `--all` stops there with `has_more: true` and a `missing` entry naming the pagination `total` when
+  the answer has one, instead of asking for a page the service refuses.
+- The command's `gaps(command, operation)` adds what a read may lack that only the CLI knows to its `missing`, after
+  the removed fields, on one page and on `--all`: gthb says a fine-grained token's search covers only public and
+  granted repositories.
 - `serviceApiCall`, a source's reads from code, applies no limits: what a source keeps is its own mapping's choice.
 - **A write never follows a redirect** (cli-core#3798), on every path: the `api` group, `serviceApiWriter`,
   `serviceApiSend` and a GraphQL mutation. A followed 3xx would send a PATCH again, body and sign-in included, to

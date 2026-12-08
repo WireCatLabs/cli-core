@@ -268,6 +268,15 @@ export const appDoctorCommand = upkeepCommand(
           for (const note of new Set([...fixes.map((fix) => `to make it private: ${fix}`), ...local.notes]))
             output.renderer.note(note)
           if (skill?.problem) output.renderer.note(`for AI agents: ${skill.problem}`)
+          // A profile can be signed in without a line in the config file, and doctor reads no keyring.
+          if (
+            Array.isArray(report.profiles) &&
+            report.profiles.length === 0 &&
+            rootOf(this).commands.some((one) => one.name() === "session")
+          )
+            output.renderer.note(
+              `profiles lists the config file's profiles only; ${app.command} session list shows the signed-in ones`,
+            )
           if (writes.fix)
             output.renderer.note(`WireCat writes are off for ${app.command}; to turn them on: ${writes.fix}`)
           for (const one of online?.deprecated ?? []) output.renderer.warn(deprecationLine(one))

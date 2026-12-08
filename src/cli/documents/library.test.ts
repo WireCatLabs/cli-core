@@ -322,10 +322,10 @@ describe("documentLibraryCommands over a source without a change feed", () => {
     expect(search.stdout).toContain("box personal folders add /Documents, then box personal sync")
   })
 
-  it("leaves folders add and remove to a CLI whose own command chooses the folders, and names that command", async () => {
+  it("leaves the folders group to a CLI whose own commands choose and list the folders, and names them", async () => {
     const words = { ...WORDS, text: { addFolder: "repos add acme/app" } }
     const { cli, env } = setup(undefined, undefined, words, undefined, undefined, undefined, true)
-    for (const verb of ["add", "remove"])
+    for (const verb of ["add", "remove", "list"])
       expect((await cli(["folders", verb, "root"])).stderr).toMatch(/unknown command|too many arguments/)
     const profile = documentProfile(app, env, "personal")
     for (const roots of [["root"], []]) {
@@ -335,7 +335,6 @@ describe("documentLibraryCommands over a source without a change feed", () => {
     const search = await cli(["search", "quarterly"])
     expect(search.stdout).toContain("box personal repos add acme/app, then box personal sync")
     profile.saveFolders(["root"], {})
-    expect(JSON.parse((await cli(["folders", "list"])).stdout).items).toEqual([{ id: "root" }])
     expect((await cli(["sync"])).exit).toBe(0)
     expect(
       JSON.parse((await cli(["search", "quarterly"])).stdout).item.hits.map((hit: { id: string }) => hit.id),
