@@ -370,9 +370,12 @@ export const scheduleFile = (state: string, name: string) => join(schedulesDir(s
 /** @experimental */
 export const readSchedule = (file: string): Schedule => {
   if (!existsSync(file)) throw new CliError("not_found", `no schedule at ${file}`)
-  const schedule = JSON.parse(readFileSync(file, "utf8")) as Schedule
-  return schedule.environment ? { ...schedule, environment: withCurrentEnvNames(schedule.environment) } : schedule
+  return JSON.parse(readFileSync(file, "utf8")) as Schedule
 }
+
+/** The profile a schedule runs for, also when it was saved under the tool's old env prefix (WC-CMD-35). */
+export const scheduleProfile = (app: AppIdentity, schedule: Pick<Schedule, "environment">): string | undefined =>
+  withCurrentEnvNames(schedule.environment ?? {}, app.envPrefix)[envName(app, "PROFILE")]
 
 /** @experimental */
 export const lastRun = (file: string): LastRun | undefined => readRun(join(file, "..", "last.json"))
@@ -525,7 +528,7 @@ const scheduleEvent = async (
   last: LastRun,
   ms: number,
 ) => {
-  const profile = schedule.environment?.[envName(app, "PROFILE")]
+  const profile = scheduleProfile(app, schedule)
   await emitQuietly(storeIfHeld({ ...env, ...schedule.environment }), {
     type: last.exitCode === 0 ? "schedule.finished" : "schedule.failed",
     tool: app.command,
@@ -800,7 +803,7 @@ const failureNotice = async (
     failures: last.failures ?? 1,
     cause: lockedOut(last) ? ("locked" as const) : causeOf(last.errorCode, last.exitCode),
     refs: [`sync:${app.command}`],
-    check: [app.command, schedule.environment?.[envName(app, "PROFILE")], "doctor"].filter(Boolean).join(" "),
+    check: [app.command, scheduleProfile(app, schedule), "doctor"].filter(Boolean).join(" "),
   }
   return prepareMessage(
     "schedule-failed",

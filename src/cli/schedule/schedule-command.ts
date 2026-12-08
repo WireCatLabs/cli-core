@@ -28,6 +28,7 @@ import {
   type SkipReason,
   scheduleFile,
   scheduleName,
+  scheduleProfile,
   schedulesDir,
   slotsOf,
   spentToday,
@@ -449,7 +450,7 @@ export const writeSchedule = async (
   const file = scheduleFile(scheduleState(site), schedule.name)
   const replaced = existsSync(file)
   if (replaced) {
-    const owner = readSchedule(file).environment[`${app.envPrefix}_PROFILE`]
+    const owner = scheduleProfile(app, readSchedule(file))
     if (owner && owner !== profile) {
       throw new CliError(
         "validation_error",
@@ -495,7 +496,7 @@ export const pauseSchedule = async (site: ScheduleSite, name: string, paused: bo
   const file = scheduleFile(scheduleState(site), scheduleName(name))
   if (!existsSync(file)) throw new CliError("not_found", `no schedule ${name}`)
   const { paused: _, ...schedule } = readSchedule(file)
-  const owner = schedule.environment[`${site.app.envPrefix}_PROFILE`] ?? site.profile
+  const owner = scheduleProfile(site.app, schedule) ?? site.profile
   const kept = paused ? { ...schedule, paused: true as const } : schedule
   return { schedule: kept, ...(await writeSchedule({ ...site, profile: owner }, kept)) }
 }

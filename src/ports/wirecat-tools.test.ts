@@ -82,7 +82,7 @@ describe("withoutProfileOf", () => {
 
 describe("withCurrentEnvNames", () => {
   it("**moves a saved schedule's old names to the WC ones** and keeps the rest", () => {
-    expect(withCurrentEnvNames({ TG_PROFILE: "work", TG_STATE_DIR: "/s", PATH: "/bin", TGX_A: "1" })).toEqual({
+    expect(withCurrentEnvNames({ TG_PROFILE: "work", TG_STATE_DIR: "/s", PATH: "/bin", TGX_A: "1" }, "WCTG")).toEqual({
       WCTG_PROFILE: "work",
       WCTG_STATE_DIR: "/s",
       PATH: "/bin",
@@ -91,6 +91,16 @@ describe("withCurrentEnvNames", () => {
   })
 
   it("**keeps a new name that is set** over the old one", () => {
-    expect(withCurrentEnvNames({ WCTG_PROFILE: "new", TG_PROFILE: "old" })).toEqual({ WCTG_PROFILE: "new" })
+    expect(withCurrentEnvNames({ WCTG_PROFILE: "new", TG_PROFILE: "old" }, "WCTG")).toEqual({ WCTG_PROFILE: "new" })
+  })
+
+  it("**leaves a tool that has not moved yet alone**, and other tools' names", () => {
+    const saved = { MAIL_PROFILE: "work", MAIL_CONFIG_DIR: "/c", TG_PROFILE: "x" }
+    expect(withCurrentEnvNames(saved, "MAIL")).toEqual(saved)
+    expect(withCurrentEnvNames(saved, "WCMAIL")).toEqual({
+      WCMAIL_PROFILE: "work",
+      WCMAIL_CONFIG_DIR: "/c",
+      TG_PROFILE: "x",
+    })
   })
 })

@@ -208,18 +208,19 @@ export const withoutProfileOf = (
 }
 
 /**
- * A saved environment with every tool's old names (`TG_PROFILE`) under its `WC` prefix (`WCTG_PROFILE`), so a schedule
- * saved before the rename runs as before. A new name already there wins. The file is not rewritten: the timer passes
- * the SHA-256 of its text, and the next save writes the new names.
+ * A saved environment of the tool whose prefix is `envPrefix` (`WCTG`), with its old names (`TG_PROFILE`) under the new
+ * prefix (`WCTG_PROFILE`), so a schedule saved before the rename runs as before. A new name already there wins. A tool
+ * that has not moved yet (its prefix is still `TG`) gets its environment unchanged. The file is not rewritten: the
+ * timer passes the SHA-256 of its text, and the next save writes the new names.
  */
 export const withCurrentEnvNames = (
   environment: Record<string, string>,
+  envPrefix: string,
   tools: readonly WireCatTool[] = WIRECAT_TOOLS,
 ): Record<string, string> => {
-  const renamed = (name: string) => {
-    const tool = tools.find((one) => one.legacyEnvPrefix && name.startsWith(`${one.legacyEnvPrefix}_`))
-    return tool ? `${tool.envPrefix}${name.slice(tool.legacyEnvPrefix?.length)}` : name
-  }
+  const legacy = tools.find((one) => one.envPrefix === envPrefix)?.legacyEnvPrefix
+  if (!legacy) return environment
+  const renamed = (name: string) => (name.startsWith(`${legacy}_`) ? `${envPrefix}${name.slice(legacy.length)}` : name)
   const entries = Object.entries(environment)
   return Object.fromEntries([
     ...entries.filter(([name]) => renamed(name) === name),
