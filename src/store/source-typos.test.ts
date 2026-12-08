@@ -9,7 +9,7 @@ import type { CacheDatabase } from "./driver.js"
 import { migrate } from "./migrations.js"
 import { openCache } from "./open.js"
 import { fillSearchIndex } from "./sqlite/search-index.js"
-import { fillSourceTerms, SOURCE_WORDS, vocabularyOver } from "./sqlite/words.js"
+import { fillSourceTerms, SOURCE_WORDS, sourceTermsCursor, vocabularyOver } from "./sqlite/words.js"
 import { type MessageStore, openStore } from "./store.js"
 
 const closing: { close(): unknown }[] = []
@@ -26,9 +26,9 @@ const database = async (path = fresh()): Promise<CacheDatabase> => {
   return opened
 }
 
-const words = (db: CacheDatabase, table: string, rows: string[]) => {
+const words = (db: CacheDatabase, table: string, rows: string[], from = 1) => {
   const insert = db.prepare(`INSERT INTO ${table} (rowid, normalized_text, scope) VALUES (?, ?, 'personal')`)
-  for (const [at, text] of rows.entries()) insert.run(at + 1, text)
+  for (const [at, text] of rows.entries()) insert.run(from + at, text)
 }
 
 /** Messages as a sync stores them; the triggers index their words. */
@@ -107,6 +107,56 @@ describe("the typo vocabulary of every source", () => {
     fillSourceTerms(db)
 
     expect(await corrected(db, SOURCE_WORDS.messages, "valencai")).toEqual(["valencia"])
+  })
+})
+
+describe("the typo vocabulary scan in slices", () => {
+  it("goes on where the last slice stopped, so one query per slice still reaches the last source", async () => {
+    const db = await database()
+    words(db, "email_words", ["invoice", "invoice"])
+    words(db, "note_words", ["zebra"])
+    words(db, "transcript_words", ["roadmap"])
+    fillSourceTerms(db)
+    words(db, "transcript_words", ["quarterly"], 2)
+    const cursor = sourceTermsCursor()
+
+    let slices = 0
+    while (!cursor.finished && slices < 50) {
+      let checks = 0
+      fillSourceTerms(db, { until: () => checks++ > 0, cursor })
+      slices++
+    }
+
+    expect(cursor.finished).toBe(true)
+    expect(terms(db)).toContain("quarterly")
+  })
+})
+
+describe("the typo vocabulary in upkeep", () => {
+  const upkeepOnce = async (path: string) => {
+    const store = await openStore({ path, now: () => 1000 })
+    try {
+      return await store.searchIndex.upkeep()
+    } finally {
+      await store.close()
+    }
+  }
+
+  it("scans once per store file, though each upkeep opens the store anew, until a source indexes new words", async () => {
+    const { path, store } = await openFresh()
+    await remember(store, "The landlord wants the keys on Friday")
+    await upkeepOnce(path)
+    const db = await openCache(path)
+    closing.push(db)
+    words(db, "note_words", ["zanzibar"], 999)
+
+    expect((await upkeepOnce(path)).done).toBe(true)
+    expect(terms(db)).not.toContain("zanzibar")
+
+    await remember(store, "Packing tape ran out")
+    await upkeepOnce(path)
+
+    expect(terms(db)).toContain("zanzibar")
   })
 })
 

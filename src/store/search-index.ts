@@ -167,7 +167,8 @@ export const searchIndexStoreOver = (context: StoreContext): SearchIndexStore =>
       built.messages = index.normalized + index.indexed + index.terms
       const filled = fillStems(database, { now: context.now, until })
       built.stems = filled.stemmed + filled.drained
-      if (!until()) built.stems += drainCorpus(database, CORPORA.transcript, stemmerFor, { until })
+      const transcripts = until() ? 0 : drainCorpus(database, CORPORA.transcript, stemmerFor, { until })
+      built.stems += transcripts
       if (!until()) built.notes = drainNoteIndex(database, stemmerFor, { until })
       for (const [kind, corpus] of Object.entries(UPKEEP_CORPORA) as [keyof typeof UPKEEP_CORPORA, Corpus][])
         if (!until()) built[kind] = drainCorpus(database, corpus, stemmerFor, { until })
@@ -184,11 +185,14 @@ export const searchIndexStoreOver = (context: StoreContext): SearchIndexStore =>
         built.meetings += await meetingIndexFor(context)(Number(id), until)
       }
       // The vocabulary scan reads every source's word list, so it runs only after new words came in, or once a process.
-      const indexed = Object.values(built).reduce<number>((sum, n) => sum + (typeof n === "number" ? n : 0), 0)
-      if (indexed > 0) termsCurrent.delete(database)
-      if (terms && !termsCurrent.has(database) && !until()) {
-        built.terms = words.fillSourceTerms(database, { until })
-        if (!until()) termsCurrent.add(database)
+      // Messages keep their own word list, and `serve` stores them all day: a new one must not start the scan again.
+      const scan = termsScanOf(database)
+      const { notes, events, mail, memories, tasks, meetings } = built
+      if (transcripts + notes + events + mail + memories + tasks + meetings > 0)
+        Object.assign(scan, { current: false, cursor: words.sourceTermsCursor() })
+      if (terms && !scan.current && !until()) {
+        built.terms = words.fillSourceTerms(database, { until, cursor: scan.cursor })
+        if (scan.cursor.finished) Object.assign(scan, { current: true, cursor: words.sourceTermsCursor() })
       }
       built.done = kinds && !until() && Object.keys(notIndexedOf(database)).length === 0
       return built
@@ -212,8 +216,27 @@ const meetingIndexFor = (context: StoreContext) => {
   }
 }
 
-/** Connections whose scan of every source's words for the typo vocabulary found nothing new since their last upkeep. */
-const termsCurrent = new WeakSet<object>()
+/**
+ * Per store file, whether the scan of every source's words for the typo vocabulary found nothing new since the last
+ * words came in, and where an unfinished scan stopped. By file, not connection: `serve` opens the store anew for each
+ * upkeep slice, and a mark on the connection was lost every time, so the scan ran in every slice.
+ */
+interface TermsScan {
+  current: boolean
+  cursor: words.SourceTermsCursor
+}
+const termsScans = new Map<string, TermsScan>()
+const memoryScans = new WeakMap<object, TermsScan>()
+
+const termsScanOf = (database: StoreContext["database"]): TermsScan => {
+  const file = String(database.prepare("PRAGMA database_list").get()?.file ?? "")
+  const known = file ? termsScans.get(file) : memoryScans.get(database)
+  if (known) return known
+  const scan = { current: false, cursor: words.sourceTermsCursor() }
+  if (file) termsScans.set(file, scan)
+  else memoryScans.set(database, scan)
+  return scan
+}
 
 const notIndexedOf = (database: StoreContext["database"]): NotIndexed => {
   const state = searchIndex.searchIndexState(database)

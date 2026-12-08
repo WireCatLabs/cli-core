@@ -114,6 +114,18 @@ const TYPED_WORD = "length(v.term) BETWEEN 3 AND 24 AND v.term NOT GLOB '*[0-9]*
 const SHARED_BY: Partial<Record<string, number>> = { email_words: 2 }
 
 /**
+ * Where a stopped `fillSourceTerms` goes on: one query over a large mail vocabulary can take longer than a whole
+ * upkeep slice, so a scan that restarts from the first table each slice never reaches the end.
+ */
+export interface SourceTermsCursor {
+  table: number
+  after: string
+  finished: boolean
+}
+
+export const sourceTermsCursor = (): SourceTermsCursor => ({ table: 0, after: "", finished: false })
+
+/**
  * Adds the words of every other source to the typo trigrams the messages built, so a search there can correct a typo
  * too: in term order, each batch committed, idempotent, so a stopped run or one after `store rebuild` resumes. Only the
  * trigrams: `search_terms` is the messages' own list, and their build resumes from the greatest term it holds.
@@ -124,13 +136,21 @@ export const fillSourceTerms = (
     batch = 5000,
     until = () => false,
     onBatch,
-  }: { batch?: number; until?: () => boolean; onBatch?: (step: string, done: number) => void } = {},
+    cursor = sourceTermsCursor(),
+  }: {
+    batch?: number
+    until?: () => boolean
+    onBatch?: (step: string, done: number) => void
+    cursor?: SourceTermsCursor
+  } = {},
 ): number => {
   const trigram = database.prepare(
     "INSERT OR IGNORE INTO search_term_trigrams (trigram, length, term) VALUES (?, ?, ?)",
   )
   let added = 0
-  for (const table of new Set(Object.values(SOURCE_WORDS).flat())) {
+  for (const [at, table] of [...new Set(Object.values(SOURCE_WORDS).flat())].entries()) {
+    if (at < cursor.table) continue
+    if (at > cursor.table) Object.assign(cursor, { table: at, after: "" })
     if (table === "message_words") continue
     if (!database.prepare("SELECT 1 FROM sqlite_master WHERE name = ?").get(`${table}_vocab`)) continue
     // A word's first trigram is two spaces and its first letter: the key finds a word already there.
@@ -140,18 +160,18 @@ export const fillSourceTerms = (
          WHERE t.trigram = '  ' || substr(v.term, 1, 1) AND t.length = length(v.term) AND t.term = v.term)
        ORDER BY v.term LIMIT ?`,
     )
-    let after = ""
     for (;;) {
       if (until()) return added
-      const terms = next.all(after, SHARED_BY[table] ?? 1, batch).map((row) => String(row.term))
+      const terms = next.all(cursor.after, SHARED_BY[table] ?? 1, batch).map((row) => String(row.term))
       if (terms.length === 0) break
       writeBatch(database, () => {
         for (const word of terms) for (const piece of trigrams(word)) trigram.run(piece, word.length, word)
       })
       added += terms.length
-      after = terms.at(-1) ?? after
+      cursor.after = terms.at(-1) ?? cursor.after
       onBatch?.("source terms", added)
     }
   }
+  cursor.finished = true
   return added
 }
