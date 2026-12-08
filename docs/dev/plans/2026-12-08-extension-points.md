@@ -2,8 +2,16 @@
 
 <!-- cspell:words findbycomm -->
 
-Status: design for the owner's review. Nothing is built. The first case is
+Status: approved by the owner on 2026-12-08. The first case is
 [#3840](https://github.com/WireCatLabs/cli-core/issues/3840). Code links are pinned to `main` at `eea9c0d37`.
+
+## Decisions (owner, 2026-12-08)
+
+1. **Typed extension points, not event hooks (A).** Core asks, the CLI answers with facts, core decides. No event
+   bus, no filters.
+2. **The choice among candidate records lives in core (A).** A CRM CLI only returns candidates with their status and
+   dates; `subjectsOf` picks.
+3. The `PREFIX` fix is done separately, as its own change.
 
 ## Why
 
