@@ -152,5 +152,8 @@ on the rows above: it runs after the fact, has many listeners, and returns nothi
 
 ## Not decided here
 
-- Whether point 2 searches the local copy first. The store column for `crmRecord` is reserved in
-  [COORDINATION.md](../COORDINATION.md) when built.
+- Whether point 2 searches the local copy first.
+
+Built in [#3840](https://github.com/WireCatLabs/cli-core/issues/3840): `crmRecord` is kept in the meeting's metadata
+under that key, written by core from the typed field, so no store version was needed. The points are listed in
+[ARCHITECTURE.md](../ARCHITECTURE.md#extension-points).
