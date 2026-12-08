@@ -5311,6 +5311,19 @@ describe("an agent's call answers as the terminal does", () => {
     expect(help.stdout.join("")).toContain('(default: ".")')
   })
 
+  it("keeps a download under the read-only lock where the terminal's check looked (MCP-5)", async () => {
+    const home = mkdtempSync(join(tmpdir(), "home-"))
+    const harness = await connect(scripted(), { extraEnv: { CHAT_READ_ONLY: "1", HOME: home } })
+
+    const { typed, called } = await refusalOf(harness, ["messages", "download", "7", "1"], "messages download", {
+      chat: "7",
+      message: "1",
+    })
+
+    expect(called).toMatchObject({ code: typed.code })
+    expect(readdirSync(home)).toEqual([])
+  })
+
   it("refuses mcp serve --http beside the serve that holds the one connection (MCP-7)", async () => {
     const harness = await connect(scripted(), { own: { connection: "exclusive" } })
     const lock = join(harness.env.CHAT_STATE_DIR, "serve", "default.lock")

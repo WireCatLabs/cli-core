@@ -18,6 +18,7 @@ export { safeName } from "../../files/safe-name.js"
 export { downloadMessage, type Saved, save } from "../../services/file-download.js"
 
 import { parseDuration } from "../../domain/duration.js"
+import { readOnlyLockOf } from "../../ports/app.js"
 import type { Fetching } from "../../ports/traits.js"
 import { refusedPlace } from "../../sends/upload.js"
 import { OFFLINE } from "../../services/deps.js"
@@ -70,9 +71,12 @@ export const downloadSubcommand = (messages: Command, messenger: Messenger): Com
         extract,
         attachment,
       } = this.opts<{ outputDir: string; all?: boolean; pause: string; extract?: boolean; attachment?: number }>()
-      // An MCP server's working folder is wherever its client started it, which the agent cannot see.
+      // An MCP server's working folder is wherever its client started it, which the agent cannot see. Under the
+      // read-only lock the run's work folder is the one place it may write, as `run()` checked.
       const output = resolve(
-        context.agent && this.getOptionValueSource("outputDir") === "default"
+        context.agent &&
+          this.getOptionValueSource("outputDir") === "default" &&
+          !readOnlyLockOf(messenger.app, context.env)
           ? join(context.env.HOME ?? homedir(), "Downloads")
           : given,
       )
