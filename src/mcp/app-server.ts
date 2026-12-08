@@ -29,7 +29,7 @@ import type { HttpOptions } from "./http/serve.js"
 import { mcpHttpMarker } from "./http/state.js"
 import { appInstructions } from "./instructions.js"
 import { callQueue } from "./queue.js"
-import { envelope, PER_RUN } from "./server.js"
+import { envelope, PER_RUN, refuseOffMcp } from "./server.js"
 import { answeredWire } from "./stdio-wire.js"
 import { answersOf, type McpCommand, registerCommands } from "./surface.js"
 import { taskStore } from "./tasks.js"
@@ -201,7 +201,15 @@ export const createAppServer = (command: Command, context: BaseContext, options:
         }),
       },
     )
-    registerCommands(server, app.command, commands, app.errors, undefined, app.messenger, tasks)
+    registerCommands(
+      server,
+      app.command,
+      commands,
+      app.errors,
+      (asked) => refuseOffMcp(program.commands, asked, app.command, settings.profile),
+      app.messenger,
+      tasks,
+    )
     tasks.register(server)
     for (const { uri, name, title, description, mimeType, read } of skills)
       server.registerResource(name, uri, { title, description, mimeType }, read)
