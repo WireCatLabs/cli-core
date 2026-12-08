@@ -238,7 +238,10 @@ export const writesFileOnlyWith = <T extends Command>(command: T, option: string
 export const writesNewFileOnlyWith = <T extends Command>(command: T, option: string): T =>
   destroysNothing(writesFileOnlyWith(command, option))
 
-/** The option a command writes its one file through, as `writesFileOnlyWith` named it. */
+/**
+ * The option a command writes its one file through, as `writesFileOnlyWith` named it. Set, the command never writes
+ * the store, so a CLI may open it read-only: `readsOverMcp` cannot say so, as it also covers local writes.
+ */
 export const fileOptionOf = (command: Command): string | undefined => FILE_OPTION.get(command)
 
 const writesFileNow = (command: Command): boolean => {

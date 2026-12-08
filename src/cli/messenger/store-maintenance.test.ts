@@ -24,6 +24,7 @@ import { openCache, openFile } from "../../store/open.js"
 import { recordClient } from "../../store/sqlite/clients.js"
 import { openStore } from "../../store/store.js"
 import { configCommand } from "../config-command.js"
+import { changesSource } from "../effects.js"
 import { run } from "../program.js"
 import { settingsFor } from "../settings.js"
 import { storeCommand } from "./archive-commands.js"
@@ -31,6 +32,7 @@ import type { Messenger } from "./context.js"
 import { mentionsCommand } from "./mentions-command.js"
 import { messagesCommand } from "./messages-command.js"
 import { lockPath } from "./serve-command.js"
+import { migrateCommand, storeMaintenanceCommands } from "./store-maintenance-command.js"
 
 const app = { command: "chat", appName: "chat-cli", envPrefix: "CHAT", description: "A test", version: "1.0.0" }
 const latest = MIGRATIONS.at(-1)?.version ?? 0
@@ -105,6 +107,18 @@ const call = async (argv: string[], env: NodeJS.ProcessEnv, storeLockWaitMs?: nu
 
   return { code, stdout: streams.stdout, stderr: streams.stderr, body, answer: body?.item ?? body }
 }
+
+describe("the store commands that replace the owner's data", () => {
+  it("**change the source however a CLI gets them**, the exported migrate on its own too", () => {
+    expect(changesSource(migrateCommand({ app }))).toBe(true)
+    const named = new Map(storeMaintenanceCommands({ app }).map((one) => [one.name(), one]))
+    const copiesDelete = named.get("copies")?.commands.find((one) => one.name() === "delete")
+    for (const command of [named.get("migrate"), named.get("decrypt"), named.get("reset"), copiesDelete])
+      expect(command && changesSource(command)).toBe(true)
+    const backup = named.get("backup")
+    expect(backup && changesSource(backup)).toBe(false)
+  })
+})
 
 describe("store info", () => {
   it("projects store fields and refuses an unknown reset field before changing the store", async () => {

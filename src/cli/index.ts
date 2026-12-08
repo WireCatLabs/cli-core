@@ -411,6 +411,7 @@ export {
   FETCH,
   fetchesOnly,
   fetchesOnlyAt,
+  fileOptionOf,
   grantsAuthority,
   isLogin,
   isOtherServiceCall,

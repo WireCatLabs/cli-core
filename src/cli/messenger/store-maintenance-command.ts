@@ -212,7 +212,7 @@ const createdBy = (owner: StoreOwner) =>
 export const storeMaintenanceCommands = (owner: StoreOwner): Command[] => [
   storeInfoCommand(),
   checkCommand(owner),
-  destroysLocalData(migrateCommand(owner)),
+  migrateCommand(owner),
   reindexCommand(owner),
   backupCommand(),
   restoreCommand(owner),
@@ -547,7 +547,7 @@ const chatsBehind = (database: CacheDatabase) =>
     }))
 
 export const migrateCommand = (owner: StoreOwner): Command =>
-  annotate(new Command("migrate"), { output: { entity: "store_migration" }, effects: LOCAL_WRITE })
+  destroysLocalData(annotate(new Command("migrate"), { output: { entity: "store_migration" }, effects: LOCAL_WRITE }))
     .summary(`migrate an older ${archive(owner)}`)
     .description(
       "bring the store up to this build's schema, then normalize, index and stem the messages and notes stored before it",
