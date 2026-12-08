@@ -9,7 +9,7 @@ import { locateMeaningEngine } from "../embeddings/engine.js"
 if (!isMainThread) throw new Error("cli-core's tests run only in vitest's forks pool; drop --pool=threads/vmThreads")
 
 // cli-base's setup, listed before this file, owns the folders, the keyring and the network; this is what cli-core adds.
-for (const prefix of ["APP", "CHAT", "TG", "MAX"]) {
+for (const prefix of ["APP", "CHAT", "TG", "MAX", "WCTG", "WCMAX"]) {
   // Every test shares one profile's pace file: paced, a file of tests would wait on each other's calls.
   process.env[`${prefix}_REQUESTS_PER_MINUTE`] = "0"
   // No profile is ever assumed; a test that means "no profile named" passes its own env without this.
@@ -19,7 +19,7 @@ for (const prefix of ["APP", "CHAT", "TG", "MAX"]) {
 delete process.env.AI_AGENT
 delete process.env.CLAUDECODE
 for (const key of Object.keys(process.env)) {
-  if (/^(APP|CHAT|TG|MAX)_(MODELS|EMBEDDING|ANALYSIS)_/.test(key)) delete process.env[key]
+  if (/^(APP|CHAT|TG|MAX|WCTG|WCMAX)_(MODELS|EMBEDDING|ANALYSIS)_/.test(key)) delete process.env[key]
 }
 
 // Search by meaning loads its engines from the data folder, which a test's own WIRECAT_STATE_DIR leaves empty and the

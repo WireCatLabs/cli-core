@@ -42,7 +42,7 @@ export const constants = <TSchema extends v.GenericSchema<unknown, Constants> = 
 
 export interface AppOptions {
   env: NodeJS.ProcessEnv
-  /** The tool's environment prefix: `GCAL` with provider `google` reads `GCAL_GOOGLE_CLIENT_ID` and `_SECRET`. */
+  /** The tool's environment prefix: `WCGCAL` with provider `google` reads `WCGCAL_GOOGLE_CLIENT_ID` and `_SECRET`. */
   prefix: string
   /** `--client-id`. A secret for it comes from `<PREFIX>_<PROVIDER>_CLIENT_SECRET`. */
   clientId?: string | undefined

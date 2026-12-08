@@ -341,7 +341,7 @@ export interface GlobalFlags {
   timeout?: string
 }
 
-/** `first word`, `flag`, `TG_PROFILE`, `config file`, `config defaults`, `default`… @experimental */
+/** `first word`, `flag`, `WCTG_PROFILE`, `config file`, `config defaults`, `default`… @experimental */
 export type Source = string
 
 export interface Settings extends AISettings {

@@ -21,7 +21,7 @@ export interface SyncAfterInstallOptions {
   refusedUnderReadOnly?: readonly string[]
   /**
    * The profile's own levels, set in a config of its own: `variable` names the CLI's config folder
-   * (`TG_CONFIG_DIR`), and each of `keys` (`messages`, the key the sync's command names) is set to `readonly`, which
+   * (`WCTG_CONFIG_DIR`), and each of `keys` (`messages`, the key the sync's command names) is set to `readonly`, which
    * the sync must pass, and to `deny`, which must refuse it.
    */
   profileLevels?: { variable: string; keys: readonly string[] }

@@ -50,7 +50,7 @@ export interface AppUpdateOptions {
   statePath: (env: NodeJS.ProcessEnv) => string
   /** The app's setting; a config that cannot be read turns the check off. */
   enabled: (env: NodeJS.ProcessEnv) => boolean
-  /** Variables that turn it off besides `CI` and `NO_UPDATE_NOTIFIER`: `MAX_NO_UPDATE_CHECK`. */
+  /** Variables that turn it off besides `CI` and `NO_UPDATE_NOTIFIER`: `WCMAX_NO_UPDATE_CHECK`. */
   offVariables: readonly string[]
   /** `QUIET_WORDS` unless the app has its own; a word also counts as `--word=value`. */
   quietWords?: readonly string[]
