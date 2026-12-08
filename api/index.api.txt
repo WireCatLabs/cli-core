@@ -2436,6 +2436,10 @@ Running · interface · connectedAt?: string;
 Running · interface · version?: string;
 Running · interface · byCommand?: boolean;
 Running · interface · }
+RunsLong · interface · export interface RunsLong {
+RunsLong · interface · option?: `--${string}`;
+RunsLong · interface · limitMs?: number;
+RunsLong · interface · }
 SCHEDULE_SETTINGS · const · export declare const SCHEDULE_SETTINGS: readonly DeclaredSetting[];
 SavedRunSettings · interface · export interface SavedRunSettings {
 SavedRunSettings · interface · record?: boolean | undefined;
