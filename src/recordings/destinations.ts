@@ -27,8 +27,10 @@ export type Write = { what: string; text: string; edited?: true } & (
       profile: string
       kind: "comment" | "task"
       subject: string
-      /** Which rule chose the record, for the run log. */
+      /** Which rule chose the record, its level and the records it could have gone on, for the run log. */
       by?: string
+      level?: RecordLevel
+      others?: Candidate[]
       title?: string
       due?: string
     }
@@ -74,12 +76,15 @@ const dayOf = ({ recording }: Subject) =>
 const titleOf = (subject: Subject) =>
   `${dayOf(subject)} ${subject.client?.name ?? subject.recording.title ?? subject.client?.phone ?? subject.source.tool}`
 
-/** A record found under the call's number, as the run log keeps it on a skip. */
+/** The order a note's record is chosen in: the first level with any record wins (owner's rule, 2026-12-08). */
+export const RECORD_LEVELS = ["open deal", "open lead", "contact", "closed deal", "closed lead"] as const
+export type RecordLevel = (typeof RECORD_LEVELS)[number]
+
+/** A record the note could have gone on, as the run log lists it beside the chosen one. */
 export interface Candidate {
   kind: CrmCandidate["kind"]
   id: string
-  status: CrmCandidate["status"]
-  created_at: string | null
+  level: RecordLevel
 }
 
 /** What a CRM's `records lookup` answered for one number: its records, or that the installed CLI has no such command. */
@@ -88,10 +93,15 @@ export type Looked = { found: CrmCandidate[] } | { missing: true } | { failed: S
 /** Asks a CRM's CLI for the records under a phone number; the runner asks once a run for each number. */
 export type CrmLookup = (tool: string, profile: string, phone: string) => Promise<Looked>
 
-/** The record a note goes on, and which rule chose it, as the run log says. */
+/**
+ * The record a note goes on, which rule chose it and its level, and the other records it could have gone on: the run
+ * log shows them, so the owner or an agent can send the note elsewhere.
+ */
 export interface Chosen {
   subject: string
   by: string
+  level?: RecordLevel
+  others?: Candidate[]
 }
 
 /** A lead made later than this after the call is another enquiry, not the one the call was about. */
@@ -99,33 +109,50 @@ const LEAD_AFTER_CALL_MS = 3_600_000
 
 const subjectOfRecord = (kind: "lead" | "deal" | "person" | "organization", id: string) => `${kind}:crm:${id}`
 
-/**
- * The record among the candidates a note goes on, never a guess (owner's rule, 2026-12-08): the latest open lead made
- * before the call's start plus an hour; else the one contact; else none, `ambiguous`, or `no CRM record`.
- */
-export const chosenRecord = (
-  candidates: readonly CrmCandidate[],
-  startedAt: number,
-): Chosen | { none: "ambiguous" | "no CRM record" } => {
-  const leads = candidates
-    .filter((one) => one.kind === "lead" && one.status === "open")
-    .filter((one) => one.createdAt !== null && one.createdAt <= startedAt + LEAD_AFTER_CALL_MS)
-    .sort((a, b) => (b.createdAt as number) - (a.createdAt as number))
-  const [lead] = leads
-  if (lead) return { subject: subjectOfRecord("lead", lead.externalId), by: "the latest open lead under the number" }
-  const contacts = candidates.filter((one) => one.kind === "person")
-  const [contact] = contacts
-  if (contact && contacts.length === 1)
-    return { subject: subjectOfRecord("person", contact.externalId), by: "the one contact under the number" }
-  return { none: candidates.length ? "ambiguous" : "no CRM record" }
+const levelOf = (one: CrmCandidate, startedAt: number): RecordLevel | undefined => {
+  if (one.kind === "person") return "contact"
+  // A bound record the lookup did not return has no status, and counts as open: the CRM bound the call to it.
+  const open = one.status !== "closed"
+  if (one.kind === "deal") return open ? "open deal" : "closed deal"
+  if (one.kind !== "lead") return undefined
+  if (!open) return "closed lead"
+  return one.createdAt === null || one.createdAt <= startedAt + LEAD_AFTER_CALL_MS ? "open lead" : undefined
 }
 
-const candidateOf = (one: CrmCandidate): Candidate => ({
-  kind: one.kind,
-  id: one.externalId,
-  status: one.status,
-  created_at: one.createdAt === null ? null : new Date(one.createdAt).toISOString(),
-})
+/**
+ * The record a note goes on (owner's rule, 2026-12-08): the first of `RECORD_LEVELS` with any record; inside a level
+ * the call's own binding, else the newest. Undefined only when there is no record at all.
+ */
+export const chosenRecord = (
+  found: readonly CrmCandidate[],
+  startedAt: number,
+  bound?: MeetingCrmRecord,
+): Chosen | undefined => {
+  const isBound = (one: CrmCandidate) => one.kind === bound?.kind && one.externalId === bound.externalId
+  const all =
+    bound && !found.some(isBound)
+      ? [...found, { kind: bound.kind, externalId: bound.externalId, createdAt: null, status: null }]
+      : found
+  const ranked = all
+    .flatMap((one) => {
+      const level = levelOf(one, startedAt)
+      return level ? [{ one, level }] : []
+    })
+    .sort(
+      (a, b) =>
+        RECORD_LEVELS.indexOf(a.level) - RECORD_LEVELS.indexOf(b.level) ||
+        Number(isBound(b.one)) - Number(isBound(a.one)) ||
+        (b.one.createdAt ?? 0) - (a.one.createdAt ?? 0),
+    )
+  const [first, ...rest] = ranked
+  if (!first) return undefined
+  return {
+    subject: subjectOfRecord(first.one.kind, first.one.externalId),
+    by: isBound(first.one) ? "the call's own binding" : `the newest ${first.level} under the call's number`,
+    level: first.level,
+    others: rest.map(({ one, level }) => ({ kind: one.kind, id: one.externalId, level })),
+  }
+}
 
 /** The record the call's own source bound it to, as `SourceMeeting.crmRecord` saved it in the metadata. */
 export const crmRecordOf = (metadata: Metadata): MeetingCrmRecord | undefined => {
@@ -157,19 +184,23 @@ const copiedContact = async (
         : `${missing}, and the client has no contact in ${tool} ${profile}`,
       fix: contact ? people : `${tool} ${profile} sync`,
     }
-  return { subject: subjectOfRecord("person", contact), by: `the client's one contact in WireCat's copy; ${missing}` }
+  return {
+    subject: subjectOfRecord("person", contact),
+    by: `the client's one contact in WireCat's copy; ${missing}`,
+    level: "contact",
+  }
 }
 
 /**
- * The CRM record a recording goes on: the one its own source bound the call to; else one chosen among the records
- * under the client's number (`chosenRecord`). A skip keeps the candidates, so the owner sees what was found.
+ * The CRM record a recording goes on, chosen among the call's own binding and the records under the client's number
+ * (`chosenRecord`).
  */
 export const recordOf = async (
   store: MessageStore,
   destination: Extract<RuleDestination, { to: "crm" }>,
   subject: Subject,
   lookup: CrmLookup,
-): Promise<(Chosen & { deal?: string }) | (Skip & { candidates?: Candidate[] })> => {
+): Promise<(Chosen & { deal?: string }) | Skip> => {
   const { tool, profile } = destination
   const profiles = await store.accounts.profiles()
   const account = profiles[tool]?.[profile]
@@ -177,37 +208,24 @@ export const recordOf = async (
     return { why: `${tool} has no profile "${profile}" in WireCat any more`, fix: `${tool} ${profile} session start` }
   const { source, recording, details, client } = subject
   const from = profiles[source.tool]?.[source.profile]
-  const bound = crmRecordOf(details.meeting.metadata)
   // A binding names a record of the source's own CRM, so it holds only when the note goes to that same account.
-  if (bound && from?.provider === account.provider && from.account === account.account)
-    return {
-      subject: subjectOfRecord(bound.kind, bound.externalId),
-      by: `the call's own binding in ${source.tool} ${source.profile}`,
-    }
+  const bound =
+    from?.provider === account.provider && from.account === account.account
+      ? crmRecordOf(details.meeting.metadata)
+      : undefined
+  const startedAt = recording.startedAt ?? recording.createdAt
+  const none = {
+    why: `no CRM record: ${tool} ${profile} has no lead, deal or contact under the call's number, and the call is bound to none`,
+    fix: `add the client to ${tool}, or bind the call to a record there`,
+  }
   const phone = recording.clientPhone ?? client?.phone ?? null
-  if (!phone)
-    return {
-      why: "no CRM record: the call has no client number to look one up by",
-      fix: `bind the call to a record in ${tool}`,
-    }
-  const looked = await lookup(tool, profile, phone)
+  const looked: Looked = phone ? await lookup(tool, profile, phone) : { found: [] }
   if ("failed" in looked) return looked.failed
-  const chosen = "missing" in looked ? await copiedContact(store, account, destination, subject) : undefined
-  if (chosen) return withDeal(store, account, destination, subject, chosen)
-  const found = (looked as { found: CrmCandidate[] }).found
-  const picked = chosenRecord(found, recording.startedAt ?? recording.createdAt)
-  if ("subject" in picked) return withDeal(store, account, destination, subject, picked)
-  return picked.none === "ambiguous"
-    ? {
-        why: `ambiguous: ${found.length === 1 ? "1 record" : `${found.length} records`} under the call's number, and none is an open lead made by an hour after the call or the only contact`,
-        fix: `bind the call to one of them in ${tool}, then run the rule again for this recording`,
-        candidates: found.map(candidateOf),
-      }
-    : {
-        why: `no CRM record: ${tool} ${profile} has no lead, contact or company under the call's number`,
-        fix: `add the client to ${tool}, or bind the call to a record there`,
-        candidates: [],
-      }
+  const chosen =
+    "missing" in looked && !bound
+      ? await copiedContact(store, account, destination, subject)
+      : chosenRecord("found" in looked ? looked.found : [], startedAt, bound)
+  return chosen ? withDeal(store, account, destination, subject, chosen) : none
 }
 
 /** With `on: contact+deal`, a contact's one open deal in WireCat's copy gets the note too; a lead has no deal. */
@@ -324,6 +342,8 @@ export const planned = async (
   if (!("subject" in record)) return record
   const subjects = [record.subject, ...(record.deal ? [record.deal] : [])]
   const on = subjects.at(-1) as string
+  const { by, level, others } = record
+  const choice = { by, ...(level ? { level } : {}), ...(others?.length ? { others } : {}) }
   const header = comment ? noteHeader(subject, noteLanguage(rule.body, subject)) : ""
   return [
     // One write for each record: amoCRM and Attio take a single subject.
@@ -335,7 +355,7 @@ export const planned = async (
           profile,
           kind: "comment" as const,
           subject: one,
-          by: index === 0 ? record.by : "the contact's one open deal in WireCat's copy",
+          ...(index === 0 ? choice : { by: "the contact's one open deal in WireCat's copy" }),
           text: `${header}\n\n${textOf(comment)}`,
         }))
       : []),
@@ -347,7 +367,7 @@ export const planned = async (
           profile,
           kind: "task" as const,
           subject: on,
-          by: subjects.length > 1 ? "the contact's one open deal in WireCat's copy" : record.by,
+          ...(subjects.length > 1 ? { by: "the contact's one open deal in WireCat's copy" } : choice),
           title: task.title,
           text: "",
           ...(task.due && /^\d{4}-\d{2}-\d{2}$/.test(task.due) ? { due: task.due } : {}),
@@ -470,7 +490,6 @@ export const activityCreateOf = async (
 
 const LOOKUP_TIMEOUT_MS = 60_000
 const KINDS = new Set(["lead", "deal", "person", "organization"])
-const STATUSES = new Set(["open", "junk", "converted", "closed"])
 
 const candidatesIn = (stdout: string): CrmCandidate[] | undefined => {
   try {
@@ -484,8 +503,8 @@ const candidatesIn = (stdout: string): CrmCandidate[] | undefined => {
           kind: one.kind as CrmCandidate["kind"],
           externalId: one.id,
           createdAt: Number.isNaN(created) ? null : created,
-          status:
-            typeof one.status === "string" && STATUSES.has(one.status) ? (one.status as CrmCandidate["status"]) : null,
+          // 0.36.9 of bitrix24-cli still says junk or converted for a closed lead.
+          status: one.status === "open" ? "open" : typeof one.status === "string" ? "closed" : null,
         },
       ]
     })

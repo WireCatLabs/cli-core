@@ -146,17 +146,22 @@ write it; any other caller is refused and nothing is saved.
 Once a recording's steps are done, the run sends the outputs to each place in `deliver`. It runs your own CLI with the
 profile the rule names.
 
-- A CRM gets a comment and one task per item on the call's record, chosen in this order, never by a guess:
-  1. the record the call's own source bound it to, when the CRM is that source's account (Bitrix24 binds a call to a
-     lead, deal or contact);
-  2. else, among the records the CRM holds under the client's number (`<tool> <profile> records lookup`), the latest
-     open lead made before the call or within an hour after it;
-  3. else the one contact under the number.
+- A CRM gets a comment and one task per item on the call's record. The candidates are the record the call's own source
+  bound it to, when the CRM is that source's account (Bitrix24 binds a call to a lead, deal or contact), and the
+  records the CRM holds under the client's number (`<tool> <profile> records lookup`); a converted lead brings the
+  deal and contact it became. The first of these levels with any candidate wins:
+  1. an open deal;
+  2. an open lead, made before the call or within an hour after it;
+  3. a contact;
+  4. a closed deal (won or lost);
+  5. a closed lead (lost, a duplicate, converted).
 
-  Otherwise nothing is sent: `ambiguous` when there are records but none of these (only junk or converted leads, or
-  two contacts), with the records found, or `no CRM record`. `show` says why. Once fixed, `rules run "<rule>" --meeting
-  <ref>` sends it with the outputs already made, so no model is called again. A CRM that could not be asked (a
-  timeout, a lost sign-in) is also among the run's failures. A CRM CLI without `records lookup` gets
+  Inside a level the call's own binding wins, else the newest. A bound record the lookup did not return counts as an
+  open one of its kind. Only a call with no candidate at all is skipped, as `no CRM record`. The run log names the
+  chosen record's level and the other candidates with theirs, so you or your agent can send the note elsewhere.
+  `show` says why a place was skipped. Once fixed, `rules run "<rule>" --meeting <ref>` sends it with the outputs
+  already made, so no model is called again. A CRM that could not be asked (a timeout, a lost sign-in) is also among
+  the run's failures. A CRM CLI without `records lookup` gets
   the comment on the client's one contact in WireCat's copy, and the run log says so. With `"on": "contact+deal"`, a
   contact's one open deal in WireCat's copy gets the comment too, and the tasks instead of the contact.
 - The comment starts with the call it is about, then a blank line and the note: `Заметка по звонку 7 декабря, 14:05

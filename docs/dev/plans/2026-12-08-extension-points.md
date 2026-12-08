@@ -119,15 +119,20 @@ on the rows above: it runs after the fact, has many listeners, and returns nothi
   binding is not used yet. A typed field, not b24's `metadata`, so core reads it the same way for every source.
 - **Point 2, a shared CRM read by phone** (command name decided when built), backed by optional
   `CrmSource.findByPhone(phone)`. It returns facts only: candidates with `kind`, `externalId`, `createdAt` and a
-  status class (`open`, `junk`, `converted`, `closed`). b24 answers with `crm.duplicate.findbycomm` and the leads'
-  status. The phone goes on stdin: a command line is visible to every program on the computer.
-- **The choice is made in core, in `subjectsOf`.** #3840 put it in the provider. In core it is tested once and amo
-  or HubSpot reuse it:
-  1. the call's `crmRecord`, if set;
-  2. else the latest `open` lead created before the call + 1 h;
-  3. else exactly one contact among the candidates;
-  4. else skip. No candidates: "not in the CRM". Several contacts, or only junk or converted leads: "ambiguous",
-     with the candidates by CRM id. Never a guess.
+  status class (`open` or `closed`). b24 answers with `crm.duplicate.findbycomm`, the leads' and deals' status, and
+  the deal and contact a converted lead became. The phone goes on stdin: a command line is visible to every program
+  on the computer.
+- **The choice is made in core, in `chosenRecord`.** #3840 put it in the provider. In core it is tested once and amo
+  or HubSpot reuse it. Owner's ruling of 2026-12-08, replacing the first draft (binding, else latest open lead, else
+  one contact, else "ambiguous"): one fixed order, no "ambiguous".
+  1. Candidates: the call's `crmRecord` and the records under the number.
+  2. The first level with any candidate wins: open deal → open lead (made by the call's start + 1 h) → contact →
+     closed deal → closed lead (any closed status).
+  3. Inside a level the binding first, else the newest by creation time.
+  4. Skip only with no candidate at all: "no CRM record".
+
+  The run log shows the chosen record's level and the other candidates (kind, id, level), so the owner or an agent
+  can send the note elsewhere.
 - **Planning now calls the CRM.** `planned()` is pure today, and a skipped delivery is planned again on each run
   ([runner.ts:595](https://github.com/WireCatLabs/cli-core/blob/eea9c0d37/src/recordings/runner.ts#L595)). So the
   lookup runs once per recording, its answer is kept on the skip, and only `rules run --meeting` asks again. That

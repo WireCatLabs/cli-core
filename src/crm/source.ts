@@ -228,16 +228,17 @@ export interface CrmSource {
   files?(owner: CrmFileOwner, context?: CrmCallContext): Promise<CrmFiles | null>
   /**
    * The records the CRM holds under one phone number, read live: facts only, never a choice. The recordings rule's
-   * `deliver: crm` picks among them in cli-core (`chosenRecord`), so every CRM is chosen from alike.
+   * `deliver: crm` picks among them in cli-core (`chosenRecord`), so every CRM is chosen from alike. A lead the CRM
+   * converted also brings the deal and contact it became, which the number need not be on.
    */
   findByPhone?(phone: string, context?: CrmCallContext): Promise<CrmCandidate[]>
 }
 
 /**
- * Where a record stands, as a choice of the record a note goes on needs it. `junk`: a lead the CRM marked as failed;
- * `converted`: a lead the CRM turned into a contact or deal; `closed`: a deal won or lost. Null for a contact or company.
+ * Where a lead or deal stands, as the choice of the record a note goes on needs it. `closed`: won, lost or converted,
+ * whatever the CRM calls it. Null for a contact or company.
  */
-export type CrmCandidateStatus = "open" | "junk" | "converted" | "closed"
+export type CrmCandidateStatus = "open" | "closed"
 
 /** One record a phone number belongs to. */
 export interface CrmCandidate {

@@ -389,7 +389,7 @@ export const addCrmRecordCommands = (program: Command, options: CrmRecordCommand
 export const crmCandidateSchema = v.strictObject({
   kind: v.picklist(["lead", "deal", "person", "organization"]),
   id: v.string(),
-  status: v.nullable(v.picklist(["open", "junk", "converted", "closed"])),
+  status: v.nullable(v.picklist(["open", "closed"])),
   created_at: time,
 })
 
