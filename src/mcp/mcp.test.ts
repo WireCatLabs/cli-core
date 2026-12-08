@@ -4762,7 +4762,7 @@ describe("MCP prompts and resources", () => {
 
     expect(text).toContain('chat_read with {"command":"review","arguments":{"new":true}} once')
     expect(text).toContain('{"command":"tasks list","arguments":{"query":"state:open chat:\\"Book club\\""}}')
-    expect(text).toContain('Only after I approve, close each with chat_write with {"command":"tasks close"}')
+    expect(text).toContain('Only after I approve, close each with chat_read with {"command":"tasks close"}')
     expect(text).not.toContain("messages send")
   })
 
