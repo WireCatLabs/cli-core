@@ -10,7 +10,7 @@ import { guardedWrite } from "../../sends/guarded.js"
 import { newOperationId } from "../../sends/send-id.js"
 import { dateWindow } from "../../services/moment.js"
 import { environmentOf } from "../context.js"
-import { grantsAuthority, LOCAL_READ, LOCAL_WRITE, ownerOnlyOption, REMOTE_WRITE } from "../effects.js"
+import { grantsAuthorityWithinLimits, LOCAL_READ, LOCAL_WRITE, ownerOnlyOption, REMOTE_WRITE } from "../effects.js"
 import { itemOf, renderAnswer, snakeKeys } from "../envelope.js"
 import { answerOf } from "../messenger/ask.js"
 import { type BotContext, botContext, online } from "./context.js"
@@ -51,7 +51,7 @@ export const botRulesCommand = (bot: BotMessenger): Command => {
       const context = botContext(this, bot)
       renderAnswer(this, context, shown(context, context.chatRef(chat), rulesOf(context, bot)))
     })
-  grantsAuthority(
+  grantsAuthorityWithinLimits(
     annotate(command.command("set"), {
       effects: LOCAL_WRITE,
       examples: botExamples(bot, "chats rules set Team links delete"),
@@ -72,7 +72,7 @@ export const botRulesCommand = (bot: BotMessenger): Command => {
       rules.set(chatId, titleOf(context, chatId), key, value)
       renderAnswer(this, context, shown(context, chatId, rules))
     })
-  grantsAuthority(
+  grantsAuthorityWithinLimits(
     annotate(command.command("unset"), {
       effects: LOCAL_WRITE,
       examples: botExamples(bot, "chats rules unset Team links"),

@@ -39,6 +39,18 @@ export const grantsAuthority = <T extends Command>(command: T, { unless }: { unl
 
 export const changesAuthority = (command: Command): boolean => AUTHORITY.has(command)
 
+const WITHIN_LIMITS = new WeakSet<Command>()
+
+/**
+ * `grantsAuthority` for a local setting that cannot lift the profile's own limits, so a `readonly` level lets it run
+ * (`changesSource`): a chat's moderation rules, which `chats moderate` acts on only under its own permission (owner,
+ * 2026-12-08). The read-only lock and an agent's `mcp.authority` still judge it as any authority change.
+ */
+export const grantsAuthorityWithinLimits = <T extends Command>(command: T): T => {
+  WITHIN_LIMITS.add(command)
+  return grantsAuthority(command)
+}
+
 /** `changesAuthority` by command path under `root`, as an MCP catalogue asks it; an unknown path is not one. */
 export const changesAuthorityAt =
   (root: Command) =>
@@ -266,13 +278,14 @@ export const processesElsewhere = <T extends Command>(command: T): T => {
  * only changes the owner's computer is a read for a `readonly` level and the MCP read tool (owner, 2026-12-08,
  * replacing the rulings of 2026-10-27 and 2026-11-14): a sync, a download into a folder, an export, a transcription
  * or embeddings, even by a cloud model, and local metadata such as notes, tags, tasks and saved searches. Still a
- * change: a command without effects (fails closed), an authority change, which could lift the profile's own limits,
- * a local write that destroys or replaces the owner's data (`destroysLocalData`), and a call to another service not
- * marked `processesElsewhere`. Not `writes()`: a retry and the MCP queue still judge every local write.
+ * change: a command without effects (fails closed), an authority change, which could lift the profile's own limits
+ * (but not one marked `grantsAuthorityWithinLimits`), a local write that destroys or replaces the owner's data
+ * (`destroysLocalData`), and a call to another service not marked `processesElsewhere`. Not `writes()`: a retry and the MCP queue still judge every local write.
  */
 export const changesSource = (command: Command): boolean => {
   const effects = metaOf(command).effects
-  if (!effects || changesAuthority(command) || DESTROYS.has(command)) return true
+  if (!effects || DESTROYS.has(command)) return true
+  if (changesAuthority(command) && !WITHIN_LIMITS.has(command)) return true
   if (OTHER_SERVICE.has(command)) return !PROCESSING.has(command)
   return effects.remote === "write"
 }
