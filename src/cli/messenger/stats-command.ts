@@ -13,7 +13,7 @@ import { EVENTS_DAYS } from "../../services/chats.js"
 import { dateWindow } from "../../services/moment.js"
 import type { Fetch } from "../../speech/install.js"
 import { type BaseEnvironment, environmentOf } from "../context.js"
-import { destroysNothing, LOCAL_WRITE } from "../effects.js"
+import { destroysNothing, LOCAL_WRITE, ownerOnlyOption } from "../effects.js"
 import { engineProgress } from "../engines.js"
 import { renderAnswer } from "../envelope.js"
 import { commandAt } from "../steps.js"
@@ -74,7 +74,8 @@ export const statsCommand = (messenger: Messenger, loadRenderer = chartRenderer)
     .option("--by <group>", "one point per calendar day or week (weeks start on Monday)", chartPeriodOf, "day")
     .option("--since-time <time>", `ISO 8601, or 2h / 1d ago; ${EVENTS_DAYS} days ago if not given`)
     .option("--timezone <zone>", "the IANA timezone for calendar days")
-    .option("--output <file>", "write a dark image to a new .svg or .png file")
+    // Over MCP the picture tool hands the image back instead of writing a file.
+    .addOption(ownerOnlyOption("--output <file>", "write a dark image to a new .svg or .png file"))
     .action(async function (this: Command, chat: string) {
       const context = messengerContext(this, messenger)
       const {

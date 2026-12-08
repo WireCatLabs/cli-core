@@ -374,6 +374,19 @@ export const isStoreChange = (command: Command): boolean => {
   )
 }
 
+/**
+ * `isStoreChange` by command path, as a catalogue asks it before any option is parsed: a command whose only write is
+ * the file of an owner-only option (`writesFileOnlyWith`) never gets that option over MCP, so the lock lets it run.
+ * @experimental
+ */
+export const storeChangeAt =
+  (root: Command) =>
+  (path: readonly string[]): boolean => {
+    let at: Command | undefined = root
+    for (const word of path) at = at?.commands.find((one) => one.name() === word)
+    return at !== undefined && !FILE_OPTION.has(at) && isStoreChange(at)
+  }
+
 export const STORE_CHANGE_REFUSAL = "change the message store"
 
 /**

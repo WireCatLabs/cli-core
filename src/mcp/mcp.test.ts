@@ -339,6 +339,13 @@ const connect = async (telegram: Scripted = scripted(), options: Partial<ServerO
   await program.parseAsync(["probe", ...permission.flatMap((entry) => ["--permission", entry])], { from: "user" })
   const { session, build, log } = made as ReturnType<typeof createServer>
 
+  /** The same command typed in a terminal, with `--json`: its error object, as the terminal prints it. */
+  const terminal = async (words: string[]) => {
+    const typed = captureStreams()
+    const code = await run([...words, "--json"], definition, { streams: typed, tty: false, env, keyring })
+    const printed = typed.stderr.find((line) => line.startsWith("{"))
+    return { code, stdout: typed.stdout, error: printed ? JSON.parse(printed).error : undefined }
+  }
   if (http) {
     const loginCodes: string[] = []
     const port = await freePort()
@@ -374,6 +381,7 @@ const connect = async (telegram: Scripted = scripted(), options: Partial<ServerO
       forms: client.forms,
       env,
       tokens: client.tokens,
+      terminal,
     }
   }
 
@@ -412,7 +420,7 @@ const connect = async (telegram: Scripted = scripted(), options: Partial<ServerO
     const [first] = result.content as { type: string; text: string }[]
     return { isError: result.isError === true, body: JSON.parse(first?.text ?? "null") }
   }
-  return { client: commands, raw: client, call, session, embedders, streams, forms, env }
+  return { client: commands, raw: client, call, session, embedders, streams, forms, env, terminal }
 }
 
 /** A store filled the way `serve` fills it: a server-mode session saves what it read. */
@@ -830,7 +838,6 @@ describe("the MCP server", () => {
       "contacts prepare",
       "contacts show",
       "contacts sync",
-      "contacts unlink",
       "conversations batches show",
       "conversations batches status",
       "conversations consents list",
@@ -1258,7 +1265,7 @@ describe("the MCP server", () => {
     const unheld = await call("search messages", { query: "chapter", source: "nowhere" })
     expect(unheld.isError).toBe(true)
     expect(JSON.stringify(unheld.body)).toContain(
-      '--source takes chat, personal, bots, all, messages, mail — not \\"nowhere\\"',
+      '\\"source\\" takes chat, personal, bots, all, messages, mail — not \\"nowhere\\"',
     )
     expect(telegram.opened()).toBe(1)
   })
@@ -2244,7 +2251,7 @@ describe("the MCP server", () => {
     await store.close()
     const answer = await client.run({
       command: "attachments show",
-      arguments: { message: "msg:chat/500/7/902" },
+      arguments: { chat: "msg:chat/500/7/902" },
     })
     expect(answer.isError).not.toBe(true)
     expect(answer.content[0]).toMatchObject({
@@ -2259,7 +2266,7 @@ describe("the MCP server", () => {
     expect(JSON.stringify(answer.structuredContent)).not.toContain("base64")
     const fallback = await client.run({
       command: "attachments show",
-      arguments: { message: "msg:chat/500/7/902", format: "base64", chunk_bytes: 5 },
+      arguments: { chat: "msg:chat/500/7/902", format: "base64", chunk_bytes: 5 },
     })
     v.parse(ENTITIES.attachment_bytes, (fallback.structuredContent as { item: unknown }).item)
     expect((fallback.structuredContent as { item: unknown }).item).toMatchObject({
@@ -2270,7 +2277,7 @@ describe("the MCP server", () => {
     writeFileSync(path, pdf("Synthetic page for an agent"))
     const preview = await client.run({
       command: "attachments show",
-      arguments: { message: "msg:chat/500/7/902", page: 1 },
+      arguments: { chat: "msg:chat/500/7/902", page: 1 },
     })
     expect(preview.isError).not.toBe(true)
     expect(preview.content[0]).toMatchObject({ type: "image", mimeType: "image/png" })
@@ -2279,12 +2286,12 @@ describe("the MCP server", () => {
     expect(JSON.stringify(preview.structuredContent)).not.toContain("base64")
     const foreign = await client.run({
       command: "attachments show",
-      arguments: { message: "msg:chat/600/7/902" },
+      arguments: { chat: "msg:chat/600/7/902" },
     })
     expect(foreign.isError).toBe(true)
     const png = PNG.sync.write(new PNG({ width: 1, height: 1 }))
     writeFileSync(path, png)
-    const image = await client.run({ command: "attachments show", arguments: { message: "msg:chat/500/7/902" } })
+    const image = await client.run({ command: "attachments show", arguments: { chat: "msg:chat/500/7/902" } })
     expect(image.content[0]).toMatchObject({ type: "image", mimeType: "image/png", data: png.toString("base64") })
     expect(connectSpy).not.toHaveBeenCalled()
     expect((await raw.listTools()).tools.map(({ name }) => name).sort()).toEqual([
@@ -2329,10 +2336,10 @@ describe("the MCP server", () => {
             output_dir: join(folder, "missing", "downloads"),
           })
           expect(download.isError).toBe(true)
-          expect(download.body).toMatchObject({ error: { code: "permission_error", param: "--output-dir" } })
+          expect(download.body).toMatchObject({ error: { code: "permission_error", param: "output_dir" } })
           const extract = await call("attachments extract", { chat: "7", from_dir: folder })
           expect(extract.isError).toBe(true)
-          expect(extract.body).toMatchObject({ error: { code: "permission_error", param: "--from-dir" } })
+          expect(extract.body).toMatchObject({ error: { code: "permission_error", param: "from_dir" } })
           await store.attachments.keepDownloads(owner, "7", "903", [
             { kind: "file", position: 0, path: join(folder, "synthetic.txt") },
           ])
@@ -3279,9 +3286,10 @@ describe("three tools in place of one per command", () => {
       name: "chat_write",
       arguments: { command: "messages send", arguments: { chat: "7", text: "blocked" } },
     })
-    expect(JSON.parse((send.content as { text: string }[])[0]?.text ?? "null").error.message).toContain(
-      "messages.send is readonly",
-    )
+    const { message } = JSON.parse((send.content as { text: string }[])[0]?.text ?? "null").error
+    expect(message).toContain("does not let messages.send write (permissions.messages is readonly")
+    expect(message).toContain("an agent shows this line and does not run it")
+    expect(message).toContain("to allow it: chat default config set permissions.messages.send allow")
   })
 })
 
@@ -3306,7 +3314,7 @@ describe("sending over MCP", () => {
     expect((await raw.listTools()).tools.map(({ name }) => name)).toContain("chat_write")
     expect(refused.body.error).toMatchObject({
       code: "permission_error",
-      message: expect.stringContaining("read-only lock"),
+      message: "this process is read-only (CHAT_READ_ONLY) — it cannot send, react, change chats or change the account",
     })
     expect(sent).toEqual([])
   })
@@ -4077,7 +4085,10 @@ describe("sending over MCP", () => {
     expect(await call("messages send", { chat: "7", text: "hi" })).toMatchObject({
       isError: true,
       body: {
-        error: { code: "permission_error", message: expect.stringContaining("messages.send is readonly") },
+        error: {
+          code: "permission_error",
+          message: expect.stringContaining("to allow it: chat default config set permissions.messages.send allow"),
+        },
       },
     })
     expect(sent).toEqual([])
@@ -5163,5 +5174,233 @@ describe("mcp config", () => {
       env: {},
     })
     expect(nodeBound).toBe(true)
+  })
+})
+
+describe("an agent's call answers as the terminal does", () => {
+  type Schema = { properties: Record<string, { description?: string }>; required?: string[] }
+  const schemaOf = (described: { arguments?: unknown } | undefined) => described?.arguments as Schema
+  const refusalOf = async (
+    harness: Awaited<ReturnType<typeof connect>>,
+    words: string[],
+    command: string,
+    args: Record<string, unknown>,
+  ) => {
+    const typed = await harness.terminal(words)
+    const called = await harness.call(command, args)
+    return { typed: typed.error, called: called.body.error }
+  }
+
+  it("refuses a send on a read-only profile with the terminal's fix line (MCP-1)", async () => {
+    const harness = await connect(sending().telegram, { config: READ_ONLY })
+
+    const { typed, called } = await refusalOf(harness, ["messages", "send", "7", "hi"], "messages send", {
+      chat: "7",
+      text: "hi",
+    })
+
+    expect(typed.code).toBe("permission_error")
+    expect(called).toMatchObject({ code: typed.code, message: typed.message })
+    expect(called.message).toContain("to allow it: chat default config set permissions.messages.send allow")
+  })
+
+  it("refuses a read the profile denies with the same words and fix line (MCP-1)", async () => {
+    const harness = await connect(scripted(), { config: levels({ messages: "deny" }) })
+
+    const { typed, called } = await refusalOf(harness, ["messages", "list", "7"], "messages list", { chat: "7" })
+
+    expect(called).toMatchObject({ code: "permission_error", message: typed.message })
+    expect(called.message).toContain("to allow it: chat default config set permissions.messages.list allow")
+  })
+
+  it("names mcp.authority's fix line, for the owner to run in a terminal (MCP-1)", async () => {
+    const { call } = await connect(scripted(), {})
+
+    const { body } = await call("config set", { setting: "limit", value: "5" })
+
+    expect(body.error.code).toBe("permission_error")
+    expect(body.error.message).toContain("an agent shows this line and does not run it")
+    expect(body.error.message).toContain("`chat default config set permissions.mcp.authority allow`")
+  })
+
+  it("says what ask means over MCP, where the terminal's catalogue says nothing of it (MCP-2)", async () => {
+    const harness = await connect(scripted(), {})
+
+    const listed = (await harness.client.listed()).find((one) => one.command === "store clear")
+    const typed = await harness.terminal(["commands"])
+
+    expect(listed?.availability).toMatchObject({
+      available: true,
+      level: "ask",
+      over_mcp: expect.stringContaining("WC-MCP-7"),
+    })
+    expect(typed.stdout.join("")).not.toContain("over_mcp")
+    expect(instructions({ command: "chat", name: "Chat", profile: "default", writes: [] })).toContain(
+      "the client's approval of the call is the owner's prompt",
+    )
+  })
+
+  it("stops store commands by the profile's table in the terminal as over MCP (MCP-6)", async () => {
+    const harness = await connect(scripted(), { config: levels({ messages: "deny" }) })
+
+    const { typed, called } = await refusalOf(harness, ["store", "tables", "list"], "store tables list", {})
+
+    expect(typed).toMatchObject({ code: "permission_error", message: expect.stringContaining("denies messages") })
+    expect(called).toMatchObject({ code: typed.code, message: typed.message })
+  })
+
+  it("applies store.* levels in the terminal as over MCP (MCP-15)", async () => {
+    const harness = await connect(scripted(), { config: levels({ store: "readonly" }) })
+
+    const { typed, called } = await refusalOf(harness, ["store", "copies", "delete", "x"], "store copies delete", {
+      name: "x",
+    })
+
+    expect(typed).toMatchObject({
+      code: "permission_error",
+      message: expect.stringContaining("config set permissions.store.copies.delete allow"),
+    })
+    expect(called).toMatchObject({ code: typed.code, message: typed.message })
+    expect((await harness.terminal(["store", "info"])).code).toBe(0)
+  })
+
+  it("marks unavailable under the read-only lock what every call there refuses (MCP-14)", async () => {
+    const harness = await connect(scripted(), { extraEnv: { CHAT_READ_ONLY: "1" } })
+
+    const listed = (await harness.client.listed()).find((one) => one.command === "tags add")
+    const { typed, called } = await refusalOf(harness, ["tags", "add", "x", "--chat", "7"], "tags add", {
+      tag: ["x"],
+      chat: "7",
+    })
+
+    expect(listed?.availability).toMatchObject({ available: false })
+    expect(typed.message).toBe("this process is read-only (CHAT_READ_ONLY) — it cannot change the message store")
+    expect(called).toMatchObject({ code: typed.code, message: typed.message })
+  })
+
+  it("names MCP fields where the terminal names flags (MCP-3)", async () => {
+    const harness = await connect(scripted(), {})
+
+    const { typed, called } = await refusalOf(harness, ["messages", "download", "7"], "messages download", {
+      chat: "7",
+    })
+    const described = await harness.client.describe("messages download")
+
+    expect(typed.message).toContain("--all")
+    expect(called).toMatchObject({ code: typed.code, message: typed.message.replace("--all", '"all"') })
+    expect(JSON.stringify(described)).not.toMatch(/--(all|output-dir|attachment|pause|extract)\b/)
+  })
+
+  it("shows each option's default, as the terminal's help does (MCP-4)", async () => {
+    const harness = await connect(scripted(), {})
+
+    const described = await harness.client.describe("messages download")
+    const help = await harness.terminal(["messages", "download", "--help"])
+
+    expect(help.stdout.join("")).toContain('(default: "1s")')
+    expect(schemaOf(described).properties.pause?.description).toContain("default: 1s")
+  })
+
+  it("says where a download lands over MCP, and the terminal keeps its folder (MCP-5)", async () => {
+    const harness = await connect(scripted(), {})
+
+    const described = await harness.client.describe("messages download")
+    const help = await harness.terminal(["messages", "download", "--help"])
+
+    expect(schemaOf(described).properties.output_dir?.description).toContain("over MCP the owner's Downloads folder")
+    expect(help.stdout.join("")).toContain('(default: ".")')
+  })
+
+  it("keeps a download under the read-only lock where the terminal's check looked (MCP-5)", async () => {
+    const home = mkdtempSync(join(tmpdir(), "home-"))
+    const harness = await connect(scripted(), { extraEnv: { CHAT_READ_ONLY: "1", HOME: home } })
+
+    const { typed, called } = await refusalOf(harness, ["messages", "download", "7", "1"], "messages download", {
+      chat: "7",
+      message: "1",
+    })
+
+    expect(called).toMatchObject({ code: typed.code })
+    expect(readdirSync(home)).toEqual([])
+  })
+
+  it("refuses mcp serve --http beside the serve that holds the one connection (MCP-7)", async () => {
+    const harness = await connect(scripted(), { own: { connection: "exclusive" } })
+    const lock = join(harness.env.CHAT_STATE_DIR, "serve", "default.lock")
+    mkdirSync(dirname(lock), { recursive: true })
+    writeFileSync(
+      lock,
+      JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), relay: { path: "x", protocol: 1 } }),
+    )
+
+    const typed = await harness.terminal(["mcp", "serve", "--http", "--public-url", "https://a.ts.net"])
+
+    expect(typed.error).toMatchObject({ code: "conflict", message: expect.stringContaining("server stop") })
+  })
+
+  it("does not offer contacts unlink, and a call says why (MCP-8)", async () => {
+    const harness = await connect(scripted(), {})
+
+    const typed = await harness.terminal(["contacts", "unlink", "1"])
+    const { body } = await harness.call("contacts unlink", { person: "1" })
+
+    expect(await harness.client.availableCommands()).not.toContain("contacts unlink")
+    // The owner at a terminal runs it: it goes on to look the identity up.
+    expect(typed.error.code).toBe("not_found")
+    expect(body.error).toMatchObject({
+      code: "permission_error",
+      message: expect.stringContaining("not offered over MCP"),
+    })
+    expect(body.error.message).toContain("chat default contacts unlink")
+  })
+
+  it("takes attachments show's arguments in the terminal's order (MCP-10)", async () => {
+    const harness = await connect(scripted(), {})
+
+    const described = await harness.client.describe("attachments show")
+    const typed = JSON.parse((await harness.terminal(["commands"])).stdout.join(""))
+    const terminal = JSON.stringify(typed).includes('"name":"chat","required":true')
+
+    expect(terminal).toBe(true)
+    expect(schemaOf(described).required).toContain("chat")
+    expect(schemaOf(described).required ?? []).not.toContain("message")
+    expect(described?.does).not.toMatch(/most1MiB|from1\)|defaults4000/)
+  })
+
+  it("answers a folder given to store decrypt as a mistake, not a bug (MCP-11)", async () => {
+    const harness = await connect(scripted(), {})
+    const folder = mkdtempSync(join(tmpdir(), "decrypt-"))
+
+    const { typed, called } = await refusalOf(
+      harness,
+      ["store", "decrypt", folder, "--output", join(folder, "out")],
+      "store decrypt",
+      { file: folder, output: join(folder, "out") },
+    )
+
+    expect(typed).toMatchObject({ code: "validation_error", message: `${folder} is not a file` })
+    expect(called).toMatchObject({ code: typed.code, message: typed.message })
+  })
+
+  it("says why a command the messenger cannot run is refused (MCP-12)", async () => {
+    const harness = await connect(scripted(), { own: { lacks: ["createFolder"] } })
+
+    const typed = await harness.terminal(["chats", "folders", "create", "x"])
+    const { body } = await harness.call("chats folders create", { name: "x" })
+
+    expect(typed.error).toMatchObject({ code: "validation_error", message: "this messenger cannot create a folder" })
+    expect(body.error).toMatchObject({ code: typed.error.code, message: typed.error.message })
+  })
+
+  it("describes a list's query once (MCP-13)", async () => {
+    const harness = await connect(scripted(), {})
+    const lists = (await harness.client.listed()).filter((one) => one.command.endsWith(" list"))
+
+    for (const { command } of lists) {
+      const about = schemaOf(await harness.client.describe(command))?.properties.query?.description
+      if (about === undefined) continue
+      const parts = about.split("; ")
+      expect(new Set(parts).size, command).toBe(parts.length)
+    }
   })
 })

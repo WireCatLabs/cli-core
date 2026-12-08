@@ -1073,7 +1073,8 @@ it holds (NEED-1389):
   sends a command there when the lock's process is alive and offers a relay, and the command reaches the messenger
   (`effects.remote` not `none`) — except `serve`, `server`, `bot`, logins (`lifetime: "interactive"`), a command
   whose remote side is another service (`reachesOtherService`: `conversations links rebuild` and `embed`, `search
-  conversations`, the model downloads), `--offline`, `--dry-run` and `mcp serve --http`.
+  conversations`, the model downloads), `--offline`, `--dry-run` and `mcp serve --http`, which refuses to start
+  beside a live serve of such a messenger (`conflict`, naming `server stop` and stdio): it would open a second connection.
 - **The command, not the adapter.** The client sends its argv, environment, working directory and stdin
   (`src/background/relay.ts`, one JSON object per line); serve runs `run()` again in-process (`runCommand`) and
   streams back each `data`, `diagnostic` and raw stdout write, then the exit code. Parsing, settings, the send guard,
@@ -1086,7 +1087,8 @@ it holds (NEED-1389):
   open a second connection.
 - **Per run, not per process.** A relayed run adds no signal handlers, never prompts (`answer` is null — `ask`
   needs `--yes`), resolves path-named options and arguments (`<file>`, `<path>`, `<dir>`…) against the client's
-  directory (`absolutePaths`), keeps its exit code in `environment.exit`, and `mcp serve` runs its stdio session over
+  directory (`absolutePaths`) — except an agent's call of `mcp serve`, whose client sees no folder: `messages download`
+  saves to `~/Downloads` there and answers absolute paths — keeps its exit code in `environment.exit`, and `mcp serve` runs its stdio session over
   the relayed streams.
 - **Failures.** No live lock: the command connects on its own. A lock that offers a relay whose socket does not
   answer: `provider_unavailable`, never a second connection. serve gone before the exit: `outcome_unknown` for a

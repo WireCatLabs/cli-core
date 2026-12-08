@@ -2,6 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { toJsonSchema } from "@valibot/to-json-schema"
+import { CliError, captureStreams } from "@wirecat/cli-base"
 import { annotate, annotateOption, describeProgram } from "@wirecat/cli-base/commands"
 import { Argument, Command, Option } from "commander"
 import * as v from "valibot"
@@ -101,7 +102,7 @@ const setup = (messenger: Partial<Messenger> = {}) => {
   const connection = held()
   const open = vi.fn(async () => connection.adapter)
   const ctx: AgentContext = { profile: "default", env, connection: open }
-  return { program, ctx, connection, open, ownConnect }
+  return { program, ctx, connection, open, ownConnect, definition }
 }
 
 describe("runCommandForAgent", () => {
@@ -569,5 +570,56 @@ describe("ref for the reference a one-record read names otherwise", () => {
     expect(JSON.stringify(await run({}))).toMatch(/\\"deal\\" or \\"ref\\" is required/)
     expect(JSON.stringify(await run({ deal: "deal:7", ref: "deal:8" }))).toMatch(/not both/)
     expect(seen).toEqual(["deal:7", "deal:7"])
+  })
+})
+
+describe("a profile this computer does not have (MCP-9)", () => {
+  const noSession = () =>
+    new CliError("authentication_error", "no session for profile nobody", { reason: "session.missing" })
+
+  it("names the typo as the terminal does when the server's profile was the first word", async () => {
+    const { program, ctx, definition } = setup({
+      connect: async () => {
+        throw noSession()
+      },
+    })
+    const streams = captureStreams()
+
+    const code = await run(["nobody", "messages", "list", "Book", "--json"], definition, {
+      streams,
+      tty: false,
+      env: ctx.env,
+    })
+    const typed = JSON.parse(streams.stderr.find((line) => line.startsWith("{")) ?? "null").error
+    const called = await runCommandForAgent(
+      program,
+      ["messages", "list"],
+      { chat: "Book" },
+      {
+        ...ctx,
+        profile: "nobody",
+        typedProfile: true,
+        connection: async () => {
+          throw noSession()
+        },
+      },
+    )
+    const unnamed = await runCommandForAgent(
+      program,
+      ["messages", "list"],
+      { chat: "Book" },
+      {
+        ...ctx,
+        profile: "nobody",
+        connection: async () => {
+          throw noSession()
+        },
+      },
+    )
+
+    expect(code).not.toBe(0)
+    expect(typed).toMatchObject({ code: "not_found", reason: "profile.unknown" })
+    expect("error" in called && called.error.error).toMatchObject({ code: typed.code, message: typed.message })
+    expect("error" in unnamed && unnamed.error.error.code).toBe("authentication_error")
   })
 })

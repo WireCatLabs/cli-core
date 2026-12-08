@@ -20,7 +20,7 @@ import { holdersOf } from "../../background/processes.js"
 import { RULES_VERSION } from "../../conversations/link.js"
 import type { AppIdentity } from "../../ports/app.js"
 import { syncsOneChat } from "../../ports/traits.js"
-import { isSealed, sealFile, unsealFile } from "../../sealed.js"
+import { isSealed, refuseNoFile, sealFile, unsealFile } from "../../sealed.js"
 import { refuseLockedOutput } from "../../sends/upload.js"
 import { fileSchemaOf, pendingLockout, SPEAKS, writableBy } from "../../store/compatibility.js"
 import { storeDamageReport } from "../../store/damage.js"
@@ -740,7 +740,7 @@ const decryptCommand = (): Command =>
       const { output } = this.opts<{ output: string }>()
       const from = resolve(file)
       const to = resolve(output)
-      if (!existsSync(from)) throw new CliError("not_found", `no file at ${from}`)
+      refuseNoFile(from)
       if (!isSealed(from)) throw new CliError("validation_error", `${from} was not written with --encrypt`)
       if (existsSync(to)) throw new CliError("validation_error", `${to} exists — never overwritten`)
       await unsealFile(from, to, await passwordOf(this, { twice: false }))
@@ -770,7 +770,7 @@ const restoreCommand = (owner: StoreOwner): Command =>
     .action(async function (this: Command, file: string) {
       const path = storePath(environmentOf(this).env ?? process.env)
       const given = resolve(file)
-      if (!existsSync(given)) throw new CliError("not_found", `no file at ${given}`)
+      refuseNoFile(given)
       refuseWhileServing(this, owner)
       if (!isSealed(given)) return restoreFrom(this, owner, given, given)
       const opened = `${path}.unsealing-${process.pid}`

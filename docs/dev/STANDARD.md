@@ -1512,7 +1512,8 @@ The three tools, their arguments and what each permission shows are on the handb
 - `status` answers what the server is. `conversations refresh` runs what `search conversations --refresh` runs before
   it searches (NEED-551 A).
 - **Every command is a tool, writes included; the profile's permissions limit it** (owner, 2026-10-23). Left out:
-  `mcp` (with `mcp serve`) and `complete`, which an agent call cannot use, and interactive login (`bot auth` too). Finite
+  `mcp` (with `mcp serve`) and `complete`, which an agent call cannot use, interactive login (`bot auth` too), and
+  `contacts unlink`, which only the owner runs; a call to one answers why, as a command the messenger cannot run does. Finite
   commands remain discoverable even when permissions block execution; availability explains the restriction.
 - **The writes no level stopped before have keys of their own, `ask` by default** (NEED-1663 A), so MCP offers them
   and over MCP they go ahead as any `ask` write: `store backup|restore|migrate|repair|reset|clear|decrypt` and
@@ -1520,7 +1521,8 @@ The three tools, their arguments and what each permission shows are on the handb
   models download`, `schedule run|exec`, `doctor report create`, `account devices end`, `chats delete|clear`, and
   `bot messages sync`. The key is the command's path; `deny` marks the command unavailable without hiding it, and so
   does `readonly` where the command changes the source (below). `store reset|clear|decrypt`
-  are still stopped by `deny messages` too. On the command line nothing changes: these commands ask no new question.
+  are still stopped by `deny messages` too. On the command line `ask` asks no new question, while `deny` and
+  `readonly` stop them before they run, as over MCP: the same table is checked before every run (`refuseByLevel`).
 - **A command that changes what a later run may do requires `mcp.authority` to execute** (NEED-1662 B): `config
   set|unset`, `schedule command|agent|remove`, `replies` rules, pause and consents, `recipients add|remove|clear`
   (the bot's too), `chats rules set|unset` (the bot's too), `server install|uninstall`, `attachments jobs

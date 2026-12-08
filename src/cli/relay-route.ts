@@ -61,6 +61,12 @@ export const relayTarget = (
   return { lock: lock as RelayTarget["lock"], profile }
 }
 
+/** The live serve of `profile` that offers its relay, if one runs. */
+export const servingLock = (app: AppIdentity, profile: string, env: NodeJS.ProcessEnv): Lock | undefined => {
+  const lock = readLock(lockPath(app, profile, env))
+  return lock?.relay !== undefined && alive(lock.pid) ? lock : undefined
+}
+
 /**
  * A command serve runs for a client reads the client's files: a value whose placeholder names a path is made
  * absolute against the client's working directory before the action sees it.

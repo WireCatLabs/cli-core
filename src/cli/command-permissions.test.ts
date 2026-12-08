@@ -373,7 +373,7 @@ describe("a CLI that declares its own permission keys", () => {
       {},
       { profile: "work", overrides: ["apx=deny"] },
     )
-    expect(answer).toMatchObject({ error: { error: { message: "--permission apx names no command" } } })
+    expect(answer).toMatchObject({ error: { error: { message: "--permission (in a terminal) apx names no command" } } })
     expect(called).not.toHaveBeenCalled()
   })
 

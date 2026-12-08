@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import type { Readable, Writable } from "node:stream"
 import type { CallToolResult } from "@modelcontextprotocol/server"
 import { CliError, errorObjectOf, mcpErrorResult } from "@wirecat/cli-base"
-import { describeProgram } from "@wirecat/cli-base/commands"
+import { describeProgram, flatten } from "@wirecat/cli-base/commands"
 import { skillResources } from "@wirecat/cli-base/skill"
 import type { ErrorObject } from "@wirecat/cli-base/standards"
 import * as v from "valibot"
@@ -10,7 +10,14 @@ import { McpServer, StdioServerTransport, serveStdio } from "../bundled/mcp-serv
 import { findCommand } from "../cli/command-contract.js"
 import { environmentOf } from "../cli/context.js"
 import { refuseWriteBeforeConnecting } from "../cli/early-refusal.js"
-import { changesAuthorityAt, judgedTargets, laneAt, readsOverMcpAt, staysLocalAt } from "../cli/effects.js"
+import {
+  changesAuthorityAt,
+  judgedTargets,
+  laneAt,
+  readsOverMcpAt,
+  staysLocalAt,
+  storeChangeAt,
+} from "../cli/effects.js"
 import { itemOf } from "../cli/envelope.js"
 import { DEFAULT_OUTPUT_BYTES } from "../cli/execution.js"
 import { longKindAt, mayRunLongAt } from "../cli/long.js"
@@ -18,7 +25,7 @@ import { searchWordsAt, takesRefAt } from "../cli/mcp-marks.js"
 import { recalledAccount } from "../cli/messenger/accounts.js"
 import { wholeList } from "../cli/messenger/chat-answers.js"
 import { connectedFor, type Messenger, type MessengerContext } from "../cli/messenger/context.js"
-import { lackedNeed } from "../cli/messenger/lacks.js"
+import { lackedNeed, refuseLacking } from "../cli/messenger/lacks.js"
 import { syncsFirst } from "../cli/messenger/search-sync-options.js"
 import { stdinFieldOf } from "../cli/stdin-field.js"
 import { rootOf } from "../cli/steps.js"
@@ -28,7 +35,7 @@ import { mcpUrlOf } from "../http/public-url.js"
 import { readOnlyLockOf } from "../ports/app.js"
 import type { MessengerAdapter } from "../ports/messenger.js"
 import type { RunCaller } from "../runs/run-context.js"
-import { guardFor } from "../sends/guard.js"
+import { guardFor, OWNER_RUNS_IT } from "../sends/guard.js"
 import { fetchesAt, levelFor, type PermissionKey, readKeysForCommand } from "../sends/permissions.js"
 import { openStore } from "../store/store.js"
 import { type AgentAnswer, type AgentProgram, type AgentTool, runCommandForAgent, toolsFromCommands } from "./agent.js"
@@ -237,6 +244,7 @@ export const createServer = (
       return settings.permissions
     },
     readOnly: readOnlyLockOf(app, context.env) !== undefined,
+    storeChange: storeChangeAt(root),
     keyOf,
     authority,
     fetchOnly: readsOverMcpAt(root),
@@ -259,7 +267,17 @@ export const createServer = (
   const catalogue = toolsFromCommands(program.commands, { exclude: [["bot"]] })
   const mounted = new Set(catalogue.map((one) => one.command))
   const withheld = (asked: string) => {
+    const owners = flatten(program.commands).find((info) => info.mcp === false && normal(info.path.join(" ")) === asked)
+    if (owners)
+      throw new CliError(
+        "permission_error",
+        `"${owners.path.join(" ")}" is not offered over MCP; ${OWNER_RUNS_IT}: ` +
+          `${app.command} ${settings.profile} ${owners.path.join(" ")} …`,
+        { sent: false },
+      )
     const one = catalogue.find((tool) => normal(tool.command) === asked)
+    // The terminal's own refusal, not "no command": the messenger cannot do it.
+    if (one) refuseLacking(messenger, one.path)
     if (one)
       refuseWriteBeforeConnecting(findCommand(root, one.path), {
         app,
@@ -352,6 +370,9 @@ export const createServer = (
           refreshPermissions()
           return settings.permissions
         },
+        command: app.command,
+        permissionSources: () => settings.permissionSources,
+        ...(settings.sources.profile === "first word" ? { typedProfile: true } : {}),
         overrides,
         keyOf,
         authority,

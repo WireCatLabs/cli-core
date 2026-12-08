@@ -2,14 +2,16 @@ import { CliError } from "@wirecat/cli-base"
 import { metaOf } from "@wirecat/cli-base/commands"
 import type { Command } from "commander"
 import { type AppIdentity, MESSENGER_CHANGE_REFUSAL, readOnlyLockOf, readOnlyRefusal } from "../ports/app.js"
-import { ceilingRefusal, levelRefusal, OWNER_RUNS_IT } from "../sends/guard.js"
+import { ceilingRefusal, levelRefusal } from "../sends/guard.js"
 import { SendJournal, sendsPathFor } from "../sends/journal.js"
 import { CEILING_KEY, keyForCommand, levelFor, writeOfKey } from "../sends/permissions.js"
 import { newOperationId } from "../sends/send-id.js"
+import { availabilityRefusal, deniedRefusal, judgeCommand } from "./command-availability.js"
 import { commandPathOf } from "./command-contract.js"
 import { withAgentLevels } from "./context.js"
 import { changesMessenger, changesSource } from "./effects.js"
 import { type CommandPermissions, refuseUnknownPermissionKeys } from "./permission-keys.js"
+import type { ProgramDefinition } from "./program.js"
 import { NONE_NAMED, type Settings, settingsFor } from "./settings.js"
 
 /**
@@ -132,12 +134,10 @@ export const refuseByCommandPermissions = (
   const { level, key: named } = levelFor(settings.permissions, key, permissions.defaults)
   if (level === "deny") {
     if (named === CEILING_KEY) throw ceilingRefusal(key, app.command, settings.permissionSources[CEILING_KEY])
-    throw new CliError(
-      "permission_error",
-      `profile ${settings.profile} denies ${key} (permissions.${named} is deny, from the ` +
-        `${settings.permissionSources[named ?? ""] ?? "default"}); ${OWNER_RUNS_IT}; to allow it: ` +
-        `${app.command} ${settings.profile} config set permissions.${key} allow`,
-      { permission: key, reason: "permission.level", setting: `permissions.${key}` },
+    throw deniedRefusal(
+      { profile: settings.profile, command: app.command, permissionSources: settings.permissionSources },
+      key,
+      named,
     )
   }
   if (level === "readonly" && changesSource(action))
@@ -149,4 +149,55 @@ export const refuseByCommandPermissions = (
       named,
       permissionSources: settings.permissionSources,
     })
+}
+
+/**
+ * The profile's levels before the run of a messenger's command, as an MCP call judges them (`judgeCommand`): `deny` on
+ * its key or on a key it reads (`readKeysForCommand`), and `readonly` on a change of the source, `store clear` say. A
+ * terminal and an agent get the same answer, fix line included. `ask` is left to the command. A CLI that declares its
+ * keys has `refuseByCommandPermissions`; a dry run and a run with no profile named are not judged.
+ */
+export const refuseByLevel = (
+  action: Command,
+  { app, configuration }: Pick<ProgramDefinition, "app" | "configuration">,
+  env: NodeJS.ProcessEnv,
+  dryRun: boolean,
+): void => {
+  const resolve = (configuration ?? settingsFor(app)).resolveSettings
+  const keyOf = configuration?.permissionKey
+  if (dryRun) return
+  const path = commandPathOf(action)
+  if (!(keyOf?.(path) ?? keyForCommand(path))) return
+  let settings: Partial<Pick<Settings, "profile" | "permissions" | "permissionSources" | "sources">>
+  try {
+    settings = resolve(withAgentLevels(action, action.optsWithGlobals()), {
+      env,
+      needsProfile: false,
+      readOnly: true,
+      kind: path[0] === "bot" ? "bot" : "personal",
+    })
+  } catch {
+    // A configuration that needs repair, or a profile that is not here: the command's own context says so.
+    return
+  }
+  const { profile, permissions } = settings
+  if (profile === undefined || !permissions || settings.sources?.profile === NONE_NAMED) return
+  const info = { path, ...metaOf(action) }
+  const judged = judgeCommand(
+    info,
+    permissions,
+    keyOf,
+    undefined,
+    false,
+    false,
+    undefined,
+    () => !changesSource(action),
+  )
+  const refusal = availabilityRefusal(info, judged, {
+    profile,
+    command: app.command,
+    levels: permissions,
+    permissionSources: settings.permissionSources ?? {},
+  })
+  if (refusal) throw refusal
 }

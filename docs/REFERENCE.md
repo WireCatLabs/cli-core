@@ -743,6 +743,30 @@ or sent. `by: "day" | "week"` buckets by the email's date in `timezone` (a week 
 counts received mail only (`sent` is 0 there; the top-level `sent` still counts). `mailStatsItem` gives the
 `mail_counts` entity. It records no search.
 
+## MCP and the terminal
+
+An agent's call and a typed command get the same decision and the same words:
+
+- **One check before every run** (`judgeCommand`; `refuseByLevel` in `run()`, the pre-check of `runCommandForAgent`):
+  `deny` on the command's key or on a key it reads (`readKeysForCommand`), and `readonly` on a change of the source,
+  `store clear|decrypt|import|migrate|restore|reset` and `store copies delete` included. A CLI that declares its own
+  keys keeps `refuseByCommandPermissions`. `ask` asks no new question in a terminal and runs over MCP; tools search
+  says so in `availability.over_mcp`.
+- **One refusal** (`availabilityRefusal`): the key, its level, where it came from, and the `config set` line the
+  owner runs in a terminal, which an agent shows and does not run; `mcp.authority` and `bot.api` the same. The
+  read-only lock is refused by the run itself, in the terminal's words, and under it tools search marks unavailable
+  every store change the run refuses (`storeChangeAt`).
+- **MCP names, not flags** (`mcpWording`): descriptions and errors an agent reads call `--output-dir` `"output_dir"`,
+  `--offline` `"offline"`, mark an owner-only flag "(the owner's, in a terminal)" and a flag with no field there
+  "(in a terminal)", and end an option's description with its `default: …`.
+- **Not "no command"**: a command kept off MCP (`mcp: false`, `contacts unlink`) or one the messenger cannot run
+  answers with its reason.
+- **Where files go**: `messages download` without `output_dir` saves to `~/Downloads` over MCP (the terminal: the
+  current folder); the answer gives absolute paths.
+- A call to a server started as `<cli> <profile> mcp serve` for a profile this computer does not have answers
+  `not_found` (`profile.unknown`), as the command typed does (`unknownProfile`), and `mcp serve --http` refuses to start beside a live serve of a messenger with
+  `connection: "exclusive"` (`conflict`).
+
 ## MCP from browser clients
 
 Non-messenger consumers can use `serveOverHttp` and `revokeAll` from `/mcp`. The same entry exports

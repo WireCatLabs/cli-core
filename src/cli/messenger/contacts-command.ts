@@ -376,7 +376,7 @@ export const contactsCommand = (messenger: Messenger): Command => {
       else context.renderer.note(`proposed as ${linked.proposal}: only the owner links them`)
     })
 
-  annotate(contacts.command("unlink"), { effects: LOCAL_WRITE, output: { entity: "linked_person" } })
+  annotate(contacts.command("unlink"), { effects: LOCAL_WRITE, output: { entity: "linked_person" }, mcp: false })
     .description("undo contacts link for one identity: it is a person of its own again")
     .argument("<person>", "their id, @username, or part of their name; <messenger>:<person> for another messenger")
     .option("--from <person>", "the person it leaves, person:<uid> or person:me; refused when it sits on another")

@@ -114,6 +114,11 @@ export interface AgentRun {
   botApi?: boolean
   /** Who made the MCP call, as the server received it; the run records it instead of the server's environment. */
   caller?: RunCaller
+  /**
+   * The server was started for a profile named by the first word (`tg work mcp serve`), so a missing sign-in of a
+   * profile this computer does not have is the typo the terminal names (`unknownProfile`).
+   */
+  typedProfile?: boolean
   /** Set by cli-core's own servers on a read: the answer goes out lean (`agentView`). */
   view?: AgentViewOptions
   /**

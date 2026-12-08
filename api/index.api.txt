@@ -127,6 +127,7 @@ AgentRun · interface · overrides?: readonly string[];
 AgentRun · interface · authority?: boolean;
 AgentRun · interface · botApi?: boolean;
 AgentRun · interface · caller?: RunCaller;
+AgentRun · interface · typedProfile?: boolean;
 AgentRun · interface · view?: AgentViewOptions;
 AgentRun · interface · settled?: (work: Promise<void>) => void;
 AgentRun · interface · background?: boolean;
@@ -449,7 +450,7 @@ BotSendOptions · interface · }
 BotServerOptions · interface · export interface BotServerOptions {
 BotServerOptions · interface · bot: BotMessenger;
 BotServerOptions · interface · program: AgentProgram;
-BotServerOptions · interface · settings: Pick<Settings, "profile" | "permissions" | "readOtherBots">;
+BotServerOptions · interface · settings: Pick<Settings, "profile" | "permissions" | "readOtherBots"> & Partial<Pick<Settings, "permissionSources">>;
 BotServerOptions · interface · levels?: () => Readonly<Record<PermissionKey, Level>>;
 BotServerOptions · interface · keyOf?: (path: readonly string[]) => PermissionKey | null | undefined;
 BotServerOptions · interface · authority?: (path: readonly string[]) => boolean;
@@ -679,6 +680,7 @@ CommandAvailability · interface · available: boolean;
 CommandAvailability · interface · reason?: string;
 CommandAvailability · interface · permission?: string;
 CommandAvailability · interface · level?: Level;
+CommandAvailability · interface · over_mcp?: string;
 CommandAvailability · interface · }
 CommandPermissions · interface · export interface CommandPermissions {
 CommandPermissions · interface · keyOf: (path: readonly string[]) => PermissionKey | null;

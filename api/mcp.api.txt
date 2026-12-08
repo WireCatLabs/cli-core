@@ -18,7 +18,7 @@ AgentViewOptions · type · export type AgentViewOptions = Record<string, never>
 BotServerOptions · interface · export interface BotServerOptions {
 BotServerOptions · interface · bot: BotMessenger;
 BotServerOptions · interface · program: AgentProgram;
-BotServerOptions · interface · settings: Pick<Settings, "profile" | "permissions" | "readOtherBots">;
+BotServerOptions · interface · settings: Pick<Settings, "profile" | "permissions" | "readOtherBots"> & Partial<Pick<Settings, "permissionSources">>;
 BotServerOptions · interface · levels?: () => Readonly<Record<PermissionKey, Level>>;
 BotServerOptions · interface · keyOf?: (path: readonly string[]) => PermissionKey | null | undefined;
 BotServerOptions · interface · authority?: (path: readonly string[]) => boolean;
@@ -41,6 +41,7 @@ CatalogueOptions · interface · permissions?: CommandPermissions | undefined;
 CatalogueOptions · interface · authority?: (path: readonly string[]) => boolean;
 CatalogueOptions · interface · fetchOnly?: (path: readonly string[]) => boolean;
 CatalogueOptions · interface · fetches?: (path: readonly string[]) => boolean;
+CatalogueOptions · interface · storeChange?: (path: readonly string[]) => boolean;
 CatalogueOptions · interface · omit?: readonly string[];
 CatalogueOptions · interface · offline?: boolean;
 CatalogueOptions · interface · stdin?: (path: readonly string[]) => StdinField | undefined;
@@ -53,6 +54,7 @@ CommandAvailability · interface · available: boolean;
 CommandAvailability · interface · reason?: string;
 CommandAvailability · interface · permission?: string;
 CommandAvailability · interface · level?: Level;
+CommandAvailability · interface · over_mcp?: string;
 CommandAvailability · interface · }
 DEFAULT_OUTPUT_BYTES · const · export declare const DEFAULT_OUTPUT_BYTES: number;
 RunBotCommand · type · export type RunBotCommand = AgentProgram["run"];
