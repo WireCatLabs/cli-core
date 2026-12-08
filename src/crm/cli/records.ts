@@ -400,14 +400,17 @@ const crmCandidateOf = (one: CrmCandidate): v.InferOutput<typeof crmCandidateSch
   created_at: iso(one.createdAt),
 })
 
-/** `records find`: what a recording rule asks before it writes a note on a call; the number goes on stdin. */
+/**
+ * `records by-phone`: what a recording rule asks before it writes a note on a call; the number goes on stdin. Not
+ * `find`: an agent that asks to find a contact must reach `people list` first.
+ */
 const byPhone = (program: Command, { within, example }: CrmRecordCommandOptions) => {
   const group = annotate(program.command("records"), { effects: REMOTE_READ }).description(
     "the CRM's leads, contacts and companies of every kind at once, read live",
   )
   example(
     answerEntity(
-      annotate(group.command("find"), { effects: REMOTE_READ, offline: false }),
+      annotate(group.command("by-phone"), { effects: REMOTE_READ, offline: false }),
       "crm_candidate",
       crmCandidateSchema,
     )
@@ -419,7 +422,7 @@ const byPhone = (program: Command, { within, example }: CrmRecordCommandOptions)
         "--phone-file <path>",
         "a file holding the phone number; - reads stdin, so the number is not on the command line",
       ),
-    "records find --phone-file - --json",
+    "records by-phone --phone-file - --json",
   ).action(async (opts: { phoneFile: string }, command: Command) => {
     const phone = (
       opts.phoneFile === "-" ? await readAll(process.stdin) : await readFile(opts.phoneFile, "utf8")

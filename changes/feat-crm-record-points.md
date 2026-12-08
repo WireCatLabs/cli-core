@@ -3,7 +3,7 @@
 - **A recording rule's `deliver: crm` writes on the call's own CRM record, or on one it chooses among the records
   under the client's number, never on a guess.** A meeting source may give `SourceMeeting.crmRecord`, the record the
   provider itself bound the call to (Bitrix24's `CRM_ENTITY_TYPE`), and the note goes there. Without it, core asks the
-  CRM's CLI with the new shared command `records find --phone-file -` (`CrmSource.findByPhone`, mounted with
+  CRM's CLI with the new shared command `records by-phone --phone-file -` (`CrmSource.findByPhone`, mounted with
   `live: ["phone"]`), once a run for each number, the number on stdin. Among the records it answers, core picks the
   latest open lead made by an hour after the call, else the one contact. Otherwise the place is skipped as
   `ambiguous`, with the records found, or as `no CRM record`. A CRM CLI without the command still gets the client's
