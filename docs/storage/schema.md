@@ -3462,10 +3462,10 @@ One team, user, workflow state, label, project, issue or comment of an issue tra
 |---|---|---|---|---|
 | `id` | integer | PK |  |  |
 | `account_id` | integer | not null | → `accounts.id` | the tracker account it was copied from |
-| `kind` | text | not null |  | team, user, state, label, project, issue or comment |
+| `kind` | text | not null |  | team, user, state, label, project, field, milestone, sprint, issue, item or comment |
 | `external_id` | text | not null |  | its id in the tracker |
-| `parent_id` | text |  |  | the tracker's id of what it hangs under: a comment's issue, an issue's, a state's or a label's team |
-| `title` | text | not null |  | an issue's title, a comment's first line, anything else's name |
+| `parent_id` | text |  |  | the tracker's id of what it hangs under: a comment's issue, an issue's, a state's or a label's team, a field's, an item's or a milestone's project |
+| `title` | text | not null |  | an issue's or a project item's title, a comment's first line, anything else's name |
 | `title_folded` | text | not null |  | the title in one letter case |
 | `body` | text |  |  | an issue's or a project's description, a comment's text |
 | `normalized_text` | text | not null |  | title and body normalized for the word index |

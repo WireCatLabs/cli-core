@@ -1,7 +1,10 @@
 import type { ManifestOperation, SchemaNode } from "@wirecat/cli-base/codegen/runtime"
 import type { ServiceApiManifest } from "../cli/service-api-manifest.js"
-import type { TrackerKind } from "../domain/tracker.js"
+import type { TrackerKind as AnyTrackerKind } from "../domain/tracker.js"
 import type { TrackerManifest } from "../tracker/manifest/manifest.js"
+
+/** The kinds a Linear-like tracker has: no project fields or items, which are GitHub Projects'. */
+export type TrackerKind = Exclude<AnyTrackerKind, "field" | "item">
 
 export const URL = "https://api.example-tracker.test/graphql"
 export const KEY = "lin_api_fake"

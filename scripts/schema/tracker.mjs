@@ -7,12 +7,18 @@ export const trackerTables = [
     cols: [
       id(),
       fk("account_id", "accounts", { notnull: true, note: "the tracker account it was copied from" }),
-      c("kind", "text", { notnull: true, note: "team, user, state, label, project, issue or comment" }),
+      c("kind", "text", {
+        notnull: true,
+        note: "team, user, state, label, project, field, milestone, sprint, issue, item or comment",
+      }),
       c("external_id", "text", { notnull: true, note: "its id in the tracker" }),
       c("parent_id", "text", {
-        note: "the tracker's id of what it hangs under: a comment's issue, an issue's, a state's or a label's team",
+        note: "the tracker's id of what it hangs under: a comment's issue, an issue's, a state's or a label's team, a field's, an item's or a milestone's project",
       }),
-      c("title", "text", { notnull: true, note: "an issue's title, a comment's first line, anything else's name" }),
+      c("title", "text", {
+        notnull: true,
+        note: "an issue's or a project item's title, a comment's first line, anything else's name",
+      }),
       c("title_folded", "text", { notnull: true, note: "the title in one letter case" }),
       c("body", "text", { note: "an issue's or a project's description, a comment's text" }),
       c("normalized_text", "text", { notnull: true, note: "title and body normalized for the word index" }),

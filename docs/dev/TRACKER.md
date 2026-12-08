@@ -7,8 +7,8 @@ covers what runs over them.
 
 ## The domain
 
-Eight kinds, in the order a sync reads them: `team`, `user`, `state`, `label`, `project`, `sprint`, `issue`,
-`comment` (`TRACKER_KINDS`, `src/domain/tracker.ts`). Each record carries the tracker's `externalId`, its `createdAt`,
+Eleven kinds, in the order a sync reads them: `team`, `user`, `state`, `label`, `project`, `field`, `milestone`,
+`sprint`, `issue`, `item`, `comment` (`TRACKER_KINDS`, `src/domain/tracker.ts`). Each record carries the tracker's `externalId`, its `createdAt`,
 `updatedAt` and `archivedAt` in epoch milliseconds, maybe `deleted`, and refers to other rows by their tracker ids: an
 issue's `state`, `team`, `project`, `sprint`, `assignee`, `labels` and `parent`, a comment's `issue`. A state has one
 of seven types (`STATE_TYPES`): `triage`, `backlog`, `unstarted`, `started`, `completed`, `canceled`, `duplicate`, so
@@ -19,6 +19,22 @@ of its own because Linear (a Duplicate state) and GitHub (`state_reason: duplica
 A sprint is a time-boxed run of a team's work: a Linear cycle, a Jira sprint. It has a `name`, a `number`, a `team`,
 `startsAt`, `endsAt` and `completedAt`. Linear leaves most cycles unnamed; such a sprint is titled `Sprint <number>`.
 Sprints have no chunks and are not searched: their names say little.
+
+### Project fields and items
+
+GitHub Projects keep their own columns beside an issue's fields, and one issue can sit in several projects. A `field`
+is one such column of one project (`TrackerField`): its `name`, its `type` (`text`, `number`, `date`,
+`single_select`, `iteration`, or `other` for a column the tracker fills itself, its own word kept in `trackerType`),
+and for a single-select or iteration field its `options` (`id`, `name`, and an iteration's `startsOn` and `days`).
+An `item` places an issue, a pull request or a draft in one project (`TrackerProjectItem`): its `title`, its
+`contentType`, the copy's `issue` id when the copy holds the issue, its `key` and `url`, and `values`, one entry per
+field it has a value in, by the field's id: the text, the number, the day, or the option's id. `values` given
+replaces the stored ones whole, so a value cleared on the tracker leaves the copy. Both hang under their project
+(`parent_id`), so `list(…, { parent: project })` reads one project's and `removeUnlisted(…, { scope: project })`
+sweeps one project's after a full list of it. Neither has chunks nor is searched: an item's title is its issue's.
+A manifest maps their plain fields; the options and the values are lists no rule maps, so an adapter or
+`hooks.after` fills them. Linear has neither kind. `trackerItemView(item)` gives a CLI's own commands over them the
+shape and the `untrusted` names the shared commands answer with.
 
 ### Deleted and trashed rows
 
