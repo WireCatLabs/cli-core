@@ -1490,6 +1490,19 @@ bounded text. It never downloads a model and loads the existing engine only when
 Cancellation occurs between synchronous inference windows. Model provenance identifies the pinned
 registry configuration; importing the descriptor requires no installed files.
 
+## Extension points
+
+A CLI changes a core flow by answering a question core asks at a known point, never by an event hook: core asks,
+the CLI answers with facts, core decides ([plan](plans/2026-12-08-extension-points.md), owner's decision of
+2026-12-08). An in-process point is an optional field or method on a port the CLI already implements; a cross-process
+point is a shared command another CLI runs. A missing point falls back to core's older behaviour, and the run log
+names it (WC-ARCH-18).
+
+| Point | Port or command | Implementer | Core uses it in | Without it |
+|---|---|---|---|---|
+| The call's own CRM record | `SourceMeeting.crmRecord`, kept in the meeting's metadata as `crmRecord` | a meeting source (b24) | `recordOf`, a recording rule's `deliver: crm` | the record is looked up by phone |
+| The records under a phone number | `CrmSource.findByPhone`, shared command `records by-phone --phone-file -` (`live: ["phone"]`) | a CRM CLI (b24) | `chosenRecord`: the latest open lead made by an hour after the call, else the one contact, else a skip | the client's one contact in WireCat's copy, and the run log says the CLI cannot look up by phone |
+
 ## Shared result projection
 
 The CLI's `fieldsOf` and `projectFields` delegate to cli-base's shared parser and projector.

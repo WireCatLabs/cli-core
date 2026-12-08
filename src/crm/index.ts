@@ -48,6 +48,8 @@ export {
   CRM_FILE_SOURCES,
   CrmBudgetSpent,
   type CrmCallContext,
+  type CrmCandidate,
+  type CrmCandidateStatus,
   type CrmChanges,
   type CrmCondition,
   type CrmFile,

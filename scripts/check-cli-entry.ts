@@ -13,9 +13,10 @@ import { pathToFileURL } from "node:url"
  * recordings runner, 11.61 MB with its destinations. 2026-12-05: 11.70 MB with the device-flow sign-in, 11.75 MB
  * with posts by meaning, then 11.78 MB with code search, its lane and commands. 2026-12-06: 11.86 MB with the code
  * lists. 2026-12-07: 11.91 MB with lazy top-level groups, then the code writes, then 11.954 MB with the write
- * switches and the permission reasons. 2026-12-08: 11.999 MB with node-llama-cpp's engine pins (44 KB of the 45).
+ * switches and the permission reasons. 2026-12-08: 11.999 MB with node-llama-cpp's engine pins (44 KB of the 45),
+ * then 12.019 MB with the CRM record choice and records by-phone.
  */
-export const ENTRY_BYTES = { index: 12_010_000, start: 200_000 }
+export const ENTRY_BYTES = { index: 12_030_000, start: 200_000 }
 
 const HOOK = (bundle: string) => `import { registerHooks } from "node:module"
 let bytes = 0

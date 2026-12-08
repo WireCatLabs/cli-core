@@ -206,12 +206,23 @@ export interface Occurrence {
   endedAt: string | null
 }
 
+export interface MeetingCrmRecord {
+  kind: "lead" | "deal" | "person"
+  externalId: string
+}
+
 export interface SourceMeeting {
   /**
    * A phone call's fields, which a phone-line source sets so every line shows the same columns: the direction and
    * the other side's number. The participant who took or made it for the owner is the one with the role `manager`.
    */
   call?: { direction?: MeetingCallDirection | null; clientPhone?: string | null }
+  /**
+   * The CRM record the provider itself bound the call to (Bitrix24's `CRM_ENTITY_TYPE`), not a match by phone: a
+   * recording rule's `deliver: crm` writes on it before it looks for one. Kept in the meeting's metadata as
+   * `crmRecord`; null clears it.
+   */
+  crmRecord?: MeetingCrmRecord | null
   description?: string | null
   location?: string | null
   joinUrl?: string | null

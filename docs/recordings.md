@@ -146,11 +146,24 @@ write it; any other caller is refused and nothing is saved.
 Once a recording's steps are done, the run sends the outputs to each place in `deliver`. It runs your own CLI with the
 profile the rule names.
 
-- A CRM gets a comment and one task per item on the client's contact. With `"on": "contact+deal"`, the comment also
-  goes on the contact's open deal, and the tasks go on that deal instead of the contact. The contact is the one CRM
-  contact linked to the client's person. With none or two, nothing is sent, and `show` says why and which command
-  lists the contacts. Once the contact is linked, `rules run "<rule>" --meeting <ref>` sends it with the outputs
-  already made, so no model is called again.
+- A CRM gets a comment and one task per item on the call's record, chosen in this order, never by a guess:
+  1. the record the call's own source bound it to, when the CRM is that source's account (Bitrix24 binds a call to a
+     lead, deal or contact);
+  2. else, among the records the CRM holds under the client's number (`<tool> <profile> records by-phone`), the latest
+     open lead made before the call or within an hour after it;
+  3. else the one contact under the number.
+
+  Otherwise nothing is sent: `ambiguous` when there are records but none of these (only junk or converted leads, or
+  two contacts), with the records found, or `no CRM record`. `show` says why. Once fixed, `rules run "<rule>" --meeting
+  <ref>` sends it with the outputs already made, so no model is called again. A CRM that could not be asked (a
+  timeout, a lost sign-in) is also among the run's failures. A CRM CLI without `records by-phone` gets
+  the comment on the client's one contact in WireCat's copy, and the run log says so. With `"on": "contact+deal"`, a
+  contact's one open deal in WireCat's copy gets the comment too, and the tasks instead of the contact.
+- The comment starts with the call it is about, then a blank line and the note: `Заметка по звонку 7 декабря, 14:05
+  МСК (<manager>), WireCat:` for a rule in Russian, `Note on the call of December 7, 14:05 MSK (<manager>), WireCat:`
+  otherwise. The time is in the call's own zone (the portal's for Bitrix24), or else this computer's.
+- `rules test "<rule>" --account <tool>/<profile>` shows the record each recording's note would go on in that CRM, before
+  the rule has such a place. It asks the CRM and writes nothing.
 - Whether a CRM takes tasks depends on the version of its CLI. Saving a rule (`rules create`, `update`, `import`)
   asks the installed CLI with `<tool> commands info activities create --json`, and refuses `tasks` (or `comment`) for
   one that does not take it, with the fix. A CLI that is not installed on this computer's PATH, or does not answer,

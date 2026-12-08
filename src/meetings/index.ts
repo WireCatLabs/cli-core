@@ -199,6 +199,7 @@ export type {
   JsonValue,
   Meeting,
   MeetingCallDirection,
+  MeetingCrmRecord,
   MeetingSeries,
   Metadata,
   Occurrence,

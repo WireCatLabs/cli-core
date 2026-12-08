@@ -7,7 +7,7 @@ import { costOf } from "../services/enrichment-setting.js"
 import type { RecordingOutcome, StoredRecording } from "../store/sqlite/recording-outcomes.js"
 import type { StoredRecordingRule } from "../store/sqlite/recording-rules.js"
 import type { MessageStore } from "../store/store.js"
-import { deliveryFailure, planned, sendRow, type Write } from "./destinations.js"
+import { crmLookupOf, deliveryFailure, planned, sendRow, type Write } from "./destinations.js"
 import { lastMidnight, limitFailure, type RecordingFailure, recordingName, recordingRef } from "./failures.js"
 import { builtInPrompt, promptBody, promptKey, promptVersion, renderPrompt } from "./prompts.js"
 import {
@@ -297,6 +297,7 @@ export const runRule = async (
     stopped: null,
     failures: [],
   }
+  const lookup = crmLookupOf(deps.system, deps.env)
   const againCommand = (recording: StoredRecording) =>
     `${command} recordings rules run ${name} --meeting ${recordingRef(recording)}`
 
@@ -592,17 +593,29 @@ export const runRule = async (
         one.kind === "delivery" && one.status !== "skipped" && (one.what === name || one.what.startsWith(`${name}:`)),
     )
     if (posted && destination.to !== "folder") return
-    const plan = await planned(store, { name: rule.name, body }, destination, subject, outputs)
+    const plan = await planned(store, { name: rule.name, body }, destination, subject, outputs, lookup)
     const skipped = latest.find((one) => one.kind === "delivery" && one.what === name && one.status === "skipped")
     if (!Array.isArray(plan)) {
+      const { failed, ...why } = plan
       const error = {
         message: "not sent; the outputs stay on the recording in WireCat",
-        ...plan,
+        ...why,
         // Done steps are kept, so this sends without calling a model again.
         next: `once fixed: ${command} recordings rules run ${ruleArgument(rule.name)} --meeting ${recordingRef(recording)}`,
       }
       if (skipped) outcomes.change(skipped.id, { error })
       else outcomes.add({ ...deliveryRow(recording, name), status: "skipped", error })
+      // The CRM did not answer: a passing fault the owner must hear of, as the recording is not taken again by itself.
+      if (failed)
+        run.failures.push(
+          failureOf(subject, null, {
+            reason: "recordings.delivery-failed",
+            message: `${name} did not take the outputs`,
+            why: error.why,
+            fix: error.fix,
+            next: error.next,
+          }),
+        )
       return
     }
     // The writes below carry their own rows; the skip they follow no longer holds.
