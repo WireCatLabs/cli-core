@@ -623,6 +623,31 @@ const countReadiness = (
   }
 }
 
+/**
+ * `from`'s vectors of texts some chunk still holds, and how many of those `to` lacks. Counted by text, not by totals:
+ * new chunks get only `to`'s vectors, and a vector left behind by a deleted chunk must not hold a move open. With
+ * `first`, stops at the first one left, for a search that only asks whether the move is done.
+ */
+export const vectorsToMove = (
+  { orm }: StoreContext,
+  from: string,
+  to: string,
+  { first = false } = {},
+): { total: number; left: number } => {
+  const held = sql`FROM embeddings o WHERE o.model = ${from}
+    AND EXISTS (SELECT 1 FROM chunks k WHERE k.content_hash = o.content_hash)`
+  const lacking = sql`AND NOT EXISTS (SELECT 1 FROM embeddings n WHERE n.model = ${to} AND n.content_hash = o.content_hash)`
+  if (first) {
+    const left = orm.get<{ n: number }>(sql`SELECT 1 AS n ${held} ${lacking} LIMIT 1`) ? 1 : 0
+    return { total: left, left }
+  }
+  const row = orm.get<{ total: number; left: number }>(
+    sql`SELECT count(*) AS total, count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM embeddings n
+      WHERE n.model = ${to} AND n.content_hash = o.content_hash)) AS left ${held}`,
+  )
+  return { total: Number(row?.total ?? 0), left: Number(row?.left ?? 0) }
+}
+
 /** The primary key starts with `model`, so each count reads only that model's rows. */
 export const vectorCounts = ({ orm }: StoreContext, models: string[]): Map<string, number> =>
   new Map(

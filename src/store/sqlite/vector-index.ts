@@ -271,6 +271,20 @@ export const dropUnusedVectors = (database: CacheDatabase, hashes: Iterable<stri
   for (const hash of unique) for (const model of models) drop.run(model, hash, hash)
 }
 
+/**
+ * Every vector of `model` and its index, inside the caller's transaction; how many vectors. The index goes first, so
+ * the delete trigger has no index left to re-derive rows for.
+ */
+export const dropModelVectors = (database: CacheDatabase, model: string): number => {
+  const index = vectorIndexOf(database, model)
+  if (index) {
+    database.exec(`DROP TRIGGER IF EXISTS ${index.table}_redo`)
+    database.exec(`DROP TABLE IF EXISTS ${index.table}`)
+    database.prepare("DELETE FROM vector_indexes WHERE model = ?").run(model)
+  }
+  return database.prepare("DELETE FROM embeddings WHERE model = ? RETURNING 1").all(model).length
+}
+
 /** Every vector no chunk holds, left by a build before `dropUnusedVectors` covered every write; how many. */
 export const dropAllUnusedVectors = (database: CacheDatabase): number =>
   database

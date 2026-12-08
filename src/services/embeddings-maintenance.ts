@@ -19,6 +19,7 @@ import type { StoredReadiness } from "../store/store.js"
 import { type Built, conversationsService } from "./conversations.js"
 import type { ServiceDeps } from "./deps.js"
 import type { ChatReadiness, Embedded, EmbeddingsService, ModelChoice, ReadinessState } from "./embeddings.js"
+import { retireMovedVectors } from "./meaning-model.js"
 import { storedChatId } from "./message-resolution.js"
 import { embedMessageVectors, type MessageVector, messagesWithoutVector } from "./message-vectors.js"
 
@@ -427,6 +428,7 @@ export const embeddingsMaintenance = (
       }
 
       const after = await scan()
+      if (embed) await retireMovedVectors(store, deps.env ?? process.env)
       const rebuild = build
         ? [...after.chats.filter(needsBuild).map(({ chat }) => chat), ...after.unbuilt].filter(
             (chat) => !unbuildable.has(chat),

@@ -927,7 +927,7 @@ describe("catching up without --chat", () => {
     const { store, embeddings } = await withChats()
     const done = await embeddings.refresh({})
     expect(done).toMatchObject({
-      model: "embeddinggemma",
+      model: "embeddinggemma-gpu",
       modelAvailable: false,
       built: [{ chat: "10" }, { chat: "11" }],
       embedded: [],
@@ -938,7 +938,7 @@ describe("catching up without --chat", () => {
       { chat: "11", needs: "embed" },
     ])
     await expect(embeddings.refresh({ build: false })).rejects.toMatchObject({
-      details: { reason: "model.not-downloaded", model: "embeddinggemma" },
+      details: { reason: "model.not-downloaded", model: "embeddinggemma-gpu" },
     })
     await store.close()
   })

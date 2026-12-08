@@ -195,7 +195,13 @@ describe("models text", () => {
 
     expect(code).toBe(0)
     const { item } = v.parse(itemEnvelopeSchema(ENTITIES["model.chosen"]), JSON.parse(stdout[0] ?? ""))
-    expect(item).toMatchObject({ id: "e5-large", size: "large", dims: 1024, default: true, previous: "embeddinggemma" })
+    expect(item).toMatchObject({
+      id: "e5-large",
+      size: "large",
+      dims: 1024,
+      default: true,
+      previous: "embeddinggemma-gpu",
+    })
     const listed = await go(["models", "list", "kind:text", "--json"])
     const { items } = v.parse(listEnvelopeSchema(modelEntity), JSON.parse(listed.stdout[0] ?? ""))
     expect(items.filter((one) => one.default).map(({ id }) => id)).toEqual(["e5-large"])
@@ -211,7 +217,7 @@ describe("models text", () => {
   it("names the download step while the default embedding model is missing", async () => {
     const { go } = await call(["models", "list", "kind:text", "--json"])
     const answer = v.parse(listEnvelopeSchema(modelEntity), JSON.parse((await go()).stdout[0] ?? ""))
-    expect(answer.next).toMatchObject([{ step: "models.download", args: { model: "embeddinggemma" } }])
+    expect(answer.next).toMatchObject([{ step: "models.download", args: { model: "embeddinggemma-gpu" } }])
     expect(answer.items[0]).toMatchObject({ kind: "text", size_bytes: expect.any(Number) })
     expect(answer.items[0]?.path).toMatch(/e5-small$/)
   })

@@ -1,6 +1,6 @@
 # AI providers for search
 
-Search uses the local embedding model chosen with `models set`, EmbeddingGemma until one is chosen (`e5-small` stays available; see
+Search uses the local embedding model chosen with `models set`, `embeddinggemma-gpu` until one is chosen (the others stay available; see
 [Choosing the local embedding model](#choosing-the-local-embedding-model)). Conversation analysis defaults to your own agent using the linking skill; ordinary `conversations links rebuild` uses stored messages and local rules. Configuration alone never starts analysis.
 
 These shared SDK settings/options reach MAX and Telegram at their next cli-core dependency bump.
@@ -114,26 +114,35 @@ file (`~/.config/WireCat/config.json`, or the one beside a store moved by `MESSA
 notes, mail, events and messages) and every search by meaning then uses it. A CLI's own `embedding_model`, its
 `<PREFIX>_EMBEDDING_MODEL` and a `--model` flag still win in that CLI; `models set` says so when one does.
 
-With nothing chosen, the model is EmbeddingGemma (e5-small until November 2026). A machine that has e5-small and not
-EmbeddingGemma keeps using e5-small, so its search by meaning never stops for a missing model. Once EmbeddingGemma is
-downloaded, syncs embed with it, and search by meaning keeps reading e5-small's vectors until the store holds more of
-EmbeddingGemma's; about 20 minutes of embedding for 10,000 chunks of 1,200 characters on an 8-thread laptop, done a
-part per sync. EmbeddingGemma comes under the Gemma Terms of Use: its `NOTICE` lies beside its files, and
-`models list --json` gives `licence` and `terms`. `--accept-terms` is no longer needed and is ignored.
+With nothing chosen, the model is `embeddinggemma-gpu` (the 4-bit ONNX `embeddinggemma` until December 2026,
+e5-small until November 2026). A machine that has an earlier default and not this one keeps using the newest it has,
+so its search by meaning never stops for a missing model. EmbeddingGemma comes under the Gemma Terms of Use: its
+`NOTICE` lies beside its files, and `models list --json` gives `licence` and `terms`. `--accept-terms` is no longer
+needed and is ignored.
 
 | Id | Size | On disk | Licence | Speed (chunks a second, one session) |
 |---|---|---|---|---|
-| `embeddinggemma` (default) | medium | 218 MB | Gemma Terms of Use | about 5 |
+| `embeddinggemma-gpu` (default) | medium | 334 MB | Gemma Terms of Use | about 40 on a GPU, 5-10 without |
+| `embeddinggemma` | medium | 218 MB | Gemma Terms of Use | about 5 |
 | `e5-small` | small | 135 MB | MIT | about 31 |
 | `e5-large` | large | 579 MB | MIT | about 4 |
-| `embeddinggemma-gpu` | medium | 334 MB | Gemma Terms of Use | about 40 on a GPU, 5-10 without |
 
-`embeddinggemma-gpu` is EmbeddingGemma as an 8-bit GGUF file that llama.cpp runs on the GPU through Vulkan (Linux,
-Windows) or Metal (macOS); the first load installs llama.cpp's prebuilt build, about 90 MB, as an engine. Its vectors
-are closer to the full-precision model than the default's 4-bit ONNX file (cosine 0.9997 against 0.966) and find the
-same records. Without a usable GPU it runs on the CPU from the same file, slower than `embeddinggemma`, so choose it
-on a computer with a GPU. Its vectors are a space of their own: after `models set embeddinggemma-gpu`, search by
-meaning finds nothing in a store until the syncs have embedded it again, and the ONNX vectors stay for a switch back.
+`embeddinggemma-gpu` is EmbeddingGemma as an 8-bit GGUF file. llama.cpp runs it on the GPU through Vulkan (Linux,
+Windows) or Metal (Apple silicon), and on the CPU from the same file where no GPU answers. Its vectors are closer to
+the full-precision model than the 4-bit ONNX file's (cosine 0.9997 against 0.966) and find the same records. The
+first use downloads the model, 334 MB, and llama.cpp's prebuilt build as an engine: 89 MB on Linux x64 (Vulkan and
+CPU), 47 MB on Linux arm64, 46 MB on macOS arm64 (Metal), 80 MB on Windows x64 (Vulkan and CPU). No CUDA build is
+installed and nothing is compiled. `models download` prints a line every few seconds while the model downloads, and
+one per package of llama.cpp. Its vectors match across these systems (cosine 0.9997 or more) and under Node and Bun.
+Intel Macs were not checked.
+
+**Moving a store to the default.** Once `embeddinggemma-gpu` is downloaded, the syncs embed with it, a part per sync
+as they embed anything new, within each sync's own limits. Until every text with a vector of the earlier default has
+one of `embeddinggemma-gpu` too, search by meaning keeps reading the earlier ones; then it moves at once, and the next
+sync drops the earlier model's vectors and their index in one transaction. A model chosen
+with `models set` never moves and its vectors are never dropped. On 45 synthetic questions, a question embedded with
+one file found as many records among the other file's vectors as with its own (40-41 of 45 in the top 10 either way),
+so the move costs no recall while it runs.
 
 `models set` refuses a model that is not downloaded and names the download. Vectors are kept per model (the
 `embeddings` table's key is `local:<id>:<dims>`), so a switch deletes nothing and re-embeds nothing at once: it prints
