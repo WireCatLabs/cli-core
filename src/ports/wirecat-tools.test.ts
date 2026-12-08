@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import { COMMENTING_CRMS, RECORDING_SOURCES } from "../recordings/rule.js"
 import { TRANSCRIBERS } from "../recordings/source-cli.js"
-import { WIRECAT_TOOLS, withoutProfileOf } from "./wirecat-tools.js"
+import { WIRECAT_TOOLS, withCurrentEnvNames, withoutProfileOf } from "./wirecat-tools.js"
 
 const SRC = fileURLToPath(new URL("..", import.meta.url))
 
@@ -44,6 +44,10 @@ describe("WireCat's tools", () => {
     )
   })
 
+  it("**start every prefix with WC** (WC-CMD-35)", () => {
+    expect(WIRECAT_TOOLS.filter((tool) => !tool.envPrefix.startsWith("WC"))).toEqual([])
+  })
+
   it("**never share a prefix**, old or new, so no two tools read the same variable", () => {
     const prefixes = WIRECAT_TOOLS.flatMap((tool) => [
       tool.envPrefix,
@@ -62,7 +66,7 @@ describe("withoutProfileOf", () => {
     expect(withoutProfileOf(env, "notion")).toEqual({ NOTION_PROFILE: "theirs", WCNOTION_TIMEOUT: "5", PATH: "/bin" })
   })
 
-  it("**drops the old name too** while the tool still reads it", () => {
+  it("**drops the old name too**, for an installed copy from before the rename", () => {
     const tools = [
       { command: "tg", appName: "tg-cli", envPrefix: "WCTG", legacyEnvPrefix: "TG", package: "", does: "" },
     ]
@@ -73,5 +77,20 @@ describe("withoutProfileOf", () => {
 
   it("**refuses a tool it does not list**", () => {
     expect(() => withoutProfileOf(env, "nope")).toThrow("nope is not in WIRECAT_TOOLS")
+  })
+})
+
+describe("withCurrentEnvNames", () => {
+  it("**moves a saved schedule's old names to the WC ones** and keeps the rest", () => {
+    expect(withCurrentEnvNames({ TG_PROFILE: "work", TG_STATE_DIR: "/s", PATH: "/bin", TGX_A: "1" })).toEqual({
+      WCTG_PROFILE: "work",
+      WCTG_STATE_DIR: "/s",
+      PATH: "/bin",
+      TGX_A: "1",
+    })
+  })
+
+  it("**keeps a new name that is set** over the old one", () => {
+    expect(withCurrentEnvNames({ WCTG_PROFILE: "new", TG_PROFILE: "old" })).toEqual({ WCTG_PROFILE: "new" })
   })
 })

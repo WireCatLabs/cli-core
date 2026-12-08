@@ -2,6 +2,7 @@ import { copyFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { CliError } from "@wirecat/cli-base"
+import { withoutProfileOf } from "../ports/wirecat-tools.js"
 import { type ServerSystem, TIMED_OUT } from "./system.js"
 import { toTelegramHtml } from "./telegram-html.js"
 
@@ -15,8 +16,8 @@ export type Route =
   | { kind: "email"; profile: string; address: string }
 
 const PROGRAMS = {
-  "telegram-bot": { command: "tg", prefix: "TG" },
-  email: { command: "mail", prefix: "MAIL" },
+  "telegram-bot": { command: "tg", prefix: "WCTG" },
+  email: { command: "mail", prefix: "WCMAIL" },
 } as const
 
 // A chat by its id only: a title can change, or name a second chat, and the report would go there.
@@ -297,7 +298,7 @@ export const deliver = async (
     const copy = folder && parcel.file ? join(folder, parcel.file.name) : undefined
     try {
       if (copy && parcel.file) copyFileSync(parcel.file.path, copy)
-      const { [`${prefix}_PROFILE`]: _, ...childEnv } = env
+      const childEnv = withoutProfileOf(env, command)
       const mailInput = (plain: boolean) =>
         rendered ? (plain ? rendered.text : (rendered.email ?? rendered.text)) : report.trim() ? report : parcel.title
       const options = (plain = false) => ({

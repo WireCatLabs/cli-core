@@ -40,7 +40,7 @@ first match wins:
 | `source` | Where the app comes from |
 |---|---|
 | `flag` | `--client-file` (Google only, read with `readClientFile`, which refuses a file others can read) or `--client-id` |
-| `env` | `<PREFIX>_<PROVIDER>_CLIENT_ID`, such as `GCAL_GOOGLE_CLIENT_ID` |
+| `env` | `<PREFIX>_<PROVIDER>_CLIENT_ID`, such as `WCGCAL_GOOGLE_CLIENT_ID` |
 | `config` | the account's config key `<provider>.client_id`, which the tool reads and passes as `configClientId` |
 | `constants` | WireCat's app from `constants.json` |
 

@@ -12,6 +12,7 @@ import {
 } from "../../background/schedules.js"
 import { locationNames, locationVariables } from "../../background/units.js"
 import type { AppIdentity } from "../../ports/app.js"
+import { withCurrentEnvNames } from "../../ports/wirecat-tools.js"
 import { storePath } from "../../store/path.js"
 import {
   HARNESS_VARIABLES,
@@ -126,7 +127,7 @@ export const guardSchedule = (
   const spec = saved.agent
   if (saved.kind === "agent" && spec === undefined)
     refuse("it was saved by an older version, which kept no agent to rebuild its start from; save it again to run it")
-  const asSaved = checkedEnvironment(site, saved.environment ?? {}, byHand, HARNESS_VARIABLES)
+  const asSaved = checkedEnvironment(site, withCurrentEnvNames(saved.environment ?? {}), byHand, HARNESS_VARIABLES)
   if (typeof asSaved === "string") return refuse(asSaved)
   const { files: _, ...rest } = saved
   if (saved.kind !== "agent" || spec === undefined) return { ...rest, environment: asSaved }

@@ -15,6 +15,7 @@ import { basename, dirname, join, relative } from "node:path"
 import { CliError, errorCodes, writeSecurely } from "@wirecat/cli-base"
 import { linkConfigOf, linkFor } from "../domain/links.js"
 import { type AppIdentity, envName, mailHolderVariable, readOnlyLockOf } from "../ports/app.js"
+import { withCurrentEnvNames } from "../ports/wirecat-tools.js"
 import { recordLogFor } from "../runs/record-log.js"
 import { childTrace } from "../runs/scope.js"
 import { storePath } from "../store/path.js"
@@ -369,7 +370,8 @@ export const scheduleFile = (state: string, name: string) => join(schedulesDir(s
 /** @experimental */
 export const readSchedule = (file: string): Schedule => {
   if (!existsSync(file)) throw new CliError("not_found", `no schedule at ${file}`)
-  return JSON.parse(readFileSync(file, "utf8")) as Schedule
+  const schedule = JSON.parse(readFileSync(file, "utf8")) as Schedule
+  return schedule.environment ? { ...schedule, environment: withCurrentEnvNames(schedule.environment) } : schedule
 }
 
 /** @experimental */

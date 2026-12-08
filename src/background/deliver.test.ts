@@ -60,7 +60,7 @@ describe("a route", () => {
 describe("delivery", () => {
   it("sends a short report as one bot message, its text after --", async () => {
     const { system, sent } = sender()
-    const env = { PATH: "/bin", TG_PROFILE: "other", MEMO_READ_ONLY: undefined }
+    const env = { PATH: "/bin", WCTG_PROFILE: "other", TG_PROFILE: "old", MEMO_READ_ONLY: undefined }
     const done = await deliver(system, env, ["telegram-bot:personal/user:123"], report("--json and more\n"), found)
 
     expect(done).toEqual([{ to: "telegram-bot:personal/user:123", ok: true }])
@@ -77,6 +77,7 @@ describe("delivery", () => {
       "user:123",
       "memo digest · 2026-11-06 08:30\n--json and more",
     ])
+    expect(sent[0]?.env.WCTG_PROFILE).toBeUndefined()
     expect(sent[0]?.env.TG_PROFILE).toBeUndefined()
   })
 
@@ -189,8 +190,8 @@ describe("delivery", () => {
     expect(
       await deliver(system, {}, ["email:work/me@example.com"], parcel, { ...found, locked: "MEMO_READ_ONLY" }),
     ).toEqual([{ to: "email:work/me@example.com", ok: false, reason: "delivery.read-only", error: "MEMO_READ_ONLY" }])
-    expect(await deliver(system, { TG_READ_ONLY: "1" }, ["telegram-bot:p/user:1"], parcel, found)).toEqual([
-      { to: "telegram-bot:p/user:1", ok: false, reason: "delivery.read-only", error: "TG_READ_ONLY" },
+    expect(await deliver(system, { WCTG_READ_ONLY: "1" }, ["telegram-bot:p/user:1"], parcel, found)).toEqual([
+      { to: "telegram-bot:p/user:1", ok: false, reason: "delivery.read-only", error: "WCTG_READ_ONLY" },
     ])
     expect(sent).toEqual([])
   })

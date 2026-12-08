@@ -173,7 +173,7 @@ export class ProfileTokenStore {
     return [this.#put(profile, left, found?.source === "file" ? "file" : "keyring")]
   }
 
-  /** The variable that overrides a named secret: `PBX_TOKEN_SSH` for `ssh`. */
+  /** The variable that overrides a named secret: `WCPBX_TOKEN_SSH` for `ssh`. */
   secretVariable(name: string): string {
     return `${this.variable}_${name.toUpperCase().replaceAll("-", "_")}`
   }

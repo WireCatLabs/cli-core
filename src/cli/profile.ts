@@ -64,7 +64,7 @@ export const commandWords = (program: Command): Set<string> =>
 
 /**
  * **The first word is the profile unless it names a command.** `tg personal chats list`, and
- * `TG_PROFILE=personal tg chats list`, with no flag in either. An option is never a profile, so
+ * `WCTG_PROFILE=personal tg chats list`, with no flag in either. An option is never a profile, so
  * `tg --json chats list` still works.
  */
 export const liftProfile = (

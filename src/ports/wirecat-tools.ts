@@ -4,8 +4,8 @@ export interface WireCatTool {
   appName: string
   envPrefix: string
   /**
-   * The prefix it had before its `WC` one. It still reads those names for a while, so core treats both as its own:
-   * an installed copy may be from before the change or after it.
+   * The prefix it had before its `WC` one. The tool no longer reads those names, but core treats both as its own: an
+   * installed copy may be from before the change, and a schedule saved before it still names the old ones.
    */
   legacyEnvPrefix?: string
   /** The npm package `setup` installs it from. */
@@ -21,42 +21,48 @@ export const WIRECAT_TOOLS: readonly WireCatTool[] = [
   {
     command: "tg",
     appName: "tg-cli",
-    envPrefix: "TG",
+    envPrefix: "WCTG",
+    legacyEnvPrefix: "TG",
     package: "@wirecat/tg-cli",
     does: "Telegram in the same local store: search, review and tasks offline",
   },
   {
     command: "max",
     appName: "max-cli",
-    envPrefix: "MAX",
+    envPrefix: "WCMAX",
+    legacyEnvPrefix: "MAX",
     package: "@wirecat/max-cli",
     does: "MAX in the same local store: search, review and tasks offline",
   },
   {
     command: "wa",
     appName: "whatsapp-cli",
-    envPrefix: "WA",
+    envPrefix: "WCWA",
+    legacyEnvPrefix: "WA",
     package: "@wirecat/whatsapp-cli",
     does: "WhatsApp in the same local store: search, review and tasks offline",
   },
   {
     command: "zm",
     appName: "zoom-cli",
-    envPrefix: "ZM",
+    envPrefix: "WCZM",
+    legacyEnvPrefix: "ZM",
     package: "@wirecat/zoom-cli",
     does: "Zoom meetings: transcripts and summaries, searchable with your other WireCat data",
   },
   {
     command: "drive",
     appName: "drive-cli",
-    envPrefix: "DRIVE",
+    envPrefix: "WCDRIVE",
+    legacyEnvPrefix: "DRIVE",
     package: "@wirecat/drive-cli",
     does: "Google Drive and Docs as local text, searchable with your other WireCat data",
   },
   {
     command: "gcal",
     appName: "gcal-cli",
-    envPrefix: "GCAL",
+    envPrefix: "WCGCAL",
+    legacyEnvPrefix: "GCAL",
     package: "@wirecat/gcal-cli",
     does: "Google Calendar events, searchable with your other WireCat data",
   },
@@ -72,28 +78,32 @@ export const WIRECAT_TOOLS: readonly WireCatTool[] = [
   {
     command: "files",
     appName: "files-cli",
-    envPrefix: "FILES",
+    envPrefix: "WCFILES",
+    legacyEnvPrefix: "FILES",
     package: "@wirecat/files-cli",
     does: "notes folders, Obsidian vaults, PDF and Word files, searchable with your other WireCat data",
   },
   {
     command: "mail",
     appName: "mail-cli",
-    envPrefix: "MAIL",
+    envPrefix: "WCMAIL",
+    legacyEnvPrefix: "MAIL",
     package: "@wirecat/mail-cli",
     does: "IMAP mail in the same local store: search your mailbox offline, next to your other WireCat data",
   },
   {
     command: "b24",
     appName: "bitrix24-cli",
-    envPrefix: "B24",
+    envPrefix: "WCB24",
+    legacyEnvPrefix: "B24",
     package: "@wirecat/bitrix24-cli",
     does: "Bitrix24 CRM: deals, leads and pipelines, searchable with your other WireCat data",
   },
   {
     command: "amo",
     appName: "amo-cli",
-    envPrefix: "AMO",
+    envPrefix: "WCAMO",
+    legacyEnvPrefix: "AMO",
     package: "@wirecat/amo-cli",
     does: "amoCRM and Kommo: deals, contacts and companies, searchable with your other WireCat data",
   },
@@ -107,14 +117,16 @@ export const WIRECAT_TOOLS: readonly WireCatTool[] = [
   {
     command: "pbx",
     appName: "asterisk-cli",
-    envPrefix: "PBX",
+    envPrefix: "WCPBX",
+    legacyEnvPrefix: "PBX",
     package: "@wirecat/asterisk-cli",
     does: "Asterisk PBX calls and recordings, searchable with your other WireCat data",
   },
   {
     command: "beeline",
     appName: "beeline-cli",
-    envPrefix: "BEELINE",
+    envPrefix: "WCBEELINE",
+    legacyEnvPrefix: "BEELINE",
     package: "@wirecat/beeline-cli",
     does: "Beeline Cloud PBX calls, transcribed on your computer and searchable with your other WireCat data",
   },
@@ -128,7 +140,8 @@ export const WIRECAT_TOOLS: readonly WireCatTool[] = [
   {
     command: "ydisk",
     appName: "yandex-disk-cli",
-    envPrefix: "YDISK",
+    envPrefix: "WCYDISK",
+    legacyEnvPrefix: "YDISK",
     package: "@wirecat/yandex-disk-cli",
     does: "Yandex Disk folders as local text, searchable with your other WireCat data",
   },
@@ -156,21 +169,24 @@ export const WIRECAT_TOOLS: readonly WireCatTool[] = [
   {
     command: "lnkd",
     appName: "linkedin-cli",
-    envPrefix: "LNKD",
+    envPrefix: "WCLNKD",
+    legacyEnvPrefix: "LNKD",
     package: "@wirecat/linkedin-cli",
     does: "LinkedIn messages, connections and profile (EEA and Switzerland), searchable with your other WireCat data",
   },
   {
     command: "gthb",
     appName: "github-cli",
-    envPrefix: "GTHB",
+    envPrefix: "WCGTHB",
+    legacyEnvPrefix: "GTHB",
     package: "@wirecat/github-cli",
     does: "GitHub issues, pull requests and releases of the repositories you choose, searchable with your other data",
   },
   {
     command: "slk",
     appName: "slack-cli",
-    envPrefix: "SLACK",
+    envPrefix: "WCSLACK",
+    legacyEnvPrefix: "SLACK",
     package: "@wirecat/slack-cli",
     does: "Slack channels, direct messages and threads, searchable with your other WireCat data",
   },
@@ -189,4 +205,26 @@ export const withoutProfileOf = (
   if (!tool) throw new Error(`${command} is not in WIRECAT_TOOLS`)
   const names = [tool.envPrefix, tool.legacyEnvPrefix].flatMap((prefix) => (prefix ? [`${prefix}_PROFILE`] : []))
   return Object.fromEntries(Object.entries(env).filter(([name]) => !names.includes(name)))
+}
+
+/**
+ * A saved environment with every tool's old names (`TG_PROFILE`) under its `WC` prefix (`WCTG_PROFILE`), so a schedule
+ * saved before the rename runs as before. A new name already there wins. The file is not rewritten: the timer passes
+ * the SHA-256 of its text, and the next save writes the new names.
+ */
+export const withCurrentEnvNames = (
+  environment: Record<string, string>,
+  tools: readonly WireCatTool[] = WIRECAT_TOOLS,
+): Record<string, string> => {
+  const renamed = (name: string) => {
+    const tool = tools.find((one) => one.legacyEnvPrefix && name.startsWith(`${one.legacyEnvPrefix}_`))
+    return tool ? `${tool.envPrefix}${name.slice(tool.legacyEnvPrefix?.length)}` : name
+  }
+  const entries = Object.entries(environment)
+  return Object.fromEntries([
+    ...entries.filter(([name]) => renamed(name) === name),
+    ...entries
+      .filter(([name]) => renamed(name) !== name && environment[renamed(name)] === undefined)
+      .map(([name, value]) => [renamed(name), value]),
+  ])
 }

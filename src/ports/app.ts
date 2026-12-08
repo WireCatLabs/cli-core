@@ -13,7 +13,7 @@ export interface AppIdentity {
   storeKey?: string
   /** `tg-cli` — the directory name under the OS conventions, and the keyring service. */
   appName: string
-  /** `TG` gives `TG_PROFILE`, `TG_TIMEOUT`, `TG_CONFIG_DIR`… */
+  /** `WCTG` gives `WCTG_PROFILE`, `WCTG_TIMEOUT`, `WCTG_CONFIG_DIR`… It starts with `WC` (WC-CMD-35). */
   envPrefix: string
   description: string
   version: string

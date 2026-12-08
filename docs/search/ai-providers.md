@@ -15,7 +15,7 @@ Conversation analysis reads `models.analysis`: with its provider unset or `off`,
 `config set models.analysis.provider openai` sets one field; `config unset models.analysis.provider`
 removes it. The whole `models` object can also be set as JSON. `config show` reports effective
 values and the source of each field. Environment overrides use names such as
-`MAX_MODELS_ANALYSIS_PROVIDER`, `MAX_MODELS_REPLIES_MODEL`, and `MAX_MODELS_DEFAULT_BASE_URL`.
+`WCMAX_MODELS_ANALYSIS_PROVIDER`, `WCMAX_MODELS_REPLIES_MODEL`, and `WCMAX_MODELS_DEFAULT_BASE_URL`.
 
 The gateway takes `purpose`, optional `system`, `prompt`, optional untrusted `data`, `maxTokens`
 and optional provider-specific `options`. The gateway sends data separately and instructs the
@@ -46,7 +46,7 @@ requests on shutdown, so a timed-out one-shot does not leave an HTTP request hol
 | `models.analysis.model` | Explicit model ID from your provider; required for configured analysis |
 | `models.analysis.base_url` | OpenAI-compatible API base, or Anthropic API root (without `/v1`) |
 
-`config set` validates values, and `config show` reports their source. Profile and kind-specific configuration use the existing settings layers. Prefixed environment variables such as `MAX_EMBEDDING_PROVIDER`, `MAX_EMBEDDING_MODEL`, `MAX_MODELS_ANALYSIS_PROVIDER`, `MAX_MODELS_ANALYSIS_MODEL` and corresponding `_BASE_URL` / `_DIMS` override files. Command options override settings. Changing `--analysis-provider`, `--embedding-provider` or `--base-url` to a different provider/endpoint starts a new provider choice; give that provider's model/dimensions rather than inheriting another provider's settings. `--embedding-provider local --model e5-small` selects local embeddings for one command.
+`config set` validates values, and `config show` reports their source. Profile and kind-specific configuration use the existing settings layers. Prefixed environment variables such as `WCMAX_EMBEDDING_PROVIDER`, `WCMAX_EMBEDDING_MODEL`, `WCMAX_MODELS_ANALYSIS_PROVIDER`, `WCMAX_MODELS_ANALYSIS_MODEL` and corresponding `_BASE_URL` / `_DIMS` override files. Command options override settings. Changing `--analysis-provider`, `--embedding-provider` or `--base-url` to a different provider/endpoint starts a new provider choice; give that provider's model/dimensions rather than inheriting another provider's settings. `--embedding-provider local --model e5-small` selects local embeddings for one command.
 
 ```sh
 max config set embedding_provider openai

@@ -38,7 +38,7 @@ a deleted message leaves nothing behind.
 ## On a timer
 
 `{{command}} schedule agent follow-ups claude "<prompt>" --at 08:30` runs the skill every morning. Then you run with
-the CLI's read-only variable set (`MAX_READ_ONLY=1` for max). The task work still runs: `tasks scan --yes`,
+the CLI's read-only variable set (`WCMAX_READ_ONLY=1` for max). The task work still runs: `tasks scan --yes`,
 `acknowledge`, `add`, `plan`, `link`, `merge`, `unmerge`, `duplicates reject`, `duplicates defer`, `claim`,
 `release` and `close` — but every `tasks close` then waits on the owner as a suggestion, whatever your certainty,
 and `--as-owner` is refused. Everything else that writes is refused, so do not try: every send, reaction and edit;
