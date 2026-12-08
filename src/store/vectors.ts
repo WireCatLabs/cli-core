@@ -6,6 +6,7 @@ import * as imageChunks from "./sqlite/image-chunks.js"
 import * as messageChunks from "./sqlite/message-chunks.js"
 import type { StoreContext } from "./sqlite/open.js"
 import { write } from "./sqlite/transaction.js"
+import { dropModelVectors } from "./sqlite/vector-index.js"
 import type { ChunkToEmbed } from "./sqlite/vectors.js"
 import * as vectors from "./sqlite/vectors.js"
 import type { AccountKey, ConversationHit, PictureInput, StoredReadiness } from "./types.js"
@@ -128,6 +129,8 @@ export interface VectorsStore extends AccountVectors {
   embeddedHashes(model: string, hashes: string[]): Promise<Set<string>>
   /** How many chunk texts have a vector of each of these models. */
   vectorCounts(models: string[]): Promise<Map<string, number>>
+  /** Drops every vector of `model` and its index in one transaction; how many vectors. */
+  dropModel(model: string): Promise<number>
 }
 
 export const accountVectorsOver = (context: StoreContext, mail: () => MailStore): AccountVectors => {
@@ -437,4 +440,5 @@ export const vectorsStoreOver = (context: StoreContext, keyed: AccountVectors): 
   },
   embeddedHashes: async (model, hashes) => imageChunks.embeddedHashes(context, model, hashes),
   vectorCounts: async (models) => vectors.vectorCounts(context, models),
+  dropModel: async (model) => write(context.database, () => dropModelVectors(context.database, model)),
 })

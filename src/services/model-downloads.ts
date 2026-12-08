@@ -30,6 +30,16 @@ export interface DownloadedModel<M> {
 const bytesOf = (model: { files: readonly { bytes: number }[] }) =>
   model.files.reduce((sum, file) => sum + file.bytes, 0)
 
+/** A line every few seconds for a caller that draws no bar of its own: a 334 MB file is minutes on a slow line. */
+const everyFewSeconds = (id: string, progress: (line: string) => void, every = 5_000) => {
+  let last = Date.now()
+  return (done: number, total: number) => {
+    if (done === total || Date.now() - last < every) return
+    last = Date.now()
+    progress(`${id}: ${megabytes(done)} of ${megabytes(total)}`)
+  }
+}
+
 /**
  * The native ONNX Runtime beside the text models, where this system has one. It only makes them faster, so a
  * failed download says why and the model is still installed, to run through WebAssembly.
@@ -56,7 +66,7 @@ export const downloadTextModel = async (
   const directory = textModelsDirectory(env)
   if (!isTextModelInstalled(model, directory)) {
     progress(`${model.id}: ${megabytes(bytesOf(model))} from Hugging Face`)
-    await installFiles(placedText(model, directory), { progress, ...(bytes ? { bytes } : {}) })
+    await installFiles(placedText(model, directory), { progress, bytes: bytes ?? everyFewSeconds(model.id, progress) })
   }
   // The licence asks for a notice with each copy, not for a click: it is kept beside the files.
   if (model.notice) writeFileSync(join(directory, model.id, "NOTICE"), `${model.notice}\n`)

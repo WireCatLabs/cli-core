@@ -33,7 +33,7 @@ import { openPictureEmbedderFor } from "./document-pictures.js"
 import { documentSource, noteAuthor } from "./document-source.js"
 import { type EnrichOptions, type EnrichRun, enrichRecords } from "./enrichment.js"
 import { noteExcerpt, notePassage } from "./excerpt.js"
-import { meaningModel } from "./meaning-model.js"
+import { meaningModel, retireMovedVectors } from "./meaning-model.js"
 import { equalTitleFirst, plainQueryText, plainQueryWords, titleLane, withTitleHits } from "./notes-title-tier.js"
 import { PICTURE_FLOOR, plainWords } from "./pictures.js"
 import { groupLockOf, listContextOf } from "./search-kind.js"
@@ -236,8 +236,14 @@ export const embedChunks = async (
   } = {},
 ): Promise<NotesEmbedded> => {
   const { model, directory, key, engine } = localModel(choice, env, command)
-  if ((await source.chunksToEmbed(key, { limit: 1 })).length === 0)
+  // A run that leaves nothing of the default to embed ends a move from an earlier default, if one is under way.
+  const finished = async () => {
+    if (choice === undefined) await retireMovedVectors(store, env)
+  }
+  if ((await source.chunksToEmbed(key, { limit: 1 })).length === 0) {
+    await finished()
     return { model: model.id, embedded: 0, left: false, ...(source.chunksLeft ? { remaining: 0 } : {}) }
+  }
   const until = stopsAt(deadline)
   const stopped = (slowest: number) =>
     signal?.aborted ? ("cancelled" as const) : Date.now() + slowest >= until ? ("deadline" as const) : undefined
@@ -281,6 +287,7 @@ export const embedChunks = async (
       }
       const left = (await source.chunksToEmbed(key, { limit: 1, ...(after === undefined ? {} : { after }) })).length > 0
       const remaining = left ? await source.chunksLeft?.(key) : 0
+      if (!left) await finished()
       return { model: model.id, embedded, left, ...(remaining === undefined ? {} : { remaining }) }
     },
     undefined,

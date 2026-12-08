@@ -146,9 +146,9 @@ describe("discovery by meaning", () => {
 
     expect(found.items.map(({ id }) => id)).toEqual(["1"])
     expect(found.meaningSkipped).toEqual({
-      reason: "embeddinggemma is not downloaded",
+      reason: "embeddinggemma-gpu is not downloaded",
       step: "models.download",
-      model: "embeddinggemma",
+      model: "embeddinggemma-gpu",
     })
   })
 
@@ -338,7 +338,11 @@ describe("search all by meaning", () => {
     const { all } = await setUp()
     expect((await all("cat")).messages).toEqual({
       by: "words",
-      meaningSkipped: { reason: "embeddinggemma is not downloaded", step: "models.download", model: "embeddinggemma" },
+      meaningSkipped: {
+        reason: "embeddinggemma-gpu is not downloaded",
+        step: "models.download",
+        model: "embeddinggemma-gpu",
+      },
     })
     download()
     expect((await all("cat")).messages?.meaningSkipped).toMatchObject({ step: "conversations.rebuild" })

@@ -207,10 +207,13 @@ export const TEXT_MODELS: TextModel[] = [
   },
 ]
 
-export const DEFAULT_TEXT_MODEL = "embeddinggemma"
+export const DEFAULT_TEXT_MODEL = "embeddinggemma-gpu"
 
-/** The default until 8 Nov 2026: a machine that has it and not EmbeddingGemma keeps embedding and searching with it. */
-export const PREVIOUS_DEFAULT_TEXT_MODEL = "e5-small"
+/**
+ * The defaults before, newest first: EmbeddingGemma's 4-bit ONNX file until 8 Dec 2026, e5-small until 8 Nov 2026. A
+ * machine that has one of them and not the default keeps embedding and searching with it.
+ */
+export const PREVIOUS_DEFAULT_TEXT_MODELS = ["embeddinggemma", "e5-small"] as const
 
 const SECTION = "text_models"
 
@@ -322,17 +325,16 @@ const downloaded = (id: string, env: NodeJS.ProcessEnv): boolean => {
 
 /**
  * The model every embed and every search by meaning uses when none is named: the owner's `models set`, else
- * EmbeddingGemma. A machine with only e5-small downloaded, the default before, keeps using it, so its search by meaning
- * never stops for a model it lacks; once EmbeddingGemma is downloaded the next syncs embed with it.
+ * embeddinggemma-gpu. A machine with only an earlier default downloaded keeps using the newest of those, so its search
+ * by meaning never stops for a model it lacks; once the default is downloaded the next syncs embed with it.
  */
 export const chosenTextModel = (env: NodeJS.ProcessEnv = process.env): { id: string; from: "chosen" | "default" } => {
   const use = readTextModelsSection(env).use
   if (use !== undefined) return { id: use, from: "chosen" }
-  // The previous default's folder, not its files: a CLI may run it under its own pinned files.
-  const kept =
-    !downloaded(DEFAULT_TEXT_MODEL, env) &&
-    existsSync(join(sharedModelsDirectory("text", env), PREVIOUS_DEFAULT_TEXT_MODEL))
-  return { id: kept ? PREVIOUS_DEFAULT_TEXT_MODEL : DEFAULT_TEXT_MODEL, from: "default" }
+  if (downloaded(DEFAULT_TEXT_MODEL, env)) return { id: DEFAULT_TEXT_MODEL, from: "default" }
+  // An earlier default's folder, not its files: a CLI may run it under its own pinned files.
+  const kept = PREVIOUS_DEFAULT_TEXT_MODELS.find((id) => existsSync(join(sharedModelsDirectory("text", env), id)))
+  return { id: kept ?? DEFAULT_TEXT_MODEL, from: "default" }
 }
 
 /**

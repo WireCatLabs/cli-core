@@ -16,7 +16,7 @@ import {
 import { readSharedSection, writeSharedSection } from "../store/shared-config.js"
 import { type MessageStore, openStore } from "../store/store.js"
 import { embeddingTarget } from "./embeddings-maintenance.js"
-import { meaningModel } from "./meaning-model.js"
+import { meaningModel, meaningMove, retireMovedVectors } from "./meaning-model.js"
 import { embedNotes, nearestNotes } from "./notes-search.js"
 import { addCustomTextModel, useTextModel } from "./text-model-choice.js"
 
@@ -61,9 +61,9 @@ const machine = async (custom: CustomTextModel[] = [tiny("tiny-a"), tiny("tiny-b
 }
 
 describe("the chosen text model", () => {
-  it("is EmbeddingGemma until the owner chooses, then every embed and search by meaning uses the choice", async () => {
+  it("is embeddinggemma-gpu until the owner chooses, then every embed and search by meaning uses the choice", async () => {
     const { env, store } = await machine()
-    expect(chosenTextModel(env)).toEqual({ id: "embeddinggemma", from: "default" })
+    expect(chosenTextModel(env)).toEqual({ id: "embeddinggemma-gpu", from: "default" })
     await store.notes.addNote({ text: "fish fish fish" })
 
     await useTextModel("tiny-a", { env, command: "memo" })
@@ -104,7 +104,7 @@ describe("the chosen text model", () => {
     await expect(nearestNotes(store, "x", { env, model: "embeddinggemma", limit: 1 })).rejects.toThrow(
       "embeddinggemma is not downloaded",
     )
-    expect(chosenTextModel(env).id).toBe("embeddinggemma")
+    expect(chosenTextModel(env).id).toBe("embeddinggemma-gpu")
   })
 
   it("gives a custom model a key with its weights' hash, so a redefined id never reads the old vectors", async () => {
@@ -191,37 +191,59 @@ const place = (id: string, env: NodeJS.ProcessEnv) => {
   }
 }
 
-describe("EmbeddingGemma as the default", () => {
-  it("keeps e5-small, the default before, on a machine that has only it, and moves once Gemma is downloaded", async () => {
+describe("embeddinggemma-gpu as the default", () => {
+  it("keeps the newest earlier default on a machine that has only those, and moves once the default is downloaded", async () => {
     const { env } = await machine([])
     place("e5-small", env)
     expect(chosenTextModel(env)).toEqual({ id: "e5-small", from: "default" })
     place("embeddinggemma", env)
-    expect(isTextModelInstalled(textModel("embeddinggemma"), textModelsDirectory(env))).toBe(true)
     expect(chosenTextModel(env)).toEqual({ id: "embeddinggemma", from: "default" })
+    place("embeddinggemma-gpu", env)
+    expect(isTextModelInstalled(textModel("embeddinggemma-gpu"), textModelsDirectory(env))).toBe(true)
+    expect(chosenTextModel(env)).toEqual({ id: "embeddinggemma-gpu", from: "default" })
   })
 
-  it("**searches with e5-small's vectors while Gemma's are fewer**, then with Gemma's; a chosen model always", async () => {
+  const save = (store: MessageStore, id: string, hashes: string[]) => {
+    const { dims } = textModel(id)
+    return store.vectors.saveVectors(
+      vectorModelKey(textModel(id)),
+      dims,
+      hashes.map((hash) => ({ hash, vector: new Float32Array(dims) })),
+    )
+  }
+
+  it("**searches with the old vectors until the default has as many**, then drops them in one go", async () => {
     const { env, store } = await machine([])
-    place("e5-small", env)
     place("embeddinggemma", env)
-    const save = (id: string, hashes: string[]) => {
-      const { dims } = textModel(id)
-      return store.vectors.saveVectors(
-        vectorModelKey(textModel(id)),
-        dims,
-        hashes.map((hash) => ({ hash, vector: new Float32Array(dims) })),
-      )
-    }
-    await save("e5-small", ["a", "b", "c"])
-    await save("embeddinggemma", ["a"])
-    expect(await meaningModel(store, env)).toBe("e5-small")
-
-    await save("embeddinggemma", ["b", "c"])
+    place("embeddinggemma-gpu", env)
+    await save(store, "embeddinggemma", ["a", "b", "c"])
+    await save(store, "embeddinggemma-gpu", ["a"])
+    expect(await meaningMove(store, env)).toEqual({
+      from: "embeddinggemma",
+      to: "embeddinggemma-gpu",
+      done: 1,
+      total: 3,
+    })
     expect(await meaningModel(store, env)).toBe("embeddinggemma")
+    expect(await retireMovedVectors(store, env)).toBe(0)
 
-    await save("embeddinggemma", [])
-    writeSharedSection(textModelsFile(env), "text_models", { use: "e5-small" })
-    expect(await meaningModel(store, env)).toBe("e5-small")
+    await save(store, "embeddinggemma-gpu", ["b", "c"])
+    expect(await meaningModel(store, env)).toBe("embeddinggemma-gpu")
+    expect(await retireMovedVectors(store, env)).toBe(3)
+    const old = vectorModelKey(textModel("embeddinggemma"))
+    expect((await store.vectors.vectorCounts([old])).get(old)).toBe(0)
+    expect(await meaningMove(store, env)).toBeUndefined()
+    expect(await meaningModel(store, env)).toBe("embeddinggemma-gpu")
+  })
+
+  it("moves nothing for a model the owner chose, and never drops its vectors", async () => {
+    const { env, store } = await machine([])
+    place("embeddinggemma", env)
+    place("embeddinggemma-gpu", env)
+    await save(store, "embeddinggemma", ["a"])
+    writeSharedSection(textModelsFile(env), "text_models", { use: "embeddinggemma" })
+    expect(await meaningModel(store, env)).toBe("embeddinggemma")
+    expect(await meaningMove(store, env)).toBeUndefined()
+    expect(await retireMovedVectors(store, env)).toBe(0)
   })
 })

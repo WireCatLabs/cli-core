@@ -98,12 +98,12 @@ describe("allAnswer", () => {
         ...found({
           by: "words",
           meaningSkipped: {
-            reason: "embeddinggemma is not downloaded",
+            reason: "embeddinggemma-gpu is not downloaded",
             step: "models.download",
-            model: "embeddinggemma",
+            model: "embeddinggemma-gpu",
           },
         }),
-        notes: { by: "words", meaningSkipped: "embeddinggemma is not downloaded" },
+        notes: { by: "words", meaningSkipped: "embeddinggemma-gpu is not downloaded" },
       },
       { limit: 10 },
     )

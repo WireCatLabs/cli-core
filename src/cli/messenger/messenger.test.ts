@@ -4468,7 +4468,7 @@ describe("the shared read commands", () => {
           state: "words-only",
           graph: { outdated_rules: false },
           vectors: { current: 0 },
-          model: "embeddinggemma",
+          model: "embeddinggemma-gpu",
         },
       ],
       page: { has_more: false },
@@ -4479,7 +4479,7 @@ describe("the shared read commands", () => {
     const words = await call(["search", "conversations", "message", "--json"], never, env)
     expect([words.code, words.stdout.length]).toEqual([0, 1])
     expect(JSON.parse(words.stdout[0] ?? "")).toMatchObject({
-      next: [{ step: "models.download", args: { model: "embeddinggemma" } }],
+      next: [{ step: "models.download", args: { model: "embeddinggemma-gpu" } }],
       missing: [{ field: "by", step: "models.download" }],
     })
 
@@ -4563,7 +4563,7 @@ describe("the shared read commands", () => {
 
       const embed = await call(["conversations", "embed", "--json"], never, env)
       expect([embed.code, embed.stdout]).toEqual([6, []])
-      expect(embed.stderr.join("\n")).toContain("models download embeddinggemma")
+      expect(embed.stderr.join("\n")).toContain("models download embeddinggemma-gpu")
 
       const found = await call(
         ["search", "conversations", "chapter", "--catch-up", "--max-chunks", "10", "--json"],
@@ -4574,7 +4574,7 @@ describe("the shared read commands", () => {
       expect(JSON.parse(found.stdout[0] ?? "")).toMatchObject({
         missing: [{ field: "by", step: "models.download" }],
       })
-      expect(found.stderr.join("\n")).toContain("nothing embedded: embeddinggemma is not downloaded")
+      expect(found.stderr.join("\n")).toContain("nothing embedded: embeddinggemma-gpu is not downloaded")
       expect(sent).toEqual([])
 
       mkdirSync(env.CHAT_CONFIG_DIR, { recursive: true })
