@@ -5,7 +5,7 @@ import { annotate } from "@wirecat/cli-base/commands"
 import { Command } from "commander"
 import { describe, expect, it } from "vitest"
 import { outputFor } from "../cli/context.js"
-import { FETCH, LOCAL_WRITE } from "../cli/effects.js"
+import { FETCH, REMOTE_WRITE } from "../cli/effects.js"
 import { itemOf, renderAnswer } from "../cli/envelope.js"
 import { commandPermissions } from "../cli/permission-keys.js"
 import { type ProgramDefinition, run } from "../cli/program.js"
@@ -19,7 +19,7 @@ const definition = (): ProgramDefinition => {
   const sync = annotate(new Command("sync"), { effects: FETCH }).action(function (this: Command) {
     answer(this)
   })
-  const tag = annotate(new Command("tag"), { effects: LOCAL_WRITE }).action(function (this: Command) {
+  const tag = annotate(new Command("tag"), { effects: REMOTE_WRITE }).action(function (this: Command) {
     answer(this)
   })
   const pull = annotate(new Command("pull"), { effects: FETCH }).action(function (this: Command) {
@@ -59,7 +59,7 @@ describe("a sync right after install, whatever the shared config holds", () => {
   }).filter((one) => one.name.includes("profile")))
     it(`by a group key: ${one.name}`, () => one.run())
 
-  it("still refuses a local edit at a profile's readonly, by its own key or its group's", async () => {
+  it("still refuses a change of the service at a profile's readonly, by its own key or its group's", async () => {
     for (const key of ["notes", "notes.tag"]) {
       const own = mkdtempSync(join(tmpdir(), "fresh-config-"))
       writeFileSync(

@@ -6,7 +6,7 @@ import { skillResources } from "@wirecat/cli-base/skill"
 import type { ErrorObject } from "@wirecat/cli-base/standards"
 import { McpServer, StdioServerTransport, serveStdio } from "../bundled/mcp-server.js"
 import { type BaseContext, environmentOf } from "../cli/context.js"
-import { changesAuthorityAt, fetchesOnlyAt, judgedTargets, laneAt, readsOverMcpAt } from "../cli/effects.js"
+import { changesAuthorityAt, judgedTargets, laneAt, readsOverMcpAt, staysLocalAt } from "../cli/effects.js"
 import { DEFAULT_OUTPUT_BYTES } from "../cli/execution.js"
 import { longKindAt, mayRunLongAt } from "../cli/long.js"
 import { searchWordsAt, takesRefAt } from "../cli/mcp-marks.js"
@@ -80,7 +80,7 @@ export const createAppServer = (command: Command, context: BaseContext, options:
   const levels = () => current().permissions
   const readOnly = () => readOnlyLockOf(app, context.env) !== undefined
   const authority = changesAuthorityAt(root)
-  const fetches = fetchesOnlyAt(root)
+  const fetches = staysLocalAt(root)
   const targets = judgedTargets(root)
   const ref = takesRefAt(root)
   const long = mayRunLongAt(root)

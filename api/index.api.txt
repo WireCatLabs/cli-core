@@ -266,6 +266,7 @@ BaseContext · interface · }
 BaseEnvironment · interface · export interface BaseEnvironment {
 BaseEnvironment · interface · rows?: import("./compact.js").RowTable;
 BaseEnvironment · interface · discoveryAvailability?: (command: import("./command-availability.js").AvailabilityCommand) => import("./command-availability.js").CommandAvailability | undefined;
+BaseEnvironment · interface · permissionKeyOf?: (path: readonly string[]) => string | null | undefined;
 BaseEnvironment · interface · streams?: Streams;
 BaseEnvironment · interface · tty?: boolean;
 BaseEnvironment · interface · env?: NodeJS.ProcessEnv;
@@ -4011,6 +4012,8 @@ changeWrites · const · note: string;
 changeWrites · const · };
 changesAuthority · const · export declare const changesAuthority: (command: Command) => boolean;
 changesAuthorityAt · const · export declare const changesAuthorityAt: (root: Command) => (path: readonly string[]) => boolean;
+changesSource · const · export declare const changesSource: (command: Command) => boolean;
+changesSourceAt · const · export declare const changesSourceAt: (root: Command) => (path: readonly string[]) => boolean;
 chatsCommand · const · export declare const chatsCommand: (messenger: import("./index.js").Messenger) => import("commander").Command;
 checkApiBody · const · export declare const checkApiBody: (operation: ManifestOperation, text: string | undefined, schemas: Readonly<Record<string, v.GenericSchema>>) => string | undefined;
 checkApiParameter · const · export declare const checkApiParameter: (name: string, node: SchemaNode, raw: string, schemas: Readonly<Record<string, v.GenericSchema>>) => string | undefined;
@@ -4427,6 +4430,7 @@ dateWindow · const · now?: number;
 dateWindow · const · names?: [string, string];
 dateWindow · const · }) => DateWindow;
 defineSetup · const · export declare const defineSetup: (definition: SetupDefinition) => Setup;
+destroysLocalData · const · export declare const destroysLocalData: <T extends Command>(command: T) => T;
 doctorCommand · const · export declare const doctorCommand: (messenger: import("./index.js").Messenger) => import("commander").Command;
 e164Of · const · export declare const e164Of: (phone: string, region: string | undefined) => string | null | undefined;
 entityFields · const · export declare const entityFields: (table: Readonly<Record<string, EntityFields>>) => JsonFieldsResolver;
@@ -4592,6 +4596,7 @@ privateFiles · const · export declare const privateFiles: ({ files, dirs }: {
 privateFiles · const · files: string[];
 privateFiles · const · dirs: string[];
 privateFiles · const · }, platform?: NodeJS.Platform) => PrivateFiles;
+processesElsewhere · const · export declare const processesElsewhere: <T extends Command>(command: T) => T;
 profileFree · const · export declare const profileFree: <T extends Command>(command: T) => T;
 profilesHere · const · export declare const profilesHere: (app: AppIdentity, configured: readonly string[], env: NodeJS.ProcessEnv) => string[];
 projectsCommand · const · export declare const projectsCommand: (messenger: import("./index.js").Messenger) => import("commander").Command;
@@ -4927,6 +4932,7 @@ snakeKeys · const · export declare const snakeKeys: (value: unknown) => unknow
 startCli · const · export declare const startCli: (entry: CliEntry) => Promise<void>;
 startRun · const · export declare const startRun: (options: StartRunOptions) => Run;
 statsCommand · const · export declare const statsCommand: (messenger: import("./index.js").Messenger, loadRenderer?: typeof import("../charts/render.js").chartRenderer | undefined) => import("commander").Command;
+staysLocalAt · const · export declare const staysLocalAt: (root: Command) => (path: readonly string[]) => boolean;
 storageOf · const · export declare const storageOf: (raw: string) => TokenStorage;
 storeCommand · const · export declare const storeCommand: (messenger: import("./index.js").Messenger) => import("commander").Command;
 storeInfo · const · export declare const storeInfo: (env: NodeJS.ProcessEnv) => Promise<StoreInfo>;

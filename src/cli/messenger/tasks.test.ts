@@ -592,7 +592,7 @@ describe("tasks", () => {
     database.close()
   })
 
-  it("refuses what is not this account's locator, an unknown type, and writes on a read-only profile", async () => {
+  it("refuses what is not this account's locator, an unknown type, and writes on a denied profile", async () => {
     const call = await setup()
     expect((await call("tasks", "add", "101", "--type", "promise", "--category", "money", "--json")).stderr).toContain(
       "is not a message locator",
@@ -609,7 +609,10 @@ describe("tasks", () => {
     expect((await call("tasks", "close", "nope", "--as", "done", "--json")).code).toBe(6)
 
     const readOnly = await setup({ profiles: { default: { permissions: { tasks: "readonly" } } } })
-    const refused = await readOnly("tasks", "add", PROMISE, "--type", "promise", "--category", "money", "--json")
+    const kept = await readOnly("tasks", "add", PROMISE, "--type", "promise", "--category", "money", "--json")
+    expect(kept.code, String(kept.stderr)).toBe(0)
+    const denied = await setup({ profiles: { default: { permissions: { tasks: "deny" } } } })
+    const refused = await denied("tasks", "add", PROMISE, "--type", "promise", "--category", "money", "--json")
     expect([refused.code === 0, refused.stderr]).toEqual([false, expect.stringContaining("tasks.add")])
   })
 

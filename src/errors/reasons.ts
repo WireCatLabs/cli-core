@@ -517,7 +517,7 @@ const OTHERS: Entry[] = [
   validation("crm.file-too-large", "the file is larger than the download may take; --max-size raises it up to 2048 MB"),
   validation("crm.files-disk-full", "the account's files folder is at its files.max_total_mb even after dropping"),
   ["crm.file-unavailable", "provider_error", "the CRM did not give the file; its link is never shown"],
-  ["crm.files-denied", "permission_error", "the profile's files.download level stops downloading files"],
+  ["crm.files-denied", "permission_error", "the profile denies files.download, which stops downloading files"],
   [
     "crm.file-exists",
     "conflict",

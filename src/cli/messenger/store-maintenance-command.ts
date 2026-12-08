@@ -59,7 +59,7 @@ import {
   vectorIndexCounts,
 } from "../../store/store.js"
 import { environmentOf, outputFor } from "../context.js"
-import { destroysNothing, grantsAuthority, LOCAL_READ, LOCAL_WRITE } from "../effects.js"
+import { destroysLocalData, destroysNothing, grantsAuthority, LOCAL_READ, LOCAL_WRITE } from "../effects.js"
 import { itemOf, renderAnswer, snakeKeys } from "../envelope.js"
 import { inStoreBackups } from "../path-options.js"
 import { commandAt, lineOf, nextStep } from "../steps.js"
@@ -212,14 +212,14 @@ const createdBy = (owner: StoreOwner) =>
 export const storeMaintenanceCommands = (owner: StoreOwner): Command[] => [
   storeInfoCommand(),
   checkCommand(owner),
-  migrateCommand(owner),
+  destroysLocalData(migrateCommand(owner)),
   reindexCommand(owner),
   backupCommand(),
   restoreCommand(owner),
-  decryptCommand(),
+  destroysLocalData(decryptCommand()),
   repairCommand(owner),
-  resetCommand(owner),
-  copiesCommand(),
+  destroysLocalData(resetCommand(owner)),
+  destroysLocalData(copiesCommand()),
   storeTablesCommand(owner),
   storeRecoverCommand({ command: owner.app.command, version: owner.app.version }),
 ]

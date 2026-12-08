@@ -203,12 +203,19 @@ describe("tags", () => {
     expect((await call("tags", "add", "work", "--contact", "Nobody", "--json")).code).toBe(6)
   })
 
-  it("**writes nothing where tags are read-only**, and still lists", async () => {
+  it("**tags where tags are read-only**, as a tag changes only this computer, and writes nothing where denied", async () => {
     const call = await setup({ profiles: { default: { permissions: { tags: "readonly" } } } })
-    const refused = await call("tags", "add", "work", "--chat", "7", "--json")
-    expect([refused.code, refused.stdout]).toEqual([5, []])
-    expect(refused.stderr).toContain("permissions.tags.add allow")
+    expect((await call("tags", "add", "work", "--chat", "7", "--json")).code).toBe(0)
     expect((await call("tags", "list", "--json")).code).toBe(0)
+    const denied = await (await setup({ profiles: { default: { permissions: { tags: "deny" } } } }))(
+      "tags",
+      "add",
+      "work",
+      "--chat",
+      "7",
+      "--json",
+    )
+    expect([denied.code, denied.stdout]).toEqual([5, []])
     const asked = await (await setup({ profiles: { default: { permissions: { "tags.remove": "ask" } } } }))(
       "tags",
       "remove",

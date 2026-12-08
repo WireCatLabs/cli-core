@@ -1,6 +1,7 @@
 import {
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   statSync,
   symlinkSync,
@@ -783,9 +784,13 @@ describe("the MCP server", () => {
       "account devices list",
       "account show",
       "attachments check",
+      "attachments download",
+      "attachments extract",
       "attachments jobs status",
       "attachments list",
+      "attachments move",
       "attachments show",
+      "attachments update",
       "chats documents list",
       "chats events",
       "chats folders list",
@@ -802,41 +807,63 @@ describe("the MCP server", () => {
       "chats rules show",
       "chats send-as",
       "chats show",
+      "chats tracking add",
       "chats tracking list",
+      "chats tracking remove",
       "chats tracking show",
       "commands",
       "commands info",
       "config show",
+      "contacts aliases remove",
+      "contacts aliases set",
       "contacts check",
       "contacts context",
       "contacts events",
+      "contacts link",
       "contacts list",
       "contacts lookup",
+      "contacts notes add",
+      "contacts notes edit",
       "contacts notes list",
+      "contacts notes remove",
       "contacts notes show",
       "contacts prepare",
       "contacts show",
       "contacts sync",
+      "contacts unlink",
       "conversations batches show",
       "conversations batches status",
       "conversations consents list",
+      "conversations consents remove",
+      "conversations embed",
+      "conversations embeddings clear",
       "conversations embeddings status",
+      "conversations links add",
+      "conversations links clear",
+      "conversations links rebuild",
       "conversations list",
+      "conversations rebuild",
       "conversations related",
       "conversations show",
       "conversations status",
       "doctor",
+      "doctor reports create",
       "doctor reports show",
       "guide",
       "images embed",
+      "images models download",
       "images models list",
       "inbox",
+      "mentions confirm",
       "mentions domains",
       "mentions list",
       "mentions places",
+      "mentions rebuild",
+      "mentions reject",
       "mentions show",
       "messages comments",
       "messages context",
+      "messages download",
       "messages evidence",
       "messages link",
       "messages links",
@@ -849,7 +876,9 @@ describe("the MCP server", () => {
       "metadata show",
       "metadata sync",
       "models chats show",
+      "models download",
       "models list",
+      "models set",
       "notifications list",
       "notifications rules list",
       "notifications rules show",
@@ -872,12 +901,18 @@ describe("the MCP server", () => {
       "search notes",
       "search runs",
       "search topics",
+      "searches clear",
+      "searches create",
+      "searches delete",
       "searches history",
       "searches list",
       "searches show",
       "sends list",
       "server logs",
+      "server restart",
+      "server start",
       "server status",
+      "server stop",
       "skill show",
       "skill status",
       "stats charts",
@@ -898,27 +933,50 @@ describe("the MCP server", () => {
       "stats messages waiting",
       "stats tasks show",
       "status",
+      "store backup",
       "store chats status",
       "store check",
+      "store export",
       "store gaps repair",
       "store gaps show",
       "store info",
+      "store jobs cancel",
+      "store jobs clear",
       "store jobs list",
+      "store jobs retry",
       "store jobs show",
+      "store rebuild",
       "store recover",
+      "store repair",
       "store status",
       "store tables list",
       "system-events list",
       "system-events types",
+      "tags add",
       "tags list",
+      "tags rebuild",
+      "tags remove",
+      "tasks acknowledge",
+      "tasks add",
       "tasks agenda",
       "tasks categories",
+      "tasks claim",
+      "tasks close",
+      "tasks duplicates defer",
       "tasks duplicates list",
+      "tasks duplicates reject",
+      "tasks link",
       "tasks list",
+      "tasks merge",
+      "tasks reject",
       "tasks related",
+      "tasks release",
       "tasks review",
+      "tasks scan",
       "tasks show",
       "tasks status",
+      "tasks unmerge",
+      "tasks update",
       "topics icons list",
       "topics list",
     ])
@@ -1710,25 +1768,27 @@ describe("the MCP server", () => {
     expect((await call("conversations batches show", { chat: "7" })).body.item).toEqual({ batch: null })
   })
 
-  it("**hides every write under setup's read-only answer**, even one the profile allows, but not a sync", async () => {
+  it("**hides every change of the service under setup's read-only answer**, even one the profile allows, but not what stays here", async () => {
     const root = mkdtempSync(join(tmpdir(), "mcp-"))
     writeFileSync(join(root, "config.json"), JSON.stringify({ setup: { permissions: "readonly" } }))
     const { client } = await connect(scripted(), { root, config: levels({ messages: "allow" }) })
     const names = await client.availableCommands()
     expect(names).toContain("search messages")
     expect(names).toContain("messages sync")
+    expect(names).toContain("messages download")
+    expect(names).toContain("conversations links add")
     expect(names).not.toContain("messages send")
-    expect(names).not.toContain("conversations links add")
+    expect(names).not.toContain("store reset")
   })
 
-  it("marks local graph writes unavailable on readonly, goes ahead at ask, and keeps batches readable", async () => {
+  it("offers local graph writes on readonly and ask, not on deny, and keeps batches readable", async () => {
     for (const level of ["readonly", "deny", "ask", "allow"]) {
       const { client, call } = await connect(scripted(), { config: levels({ "conversations.links": level }) })
       const names = await client.availableCommands()
       expect(names).toContain("conversations batches status")
       expect(names).toContain("conversations batches show")
       for (const tool of ["links add", "links clear"]) {
-        expect(names.includes(`conversations ${tool}`)).toBe(level === "allow" || level === "ask")
+        expect(names.includes(`conversations ${tool}`)).toBe(level !== "deny")
       }
       if (level === "ask") {
         await call("messages list", { chat: "7" })
@@ -1871,7 +1931,7 @@ describe("the MCP server", () => {
     models.opened = 0
 
     const refresh = await client.describe("conversations rebuild")
-    expect(refresh?.writes).toBe(true)
+    expect(refresh?.writes).toBe(false)
     expect((await call("conversations rebuild", { max_chunks: 1 })).body.item).toMatchObject({
       model: "tiny",
       model_available: true,
@@ -1885,7 +1945,7 @@ describe("the MCP server", () => {
     vi.unstubAllEnvs()
   })
 
-  it("**tasks through MCP as the command does**, recorded as the agent's, the writes hidden where tasks are read-only", async () => {
+  it("**tasks through MCP as the command does**, recorded as the agent's, offered on readonly and hidden on deny", async () => {
     const telegram = scripted()
     const { call, env } = await connect(telegram)
     await call("chats list")
@@ -1915,16 +1975,17 @@ describe("the MCP server", () => {
       due: "2h",
       category: "documents",
     })
-    v.parse(ENTITIES.task_created, added.body.item)
-    v.parse(ENTITIES.task_card, planned.body.item)
+    // Tasks change only this computer, so they answer through the read tool, lean as every read (owner, 2026-12-08).
+    v.parse(asAgentSees(ENTITIES.task_created), added.body.item)
+    v.parse(asAgentSees(ENTITIES.task_card), planned.body.item)
     expect(planned.body.item).toMatchObject({
       title: "Send the plan",
       category: "documents",
       due_at: expect.any(String),
-      next_check_at: null,
     })
+    expect(planned.body.item).not.toHaveProperty("next_check_at")
     const linked = await call("tasks link", { task: taskId, targets: ["https://example.com/plan"] })
-    v.parse(ENTITIES.task_links, linked.body.item)
+    v.parse(asAgentSees(ENTITIES.task_links), linked.body.item)
     expect(linked.body.item.links).toMatchObject([{ target_text: "https://example.com/plan", kind: "related-to" }])
     expect((await call("tasks agenda", { due_within: "1d", query: "chat_kind:dialog" })).body.item.tasks).toMatchObject(
       [{ id: taskId, title: "Send the plan", reasons: ["due"] }],
@@ -1948,10 +2009,12 @@ describe("the MCP server", () => {
     expect([foreign.isError, foreign.body.error.code]).toEqual([true, "validation_error"])
 
     const readOnly = await connect(scripted(), { config: levels({ tasks: "readonly" }) })
-    const names = await readOnly.client.availableCommands()
-    expect(names).toEqual(expect.arrayContaining(["tasks list", "stats tasks show"]))
-    expect(names).not.toContain("tasks add")
-    expect(names).not.toContain("tasks close")
+    expect(await readOnly.client.availableCommands()).toEqual(
+      expect.arrayContaining(["tasks list", "stats tasks show", "tasks add", "tasks close"]),
+    )
+    const denied = await (await connect(scripted(), { config: levels({ tasks: "deny" }) })).client.availableCommands()
+    expect(denied).not.toContain("tasks add")
+    expect(denied).not.toContain("tasks list")
   })
 
   it("**refuses a task that may be the same job with the candidates in the error**; attach, new, merge as the agent", async () => {
@@ -2025,11 +2088,11 @@ describe("the MCP server", () => {
     const anyClaim = await call("tasks agenda", { within: "3650d", holder: "chat-8", query: "claimed:any" })
     expect(anyClaim.body.item.tasks.map((one: { key: string }) => one.key)).toEqual([key])
     expect((await call("tasks release", { task: key, holder: "chat-8" })).isError).toBe(true)
-    expect((await call("tasks release", { task: key, holder: "chat-7" })).body.item.claimed_by).toBeNull()
+    expect((await call("tasks release", { task: key, holder: "chat-7" })).body.item).not.toHaveProperty("claimed_by")
     expect(await agenda("chat-8")).toEqual([key])
   })
 
-  it("keeps private contact metadata local through MCP and offers only its reads on a readonly profile", async () => {
+  it("keeps private contact metadata local through MCP and offers its writes on a readonly profile, as they stay here", async () => {
     const { call, env } = await connect(scripted())
     await call("chats list")
     const store = await openStore({ path: env.MESSAGING_STORE })
@@ -2068,14 +2131,13 @@ describe("the MCP server", () => {
       config: levels({ contacts: "readonly", metadata: "readonly", tags: "readonly" }),
     })
     const names = await readonly.client.availableCommands()
-    expect(names).toContain("contacts notes list")
-    expect(names).not.toContain("contacts aliases set")
-    expect(names).not.toContain("contacts notes add")
-    expect(names).not.toContain("tags rebuild")
+    expect(names).toEqual(
+      expect.arrayContaining(["contacts notes list", "contacts aliases set", "contacts notes add", "tags rebuild"]),
+    )
     expect(names).toContain("metadata sync")
   })
 
-  it("**tags through MCP as the command does**, hides the writes where tags are read-only, and goes ahead at ask", async () => {
+  it("**tags through MCP as the command does**, runs them where tags are read-only, hides them on deny, and goes ahead at ask", async () => {
     const telegram = scripted()
     const { call, env } = await connect(telegram)
     await call("chats list")
@@ -2105,10 +2167,11 @@ describe("the MCP server", () => {
     expect([twoTargets.isError, twoTargets.body.error.code]).toEqual([true, "validation_error"])
 
     const readOnly = await connect(scripted(), { config: levels({ tags: "readonly" }) })
-    const names = await readOnly.client.availableCommands()
-    expect(names).toContain("tags list")
-    expect(names).not.toContain("tags add")
-    expect(names).not.toContain("tags remove")
+    await readOnly.call("chats list")
+    expect(await readOnly.client.availableCommands()).toEqual(expect.arrayContaining(["tags list", "tags add"]))
+    expect((await readOnly.call("tags add", { tag: ["x"], chat: "7" })).isError).toBe(false)
+    const denied = await connect(scripted(), { config: levels({ tags: "deny" }) })
+    expect(await denied.client.availableCommands()).not.toContain("tags add")
 
     const asked = await connect(scripted(), { config: levels({ "tags.add": "ask" }) })
     await asked.call("chats list")
@@ -2152,9 +2215,11 @@ describe("the MCP server", () => {
     expect((await call("attachments list", { query: "is:needs_text" })).body.items).toEqual([])
 
     const readOnly = await connect(scripted(), { config: levels({ attachments: "readonly" }) })
-    const names = await readOnly.client.availableCommands()
-    expect(names).toContain("attachments list")
-    expect(names).not.toContain("attachments update")
+    expect(await readOnly.client.availableCommands()).toEqual(
+      expect.arrayContaining(["attachments list", "attachments update"]),
+    )
+    const denied = await connect(scripted(), { config: levels({ attachments: "deny" }) })
+    expect(await denied.client.availableCommands()).not.toContain("attachments update")
   })
 
   it("delivers retained PDF bytes through the real three-tool transport and honors message permissions", async () => {
@@ -2319,7 +2384,9 @@ describe("the MCP server", () => {
     expect(refused.isError).toBe(true)
     expect(backend.opened()).toBe(0)
     const readonly = await connect(scripted(), { root, config: levels({ attachments: "readonly" }) })
-    expect(await readonly.client.availableCommands()).not.toContain("attachments extract")
+    expect(await readonly.client.availableCommands()).toContain("attachments extract")
+    const denied = await connect(scripted(), { root, config: levels({ attachments: "deny" }) })
+    expect(await denied.client.availableCommands()).not.toContain("attachments extract")
   })
 
   it("explicitly OCRs a local image through the shared gateway and indexes it through MCP", async () => {
@@ -2551,7 +2618,7 @@ describe("the MCP server", () => {
     const backend = scripted()
     const { call } = await connect(backend, {
       root,
-      config: levels({ store: "allow", "conversations.links": "readonly", "conversations.embeddings": "allow" }),
+      config: levels({ store: "allow", "conversations.links": "deny", "conversations.embeddings": "allow" }),
     })
     const result = await call("store gaps repair", { chat: "7", catch_up: true })
     expect(result.isError).toBe(true)
@@ -2605,10 +2672,7 @@ describe("the MCP server", () => {
     const backend = scripted()
     const { call, env, raw } = await connect(backend, { root })
     expect((await call("messages list", { chat: "7" })).isError).toBe(false)
-    writeFileSync(
-      join(env.CHAT_CONFIG_DIR, "config.json"),
-      JSON.stringify(levels({ messages: "deny", tags: "readonly" })),
-    )
+    writeFileSync(join(env.CHAT_CONFIG_DIR, "config.json"), JSON.stringify(levels({ messages: "deny", tags: "deny" })))
     expect((await call("messages list", { chat: "7" })).body.error.code).toBe("permission_error")
     expect((await call("tags add", { tag: ["synthetic"], chat: "7" })).body.error.code).toBe("permission_error")
     await expect(raw.readResource({ uri: "chat://chat/7" })).rejects.toThrow(/does not allow this resource/)
@@ -2653,7 +2717,7 @@ describe("the MCP server", () => {
     expect((await call("searches history")).body.items).toHaveLength(record ? 2 : 0)
   })
 
-  it("**saves and runs searches through MCP as the commands do**, and hides the writes where searches are read-only", async () => {
+  it("**saves and runs searches through MCP as the commands do**, and hides the writes where searches are denied", async () => {
     const telegram = scripted()
     const { call, env } = await connect(telegram)
     await call("chats list")
@@ -2684,19 +2748,22 @@ describe("the MCP server", () => {
 
     const readOnly = await connect(scripted(), { config: levels({ searches: "readonly" }) })
     const names = await readOnly.client.availableCommands()
-    expect(names).toEqual(expect.arrayContaining(["searches list", "searches history"]))
-    for (const write of ["searches create", "searches delete", "searches clear"]) expect(names).not.toContain(write)
+    expect(names).toEqual(expect.arrayContaining(["searches list", "searches history", "searches create"]))
+    const denied = await connect(scripted(), { config: levels({ searches: "deny" }) })
+    expect(await denied.client.availableCommands()).not.toContain("searches create")
   })
 
-  it("runs conversations rebuild where conversations.embed asks, and hides it where it is read-only", async () => {
+  it("runs conversations rebuild where conversations.embed asks or is read-only, and hides it where denied", async () => {
     const asked = await connect(scripted(), { config: levels({ "conversations.embeddings": "ask" }) })
     await asked.call("chats list")
     expect((await asked.call("conversations rebuild")).body?.error?.code).not.toBe("confirmation_required")
 
-    const { client } = await connect(scripted(), { config: levels({ "conversations.embeddings": "readonly" }) })
-    const names = await client.availableCommands()
-    expect(names).toContain("search conversations")
-    expect(names).not.toContain("conversations rebuild")
+    const readonly = await connect(scripted(), { config: levels({ "conversations.embeddings": "readonly" }) })
+    await readonly.call("chats list")
+    expect(await readonly.client.availableCommands()).toContain("conversations rebuild")
+    expect((await readonly.call("conversations rebuild")).body?.error?.code).not.toBe("permission_error")
+    const denied = await connect(scripted(), { config: levels({ "conversations.embeddings": "deny" }) })
+    expect(await denied.client.availableCommands()).not.toContain("conversations rebuild")
   })
 
   it("connects again once the connection has been idle, or is older than the age limit", async () => {
@@ -2928,6 +2995,22 @@ describe("the photo tool", () => {
 
     expect(looked.isError).not.toBe(true)
     expect(read?.attachments.map((one) => one.providerRef)).toEqual([{ directPath: "/synthetic/fresh" }])
+  })
+
+  it("**downloads through the read tool where messages are readonly**, as a terminal does (owner, 2026-12-08)", async () => {
+    const into = mkdtempSync(join(tmpdir(), "mcp-download-"))
+    const { client, raw } = await connect(holding({ kind: "photo" }), { config: levels({ messages: "readonly" }) })
+    expect((await client.describe("messages download"))?.writes).toBe(false)
+    expect(await client.availableCommands()).not.toContain("messages send")
+    const result = await raw.callTool({
+      name: "chat_read",
+      arguments: { command: "messages download", arguments: { chat: "Book club", message: "1", output_dir: into } },
+    })
+    const text = (result.content as { text: string }[])[0]?.text ?? ""
+
+    expect(result.isError, text).not.toBe(true)
+    expect(JSON.parse(text).item.files, text).toHaveLength(1)
+    expect(readdirSync(into)).toHaveLength(1)
   })
 
   it("refuses anything else with the command that saves it", async () => {

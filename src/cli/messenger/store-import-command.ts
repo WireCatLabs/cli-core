@@ -7,7 +7,7 @@ import type { Chat, Message } from "../../domain/models.js"
 import { storeKeyOf } from "../../ports/app.js"
 import { accountHome, inOwnerFolder, storePath } from "../../store/path.js"
 import { type AccountKey, type MessageStore, openStore } from "../../store/store.js"
-import { changesStore, LOCAL_WRITE } from "../effects.js"
+import { changesStore, destroysLocalData, LOCAL_WRITE } from "../effects.js"
 import { itemOf, renderAnswer, snakeKeys } from "../envelope.js"
 import { accountFileFor, recalledAccount, rememberAccount } from "./accounts.js"
 import { type Messenger, messengerContext } from "./context.js"
@@ -131,7 +131,7 @@ const refuseOwnerFolders = (messenger: Messenger, profile: string, env: NodeJS.P
 /** `store import` — made-up chats, people and messages into a test or sandbox store, through the sync's own writes. */
 export const storeImportCommand = (messenger: Messenger): Command =>
   changesStore(
-    annotate(new Command("import"), { output: { entity: "store_import" }, effects: LOCAL_WRITE })
+    destroysLocalData(annotate(new Command("import"), { output: { entity: "store_import" }, effects: LOCAL_WRITE }))
       .summary("load made-up chats, people and messages from a file into a test or sandbox store")
       .description(
         'load a JSON file marked "synthetic": true (account, people, chats, members, messages) into this profile\'s ' +

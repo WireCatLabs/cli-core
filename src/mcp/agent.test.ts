@@ -9,11 +9,13 @@ import { describe, expect, it, vi } from "vitest"
 import {
   changesAuthorityAt,
   changesStore,
+  destroysLocalData,
   FETCH,
   grantsAuthority,
   LOCAL_READ,
   LOCAL_WRITE,
   logsInOrOut,
+  processesElsewhere,
   REMOTE_READ,
   REMOTE_WRITE,
   reachesOtherService,
@@ -349,7 +351,7 @@ describe("toolsFromCommands", () => {
     expect(list?.writes).toBe(false)
   })
 
-  it("**a fetch into the store is a read**; a local edit, an authority change, a download, a folder to write, another service, a sign-in, owner files and a provider write stay writes", () => {
+  it("**what changes only this computer is a read** (owner, 2026-12-08); a change of the source, an authority change, a destroyed store, an unmarked call to another service and a sign-in stay writes", () => {
     const root = new Command("chat")
     annotate(root.command("sync"), { effects: FETCH }).action(() => {})
     changesStore(annotate(root.command("rebuild"), { effects: FETCH })).action(() => {})
@@ -358,11 +360,13 @@ describe("toolsFromCommands", () => {
     annotate(root.command("export"), { effects: FETCH })
       .option("--output-dir <dir>", "where")
       .action(() => {})
-    reachesOtherService(annotate(root.command("fetch-model"), { effects: FETCH })).action(() => {})
+    reachesOtherService(annotate(root.command("deliver"), { effects: FETCH })).action(() => {})
+    processesElsewhere(annotate(root.command("embed"), { effects: REMOTE_WRITE })).action(() => {})
     logsInOrOut(annotate(root.command("sign-in"), { effects: FETCH })).action(() => {})
     writesOwnerFiles(annotate(root.command("archive"), { effects: FETCH })).action(() => {})
     annotate(root.command("send"), { effects: REMOTE_WRITE }).action(() => {})
     annotate(root.command("forget"), { effects: LOCAL_WRITE }).action(() => {})
+    destroysLocalData(annotate(root.command("reset"), { effects: LOCAL_WRITE })).action(() => {})
     const writes = (fetchOnly?: (path: readonly string[]) => boolean) =>
       Object.fromEntries(
         toolsFromCommands(describeProgram(root), fetchOnly ? { fetchOnly } : {}).map((tool) => [
@@ -371,19 +375,14 @@ describe("toolsFromCommands", () => {
         ]),
       )
 
-    const others = {
-      rebuild: true,
-      allow: true,
-      download: true,
-      export: true,
-      "fetch-model": true,
-      "sign-in": true,
-      archive: true,
-      send: true,
+    const reads = { sync: false, rebuild: false, download: false, export: false, embed: false, archive: false }
+    const changes = { allow: true, deliver: true, "sign-in": true, send: true, reset: true }
+    expect(writes(readsOverMcpAt(root))).toEqual({ ...reads, forget: false, ...changes })
+    expect(writes()).toEqual({
+      ...Object.fromEntries(Object.keys(reads).map((name) => [name, true])),
       forget: true,
-    }
-    expect(writes(readsOverMcpAt(root))).toEqual({ sync: false, ...others })
-    expect(writes()).toEqual({ sync: true, ...others })
+      ...changes,
+    })
   })
 
   it("preserves the legacy executable-only helper projection for existing callers", () => {

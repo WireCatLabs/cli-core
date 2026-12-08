@@ -1,6 +1,5 @@
 import { CliError } from "@wirecat/cli-base"
 import { metaOf } from "@wirecat/cli-base/commands"
-import { writes } from "@wirecat/cli-base/standards"
 import type { Command } from "commander"
 import { type AppIdentity, MESSENGER_CHANGE_REFUSAL, readOnlyLockOf, readOnlyRefusal } from "../ports/app.js"
 import { ceilingRefusal, levelRefusal, OWNER_RUNS_IT } from "../sends/guard.js"
@@ -9,7 +8,7 @@ import { CEILING_KEY, keyForCommand, levelFor, writeOfKey } from "../sends/permi
 import { newOperationId } from "../sends/send-id.js"
 import { commandPathOf } from "./command-contract.js"
 import { withAgentLevels } from "./context.js"
-import { changesMessenger, fetchesOnly } from "./effects.js"
+import { changesMessenger, changesSource } from "./effects.js"
 import { type CommandPermissions, refuseUnknownPermissionKeys } from "./permission-keys.js"
 import { NONE_NAMED, type Settings, settingsFor } from "./settings.js"
 
@@ -103,7 +102,8 @@ export const refuseWriteBeforeConnecting = (
 
 /**
  * A command of a CLI that declares its own keys (`commandPermissions`), refused by its key before anything connects:
- * `deny` stops it, `readonly` stops a write but lets a fetch into the store run, whichever key set it, and
+ * `deny` stops it, `readonly` stops a change of the source but lets what only changes this computer run
+ * (`changesSource`), whichever key set it, and
  * the read-only lock stops a write to the service; a command that declares no effects counts as both. `ask` is left to the write
  * guard, which can put the question. A saved or `--permission` key that names no command stops every keyed command;
  * housekeeping still runs, so `config unset` can remove it. Under the lock a non-messenger CLI still previews a
@@ -140,7 +140,7 @@ export const refuseByCommandPermissions = (
       { permission: key, reason: "permission.level", setting: `permissions.${key}` },
     )
   }
-  if (level === "readonly" && writes(effects) && !fetchesOnly(action))
+  if (level === "readonly" && changesSource(action))
     throw levelRefusal({
       profile: settings.profile,
       command: app.command,

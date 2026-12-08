@@ -12,7 +12,7 @@ import { CHAT_KINDS } from "../../services/chats.js"
 import { kindsOf } from "../../services/inbox.js"
 import { dateWindow } from "../../services/moment.js"
 import type { LeftChat } from "../../store/chats.js"
-import { destroysNothing, LOCAL_READ, LOCAL_WRITE, ownerOnlyOption } from "../effects.js"
+import { destroysLocalData, destroysNothing, LOCAL_READ, LOCAL_WRITE, ownerOnlyOption } from "../effects.js"
 import { itemOf, listOf, renderAnswer, snakeKeys } from "../envelope.js"
 import { commandAt, lineOf } from "../steps.js"
 import { upkeepCommand } from "../upkeep.js"
@@ -143,7 +143,7 @@ const leftLines = (left: LeftChat[]): string[] => {
  * which a scheduled run's `last.json` keeps.
  */
 const clearCommand = (messenger: Messenger): Command =>
-  annotate(new Command("clear"), { output: { entity: "store_clear" }, effects: LOCAL_WRITE })
+  destroysLocalData(annotate(new Command("clear"), { output: { entity: "store_clear" }, effects: LOCAL_WRITE }))
     .description("delete from the store the chats this account has left, with their messages")
     .option("--left", "the chats this account has left — the only thing this clears")
     .addOption(

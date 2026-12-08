@@ -30,9 +30,9 @@ import {
   destroysNothing,
   LOCAL_READ,
   LOCAL_WRITE,
+  processesElsewhere,
   REMOTE_READ,
   REMOTE_WRITE,
-  reachesOtherService,
   refuseUnderReadOnly,
 } from "../effects.js"
 import { embeddingChoice, type ModelOptions, refuseRemoteQuery } from "../embedding-choice.js"
@@ -57,7 +57,7 @@ import { readAll } from "./stdin.js"
  */
 const conversationBuildCommand = (messenger: Messenger): Command =>
   boundOptions(
-    reachesOtherService(
+    processesElsewhere(
       annotate(new Command("rebuild"), { output: { entity: "conversation_build" }, effects: REMOTE_WRITE }),
     )
 
@@ -448,7 +448,7 @@ export const conversationsCommand = (messenger: Messenger): Command => {
     })
 
   const embed = withModelOptions(
-    reachesOtherService(
+    processesElsewhere(
       annotate(new Command("embed"), {
         output: { entity: "conversation_embedding" },
         effects: REMOTE_WRITE,
@@ -880,7 +880,7 @@ export const conversationsSearchCommand = (messenger: Messenger): Command =>
   syncOptions(
     boundOptions(
       withModelOptions(
-        reachesOtherService(
+        processesElsewhere(
           annotate(new Command("conversations"), { output: { entity: "conversation_hit" }, effects: REMOTE_READ }),
         ),
       ),

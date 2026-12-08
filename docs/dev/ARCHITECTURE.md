@@ -1320,7 +1320,8 @@ doctor finds its package in `WIRECAT_TOOLS` by its command. The daily notice and
 text is fetched; `conversations_batches_next` returns the next window or `{ batch: null }`.
 `conversations_links_add` stores batch answers atomically, `conversations_links_clear` drops them,
 and `conversations_build` rebuilds one stored chat without inference. The last three write only
-locally under `conversations.links`: readonly/deny hides them, ask refuses with the config key.
+locally under `conversations.links`: deny hides them, readonly lets them run (they change only this computer), ask
+refuses with the config key.
 The `link-conversations` prompt reads the same shipped skill as the CLI; its cost/consent gate is
 per chat. These tools call `services.conversations`; inference in this MCP loop belongs to the
 owner's agent. The explicit CLI `build --analyze` path can call a

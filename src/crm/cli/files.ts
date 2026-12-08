@@ -567,8 +567,9 @@ export const addCrmFileCommands = (program: Command, options: CrmFileCommandOpti
     "files sync",
   ).action(async (_opts: unknown, command: Command) => {
     const level = commandLevel(command, app, FILES_DOWNLOAD_KEY)
-    if (level === "deny" || level === "readonly")
-      throw new CliError("permission_error", `files sync downloads files, which ${FILES_DOWNLOAD_KEY} ${level}s`, {
+    // A download changes only this computer, so `readonly` lets it run (owner, 2026-12-08).
+    if (level === "deny")
+      throw new CliError("permission_error", `files sync downloads files, which ${FILES_DOWNLOAD_KEY} denies`, {
         reason: "crm.files-denied",
         permission: FILES_DOWNLOAD_KEY,
       })

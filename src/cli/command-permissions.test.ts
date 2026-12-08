@@ -10,7 +10,16 @@ import { runCommandForAgent, toolsFromCommands } from "../mcp/agent.js"
 import type { Level } from "../sends/permissions.js"
 import { commandsCommand } from "./commands-command.js"
 import { configCommand } from "./config-command.js"
-import { FETCH, LOCAL_READ, logsInOrOut, REMOTE_READ, REMOTE_WRITE } from "./effects.js"
+import {
+  destroysLocalData,
+  FETCH,
+  LOCAL_READ,
+  LOCAL_WRITE,
+  logsInOrOut,
+  REMOTE_READ,
+  REMOTE_WRITE,
+  reachesOtherService,
+} from "./effects.js"
 import { commandPathKey, commandPermissions, knownPermissionKeys } from "./permission-keys.js"
 import { createProgram, type ProgramDefinition, run } from "./program.js"
 import { settingsFor } from "./settings.js"
@@ -180,6 +189,52 @@ describe("a CLI that declares its own permission keys", () => {
       reason: "permission.ceiling",
       message: expect.stringMatching(/WireCat writes are off for cal; .*; to turn them on: cal config set writes on$/),
       next: [expect.objectContaining({ args: { setting: "writes", value: "on" }, safe_to_auto_execute: false })],
+    })
+  })
+
+  it("**lets readonly run what changes only this computer** (owner, 2026-12-08), but not a destroyed store or a write elsewhere", async () => {
+    const { definition, env, called } = fixture({
+      notes: "readonly",
+      files: "readonly",
+      store: "readonly",
+      crm: "readonly",
+    })
+    const local = {
+      ...definition,
+      commands: () => [
+        ...definition.commands(),
+        commandsCommand(app),
+        new Command("notes").addCommand(annotate(new Command("add").action(called), { effects: LOCAL_WRITE })),
+        new Command("files").addCommand(
+          annotate(new Command("download").option("--dir <dir>", "where").action(called), { effects: FETCH }),
+        ),
+        new Command("store").addCommand(
+          destroysLocalData(annotate(new Command("reset").action(called), { effects: LOCAL_WRITE })),
+        ),
+        new Command("crm").addCommand(
+          reachesOtherService(annotate(new Command("push").action(called), { effects: FETCH })),
+        ),
+      ],
+    }
+    const cal = async (...args: string[]) => {
+      const streams = captureStreams()
+      const code = await run(["work", ...args, "--json"], local, { streams, env, tty: false })
+      return code === 0 ? JSON.parse(streams.stdout.join("") || "{}") : JSON.parse(streams.stderr.join("")).error
+    }
+
+    expect(await cal("notes", "add")).not.toHaveProperty("code")
+    expect(await cal("files", "download", "--dir", env.CAL_STATE_DIR)).not.toHaveProperty("code")
+    expect(called).toHaveBeenCalledTimes(2)
+    expect(await cal("notes", "add", "--dry-run")).toMatchObject({ item: { permission: { level: "readonly" } } })
+    expect(await cal("store", "reset")).toMatchObject({
+      code: "permission_error",
+      details: { permission: "store.reset" },
+    })
+    expect(await cal("crm", "push")).toMatchObject({ code: "permission_error", details: { permission: "crm.push" } })
+    expect(called).toHaveBeenCalledTimes(2)
+    expect(await cal("commands", "info", "notes", "add")).toMatchObject({
+      permission: "notes.add",
+      availability: { available: true, level: "readonly" },
     })
   })
 

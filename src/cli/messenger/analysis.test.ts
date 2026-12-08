@@ -254,7 +254,7 @@ describe("analysis CLI consent and configuration", () => {
     expect(
       (await call("conversations", "links", "rebuild", "--analyze", "--chat", "9", "--yes", "--json")).code,
     ).not.toBe(0)
-    configure({ permissions: { "conversations.links": "readonly" } })
+    configure({ permissions: { "conversations.links": "deny" } })
     expect(
       (await call("conversations", "links", "rebuild", "--analyze", "--chat", "9", "--yes", "--json")).code,
     ).not.toBe(0)
