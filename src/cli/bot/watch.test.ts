@@ -156,6 +156,7 @@ describe("bot webhooks", () => {
 
   it("**asks for the secret only once the profile may set a webhook**", async () => {
     mkdirSync(join(root, "config"), { recursive: true })
+    mkdirSync(join(root, "config"), { recursive: true })
     writeFileSync(
       join(root, "config", "config.json"),
       JSON.stringify({ bot: { profiles: { sales: { permissions: { bot: "readonly" } } } } }),
@@ -200,6 +201,20 @@ describe("bot watch", () => {
     expect(JSON.parse(readFileSync(cursorFile(), "utf8"))).toEqual({ marker: "c-1" })
     const kept = await call(["sales", "bot", "messages", "show", "Team", "7", "--offline", "--json"])
     expect(JSON.parse(kept.stdout[0] ?? "").item).toMatchObject({ text: "hello" })
+  })
+
+  it("**watches on a read-only bot profile**: taking updates changes nothing anyone sees", async () => {
+    mkdirSync(join(root, "config"), { recursive: true })
+    writeFileSync(
+      join(root, "config", "config.json"),
+      JSON.stringify({ bot: { profiles: { sales: { permissions: { bot: "readonly" } } } } }),
+    )
+    pages = [{ events: [{ event: "message", message: { ...message("7", "hello"), chatTitle: null } }], cursor: "c-1" }]
+    const watched = await call(["sales", "bot", "watch", "--jsonl"])
+
+    expect(watched.stderr).not.toContain("permission")
+    expect(watched.code).toBe(0)
+    expect(polled[0]).toBeUndefined()
   })
 
   it("**fetches a batch again with the same cursor when it was not kept**, and prints it once", async () => {
