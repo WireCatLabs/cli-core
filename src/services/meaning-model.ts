@@ -3,80 +3,82 @@ import {
   chosenTextModel,
   DEFAULT_TEXT_MODEL,
   PREVIOUS_DEFAULT_TEXT_MODELS,
+  type TextModel,
   textModels,
   vectorModelKey,
 } from "../embeddings/models.js"
 import type { MessageStore } from "../store/store.js"
 
-/** A store moving from an earlier default model's vectors to the default's: chunks the new one has of the old's. */
+/** A store moving from an earlier default model's vectors to the default's. */
 export interface MeaningMove {
   from: string
   to: string
-  /** Vectors of the default so far, and of the earlier model, which search reads until `done` reaches it. */
+  /** Texts with a vector of the earlier model, and how many of them have the default's too. */
   done: number
   total: number
 }
 
+type Vectors = Pick<MessageStore, "vectors">
+
 /**
- * The move under way in this store, if any: the default is downloaded and chosen by no one, and the store still holds
- * vectors of an earlier default. The syncs embed the store with the default a part at a time, as they embed anything
- * new; nothing else runs.
+ * The two models of a move, if one can be under way: the default is downloaded and chosen by no one, and the store
+ * holds vectors of an installed earlier default (the one with the most, if several).
  */
-export const meaningMove = async (
-  store: Pick<MessageStore, "vectors">,
-  env: NodeJS.ProcessEnv = process.env,
-): Promise<MeaningMove | undefined> => {
+const moving = async (store: Vectors, env: NodeJS.ProcessEnv) => {
   const chosen = chosenTextModel(env)
   if (chosen.from === "chosen" || chosen.id !== DEFAULT_TEXT_MODEL) return undefined
   const models = textModels(env)
-  const current = models.find(({ id }) => id === DEFAULT_TEXT_MODEL)
+  const to = models.find(({ id }) => id === DEFAULT_TEXT_MODEL)
   const directory = textModelsDirectory(env)
   const earlier = models.filter(
     (model) =>
       (PREVIOUS_DEFAULT_TEXT_MODELS as readonly string[]).includes(model.id) && isTextModelInstalled(model, directory),
   )
-  if (!current || earlier.length === 0) return undefined
-  const keys = [current, ...earlier].map(vectorModelKey)
-  const counts = await store.vectors.vectorCounts(keys)
-  const [previous] = earlier
-    .map((model) => ({ model, total: counts.get(vectorModelKey(model)) ?? 0 }))
-    .filter(({ total }) => total > 0)
-    .sort((a, b) => b.total - a.total)
-  if (!previous) return undefined
-  return {
-    from: previous.model.id,
-    to: current.id,
-    done: counts.get(vectorModelKey(current)) ?? 0,
-    total: previous.total,
-  }
+  if (!to || earlier.length === 0) return undefined
+  const counts = await store.vectors.vectorCounts(earlier.map(vectorModelKey))
+  const [from] = earlier
+    .map((model) => ({ model, count: counts.get(vectorModelKey(model)) ?? 0 }))
+    .filter(({ count }) => count > 0)
+    .sort((a, b) => b.count - a.count)
+  return from ? { from: from.model, to } : undefined
+}
+
+const left = (store: Vectors, from: TextModel, to: TextModel, first = false) =>
+  store.vectors.vectorsToMove(vectorModelKey(from), vectorModelKey(to), { first })
+
+/**
+ * The move under way in this store, if any. The syncs embed the store with the default a part at a time, as they
+ * embed anything new; nothing else runs. For `status` and `doctor`.
+ */
+export const meaningMove = async (
+  store: Vectors,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<MeaningMove | undefined> => {
+  const pair = await moving(store, env)
+  if (!pair) return undefined
+  const { total, left: lacking } = await left(store, pair.from, pair.to)
+  return { from: pair.from.id, to: pair.to.id, done: total - lacking, total }
 }
 
 /**
  * The model a search by meaning reads. A model the owner chose, always. With none chosen, the default, unless this
- * store still holds vectors of an earlier default that the default has not caught up with: search keeps reading the
- * earlier model's vectors while the syncs embed the store again, and moves at once when the default has as many.
+ * store still holds texts with a vector of an earlier default and none of the default's: search keeps reading the
+ * earlier model's vectors while the syncs embed the store again, and moves at once when every text has the default's.
  * Across the two EmbeddingGemma files a question with one finds as many records among the other's vectors (cli-testing
  * performance/search/embedding-speed), but the move still waits, so a store is never read half in one space.
  */
-export const meaningModel = async (
-  store: Pick<MessageStore, "vectors">,
-  env: NodeJS.ProcessEnv = process.env,
-): Promise<string> => {
-  const move = await meaningMove(store, env)
-  if (!move) return chosenTextModel(env).id
-  return move.done >= move.total ? move.to : move.from
+export const meaningModel = async (store: Vectors, env: NodeJS.ProcessEnv = process.env): Promise<string> => {
+  const pair = await moving(store, env)
+  if (!pair) return chosenTextModel(env).id
+  return (await left(store, pair.from, pair.to, true)).left > 0 ? pair.from.id : pair.to.id
 }
 
 /**
- * Once the default has caught up, the earlier model's vectors are dropped in one statement: search already reads the
- * default's, and they are about as large again as the store's text. How many were dropped.
+ * Once every text has the default's vector, the earlier model's vectors are dropped in one transaction: search already
+ * reads the default's, and they take about as much room again. How many were dropped.
  */
-export const retireMovedVectors = async (
-  store: Pick<MessageStore, "vectors">,
-  env: NodeJS.ProcessEnv = process.env,
-): Promise<number> => {
-  const move = await meaningMove(store, env)
-  if (!move || move.done < move.total) return 0
-  const from = textModels(env).find(({ id }) => id === move.from)
-  return from ? store.vectors.dropModel(vectorModelKey(from)) : 0
+export const retireMovedVectors = async (store: Vectors, env: NodeJS.ProcessEnv = process.env): Promise<number> => {
+  const pair = await moving(store, env)
+  if (!pair || (await left(store, pair.from, pair.to, true)).left > 0) return 0
+  return store.vectors.dropModel(vectorModelKey(pair.from))
 }

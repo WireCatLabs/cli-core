@@ -129,6 +129,8 @@ export interface VectorsStore extends AccountVectors {
   embeddedHashes(model: string, hashes: string[]): Promise<Set<string>>
   /** How many chunk texts have a vector of each of these models. */
   vectorCounts(models: string[]): Promise<Map<string, number>>
+  /** `from`'s vectors of texts still held, and how many of them `to` lacks; with `first`, only whether any is left. */
+  vectorsToMove(from: string, to: string, options?: { first?: boolean }): Promise<{ total: number; left: number }>
   /** Drops every vector of `model` and its index in one transaction; how many vectors. */
   dropModel(model: string): Promise<number>
 }
@@ -440,5 +442,6 @@ export const vectorsStoreOver = (context: StoreContext, keyed: AccountVectors): 
   },
   embeddedHashes: async (model, hashes) => imageChunks.embeddedHashes(context, model, hashes),
   vectorCounts: async (models) => vectors.vectorCounts(context, models),
+  vectorsToMove: async (from, to, options) => vectors.vectorsToMove(context, from, to, options),
   dropModel: async (model) => write(context.database, () => dropModelVectors(context.database, model)),
 })

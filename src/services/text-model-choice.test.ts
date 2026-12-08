@@ -212,12 +212,17 @@ describe("embeddinggemma-gpu as the default", () => {
     )
   }
 
-  it("**searches with the old vectors until the default has as many**, then drops them in one go", async () => {
+  const hashes = async (store: MessageStore) =>
+    (await store.notes.chunksToEmbed("none", { limit: 100 })).map(({ hash }) => hash)
+
+  it("**searches with the old vectors until every text has the default's**, then drops them in one go", async () => {
     const { env, store } = await machine([])
     place("embeddinggemma", env)
     place("embeddinggemma-gpu", env)
-    await save(store, "embeddinggemma", ["a", "b", "c"])
-    await save(store, "embeddinggemma-gpu", ["a"])
+    for (const text of ["fish soup recipe", "train to Madrid", "tax form due"]) await store.notes.addNote({ text })
+    const [a, b, c] = await hashes(store)
+    await save(store, "embeddinggemma", [a, b, c, "gone"].map(String))
+    await save(store, "embeddinggemma-gpu", [String(a)])
     expect(await meaningMove(store, env)).toEqual({
       from: "embeddinggemma",
       to: "embeddinggemma-gpu",
@@ -225,11 +230,17 @@ describe("embeddinggemma-gpu as the default", () => {
       total: 3,
     })
     expect(await meaningModel(store, env)).toBe("embeddinggemma")
+
+    await store.notes.addNote({ text: "a note written after the download" })
+    const fresh = (await hashes(store)).filter((hash) => ![a, b, c].includes(hash))
+    await save(store, "embeddinggemma-gpu", fresh)
+    await save(store, "embeddinggemma-gpu", [String(b)])
+    expect(await meaningModel(store, env)).toBe("embeddinggemma")
     expect(await retireMovedVectors(store, env)).toBe(0)
 
-    await save(store, "embeddinggemma-gpu", ["b", "c"])
+    await save(store, "embeddinggemma-gpu", [String(c)])
     expect(await meaningModel(store, env)).toBe("embeddinggemma-gpu")
-    expect(await retireMovedVectors(store, env)).toBe(3)
+    expect(await retireMovedVectors(store, env)).toBe(4)
     const old = vectorModelKey(textModel("embeddinggemma"))
     expect((await store.vectors.vectorCounts([old])).get(old)).toBe(0)
     expect(await meaningMove(store, env)).toBeUndefined()

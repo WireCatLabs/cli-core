@@ -137,9 +137,9 @@ one per package of llama.cpp. Its vectors match across these systems (cosine 0.9
 Intel Macs were not checked.
 
 **Moving a store to the default.** Once `embeddinggemma-gpu` is downloaded, the syncs embed with it, a part per sync
-as they embed anything new, within each sync's own limits. Until the store holds as many of its vectors as of the
-earlier default's, search by meaning keeps reading the earlier ones; then it moves at once, and the next sync that
-finds nothing left to embed drops the earlier model's vectors and their index in one transaction. A model chosen
+as they embed anything new, within each sync's own limits. Until every text with a vector of the earlier default has
+one of `embeddinggemma-gpu` too, search by meaning keeps reading the earlier ones; then it moves at once, and the next
+sync drops the earlier model's vectors and their index in one transaction. A model chosen
 with `models set` never moves and its vectors are never dropped. On 45 synthetic questions, a question embedded with
 one file found as many records among the other file's vectors as with its own (40-41 of 45 in the top 10 either way),
 so the move costs no recall while it runs.
