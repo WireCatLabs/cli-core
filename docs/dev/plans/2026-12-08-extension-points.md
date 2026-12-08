@@ -119,19 +119,27 @@ on the rows above: it runs after the fact, has many listeners, and returns nothi
   binding is not used yet. A typed field, not b24's `metadata`, so core reads it the same way for every source.
 - **Point 2, a shared CRM read by phone** (command name decided when built), backed by optional
   `CrmSource.findByPhone(phone)`. It returns facts only: candidates with `kind`, `externalId`, `createdAt` and a
-  status class (`open`, `junk`, `converted`, `closed`). b24 answers with `crm.duplicate.findbycomm` and the leads'
-  status. The phone goes on stdin: a command line is visible to every program on the computer.
-- **The choice is made in core, in `subjectsOf`.** #3840 put it in the provider. In core it is tested once and amo
-  or HubSpot reuse it:
-  1. the call's `crmRecord`, if set;
-  2. else the latest `open` lead created before the call + 1 h;
-  3. else exactly one contact among the candidates;
-  4. else skip. No candidates: "not in the CRM". Several contacts, or only junk or converted leads: "ambiguous",
-     with the candidates by CRM id. Never a guess.
+  status class (`open` or `closed`). b24 answers with `crm.duplicate.findbycomm`, the leads' and deals' status, and
+  the deal and contact a converted lead became. The phone goes on stdin: a command line is visible to every program
+  on the computer.
+- **The choice is made in core, in `chosenRecord`.** #3840 put it in the provider. In core it is tested once and amo
+  or HubSpot reuse it. Owner's ruling of 2026-12-08, replacing the first draft (binding, else latest open lead, else
+  one contact, else "ambiguous"): one fixed order, no "ambiguous".
+  1. Candidates: the call's `crmRecord` and the records under the number. The lookup gets the bound record as
+     `--target`, so the CRM says whether it is open or closed.
+  2. The first level with any candidate wins: open deal → open lead (one made later than 1 h after the call's start
+     counts only when bound) → contact → closed deal → closed lead (any closed status).
+  3. Inside a level the binding first, else the newest by creation time.
+  4. Skip only with no candidate at all: "no CRM record".
+
+  The run log shows the chosen record's level and the other candidates (kind, id, level), so the owner or an agent
+  can send the note elsewhere. A CRM CLI without the lookup (or without `--target`) leaves the binding as the only
+  candidate; with no binding, core falls back to the client's one contact in WireCat's copy and says so.
 - **Planning now calls the CRM.** `planned()` is pure today, and a skipped delivery is planned again on each run
-  ([runner.ts:595](https://github.com/WireCatLabs/cli-core/blob/eea9c0d37/src/recordings/runner.ts#L595)). So the
-  lookup runs once per recording, its answer is kept on the skip, and only `rules run --meeting` asks again. That
-  keeps the CRM's daily request limit. Its timeout is its own, not the 20 s probe.
+  ([runner.ts:595](https://github.com/WireCatLabs/cli-core/blob/eea9c0d37/src/recordings/runner.ts#L595)). The
+  lookup runs for every call with a phone, bound or not, at most once per number and target in a run. A skipped call
+  asks again on the next run, so a rule over many unmatched calls spends CRM requests each run. Its timeout is its
+  own, not the 20 s probe.
 - **The write** uses `lead:crm:<id>`, `deal:crm:<id>` or `person:crm:<id>`, taken since
   [#3838](https://github.com/WireCatLabs/cli-core/pull/3838). With `on: "contact+deal"`, a lead gets no deal write.
   The run log says which step chose the record.

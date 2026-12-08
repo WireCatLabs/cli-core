@@ -1504,7 +1504,7 @@ names it (WC-ARCH-18).
 | Point | Port or command | Implementer | Core uses it in | Without it |
 |---|---|---|---|---|
 | The call's own CRM record | `SourceMeeting.crmRecord`, kept in the meeting's metadata as `crmRecord` | a meeting source (b24) | `recordOf`, a recording rule's `deliver: crm` | the record is looked up by phone |
-| The records under a phone number | `CrmSource.findByPhone`, shared command `records lookup --file -` (`live: ["phone"]`) | a CRM CLI (b24) | `chosenRecord`: the latest open lead made by an hour after the call, else the one contact, else a skip | the client's one contact in WireCat's copy, and the run log says the CLI cannot look up by phone |
+| The records under a phone number | `CrmSource.findByPhone`, shared command `records lookup --file -` (`live: ["phone"]`) | a CRM CLI (b24) | `chosenRecord`: with the binding, the first level with a record (open deal, open lead made by an hour after the call, contact, closed deal, closed lead), the binding first, else the newest | the client's one contact in WireCat's copy, and the run log says the CLI cannot look up by phone |
 
 ## Shared result projection
 

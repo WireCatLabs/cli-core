@@ -33,7 +33,7 @@ import {
   wantedCodes,
   withCustomFields,
 } from "../query.js"
-import type { CrmCandidate, CrmLiveKind, CrmSource } from "../source.js"
+import type { CrmCandidate, CrmLiveKind, CrmRecordRef, CrmSource } from "../source.js"
 import type { CrmWriteCapabilities } from "../writer.js"
 import {
   type CrmRecordInput,
@@ -389,7 +389,7 @@ export const addCrmRecordCommands = (program: Command, options: CrmRecordCommand
 export const crmCandidateSchema = v.strictObject({
   kind: v.picklist(["lead", "deal", "person", "organization"]),
   id: v.string(),
-  status: v.nullable(v.picklist(["open", "junk", "converted", "closed"])),
+  status: v.nullable(v.picklist(["open", "closed"])),
   created_at: time,
 })
 
@@ -421,20 +421,32 @@ const lookup = (program: Command, { within, example }: CrmRecordCommandOptions) 
       .requiredOption(
         "--file <file>",
         "a file holding the phone number; - reads stdin, so the number is not on the command line",
+      )
+      .option(
+        "--target <ref>",
+        "also this record, as lead:crm:<id>, deal:crm:<id> or person:crm:<id>, such as the one a call is bound to",
       ),
     "records lookup --file - --json",
-  ).action(async (opts: { file: string }, command: Command) => {
+    "records lookup --file - --target deal:crm:42 --json",
+  ).action(async (opts: { file: string; target?: string }, command: Command) => {
     const phone = (opts.file === "-" ? await readAll(process.stdin) : await readFile(opts.file, "utf8")).trim()
     if (!/^\+?[\d\s().-]{5,}$/.test(phone))
       throw new CliError("validation_error", "the file holds no phone number", {
         reason: "crm.phone-invalid",
         param: "--file",
       })
+    const [, kind, externalId] = /^(lead|deal|person):crm:(.+)$/.exec(opts.target ?? "") ?? []
+    if (opts.target !== undefined && !externalId)
+      throw new CliError("validation_error", "--target takes lead:crm:<id>, deal:crm:<id> or person:crm:<id>", {
+        reason: "crm.target-invalid",
+        param: "--target",
+      })
+    const also = kind && externalId ? { kind: kind as CrmRecordRef["kind"], externalId } : undefined
     const path = commandPath(command)
     await within(command, async (run) => {
       const source = run.source()
       if (!source.findByPhone) throw new CliError("configuration_error", "this CRM does not find records by phone")
-      const found = await source.findByPhone(phone)
+      const found = await source.findByPhone(phone, undefined, also)
       return listOf(path, { items: found.map(crmCandidateOf), limit: Math.max(1, found.length), has_more: false })
     })
   })

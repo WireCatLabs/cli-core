@@ -368,12 +368,12 @@ describe("people, organizations and users, read live", () => {
 
   it("records lookup answers the records under a number from a file, with status and time, and nothing else", async () => {
     const { cli, source } = await setup({}, { live: ["phone"] })
-    const asked: string[] = []
+    const asked: unknown[] = []
     Object.assign(source, {
-      findByPhone: async (phone: string) => {
-        asked.push(phone)
+      findByPhone: async (phone: string, _context: unknown, also?: unknown) => {
+        asked.push(also ? [phone, also] : phone)
         return [
-          { kind: "lead", externalId: "31", createdAt: Date.UTC(2026, 11, 1), status: "junk" },
+          { kind: "lead", externalId: "31", createdAt: Date.UTC(2026, 11, 1), status: "closed" },
           { kind: "person", externalId: "p1", createdAt: null, status: null },
         ]
       },
@@ -381,10 +381,15 @@ describe("people, organizations and users, read live", () => {
     const file = join(mkdtempSync(join(tmpdir(), "crm-phone-")), "phone")
     writeFileSync(file, "+15550100\n")
     expect((await cli("records", "lookup", "--file", file)).items).toEqual([
-      expect.objectContaining({ kind: "lead", id: "31", status: "junk", created_at: "2026-12-01T00:00:00.000Z" }),
+      expect.objectContaining({ kind: "lead", id: "31", status: "closed", created_at: "2026-12-01T00:00:00.000Z" }),
       { kind: "person", id: "p1", status: null, created_at: null },
     ])
     expect(asked).toEqual(["+15550100"])
+    await cli("records", "lookup", "--file", file, "--target", "deal:crm:42")
+    expect(asked[1]).toEqual(["+15550100", { kind: "deal", externalId: "42" }])
+    await expect(cli("records", "lookup", "--file", file, "--target", "deal:42")).rejects.toMatchObject({
+      details: { reason: "crm.target-invalid" },
+    })
     writeFileSync(file, "anna")
     await expect(cli("records", "lookup", "--file", file)).rejects.toMatchObject({
       details: { reason: "crm.phone-invalid" },

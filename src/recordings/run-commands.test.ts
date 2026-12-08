@@ -1142,15 +1142,53 @@ describe("deliveries", () => {
       deliver: [{ to: "crm", tool: "b24", profile: "work", comment: "summary" }],
     })
     machine.answer = done
+    const asked: string[][] = []
+    machine.find = (argv) => {
+      asked.push(argv)
+      return found([
+        { kind: "lead", id: "78", status: "open", created_at: new Date(START).toISOString() },
+        { kind: "person", id: "501", status: null, created_at: null },
+      ])
+    }
     await call("a", { meeting: { metadata: { crmRecord: { kind: "lead", externalId: "77" } }, timezone: "Etc/GMT-3" } })
 
     await run("rules", "run")
-    expect(looked).toEqual([])
+    expect(looked).toEqual(["+15550100"])
+    expect(asked[0]?.slice(2)).toEqual(["records", "lookup", "--file", "-", "--target", "lead:crm:77", "--json"])
     expect(ran.map((argv) => argv[5])).toEqual(["--subject=lead:crm:77"])
     expect(fed[0]).toMatch(/^Заметка по звонку 3 декабря, 23:40 МСК, WireCat:\n\n\S/)
   })
 
-  it("asks the CRM for the records under the number once, and picks the latest open lead made by an hour after", async () => {
+  it.each([
+    ["a CRM CLI without --target", 2, "unknown option '--target'", "the call's own binding in b24 work"],
+    ["a failed lookup", 1, "sign-in expired", "the call's own binding in b24 work; b24 work could not look up"],
+  ])("writes a bound call on its binding after %s", async (_case, code, message, by) => {
+    const { root, env, call, run, rule, ran, machine, logOf } = await fixture({
+      source: { tool: "b24", provider: "b24", account: "acme-b24" },
+    })
+    await signedIn(root, env, "b24")
+    await rule({
+      ...RULE,
+      sources: [{ tool: "b24", profile: "work" }],
+      deliver: [{ to: "crm", tool: "b24", profile: "work", comment: "summary" }],
+    })
+    machine.answer = done
+    machine.find = () => ({
+      code,
+      stdout: "",
+      stderr: JSON.stringify({ error: { code: "validation_error", message } }),
+    })
+    const ref = await call("a", { meeting: { metadata: { crmRecord: { kind: "deal", externalId: "77" } } } })
+
+    await run("rules", "run")
+    expect(ran.map((argv) => argv[5])).toEqual(["--subject=deal:crm:77"])
+    expect((await logOf(ref)).find((one) => one.kind === "delivery")).toMatchObject({
+      status: "done",
+      output: expect.objectContaining({ by: expect.stringContaining(by), level: "open deal" }),
+    })
+  })
+
+  it("asks the CRM for the records under the number once, picks by level, and logs the level and the others", async () => {
     const { root, env, call, run, rule, ran, machine, looked, logOf } = await fixture()
     await signedIn(root, env, "hubspot")
     await rule({ ...RULE, deliver: [{ to: "crm", tool: "hubspot", profile: "work", comment: "summary" }] })
@@ -1161,8 +1199,7 @@ describe("deliveries", () => {
         { kind: "lead", id: "10", status: "open", created_at: at(-48) },
         { kind: "lead", id: "11", status: "open", created_at: at(0.5) },
         { kind: "lead", id: "12", status: "open", created_at: at(2) },
-        { kind: "lead", id: "13", status: "junk", created_at: at(-1) },
-        { kind: "lead", id: "14", status: "converted", created_at: at(-0.5) },
+        { kind: "lead", id: "13", status: "closed", created_at: at(-1) },
         { kind: "person", id: "501", status: null, created_at: null },
       ])
     const ref = await call("a")
@@ -1173,46 +1210,43 @@ describe("deliveries", () => {
     expect(ran.map((argv) => argv[5])).toEqual(["--subject=lead:crm:11"])
     expect((await logOf(ref)).find((one) => one.kind === "delivery")).toMatchObject({
       status: "done",
-      output: expect.objectContaining({ by: "the latest open lead under the number" }),
+      output: expect.objectContaining({
+        by: "the newest open lead under the call's number",
+        level: "open lead",
+        others: [
+          { kind: "lead", id: "10", level: "open lead" },
+          { kind: "person", id: "501", level: "contact" },
+          { kind: "lead", id: "13", level: "closed lead" },
+        ],
+      }),
     })
     await run("rules", "run")
     expect(looked).toHaveLength(1)
   })
 
-  it("skips a call whose number has only closed leads and two contacts, or no record, and lists what it found", async () => {
+  it("writes on the newest closed lead when nothing else is under the number, and skips only with no record", async () => {
     const { root, env, call, run, rule, ran, machine, logOf } = await fixture()
     await signedIn(root, env, "hubspot")
     await rule({ ...RULE, deliver: [{ to: "crm", tool: "hubspot", profile: "work", comment: "summary" }] })
+    machine.answer = done
     machine.find = () =>
       found([
-        { kind: "lead", id: "13", status: "junk", created_at: "2026-12-01T10:00:00Z" },
+        { kind: "lead", id: "13", status: "closed", created_at: "2026-12-01T10:00:00Z" },
+        // What bitrix24-cli 0.36.9 says for a converted lead.
         { kind: "lead", id: "14", status: "converted", created_at: "2026-11-01T10:00:00Z" },
-        { kind: "person", id: "501", status: null, created_at: null },
-        { kind: "person", id: "502", status: null, created_at: null },
       ])
-    const ambiguous = await call("a")
+    await call("a")
     await run("rules", "run")
-    expect((await logOf(ambiguous)).find((one) => one.kind === "delivery")).toMatchObject({
-      status: "skipped",
-      error: expect.objectContaining({
-        why: expect.stringMatching(/^ambiguous: 4 records/),
-        candidates: [
-          { kind: "lead", id: "13", status: "junk", created_at: "2026-12-01T10:00:00.000Z" },
-          { kind: "lead", id: "14", status: "converted", created_at: "2026-11-01T10:00:00.000Z" },
-          { kind: "person", id: "501", status: null, created_at: null },
-          { kind: "person", id: "502", status: null, created_at: null },
-        ],
-      }),
-    })
+    expect(ran.map((argv) => argv[5])).toEqual(["--subject=lead:crm:13"])
 
     machine.find = () => found([])
     const none = await call("b")
     await run("rules", "run")
     expect((await logOf(none)).find((one) => one.kind === "delivery")).toMatchObject({
       status: "skipped",
-      error: expect.objectContaining({ why: expect.stringMatching(/^no CRM record: /), candidates: [] }),
+      error: expect.objectContaining({ why: expect.stringMatching(/^no CRM record: /) }),
     })
-    expect(ran).toEqual([])
+    expect(ran).toHaveLength(1)
   })
 
   it("looks the number up when the binding is another account's, and reports a CRM that does not answer", async () => {
@@ -1249,7 +1283,15 @@ describe("deliveries", () => {
     expect(tested.item?.recordings).toEqual([
       expect.objectContaining({
         ref,
-        crm: [{ place: "hubspot/work", subject: "person:crm:501", by: "the one contact under the number" }],
+        crm: [
+          {
+            place: "hubspot/work",
+            subject: "person:crm:501",
+            by: "the newest contact under the call's number",
+            level: "contact",
+            others: [],
+          },
+        ],
       }),
     ])
     expect(ran).toEqual([])
