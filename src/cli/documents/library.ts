@@ -154,9 +154,9 @@ export interface DocumentLibraryOptions<M extends SourceFile> {
   /** The CLI's own `folders browse`. */
   browse?(folders: Command, tools: DocumentLibraryTools<M>): void
   /**
-   * The CLI's own commands choose the folders, as gthb's `repos add` makes one per repository: `folders add` and
-   * `folders remove` are not mounted, and the CLI keeps the choice with `documentProfile(…).saveFolders`. Its
-   * `words.text.addFolder` names the command that chooses one.
+   * The CLI's own commands choose and list the folders, as gthb's `repos add` makes one per repository and `repos list`
+   * lists them: no `folders add|remove`, and `folders list` only beside the CLI's own `browse`. The CLI keeps the
+   * choice with `documentProfile(…).saveFolders`. Its `words.text.addFolder` names the command that chooses one.
    */
   sourceFolders?: boolean
 }
@@ -801,7 +801,10 @@ const libraryOf = <M extends SourceFile>(
   }
   const shared = { words: options.words, output }
   const { add, remove, ...listed } = groups.folders
-  addDocumentFolderCommands(holder, { ...shared, ...listed, ...(options.sourceFolders ? {} : { add, remove }) })
+  // The CLI's own command lists the folders it chose (gthb's `repos list`): a second list of them in another shape
+  // would only differ (WC-CMD-7).
+  if (!options.sourceFolders || options.browse)
+    addDocumentFolderCommands(holder, { ...shared, ...listed, ...(options.sourceFolders ? {} : { add, remove }) })
   addDocumentSyncCommands(holder, { ...shared, ...groups.sync })
   addLocalDocumentCommands(holder, { ...shared, ...groups.documents })
   addDocumentHistoryCommands(holder, { ...shared, ...groups.history })
@@ -809,11 +812,11 @@ const libraryOf = <M extends SourceFile>(
   addDocumentCatalogCommands(holder, { ...shared, ...groups.catalog })
   addDocumentKnowledgeCommands(holder, { ...shared, ...groups.knowledge })
   const find = (group: Command, name: string) => group.commands.find((one) => one.name() === name) as Command
-  const folders = find(holder, "folders")
   // Choosing a folder changes what the next sync keeps and removes, so an agent asks for it through the write tool.
-  if (!options.sourceFolders) writesOwnerFiles(find(folders, "add"))
+  if (!options.sourceFolders) writesOwnerFiles(find(find(holder, "folders"), "add"))
   // The CLI's own listing of the provider's folders: names others chose.
-  if (options.browse) marksUntrusted(annotate(find(folders, "browse"), { partial: true }), DOCUMENT_UNTRUSTED)
+  if (options.browse)
+    marksUntrusted(annotate(find(find(holder, "folders"), "browse"), { partial: true }), DOCUMENT_UNTRUSTED)
   const start = (action: Command, side?: string, account?: string) => {
     running = action
     warnings = []

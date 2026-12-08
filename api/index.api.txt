@@ -2669,6 +2669,8 @@ ServiceApiLimits · interface · export interface ServiceApiLimits {
 ServiceApiLimits · interface · effects?: readonly ManifestOperation["effect"][];
 ServiceApiLimits · interface · leftOutPaths?: readonly string[];
 ServiceApiLimits · interface · removedFields?: readonly string[];
+ServiceApiLimits · interface · keptFields?: Readonly<Record<string, readonly string[]>>;
+ServiceApiLimits · interface · mostResults?: Readonly<Record<string, number>>;
 ServiceApiLimits · interface · }
 ServiceApiManifest · interface · export interface ServiceApiManifest {
 ServiceApiManifest · interface · operations: readonly ManifestOperation[];
@@ -2696,6 +2698,7 @@ ServiceApiOptions · interface · shown?: Readonly<Record<string, unknown>>;
 ServiceApiOptions · interface · failure?: (status: number, answer: unknown, operation: ManifestOperation) => CliError | undefined;
 ServiceApiOptions · interface · references?: ServiceApiReferences;
 ServiceApiOptions · interface · failedAnswer?: (answer: unknown, operation: ManifestOperation) => CliError | undefined;
+ServiceApiOptions · interface · gaps?: (command: Command, operation: ManifestOperation) => readonly Missing[] | Promise<readonly Missing[]>;
 ServiceApiOptions · interface · }
 ServiceApiPermissionsInput · interface · export interface ServiceApiPermissionsInput {
 ServiceApiPermissionsInput · interface · manifest: ServiceApiManifest;

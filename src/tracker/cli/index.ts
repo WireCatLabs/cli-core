@@ -801,8 +801,9 @@ const addTrackerCommandsDefinition = (program: Command, options: TrackerCommandO
   example(
     answerEntity(annotate(issues.command("assign"), { effects: LOCAL_WRITE }), "tracker_issue_task", trackerTask)
       .description(
-        "make an issue the owner's task, whoever it is assigned to: the task points at the issue and shows its key and " +
-          "title, which each sync keeps current; the same issue again answers its existing task",
+        "make an issue the owner's task on this computer, whoever it is assigned to, without changing the tracker: the " +
+          "task points at the issue and shows its key and title, which each sync keeps current; the same issue again " +
+          "answers its existing task",
       )
       .argument("<issue>", "the issue's key (ENG-12), id or tracker: ref")
       .option(
