@@ -6,6 +6,8 @@ allowBuilds:
   cpu-features: false
   esbuild: true
   lefthook: true
+  # Its postinstall only builds llama.cpp when no prebuilt binary fits; cli-core loads it with `build: "never"`.
+  node-llama-cpp: false
   ssh2: false
 minimumReleaseAgeExclude:
   - "@wirecat/*"
@@ -18,3 +20,8 @@ overrides:
   mammoth>argparse: 2.0.1
   micromark-extension-math>katex: 0.18.2
   "vite@>=8.3.0 <8.3.3": ^8.3.5
+  # The CUDA builds are about 600 MB each and no WireCat model needs them: Vulkan, Metal and the CPU cover every GPU.
+  node-llama-cpp>@node-llama-cpp/linux-x64-cuda: "-"
+  node-llama-cpp>@node-llama-cpp/linux-x64-cuda-ext: "-"
+  node-llama-cpp>@node-llama-cpp/win-x64-cuda: "-"
+  node-llama-cpp>@node-llama-cpp/win-x64-cuda-ext: "-"

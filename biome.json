@@ -770,6 +770,9 @@
         "rules": {
           "security": {
             "noSecrets": "off"
+          },
+          "style": {
+            "noExcessiveLinesPerFile": "off"
           }
         }
       }

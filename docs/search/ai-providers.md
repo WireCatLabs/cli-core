@@ -126,6 +126,14 @@ part per sync. EmbeddingGemma comes under the Gemma Terms of Use: its `NOTICE` l
 | `embeddinggemma` (default) | medium | 218 MB | Gemma Terms of Use | about 5 |
 | `e5-small` | small | 135 MB | MIT | about 31 |
 | `e5-large` | large | 579 MB | MIT | about 4 |
+| `embeddinggemma-gpu` | medium | 334 MB | Gemma Terms of Use | about 40 on a GPU, 5-10 without |
+
+`embeddinggemma-gpu` is EmbeddingGemma as an 8-bit GGUF file that llama.cpp runs on the GPU through Vulkan (Linux,
+Windows) or Metal (macOS); the first load installs llama.cpp's prebuilt build, about 90 MB, as an engine. Its vectors
+are closer to the full-precision model than the default's 4-bit ONNX file (cosine 0.9997 against 0.966) and find the
+same records. Without a usable GPU it runs on the CPU from the same file, slower than `embeddinggemma`, so choose it
+on a computer with a GPU. Its vectors are a space of their own: after `models set embeddinggemma-gpu`, search by
+meaning finds nothing in a store until the syncs have embedded it again, and the ONNX vectors stay for a switch back.
 
 `models set` refuses a model that is not downloaded and names the download. Vectors are kept per model (the
 `embeddings` table's key is `local:<id>:<dims>`), so a switch deletes nothing and re-embeds nothing at once: it prints

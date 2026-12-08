@@ -1261,7 +1261,11 @@ installs both and loads them, and the embedding child process gets the parent's 
 its own. A failure is the same `engine.missing`, naming `<cli> models download <model>`; every search's word lane
 catches it (`skipsMeaning`) and answers by words alone. cli-core's own tests resolve both from the devDependencies
 (`locateMeaningEngine` in `src/testing/sandbox.ts`), because most of them move the data folder per test;
-`src/embeddings/engine.test.ts` runs the installer.
+`src/embeddings/engine.test.ts` runs the installer. A model with a `gguf` file (`embeddinggemma-gpu`) runs on
+`node-llama-cpp` instead, installed the same way by `installedLlama` (`src/embeddings/llama.ts`) with its prebuilt
+Vulkan, Metal and CPU builds; its postinstall, which only builds llama.cpp from source, is never run
+(`SKIPPED_SCRIPTS` in `scripts/engine-pins.ts`), and the CUDA builds are removed in `pnpm-workspace.yaml`. A GPU that
+fails falls back to llama.cpp's CPU build, never to ONNX, so its vectors stay one space.
 
 **Readers and PNG charts** come third. The PDF reader (`unpdf`), the web-page and HTML readers (`defuddle`, which
 brings `linkedom`) and the PNG charts (`@resvg/resvg-js`, a package for each system) are development dependencies
