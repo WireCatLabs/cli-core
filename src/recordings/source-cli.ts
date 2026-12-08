@@ -1,11 +1,12 @@
 import { errorLineOf } from "../background/deliver.js"
 import { findProgram } from "../background/schedules.js"
 import { type ServerSystem, TIMED_OUT } from "../background/system.js"
+import { withoutProfileOf } from "../ports/wirecat-tools.js"
 
-/** The sources whose own CLI can turn a stored recording into text, with the prefix of their variables. */
-const TRANSCRIBERS: Record<string, string> = { beeline: "BEELINE", pbx: "PBX", b24: "B24" }
+/** The sources whose own CLI can turn a stored recording into text. */
+export const TRANSCRIBERS: readonly string[] = ["beeline", "pbx", "b24"]
 
-export const canTranscribe = (tool: string) => tool in TRANSCRIBERS
+export const canTranscribe = (tool: string) => TRANSCRIBERS.includes(tool)
 
 const TRANSCRIBE_TIMEOUT_MS = 30 * 60_000
 
@@ -33,10 +34,9 @@ export const transcribeAtSource = async (
 ): Promise<{ why: string; fix?: string } | undefined> => {
   const program = findProgram(source.tool, env, system.platform)
   if (!program) return { why: `${source.tool} is not installed, or not on PATH` }
-  // The profile in the command must win over one the environment names.
-  const { [`${TRANSCRIBERS[source.tool]}_PROFILE`]: _, ...childEnv } = env
   const argv = [program, source.profile, "meetings", "transcribe", queryFor(providerId), "--json"]
-  const ran = await system.run(argv, childEnv, { timeoutMs: TRANSCRIBE_TIMEOUT_MS })
+  // The profile in the command must win over one the environment names.
+  const ran = await system.run(argv, withoutProfileOf(env, source.tool), { timeoutMs: TRANSCRIBE_TIMEOUT_MS })
   if (ran.code === TIMED_OUT) return { why: `${source.tool} did not finish in 30 minutes` }
   if (ran.code !== 0) return { why: errorLineOf(ran.stderr)?.message || `${source.tool} ended with code ${ran.code}` }
   const failed = failedCall(ran.stdout)

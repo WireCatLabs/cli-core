@@ -131,8 +131,10 @@ const CREDENTIAL_RUNS: readonly (readonly string[])[] = [
  * screen names yet, the shared packages' own folders, and the names zoom-cli's and memo's folders had before.
  */
 const WIRECAT_APPS: readonly { appName: string; prefix: string }[] = [
-  ...WIRECAT_TOOLS.map(({ appName, envPrefix }) => ({ appName, prefix: envPrefix })),
-  { appName: "beeline-cli", prefix: "BEELINE" },
+  ...WIRECAT_TOOLS.flatMap(({ appName, envPrefix, legacyEnvPrefix }) => [
+    { appName, prefix: envPrefix },
+    ...(legacyEnvPrefix ? [{ appName, prefix: legacyEnvPrefix }] : []),
+  ]),
   { appName: "zm", prefix: "ZM" },
   // memo's folders until wcat's first start moves them.
   { appName: "cli-memo", prefix: "MEMO" },

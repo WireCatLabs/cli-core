@@ -5,6 +5,7 @@ import { errorLineOf } from "../background/deliver.js"
 import { findProgram } from "../background/schedules.js"
 import { type ServerSystem, TIMED_OUT } from "../background/system.js"
 import { wallClock } from "../cli/local-times.js"
+import { withoutProfileOf } from "../ports/wirecat-tools.js"
 import type { RecordingOutcome, StoredRecording } from "../store/sqlite/recording-outcomes.js"
 import type { MessageStore } from "../store/store.js"
 import { recordingRef } from "./failures.js"
@@ -192,7 +193,6 @@ const fileText = (
   return `---\n${lines.join("\n")}\n---\n\n${pageOf(destination, rule.body, outputs)}\n`
 }
 
-const PREFIX: Record<string, string> = { hubspot: "HUBSPOT", attio: "ATTIO", b24: "B24", amo: "AMO", notion: "NOTION" }
 const TIMEOUT_MS = 120_000
 
 const argvOf = (write: Exclude<Write, { to: "folder" }>): string[] => {
@@ -243,7 +243,7 @@ export const activityCreateOf = async (
 ): Promise<ActivityCreate | undefined> => {
   const program = findProgram(tool, env, system.platform)
   if (!program) return undefined
-  const { [`${PREFIX[tool]}_PROFILE`]: _, ...childEnv } = env
+  const childEnv = withoutProfileOf(env, tool)
   try {
     const ran = await system.run([program, "commands", "info", "activities", "create", "--json"], childEnv, {
       timeoutMs: PROBE_TIMEOUT_MS,
@@ -294,8 +294,7 @@ export const send = async (system: ServerSystem, env: NodeJS.ProcessEnv, write: 
       why: `${tool} is not installed, or not on PATH`,
       fix: `install ${tool}, then run the command under Next`,
     }
-  const { [`${PREFIX[tool]}_PROFILE`]: _, ...childEnv } = env
-  const ran = await system.run([program, ...args], childEnv, {
+  const ran = await system.run([program, ...args], withoutProfileOf(env, tool), {
     timeoutMs: TIMEOUT_MS,
     ...(write.text ? { input: write.text } : {}),
   })
