@@ -76,6 +76,9 @@ shape of this file.
   `MAIL_PROFILE` was refused ("its file sets WCMAIL_PROFILE, which no schedule sets"). Now only the running tool's own
   old names move, and only when its prefix is the `WC` one. `scheduleProfile(app, schedule)` reads the profile either
   way, for the owner check, pause and resume, `account remove` and the run's event.
+- **`bot watch` runs again on a bot profile at `readonly`.** Since the terminal checks the profile's levels before
+  every command, as MCP does, `bot watch` was refused there: it was marked a write to the messenger, though taking
+  updates changes nothing anyone sees. It is now a fetch, as its own description says.
 
 ## 3.18.1 — 08.12.2026
 
