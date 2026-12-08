@@ -5,6 +5,29 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.17.2 — 08.12.2026
+
+### Added
+
+- **`embeddinggemma-gpu`: EmbeddingGemma on the GPU through llama.cpp, 3-5x faster where a GPU answers.** An
+  8-bit GGUF file that llama.cpp runs through Vulkan or Metal; its prebuilt build installs as an engine on first use
+  (about 90 MB, no CUDA, nothing compiled). On a Radeon 890M, 40 chunks of 1,200 characters a second against 8 for
+  `embeddinggemma` on 6 CPU threads, and 57 short passages against 20, with vectors closer to the full-precision model (cosine 0.9997 against 0.966) and as many
+  key records found. With no usable GPU it runs on the CPU from the same file, never on ONNX, so a store never mixes
+  the two. It is opt-in with `models set embeddinggemma-gpu`: its vectors are kept under their own key, and a store
+  is searched by meaning again once the syncs have embedded it. Measured on synthetic data: cli-testing
+  `performance/search/embedding-speed`.
+
+### Fixed
+
+- **EmbeddingGemma embeds texts of one token count together, 1.2-1.7x faster, with the same vectors.** Local
+  embedding ran one text per ONNX Runtime call. Now texts with the same number of tokens go into one call, without
+  padding, so each vector matches the one a call of its own gives (lowest cosine 0.99999), and stores embedded before
+  stay valid. Conversations and message vectors hand the model 128 texts a batch instead of 8, so more of them share
+  a token count; the MCP server's shared model keeps 8, so a search does not wait behind a long batch. e5-small and
+  the other 8-bit models still run one text a call: their files quantize a call's texts together, which moves the
+  vectors. Measured on synthetic passages: cli-testing `performance/search/embedding-speed`.
+
 ## 3.17.1 — 08.12.2026
 
 ### Added
