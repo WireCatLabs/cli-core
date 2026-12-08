@@ -178,6 +178,25 @@ const watched = (adapter: MessengerAdapter, calls: Set<Promise<unknown>>): Messe
 }
 
 /**
+ * A command kept off MCP (`mcp: false`) is answered with why and who runs it, not "no command … did you mean": the
+ * agent learns it is the owner's, in a terminal.
+ */
+export const refuseOffMcp = (
+  commands: AgentProgram["commands"],
+  asked: string,
+  command: string,
+  profile: string,
+): void => {
+  const owners = flatten(commands).find((info) => info.mcp === false && normal(info.path.join(" ")) === asked)
+  if (owners)
+    throw new CliError(
+      "permission_error",
+      `"${owners.path.join(" ")}" is not offered over MCP; ${OWNER_RUNS_IT}: ${command} ${profile} ${owners.path.join(" ")} …`,
+      { sent: false },
+    )
+}
+
+/**
  * A factory of servers over one session. `serveStdio` may build a probe instance and throw it away
  * before settling on the protocol era, so each call is a fresh server — and all of them share the
  * one connection, which is the thing that must not be opened twice.
@@ -267,14 +286,7 @@ export const createServer = (
   const catalogue = toolsFromCommands(program.commands, { exclude: [["bot"]] })
   const mounted = new Set(catalogue.map((one) => one.command))
   const withheld = (asked: string) => {
-    const owners = flatten(program.commands).find((info) => info.mcp === false && normal(info.path.join(" ")) === asked)
-    if (owners)
-      throw new CliError(
-        "permission_error",
-        `"${owners.path.join(" ")}" is not offered over MCP; ${OWNER_RUNS_IT}: ` +
-          `${app.command} ${settings.profile} ${owners.path.join(" ")} …`,
-        { sent: false },
-      )
+    refuseOffMcp(program.commands, asked, app.command, settings.profile)
     const one = catalogue.find((tool) => normal(tool.command) === asked)
     // The terminal's own refusal, not "no command": the messenger cannot do it.
     if (one) refuseLacking(messenger, one.path)

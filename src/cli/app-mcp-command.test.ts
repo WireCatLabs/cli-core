@@ -221,6 +221,28 @@ describe("appMcpCommand", () => {
     expect(text(2).item).toEqual({ ref: "note:7", title: "Plan" })
   })
 
+  it("**answers a command kept off MCP with who runs it**, not no command", async () => {
+    const download = annotate(new Command("download"), { effects: FETCH, mcp: false }).action(() => undefined)
+    const own = {
+      ...definition(),
+      commands: () => [new Command("recordings").addCommand(download), ...definition().commands()],
+    }
+    const { text } = await serve(
+      ["work", "mcp", "serve"],
+      [call(2, "cal_read", "recordings download")],
+      home(),
+      undefined,
+      own,
+    )
+    expect(text(2)).toMatchObject({
+      error: {
+        code: "permission_error",
+        message: expect.stringContaining('"recordings download" is not offered over MCP'),
+      },
+    })
+    expect(text(2).error.message).toContain("cal work recordings download")
+  })
+
   it("**a CLI's own availability stops a command** the permissions allow, with its reason", async () => {
     const { text } = await serve(["work", "mcp", "serve"], [call(2, "cal_read", "events list")], home(), (path) =>
       path.join(" ") === "events list"
