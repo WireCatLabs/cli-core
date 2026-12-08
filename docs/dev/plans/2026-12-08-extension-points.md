@@ -118,8 +118,8 @@ on the rows above: it runs after the fact, has many listeners, and returns nothi
   `CRM_ACTIVITY_ID` may fill the rest; not verified (the profile in #3840 could not read activities). A COMPANY
   binding is not used yet. A typed field, not b24's `metadata`, so core reads it the same way for every source.
 - **Point 2, a shared CRM read by phone** (command name decided when built), backed by optional
-  `CrmSource.findByPhone(phone)`. It returns facts only: candidates with `kind`, `externalId`, `createdAt` and a
-  status class (`open` or `closed`). b24 answers with `crm.duplicate.findbycomm`, the leads' and deals' status, and
+  `CrmSource.findByPhone(phone)`. It returns facts only: candidates with `kind`, `externalId`, `createdAt`, `updatedAt` and
+  a status class (`open` or `closed`). b24 answers with `crm.duplicate.findbycomm`, the leads' and deals' status, and
   the deal and contact a converted lead became. The phone goes on stdin: a command line is visible to every program
   on the computer.
 - **The choice is made in core, in `chosenRecord`.** #3840 put it in the provider. In core it is tested once and amo
@@ -128,7 +128,10 @@ on the rows above: it runs after the fact, has many listeners, and returns nothi
   1. Candidates: the call's `crmRecord` and the records under the number. The lookup gets the bound record as
      `--target`, so the CRM says whether it is open or closed.
   2. The first level with any candidate wins: open deal → open lead (one made later than 1 h after the call's start
-     counts only when bound) → contact → closed deal → closed lead (any closed status).
+     counts only when bound) → contact → closed deal → closed lead (any closed status). An open deal whose
+     `updatedAt` is over 90 days before the call's start counts as a closed deal (owner's ruling 2026-12-08, NEED-279
+     = A): a portal leaves abandoned deals open, and one picked a deal last changed 16 months earlier over two fresh
+     open leads. `records lookup` answers `updated_at`; with none, the deal stays open.
   3. Inside a level the binding first, else the newest by creation time.
   4. Skip only with no candidate at all: "no CRM record".
 

@@ -107,13 +107,19 @@ export interface Chosen {
 /** A lead made later than this after the call is another enquiry, not the one the call was about. */
 const LEAD_AFTER_CALL_MS = 3_600_000
 
+/** An open deal unchanged this long before the call is abandoned, not closed in the CRM (owner's rule, 2026-12-08). */
+const STALE_DEAL_MS = 90 * 86_400_000
+
 const subjectOfRecord = (kind: "lead" | "deal" | "person" | "organization", id: string) => `${kind}:crm:${id}`
 
 const levelOf = (one: CrmCandidate, startedAt: number, bound: boolean): RecordLevel | undefined => {
   if (one.kind === "person") return "contact"
   // A bound record the CRM did not answer for has no status, and counts as open: the CRM bound the call to it.
   const open = one.status !== "closed"
-  if (one.kind === "deal") return open ? "open deal" : "closed deal"
+  if (one.kind === "deal") {
+    const stale = one.updatedAt != null && one.updatedAt < startedAt - STALE_DEAL_MS
+    return open && !stale ? "open deal" : "closed deal"
+  }
   if (one.kind !== "lead") return undefined
   if (!open) return "closed lead"
   const early = one.createdAt === null || one.createdAt <= startedAt + LEAD_AFTER_CALL_MS
@@ -502,19 +508,25 @@ const candidatesIn = (stdout: string): CrmCandidate[] | undefined => {
   try {
     const { items } = JSON.parse(stdout) as { items?: unknown }
     if (!Array.isArray(items)) return undefined
-    return items.flatMap((one: { kind?: unknown; id?: unknown; status?: unknown; created_at?: unknown }) => {
-      if (typeof one?.kind !== "string" || !KINDS.has(one.kind) || typeof one.id !== "string") return []
-      const created = typeof one.created_at === "string" ? Date.parse(one.created_at) : Number.NaN
-      return [
-        {
-          kind: one.kind as CrmCandidate["kind"],
-          externalId: one.id,
-          createdAt: Number.isNaN(created) ? null : created,
-          // 0.36.9 of bitrix24-cli still says junk or converted for a closed lead.
-          status: one.status === "open" ? "open" : typeof one.status === "string" ? "closed" : null,
-        },
-      ]
-    })
+    const epochOf = (value: unknown) => {
+      const ms = typeof value === "string" ? Date.parse(value) : Number.NaN
+      return Number.isNaN(ms) ? null : ms
+    }
+    return items.flatMap(
+      (one: { kind?: unknown; id?: unknown; status?: unknown; created_at?: unknown; updated_at?: unknown }) => {
+        if (typeof one?.kind !== "string" || !KINDS.has(one.kind) || typeof one.id !== "string") return []
+        return [
+          {
+            kind: one.kind as CrmCandidate["kind"],
+            externalId: one.id,
+            createdAt: epochOf(one.created_at),
+            updatedAt: epochOf(one.updated_at),
+            // 0.36.9 of bitrix24-cli still says junk or converted for a closed lead.
+            status: one.status === "open" ? "open" : typeof one.status === "string" ? "closed" : null,
+          },
+        ]
+      },
+    )
   } catch {
     return undefined
   }

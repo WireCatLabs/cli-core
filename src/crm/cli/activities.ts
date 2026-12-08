@@ -274,8 +274,9 @@ const addActivityWrites = (group: Command, options: CrmActivityCommandOptions) =
       .option(
         "--subject <ref>",
         `a record it is on: ${leads ? "deal:<id>, lead:<id>" : "deal:<id>"}, person:<id> or organization:<id> as a ` +
-          "list or deals show gives it, or the same with crm: (deal:crm:<id>, person:crm:<id>) by the CRM's id, " +
-          "as the CRM, people list and organizations list show it, for a record the copy does not keep too; " +
+          `list or deals show gives it, or by the CRM's id: ${leads ? "deal:crm:<id>, lead:crm:<id>" : "deal:crm:<id>"}, ` +
+          "person:crm:<id> or organization:crm:<id>, as the CRM, people list and organizations list show it, for a " +
+          "record the copy does not keep too; " +
           "repeat it for more",
         (value: string, previous: string[] = []) => [...previous, value],
         // The empty default marks the flag as repeatable, so an agent's tool takes a list.
