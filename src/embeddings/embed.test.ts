@@ -57,12 +57,12 @@ describe("openEmbedder", () => {
   })
 
   it.each([
-    ["a free batch dimension", "tiny-batch"],
-    ["a batch of one", "tiny"],
-  ])("**gives each text the vector it gets alone**, on a model with %s", async (_, id) => {
-    const embedder = await openEmbedder({ ...tiny, id }, fileURLToPath(new URL("./fixtures", import.meta.url)), {
-      threads: 1,
-    })
+    ["a free batch dimension", "tiny-batch", true],
+    ["a batch of one", "tiny", true],
+    ["no measured batches", "tiny-batch", false],
+  ])("**gives each text the vector it gets alone**, on a model with %s", async (_, id, batches) => {
+    const model = { ...tiny, id, batches }
+    const embedder = await openEmbedder(model, fileURLToPath(new URL("./fixtures", import.meta.url)), { threads: 1 })
     try {
       const texts = ["cat dog", "dog", "dog cat", "cat", "fish dog"]
       const together = await embedder.embed(texts, "passage")

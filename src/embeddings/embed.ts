@@ -170,7 +170,7 @@ export const unit = (vector: Float32Array): Float32Array => {
  * Texts that go into one run, by index: the same token count only, since a padded row drifts (EmbeddingGemma's lowest
  * cosine fell to 0.9998 on short texts, `performance/search/embedding-speed` in cli-testing) and same-length rows
  * give a single run's vector (0.99999). Up to `rows` texts and `tokens` tokens a run, so a batch of long documents
- * does not hold one run's memory several times over.
+ * does not hold one run's memory several times over. Only models marked `batches` get more than one row.
  */
 export const sameLength = (ids: number[][], { rows = 32, tokens = 8_192 } = {}): number[][] => {
   const byCount = new Map<number, number[]>()
@@ -249,7 +249,7 @@ export const openLocalEmbedder = async (
   const { ort, tokenizer, session } = await loadModel(model, directory, threads, engine)
   const typeIds = session.inputNames.includes("token_type_ids")
   const input = session.inputMetadata.find((one) => one.name === "input_ids")
-  const rows = input?.isTensor && input.shape[0] === 1 ? 1 : undefined
+  const rows = !model.batches || (input?.isTensor && input.shape[0] === 1) ? 1 : undefined
 
   /** Texts of one token count, so no row is padded and each vector is the one a run of its own gives. */
   const run = async (rows: number[][]): Promise<Float32Array[]> => {

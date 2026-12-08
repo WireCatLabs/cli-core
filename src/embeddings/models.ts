@@ -33,6 +33,12 @@ export interface TextModel {
   chunksPerSecond?: number
   /** How the model's output becomes one vector. */
   pooling: "mean" | "sentence_embedding"
+  /**
+   * Texts of one token count may run in one call: only where that was measured to give each the vector a call of its
+   * own gives. e5's 8-bit files quantize a call's activations together, so another text moves a vector (lowest
+   * cosine 0.9927); EmbeddingGemma's 4-bit file does not (0.99999, cli-testing `performance/search/embedding-speed`).
+   */
+  batches?: boolean
   /** Prepended to a search and to a stored chunk: the model was trained with them. */
   prefix: { query: string; passage: string }
   files: ModelFile[]
@@ -100,6 +106,7 @@ export const TEXT_MODELS: TextModel[] = [
     // 5 on the scale e5-small's 31 sets. It was 2, which held a memo sync to 39 chunks.
     chunksPerSecond: 5,
     pooling: "sentence_embedding",
+    batches: true,
     prefix: { query: "task: search result | query: ", passage: "title: none | text: " },
     onnx: "onnx/model_q4.onnx",
     externalData: "onnx/model_q4.onnx_data",
