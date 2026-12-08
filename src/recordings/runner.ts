@@ -7,7 +7,7 @@ import { costOf } from "../services/enrichment-setting.js"
 import type { RecordingOutcome, StoredRecording } from "../store/sqlite/recording-outcomes.js"
 import type { StoredRecordingRule } from "../store/sqlite/recording-rules.js"
 import type { MessageStore } from "../store/store.js"
-import { deliveryFailure, planned, sendRow, type Write } from "./destinations.js"
+import { crmLookupOf, deliveryFailure, planned, sendRow, type Write } from "./destinations.js"
 import { lastMidnight, limitFailure, type RecordingFailure, recordingName, recordingRef } from "./failures.js"
 import { builtInPrompt, promptBody, promptKey, promptVersion, renderPrompt } from "./prompts.js"
 import {
@@ -297,6 +297,7 @@ export const runRule = async (
     stopped: null,
     failures: [],
   }
+  const lookup = crmLookupOf(deps.system, deps.env)
   const againCommand = (recording: StoredRecording) =>
     `${command} recordings rules run ${name} --meeting ${recordingRef(recording)}`
 
@@ -592,7 +593,7 @@ export const runRule = async (
         one.kind === "delivery" && one.status !== "skipped" && (one.what === name || one.what.startsWith(`${name}:`)),
     )
     if (posted && destination.to !== "folder") return
-    const plan = await planned(store, { name: rule.name, body }, destination, subject, outputs)
+    const plan = await planned(store, { name: rule.name, body }, destination, subject, outputs, lookup)
     const skipped = latest.find((one) => one.kind === "delivery" && one.what === name && one.status === "skipped")
     if (!Array.isArray(plan)) {
       const error = {

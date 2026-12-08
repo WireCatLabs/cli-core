@@ -44,9 +44,10 @@ import {
   withStore,
 } from "./command-support.js"
 import { addDeliveryCommands, REJECTED_KEPT_MS } from "./delivery-commands.js"
+import { crmLookupOf, recordOf } from "./destinations.js"
 import { failureError, failureText, lastMidnight, type RecordingFailure, recordingRef } from "./failures.js"
-import { providerSummaryOf, sourcesOf, subjectOf, transcriptOf } from "./recording-view.js"
-import { type RuleBody, raiseLimitCommand, ruleArgument } from "./rule.js"
+import { providerSummaryOf, type Subject, sourcesOf, subjectOf, transcriptOf } from "./recording-view.js"
+import { destinationName, type RuleBody, type RuleDestination, raiseLimitCommand, ruleArgument } from "./rule.js"
 import { askModel, matching, modelOf, type RuleRun, type RunnerDeps, requestOf, runRule, takenOf } from "./runner.js"
 import { agentWrites, modelName, type StepOutput, stepWriter } from "./steps.js"
 
@@ -420,6 +421,10 @@ export const addRunCommands = (
     .argument("<rule>", "the rule's name or id")
     .option("--meeting <id>", "only this recording, with the whole prompt: its ref from recordings list")
     .option("--since <time>", "recordings from this time on: 7d ago, or a date", "7d")
+    .option(
+      "--crm <tool/profile>",
+      "also show the record a note would go on in this CRM, as a deliver: crm place the rule does not have yet would choose; asks the CRM, writes nothing",
+    )
     .addOption(
       ownerOnlyOption("--draft", "with --meeting: also ask the model, which costs tokens, and show what it writes"),
     )
@@ -428,10 +433,16 @@ export const addRunCommands = (
     .action(async function (
       this: Command,
       ref: string,
-      given: { meeting?: string; since: string; draft?: boolean; yes?: boolean },
+      given: { meeting?: string; since: string; crm?: string; draft?: boolean; yes?: boolean },
     ) {
       const env = options.env()
       refuseAgent(this, env, "tests a recording rule")
+      const [crmTool, crmProfile, ...rest] = given.crm?.split("/") ?? []
+      if (given.crm !== undefined && (!crmTool || !crmProfile || rest.length))
+        throw new CliError("validation_error", "--crm takes <tool>/<profile>, such as b24/work", {
+          reason: "recordings.rule-invalid",
+          param: "--crm",
+        })
       if (given.draft && given.meeting === undefined)
         throw new CliError("validation_error", "--draft needs --meeting <id>: it asks the model about one recording", {
           reason: "recordings.rule-invalid",
@@ -445,6 +456,22 @@ export const addRunCommands = (
           const body = rule.body as RuleBody
           const writers = body.steps.map((step) => stepWriter(step, deps, app.command))
           for (const one of writers) options.diagnostic(one.says)
+          const places = [
+            ...body.deliver.filter((one): one is Extract<RuleDestination, { to: "crm" }> => one.to === "crm"),
+            ...(crmTool && crmProfile
+              ? [{ to: "crm" as const, tool: crmTool, profile: crmProfile, on: "contact" as const }]
+              : []),
+          ]
+          const lookup = crmLookupOf(deps.system, deps.env)
+          // The record each CRM place would write on, chosen as a run chooses it; nothing is sent.
+          const recordsOf = async (subject: Subject) => {
+            const found = []
+            for (const place of places) {
+              const record = await recordOf(store, place, subject, lookup)
+              found.push({ place: destinationName(place), ...record })
+            }
+            return found
+          }
           if (given.meeting === undefined) {
             const queue = await matching(deps, rule, { since: sinceOf(given.since) as number, again: true })
             const found = []
@@ -460,6 +487,7 @@ export const addRunCommands = (
                 title: one.recording.title,
                 transcript: transcriptOf(subject).text !== "",
                 tokens,
+                ...(places.length ? { crm: await recordsOf(subject) } : {}),
               })
             }
             return {
@@ -516,6 +544,7 @@ export const addRunCommands = (
             rule: rule.name,
             ref: recordingRef(recording),
             transcript: transcriptOf(subject).text !== "",
+            ...(places.length ? { crm: await recordsOf(subject) } : {}),
             steps,
             untrusted: ["steps.prompt", "steps.output"],
           }

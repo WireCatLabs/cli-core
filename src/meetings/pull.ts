@@ -98,8 +98,14 @@ export const sourceMeetingInput = (
   const keptEnd = kept?.endedAt ?? null
   const endedAt = given ?? (keptEnd !== null && keptEnd >= startedAt ? keptEnd : null)
   const count = participantsCount === null && kept ? kept.participantsCount : participantsCount
-  const metadata =
-    kept?.metadata && m.metadata ? { ...kept.metadata, ...m.metadata } : (m.metadata ?? kept?.metadata ?? null)
+  const fresh =
+    m.crmRecord === undefined
+      ? m.metadata
+      : {
+          ...(m.metadata ?? {}),
+          crmRecord: m.crmRecord && { kind: m.crmRecord.kind, externalId: m.crmRecord.externalId },
+        }
+  const metadata = kept?.metadata && fresh ? { ...kept.metadata, ...fresh } : (fresh ?? kept?.metadata ?? null)
   const meeting: MeetingInput = {
     accountId,
     externalId: m.occurrence.id,

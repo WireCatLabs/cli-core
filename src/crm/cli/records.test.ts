@@ -365,6 +365,31 @@ describe("people, organizations and users, read live", () => {
     expect((await cli("users", "list", "old")).items.map(({ id }) => id)).toEqual(["8"])
     expect((await cli("users", "show", "7")).item).toMatchObject({ email: "emma@example.com", department_ids: ["1"] })
   })
+
+  it("records find answers the records under a number from a file, with status and time, and nothing else", async () => {
+    const { cli, source } = await setup({}, { live: ["phone"] })
+    const asked: string[] = []
+    Object.assign(source, {
+      findByPhone: async (phone: string) => {
+        asked.push(phone)
+        return [
+          { kind: "lead", externalId: "31", createdAt: Date.UTC(2026, 11, 1), status: "junk" },
+          { kind: "person", externalId: "p1", createdAt: null, status: null },
+        ]
+      },
+    })
+    const file = join(mkdtempSync(join(tmpdir(), "crm-phone-")), "phone")
+    writeFileSync(file, "+15550100\n")
+    expect((await cli("records", "find", "--phone-file", file)).items).toEqual([
+      expect.objectContaining({ kind: "lead", id: "31", status: "junk", created_at: "2026-12-01T00:00:00.000Z" }),
+      { kind: "person", id: "p1", status: null, created_at: null },
+    ])
+    expect(asked).toEqual(["+15550100"])
+    writeFileSync(file, "anna")
+    await expect(cli("records", "find", "--phone-file", file)).rejects.toMatchObject({
+      details: { reason: "crm.phone-invalid" },
+    })
+  })
 })
 
 describe("people and organizations writes", () => {

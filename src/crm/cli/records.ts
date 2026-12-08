@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises"
 import { CliError, isCliError } from "@wirecat/cli-base"
 import { annotate } from "@wirecat/cli-base/commands"
 import { defineQuery, type Predicate, type QueryRegistry, queryFieldsOf } from "@wirecat/cli-base/query"
@@ -17,6 +18,7 @@ import {
   withWords,
 } from "../../cli/list-query.js"
 import { terminalAsker } from "../../cli/messenger/ask.js"
+import { readAll } from "../../cli/messenger/stdin.js"
 import type { CrmField, CrmOrganization, CrmPerson, CrmUser } from "../../domain/crm.js"
 import type { AppIdentity } from "../../ports/app.js"
 import { foldName } from "../../resolve.js"
@@ -31,7 +33,7 @@ import {
   wantedCodes,
   withCustomFields,
 } from "../query.js"
-import type { CrmLiveKind, CrmSource } from "../source.js"
+import type { CrmCandidate, CrmLiveKind, CrmSource } from "../source.js"
 import type { CrmWriteCapabilities } from "../writer.js"
 import {
   type CrmRecordInput,
@@ -45,8 +47,11 @@ import {
 import { csvFormatOption, renderCsv } from "./csv.js"
 import type { CrmRun, CrmWithin } from "./index.js"
 
-/** The kinds a CRM CLI reads live: its contacts and companies by `list`/`get`, its users by `users()`. */
-export type CrmLiveRecord = CrmLiveKind | "user"
+/**
+ * The kinds a CRM CLI reads live: its contacts and companies by `list`/`get`, its users by `users()`, and `phone`, the
+ * records under one number, by `findByPhone()`.
+ */
+export type CrmLiveRecord = CrmLiveKind | "user" | "phone"
 
 const time = v.nullable(isoTime)
 const metadata = v.optional(
@@ -378,6 +383,60 @@ export const addCrmRecordCommands = (program: Command, options: CrmRecordCommand
 
   for (const kind of ["person", "organization"] as const) if (options.live.includes(kind)) records(NOUNS[kind])
   if (options.live.includes("user")) users(program, options)
+  if (options.live.includes("phone")) byPhone(program, options)
+}
+
+export const crmCandidateSchema = v.strictObject({
+  kind: v.picklist(["lead", "deal", "person", "organization"]),
+  id: v.string(),
+  status: v.nullable(v.picklist(["open", "junk", "converted", "closed"])),
+  created_at: time,
+})
+
+const crmCandidateOf = (one: CrmCandidate): v.InferOutput<typeof crmCandidateSchema> => ({
+  kind: one.kind,
+  id: one.externalId,
+  status: one.status,
+  created_at: iso(one.createdAt),
+})
+
+/** `records find`: what a recording rule asks before it writes a note on a call; the number goes on stdin. */
+const byPhone = (program: Command, { within, example }: CrmRecordCommandOptions) => {
+  const group = annotate(program.command("records"), { effects: REMOTE_READ }).description(
+    "the CRM's leads, contacts and companies of every kind at once, read live",
+  )
+  example(
+    answerEntity(
+      annotate(group.command("find"), { effects: REMOTE_READ, offline: false }),
+      "crm_candidate",
+      crmCandidateSchema,
+    )
+      .description(
+        "the leads, contacts and companies the CRM holds under one phone number, with each one's status and when it " +
+          "was made; no names, phones or e-mails",
+      )
+      .requiredOption(
+        "--phone-file <path>",
+        "a file holding the phone number; - reads stdin, so the number is not on the command line",
+      ),
+    "records find --phone-file - --json",
+  ).action(async (opts: { phoneFile: string }, command: Command) => {
+    const phone = (
+      opts.phoneFile === "-" ? await readAll(process.stdin) : await readFile(opts.phoneFile, "utf8")
+    ).trim()
+    if (!/^\+?[\d\s().-]{5,}$/.test(phone))
+      throw new CliError("validation_error", "the phone file holds no phone number", {
+        reason: "crm.phone-invalid",
+        param: "--phone-file",
+      })
+    const path = commandPath(command)
+    await within(command, async (run) => {
+      const source = run.source()
+      if (!source.findByPhone) throw new CliError("configuration_error", "this CRM does not find records by phone")
+      const found = await source.findByPhone(phone)
+      return listOf(path, { items: found.map(crmCandidateOf), limit: Math.max(1, found.length), has_more: false })
+    })
+  })
 }
 
 /** By the CRM's id first; else the one record whose whole name is the given one, folded. */

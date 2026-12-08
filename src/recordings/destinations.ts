@@ -5,11 +5,14 @@ import { errorLineOf } from "../background/deliver.js"
 import { findProgram } from "../background/schedules.js"
 import { type ServerSystem, TIMED_OUT } from "../background/system.js"
 import { wallClock } from "../cli/local-times.js"
+import type { CrmCandidate } from "../crm/index.js"
+import type { MeetingCrmRecord, Metadata } from "../meetings/index.js"
 import { withoutProfileOf } from "../ports/wirecat-tools.js"
 import type { RecordingOutcome, StoredRecording } from "../store/sqlite/recording-outcomes.js"
 import type { MessageStore } from "../store/store.js"
+import type { AccountKey } from "../store/types.js"
 import { recordingRef } from "./failures.js"
-import type { Subject } from "./recording-view.js"
+import { type Subject, transcriptOf } from "./recording-view.js"
 import { destinationName, type RuleBody, type RuleDestination } from "./rule.js"
 import type { StepOutput } from "./steps.js"
 
@@ -24,6 +27,8 @@ export type Write = { what: string; text: string; edited?: true } & (
       profile: string
       kind: "comment" | "task"
       subject: string
+      /** Which rule chose the record, for the run log. */
+      by?: string
       title?: string
       due?: string
     }
@@ -67,35 +72,217 @@ const dayOf = ({ recording }: Subject) =>
 const titleOf = (subject: Subject) =>
   `${dayOf(subject)} ${subject.client?.name ?? subject.recording.title ?? subject.client?.phone ?? subject.source.tool}`
 
-/** The CRM records a recording goes on: its client's one contact there, and that contact's one open deal. */
-const subjectsOf = async (
+/** A record found under the call's number, as the run log keeps it on a skip. */
+export interface Candidate {
+  kind: CrmCandidate["kind"]
+  id: string
+  status: CrmCandidate["status"]
+  created_at: string | null
+}
+
+/** What a CRM's `records find` answered for one number: its records, or that the installed CLI has no such command. */
+export type Looked = { found: CrmCandidate[] } | { missing: true } | { failed: Skip }
+
+/** Asks a CRM's CLI for the records under a phone number; the runner asks once a run for each number. */
+export type CrmLookup = (tool: string, profile: string, phone: string) => Promise<Looked>
+
+/** The record a note goes on, and which rule chose it, as the run log says. */
+export interface Chosen {
+  subject: string
+  by: string
+}
+
+/** A lead made later than this after the call is another enquiry, not the one the call was about. */
+const LEAD_AFTER_CALL_MS = 3_600_000
+
+const subjectOfRecord = (kind: "lead" | "deal" | "person" | "organization", id: string) => `${kind}:crm:${id}`
+
+/**
+ * The record among the candidates a note goes on, never a guess (owner's rule, 2026-12-08): the latest open lead made
+ * before the call's start plus an hour; else the one contact; else none, `ambiguous`, or `no CRM record`.
+ */
+export const chosenRecord = (
+  candidates: readonly CrmCandidate[],
+  startedAt: number,
+): Chosen | { none: "ambiguous" | "no CRM record" } => {
+  const leads = candidates
+    .filter((one) => one.kind === "lead" && one.status === "open")
+    .filter((one) => one.createdAt !== null && one.createdAt <= startedAt + LEAD_AFTER_CALL_MS)
+    .sort((a, b) => (b.createdAt as number) - (a.createdAt as number))
+  const [lead] = leads
+  if (lead) return { subject: subjectOfRecord("lead", lead.externalId), by: "the latest open lead under the number" }
+  const contacts = candidates.filter((one) => one.kind === "person")
+  const [contact] = contacts
+  if (contact && contacts.length === 1)
+    return { subject: subjectOfRecord("person", contact.externalId), by: "the one contact under the number" }
+  return { none: candidates.length ? "ambiguous" : "no CRM record" }
+}
+
+const candidateOf = (one: CrmCandidate): Candidate => ({
+  kind: one.kind,
+  id: one.externalId,
+  status: one.status,
+  created_at: one.createdAt === null ? null : new Date(one.createdAt).toISOString(),
+})
+
+/** The record the call's own source bound it to, as `SourceMeeting.crmRecord` saved it in the metadata. */
+export const crmRecordOf = (metadata: Metadata): MeetingCrmRecord | undefined => {
+  const found = metadata?.crmRecord as { kind?: unknown; externalId?: unknown } | null | undefined
+  if (!found || typeof found.externalId !== "string" || !found.externalId) return undefined
+  return found.kind === "lead" || found.kind === "deal" || found.kind === "person"
+    ? { kind: found.kind, externalId: found.externalId }
+    : undefined
+}
+
+/** The client's one contact in WireCat's copy: what an older CRM CLI without `records find` leaves to go on. */
+const copiedContact = async (
   store: MessageStore,
-  destination: Extract<RuleDestination, { to: "crm" }>,
+  account: AccountKey,
+  { tool, profile }: { tool: string; profile: string },
   { client }: Subject,
-): Promise<string[] | Skip> => {
-  const { tool, profile } = destination
-  const account = (await store.accounts.profiles())[tool]?.[profile]
-  if (!account)
-    return { why: `${tool} has no profile "${profile}" in WireCat any more`, fix: `${tool} ${profile} session start` }
+): Promise<Chosen | Skip> => {
   const people = `${tool} ${profile} people list`
-  if (!client) return { why: "WireCat does not know who the client is", fix: people }
-  if (client.personId === null) return { why: `the client is not linked to a person in ${tool}`, fix: people }
-  const person = `person:${client.personId}`
-  const contacts = await store.crm.externalIdsOf(account, person)
+  const missing = `the installed ${tool} cannot find records by phone, so only the client's one contact in WireCat's copy was looked for`
+  if (!client) return { why: `${missing}, and WireCat does not know who the client is`, fix: `${tool} upgrade` }
+  if (client.personId === null)
+    return { why: `${missing}, and the client is not linked to a person in ${tool}`, fix: `${tool} upgrade` }
+  const contacts = await store.crm.externalIdsOf(account, `person:${client.personId}`)
   const [contact] = contacts
   if (!contact || contacts.length > 1)
     return {
       why: contact
-        ? `the client has ${contacts.length} contacts in ${tool} ${profile}`
-        : `the client has no contact in ${tool} ${profile}`,
-      fix: contact ? people : `${tool} ${profile} sync`,
+        ? `${missing}, and the client has ${contacts.length} contacts in ${tool} ${profile}`
+        : `${missing}, and the client has no contact in ${tool} ${profile}`,
+      fix: contact ? people : `${tool} upgrade`,
     }
-  const found = [`person:crm:${contact}`]
-  if (destination.on === "contact+deal") {
-    const { items } = await store.deals.list({ account, person, status: "open", limit: 2 })
-    if (items.length === 1 && items[0]) found.push(items[0].ref)
+  return { subject: subjectOfRecord("person", contact), by: `the client's one contact in WireCat's copy; ${missing}` }
+}
+
+/**
+ * The CRM record a recording goes on: the one its own source bound the call to; else one chosen among the records
+ * under the client's number (`chosenRecord`). A skip keeps the candidates, so the owner sees what was found.
+ */
+export const recordOf = async (
+  store: MessageStore,
+  destination: Extract<RuleDestination, { to: "crm" }>,
+  subject: Subject,
+  lookup: CrmLookup,
+): Promise<(Chosen & { deal?: string }) | (Skip & { candidates?: Candidate[] })> => {
+  const { tool, profile } = destination
+  const profiles = await store.accounts.profiles()
+  const account = profiles[tool]?.[profile]
+  if (!account)
+    return { why: `${tool} has no profile "${profile}" in WireCat any more`, fix: `${tool} ${profile} session start` }
+  const { source, recording, details, client } = subject
+  const from = profiles[source.tool]?.[source.profile]
+  const bound = crmRecordOf(details.meeting.metadata)
+  // A binding names a record of the source's own CRM, so it holds only when the note goes to that same account.
+  if (bound && from?.provider === account.provider && from.account === account.account)
+    return {
+      subject: subjectOfRecord(bound.kind, bound.externalId),
+      by: `the call's own binding in ${source.tool} ${source.profile}`,
+    }
+  const phone = recording.clientPhone ?? client?.phone ?? null
+  if (!phone)
+    return {
+      why: "no CRM record: the call has no client number to look one up by",
+      fix: `bind the call to a record in ${tool}`,
+    }
+  const looked = await lookup(tool, profile, phone)
+  if ("failed" in looked) return looked.failed
+  const chosen = "missing" in looked ? await copiedContact(store, account, destination, subject) : undefined
+  if (chosen) return withDeal(store, account, destination, subject, chosen)
+  const found = (looked as { found: CrmCandidate[] }).found
+  const picked = chosenRecord(found, recording.startedAt ?? recording.createdAt)
+  if ("subject" in picked) return withDeal(store, account, destination, subject, picked)
+  return picked.none === "ambiguous"
+    ? {
+        why: `ambiguous: ${found.length === 1 ? "1 record" : `${found.length} records`} under the call's number, and none is an open lead made by an hour after the call or the only contact`,
+        fix: `bind the call to one of them in ${tool}, then run the rule again for this recording`,
+        candidates: found.map(candidateOf),
+      }
+    : {
+        why: `no CRM record: ${tool} ${profile} has no lead, contact or company under the call's number`,
+        fix: `add the client to ${tool}, or bind the call to a record there`,
+        candidates: [],
+      }
+}
+
+/** With `on: contact+deal`, a contact's one open deal in WireCat's copy gets the note too; a lead has no deal. */
+const withDeal = async (
+  store: MessageStore,
+  account: AccountKey,
+  destination: Extract<RuleDestination, { to: "crm" }>,
+  { client }: Subject,
+  chosen: Chosen | Skip,
+): Promise<(Chosen & { deal?: string }) | Skip> => {
+  if (!("subject" in chosen) || destination.on !== "contact+deal" || !chosen.subject.startsWith("person:crm:"))
+    return chosen
+  if (client?.personId == null) return chosen
+  const person = `person:${client.personId}`
+  const contacts = await store.crm.externalIdsOf(account, person)
+  if (!contacts.includes(chosen.subject.slice("person:crm:".length))) return chosen
+  const { items } = await store.deals.list({ account, person, status: "open", limit: 2 })
+  return items.length === 1 && items[0] ? { ...chosen, deal: items[0].ref } : chosen
+}
+
+/** How a time reads in a note's first line: `7 декабря, 14:05 МСК` or `December 7, 14:05 MSK`. */
+const OFFSET = /^GMT(?:([+-])(\d{1,2})(?::?(\d{2}))?)?$/
+
+const offsetMinutes = (zone: string, at: number): number => {
+  const name = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "longOffset" })
+    .formatToParts(at)
+    .find((part) => part.type === "timeZoneName")?.value
+  const [, sign, hours = "0", minutes = "0"] = OFFSET.exec(name ?? "GMT") ?? []
+  return (sign === "-" ? -1 : 1) * (Number(hours) * 60 + Number(minutes))
+}
+
+const usableZone = (zone: string | null | undefined): string | undefined => {
+  if (!zone) return undefined
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: zone })
+    return zone
+  } catch {
+    return undefined
   }
-  return found
+}
+
+/** Moscow time has its own name in Russian business: a client's portal in Russia reads `МСК`, not `UTC+3`. */
+const zoneLabel = (minutes: number, russian: boolean) => {
+  if (minutes === 180) return russian ? "МСК" : "MSK"
+  if (minutes === 0) return "UTC"
+  const hours = Math.trunc(Math.abs(minutes) / 60)
+  const rest = Math.abs(minutes) % 60
+  return `UTC${minutes < 0 ? "-" : "+"}${hours}${rest ? `:${String(rest).padStart(2, "0")}` : ""}`
+}
+
+/**
+ * A CRM note's first line, so a manager who opens the record sees which call it is about: when it was, in the
+ * call's own zone (the portal's for Bitrix24) or else this computer's, and who took it.
+ */
+export const noteHeader = (subject: Subject, language: string): string => {
+  const { recording, details } = subject
+  const russian = language === "ru"
+  const at = recording.startedAt ?? recording.createdAt
+  const zone = usableZone(details.meeting.timezone) ?? timezoneOf()
+  const minutes = offsetMinutes(zone, at)
+  const wall = new Date(at + minutes * 60_000)
+  const day = new Intl.DateTimeFormat(russian ? "ru" : "en", { day: "numeric", month: "long", timeZone: "UTC" }).format(
+    wall,
+  )
+  const time = `${String(wall.getUTCHours()).padStart(2, "0")}:${String(wall.getUTCMinutes()).padStart(2, "0")}`
+  const manager =
+    details.meeting.manager?.name ?? details.participants.find((one) => one.role === "manager")?.displayName
+  const by = manager ? ` (${manager})` : ""
+  const call = recording.direction !== null || recording.clientPhone !== null
+  return russian
+    ? `Заметка по ${call ? "звонку" : "встрече"} ${day}, ${time} ${zoneLabel(minutes, true)}${by}, WireCat:`
+    : `Note on the ${call ? "call" : "meeting"} of ${day}, ${time} ${zoneLabel(minutes, false)}${by}, WireCat:`
+}
+
+const noteLanguage = (body: RuleBody, subject: Subject) => {
+  const wanted = body.language ?? "call"
+  return wanted === "call" ? (transcriptOf(subject).language ?? "en").slice(0, 2) : wanted
 }
 
 /** Every write one destination needs, or why it gets none. Writes nothing itself. */
@@ -105,6 +292,7 @@ export const planned = async (
   destination: RuleDestination,
   subject: Subject,
   outputs: Record<string, StepOutput>,
+  lookup: CrmLookup,
 ): Promise<Write[] | Skip> => {
   const name = destinationName(destination)
   if (destination.to === "wirecat") return []
@@ -126,11 +314,13 @@ export const planned = async (
       },
     ]
   const { tool, profile } = destination
-  const subjects = await subjectsOf(store, destination, subject)
-  if (!Array.isArray(subjects)) return subjects
+  const record = await recordOf(store, destination, subject, lookup)
+  if (!("subject" in record)) return record
+  const subjects = [record.subject, ...(record.deal ? [record.deal] : [])]
   const comment = destination.comment === undefined ? undefined : outputs[destination.comment]
   const tasks = destination.tasks === undefined ? undefined : outputs[destination.tasks]
   const on = subjects.at(-1) as string
+  const header = comment ? noteHeader(subject, noteLanguage(rule.body, subject)) : ""
   return [
     // One write for each record: amoCRM and Attio take a single subject.
     ...(comment
@@ -141,7 +331,8 @@ export const planned = async (
           profile,
           kind: "comment" as const,
           subject: one,
-          text: `${textOf(comment)}\n\nWireCat, ${rule.name}`,
+          by: index === 0 ? record.by : "the contact's one open deal in WireCat's copy",
+          text: `${header}\n\n${textOf(comment)}`,
         }))
       : []),
     ...(tasks?.shape === "tasks"
@@ -152,6 +343,7 @@ export const planned = async (
           profile,
           kind: "task" as const,
           subject: on,
+          by: subjects.length > 1 ? "the contact's one open deal in WireCat's copy" : record.by,
           title: task.title,
           text: "",
           ...(task.due && /^\d{4}-\d{2}-\d{2}$/.test(task.due) ? { due: task.due } : {}),
@@ -269,6 +461,78 @@ export const activityCreateOf = async (
     }
   } catch {
     return undefined
+  }
+}
+
+const LOOKUP_TIMEOUT_MS = 60_000
+const KINDS = new Set(["lead", "deal", "person", "organization"])
+const STATUSES = new Set(["open", "junk", "converted", "closed"])
+
+const candidatesIn = (stdout: string): CrmCandidate[] | undefined => {
+  try {
+    const { items } = JSON.parse(stdout) as { items?: unknown }
+    if (!Array.isArray(items)) return undefined
+    return items.flatMap((one: { kind?: unknown; id?: unknown; status?: unknown; created_at?: unknown }) => {
+      if (typeof one?.kind !== "string" || !KINDS.has(one.kind) || typeof one.id !== "string") return []
+      const created = typeof one.created_at === "string" ? Date.parse(one.created_at) : Number.NaN
+      return [
+        {
+          kind: one.kind as CrmCandidate["kind"],
+          externalId: one.id,
+          createdAt: Number.isNaN(created) ? null : created,
+          status:
+            typeof one.status === "string" && STATUSES.has(one.status) ? (one.status as CrmCandidate["status"]) : null,
+        },
+      ]
+    })
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Asks the CRM's CLI for the records under a number with `records find`, the number on stdin; each number once for
+ * the lookup's life, since a CRM limits its requests a day. An older CLI without the command answers `missing`.
+ */
+export const crmLookupOf = (system: ServerSystem, env: NodeJS.ProcessEnv): CrmLookup => {
+  const asked = new Map<string, Promise<Looked>>()
+  const ask = async (tool: string, profile: string, phone: string): Promise<Looked> => {
+    const program = findProgram(tool, env, system.platform)
+    if (!program)
+      return {
+        failed: { why: `${tool} is not installed, or not on PATH`, fix: `install ${tool}, then run the rule again` },
+      }
+    const ran = await system.run(
+      [program, profile, "records", "find", "--phone-file", "-", "--json"],
+      withoutProfileOf(env, tool),
+      {
+        timeoutMs: LOOKUP_TIMEOUT_MS,
+        input: phone,
+      },
+    )
+    if (ran.code === 0) {
+      const found = candidatesIn(ran.stdout)
+      if (found) return { found }
+    }
+    const error = errorLineOf(ran.stderr)
+    if (error?.message.startsWith("unknown command 'records'")) return { missing: true }
+    return {
+      failed: {
+        why: `${tool} ${profile} could not look up the call's number: ${
+          ran.code === TIMED_OUT ? "no answer in a minute" : error?.message || `it ended with code ${ran.code}`
+        }`,
+        fix: `${tool} ${profile} session status --check`,
+      },
+    }
+  }
+  return (tool, profile, phone) => {
+    const key = JSON.stringify([tool, profile, phone])
+    let found = asked.get(key)
+    if (!found) {
+      found = ask(tool, profile, phone)
+      asked.set(key, found)
+    }
+    return found
   }
 }
 
