@@ -133,6 +133,7 @@ headings.
 | `crm.self-from-sync` | `validation_error` | only a sync records whose CRM copy it is; config unset hands the copy to the next sync |  |
 | `crm.stage-history-failed` | `validation_error` | the CRM's stage history could not be read; stage tasks wait for the next sync |  |
 | `crm.stage-unknown` | `validation_error` | a CRM item stands in a stage the store does not hold; it was not kept |  |
+| `crm.target-invalid` | `validation_error` | records lookup --target takes lead:crm:<id>, deal:crm:<id> or person:crm:<id> |  |
 | `crm.unassigned-dropped` | `validation_error` | the CRM does not let this sign-in choose a user in unassigned; that user's deals are not copied |  |
 | `crm.unlisted-held` | `validation_error` | a list of every id would mark most of a kind deleted, or the sign-in read only part; nothing was |  |
 | `crm.write-unsupported` | `validation_error` | the CRM does not take this write, or does not recognise a repeated one |  |

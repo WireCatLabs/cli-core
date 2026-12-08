@@ -229,9 +229,10 @@ export interface CrmSource {
   /**
    * The records the CRM holds under one phone number, read live: facts only, never a choice. The recordings rule's
    * `deliver: crm` picks among them in cli-core (`chosenRecord`), so every CRM is chosen from alike. A lead the CRM
-   * converted also brings the deal and contact it became, which the number need not be on.
+   * converted also brings the deal and contact it became, which the number need not be on. `also`, such as the record
+   * a call is bound to, is answered too when it exists.
    */
-  findByPhone?(phone: string, context?: CrmCallContext): Promise<CrmCandidate[]>
+  findByPhone?(phone: string, context?: CrmCallContext, also?: CrmRecordRef): Promise<CrmCandidate[]>
 }
 
 /**
@@ -239,6 +240,12 @@ export interface CrmSource {
  * whatever the CRM calls it. Null for a contact or company.
  */
 export type CrmCandidateStatus = "open" | "closed"
+
+/** A lead, deal or contact by the CRM's id. */
+export interface CrmRecordRef {
+  kind: "lead" | "deal" | "person"
+  externalId: string
+}
 
 /** One record a phone number belongs to. */
 export interface CrmCandidate {

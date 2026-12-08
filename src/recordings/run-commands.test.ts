@@ -1142,15 +1142,19 @@ describe("deliveries", () => {
       deliver: [{ to: "crm", tool: "b24", profile: "work", comment: "summary" }],
     })
     machine.answer = done
-    machine.find = () =>
-      found([
+    const asked: string[][] = []
+    machine.find = (argv) => {
+      asked.push(argv)
+      return found([
         { kind: "lead", id: "78", status: "open", created_at: new Date(START).toISOString() },
         { kind: "person", id: "501", status: null, created_at: null },
       ])
+    }
     await call("a", { meeting: { metadata: { crmRecord: { kind: "lead", externalId: "77" } }, timezone: "Etc/GMT-3" } })
 
     await run("rules", "run")
     expect(looked).toEqual(["+15550100"])
+    expect(asked[0]?.slice(2)).toEqual(["records", "lookup", "--file", "-", "--target", "lead:crm:77", "--json"])
     expect(ran.map((argv) => argv[5])).toEqual(["--subject=lead:crm:77"])
     expect(fed[0]).toMatch(/^Заметка по звонку 3 декабря, 23:40 МСК, WireCat:\n\n\S/)
   })

@@ -64,7 +64,7 @@ describe("chosenRecord", () => {
     createdAt: hours === undefined ? null : START + hours * HOUR,
   })
   const pick = (found: CrmCandidate[], bound?: { kind: "lead" | "deal" | "person"; externalId: string }) => {
-    const chosen = chosenRecord(found, START, bound)
+    const chosen = chosenRecord(found, START, bound && { ...bound, by: "the call's own binding" })
     return chosen && `${chosen.subject} ${chosen.level}`
   }
 
@@ -102,5 +102,11 @@ describe("chosenRecord", () => {
   it("places a bound record the lookup did not return as an open one of its kind", () => {
     expect(pick([one("lead", "10", "open", -1)], { kind: "deal", externalId: "77" })).toBe("deal:crm:77 open deal")
     expect(pick([], { kind: "person", externalId: "501" })).toBe("person:crm:501 contact")
+  })
+
+  it("keeps a bound lead made over an hour after the call, and a bound closed record at its closed level", () => {
+    expect(pick([one("lead", "12", "open", 2)], { kind: "lead", externalId: "12" })).toBe("lead:crm:12 open lead")
+    const closed = [one("deal", "30", "closed", -5), one("person", "31", null)]
+    expect(pick(closed, { kind: "deal", externalId: "30" })).toBe("person:crm:31 contact")
   })
 })

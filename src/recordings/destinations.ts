@@ -91,7 +91,7 @@ export interface Candidate {
 export type Looked = { found: CrmCandidate[] } | { missing: true } | { failed: Skip }
 
 /** Asks a CRM's CLI for the records under a phone number; the runner asks once a run for each number. */
-export type CrmLookup = (tool: string, profile: string, phone: string) => Promise<Looked>
+export type CrmLookup = (tool: string, profile: string, phone: string, bound?: string) => Promise<Looked>
 
 /**
  * The record a note goes on, which rule chose it and its level, and the other records it could have gone on: the run
@@ -109,14 +109,15 @@ const LEAD_AFTER_CALL_MS = 3_600_000
 
 const subjectOfRecord = (kind: "lead" | "deal" | "person" | "organization", id: string) => `${kind}:crm:${id}`
 
-const levelOf = (one: CrmCandidate, startedAt: number): RecordLevel | undefined => {
+const levelOf = (one: CrmCandidate, startedAt: number, bound: boolean): RecordLevel | undefined => {
   if (one.kind === "person") return "contact"
-  // A bound record the lookup did not return has no status, and counts as open: the CRM bound the call to it.
+  // A bound record the CRM did not answer for has no status, and counts as open: the CRM bound the call to it.
   const open = one.status !== "closed"
   if (one.kind === "deal") return open ? "open deal" : "closed deal"
   if (one.kind !== "lead") return undefined
   if (!open) return "closed lead"
-  return one.createdAt === null || one.createdAt <= startedAt + LEAD_AFTER_CALL_MS ? "open lead" : undefined
+  const early = one.createdAt === null || one.createdAt <= startedAt + LEAD_AFTER_CALL_MS
+  return bound || early ? "open lead" : undefined
 }
 
 /**
@@ -126,7 +127,7 @@ const levelOf = (one: CrmCandidate, startedAt: number): RecordLevel | undefined 
 export const chosenRecord = (
   found: readonly CrmCandidate[],
   startedAt: number,
-  bound?: MeetingCrmRecord,
+  bound?: MeetingCrmRecord & { by: string },
 ): Chosen | undefined => {
   const isBound = (one: CrmCandidate) => one.kind === bound?.kind && one.externalId === bound.externalId
   const all =
@@ -135,7 +136,7 @@ export const chosenRecord = (
       : found
   const ranked = all
     .flatMap((one) => {
-      const level = levelOf(one, startedAt)
+      const level = levelOf(one, startedAt, isBound(one))
       return level ? [{ one, level }] : []
     })
     .sort(
@@ -148,7 +149,7 @@ export const chosenRecord = (
   if (!first) return undefined
   return {
     subject: subjectOfRecord(first.one.kind, first.one.externalId),
-    by: isBound(first.one) ? "the call's own binding" : `the newest ${first.level} under the call's number`,
+    by: bound && isBound(first.one) ? bound.by : `the newest ${first.level} under the call's number`,
     level: first.level,
     others: rest.map(({ one, level }) => ({ kind: one.kind, id: one.externalId, level })),
   }
@@ -209,17 +210,21 @@ export const recordOf = async (
   const { source, recording, details, client } = subject
   const from = profiles[source.tool]?.[source.profile]
   // A binding names a record of the source's own CRM, so it holds only when the note goes to that same account.
-  const bound =
+  const binding =
     from?.provider === account.provider && from.account === account.account
       ? crmRecordOf(details.meeting.metadata)
       : undefined
+  const bound = binding && { ...binding, by: `the call's own binding in ${source.tool} ${source.profile}` }
   const startedAt = recording.startedAt ?? recording.createdAt
+  const phone = recording.clientPhone ?? client?.phone ?? null
   const none = {
-    why: `no CRM record: ${tool} ${profile} has no lead, deal or contact under the call's number, and the call is bound to none`,
+    why: phone
+      ? `no CRM record: ${tool} ${profile} has no lead, deal or contact under the call's number, and the call is bound to none`
+      : "no CRM record: the call has no client number to look one up by, and is bound to none",
     fix: `add the client to ${tool}, or bind the call to a record there`,
   }
-  const phone = recording.clientPhone ?? client?.phone ?? null
-  const looked: Looked = phone ? await lookup(tool, profile, phone) : { found: [] }
+  const target = binding && subjectOfRecord(binding.kind, binding.externalId)
+  const looked: Looked = phone ? await lookup(tool, profile, phone, target) : { found: [] }
   if ("failed" in looked) return looked.failed
   const chosen =
     "missing" in looked && !bound
@@ -343,7 +348,7 @@ export const planned = async (
   const subjects = [record.subject, ...(record.deal ? [record.deal] : [])]
   const on = subjects.at(-1) as string
   const { by, level, others } = record
-  const choice = { by, ...(level ? { level } : {}), ...(others?.length ? { others } : {}) }
+  const choice = { by, ...(level ? { level } : {}), ...(others ? { others } : {}) }
   const header = comment ? noteHeader(subject, noteLanguage(rule.body, subject)) : ""
   return [
     // One write for each record: amoCRM and Attio take a single subject.
@@ -515,11 +520,13 @@ const candidatesIn = (stdout: string): CrmCandidate[] | undefined => {
 
 /**
  * Asks the CRM's CLI for the records under a number with `records lookup`, the number on stdin; each number once for
- * the lookup's life, since a CRM limits its requests a day. An older CLI without the command answers `missing`.
+ * the lookup's life, since a CRM limits its requests a day. `bound`, the call's own record as `deal:crm:<id>`, is
+ * answered too: a number need not lead to it, and its level needs its status. An older CLI without the command, or
+ * without `--target`, answers `missing`.
  */
 export const crmLookupOf = (system: ServerSystem, env: NodeJS.ProcessEnv): CrmLookup => {
   const asked = new Map<string, Promise<Looked>>()
-  const ask = async (tool: string, profile: string, phone: string): Promise<Looked> => {
+  const ask = async (tool: string, profile: string, phone: string, bound?: string): Promise<Looked> => {
     const program = findProgram(tool, env, system.platform)
     if (!program)
       return {
@@ -530,7 +537,7 @@ export const crmLookupOf = (system: ServerSystem, env: NodeJS.ProcessEnv): CrmLo
         },
       }
     const ran = await system.run(
-      [program, profile, "records", "lookup", "--file", "-", "--json"],
+      [program, profile, "records", "lookup", "--file", "-", ...(bound ? ["--target", bound] : []), "--json"],
       withoutProfileOf(env, tool),
       {
         timeoutMs: LOOKUP_TIMEOUT_MS,
@@ -542,7 +549,7 @@ export const crmLookupOf = (system: ServerSystem, env: NodeJS.ProcessEnv): CrmLo
       if (found) return { found }
     }
     const error = errorLineOf(ran.stderr)
-    if (/^unknown command '(records|lookup)'/.test(error?.message ?? "")) return { missing: true }
+    if (/^unknown (command '(records|lookup)'|option '--target')/.test(error?.message ?? "")) return { missing: true }
     return {
       failed: {
         why: `${tool} ${profile} could not look up the call's number: ${
@@ -553,11 +560,11 @@ export const crmLookupOf = (system: ServerSystem, env: NodeJS.ProcessEnv): CrmLo
       },
     }
   }
-  return (tool, profile, phone) => {
-    const key = JSON.stringify([tool, profile, phone])
+  return (tool, profile, phone, bound) => {
+    const key = JSON.stringify([tool, profile, phone, bound])
     let found = asked.get(key)
     if (!found) {
-      found = ask(tool, profile, phone)
+      found = ask(tool, profile, phone, bound)
       asked.set(key, found)
     }
     return found

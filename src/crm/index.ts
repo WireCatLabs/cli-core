@@ -62,6 +62,7 @@ export {
   type CrmLiveQuery,
   type CrmOpenableFile,
   type CrmPage,
+  type CrmRecordRef,
   type CrmSource,
   type CrmSourceTraits,
 } from "./source.js"
