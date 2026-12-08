@@ -84,6 +84,12 @@ const refuseEmpty = (password: string) => {
   if (password.length === 0) throw new CliError("validation_error", "the password is empty")
 }
 
+/** A folder in place of the file would fail inside the reader, as a bug rather than as the caller's mistake. */
+export const refuseNoFile = (path: string): void => {
+  if (!existsSync(path)) throw new CliError("not_found", `no file at ${path}`)
+  if (!statSync(path).isFile()) throw new CliError("validation_error", `${path} is not a file`)
+}
+
 /** Whether the file starts as a sealed file does. */
 export const isSealed = (path: string): boolean => {
   const fd = openSync(path, "r")

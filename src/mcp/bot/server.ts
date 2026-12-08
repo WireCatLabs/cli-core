@@ -30,7 +30,7 @@ export interface BotServerOptions {
   bot: BotMessenger
   /** The CLI's `run` and whole command tree; bot commands and bot-scoped configuration are discoverable. */
   program: AgentProgram
-  settings: Pick<Settings, "profile" | "permissions" | "readOtherBots">
+  settings: Pick<Settings, "profile" | "permissions" | "readOtherBots"> & Partial<Pick<Settings, "permissionSources">>
   /** The levels in force now, read before every call; `settings.permissions` when unset. */
   levels?: () => Readonly<Record<PermissionKey, Level>>
   /** The key a CLI's own bot command is guarded by, from its full path, when `keyForCommand` does not know it. */
@@ -115,6 +115,8 @@ export const createBotServer = (options: BotServerOptions) => {
               readOnly: readOnlyLockOf(bot.app, env) !== undefined,
               env,
               levels,
+              command,
+              permissionSources: () => settings.permissionSources ?? {},
               ...(options.keyOf ? { keyOf: options.keyOf } : {}),
               authority,
               ...(options.fetches ? { fetches: options.fetches } : {}),

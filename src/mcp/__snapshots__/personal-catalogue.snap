@@ -195,7 +195,6 @@ write contacts remove
 write contacts rename
 write contacts sync
 write contacts unblock
-write contacts unlink
 write conversations consents remove
 write conversations embed
 write conversations embeddings clear

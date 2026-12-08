@@ -21,8 +21,10 @@ export const statsTools = (messenger: Messenger): Record<string, AnyTool> => ({
       "No image file is written and no messenger connection is opened.",
     input: v.object({
       chat: chatOf(messenger),
-      chart_kind: v.optional(v.picklist(CHART_KINDS)),
-      by: v.optional(v.picklist(["day", "week"])),
+      chart_kind: v.optional(
+        v.pipe(v.picklist(CHART_KINDS), v.description("what to draw: messages, active authors; default: messages")),
+      ),
+      by: v.optional(v.pipe(v.picklist(["day", "week"]), v.description("one point per day or week; default: day"))),
       since_time: v.optional(v.pipe(v.string(), v.description("an ISO 8601 time, or 2h / 1d ago"))),
       timezone: v.optional(v.pipe(v.string(), v.description("the IANA timezone for calendar days"))),
       format: v.optional(v.pipe(v.picklist(["json", "png"]), v.description("JSON by default; png adds image content"))),

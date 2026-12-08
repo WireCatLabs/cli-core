@@ -19,6 +19,7 @@ import { itemOf, renderAnswer } from "../envelope.js"
 import { takesRefAt } from "../mcp-marks.js"
 import { MCP_HTTP_DEFAULT_PORT, mcpServerCommand } from "../mcp-server-command.js"
 import { rootOf } from "../profile.js"
+import { servingLock } from "../relay-route.js"
 import { type GlobalFlags, NoProfileHere, namedProfile, type ResolveOptions, type Settings } from "../settings.js"
 import { nextStep } from "../steps.js"
 import { upkeepCommand } from "../upkeep.js"
@@ -174,10 +175,13 @@ export interface McpHost {
   signedIn: (self: Command, profile: string, env: NodeJS.ProcessEnv) => boolean | undefined
   /** A profile that is a bot, or not signed in here; the server of several profiles leaves bots out. */
   profileState?: Messenger["profileState"]
+  /** `exclusive`: the account takes one connection, so an HTTP server never opens a second beside serve. */
+  connection?: Messenger["connection"]
 }
 
 const messengerHost = (messenger: Messenger): McpHost => ({
   app: messenger.app,
+  ...(messenger.connection ? { connection: messenger.connection } : {}),
   name: messenger.name ?? messenger.app.command,
   resolveSettings: messenger.resolveSettings,
   ...(messenger.profileState ? { profileState: messenger.profileState } : {}),
@@ -250,6 +254,15 @@ export const mcpGroup = upkeepCommand((host: McpHost): Command => {
         if ("set" in served) return serveProfiles(this, context, host, flags, served.set)
         const { profile } = served
         if (flags.http) {
+          const held = host.connection === "exclusive" ? servingLock(app, profile, context.env) : undefined
+          if (held)
+            throw new CliError(
+              "conflict",
+              `${app.command} ${profile} serve (PID ${held.pid}) holds the account's one connection, and ${host.name} ` +
+                `drops one of two — stop it first (\`${app.command} ${profile} server stop\`), or connect the client ` +
+                `over stdio (\`${app.command} ${profile} mcp serve\`), which runs on serve's connection`,
+              { sent: false },
+            )
           const publicUrl = publicUrlOf(flags.publicUrl, {
             missing: "--http",
             reaches: `the browser apps reach ${app.command}`,

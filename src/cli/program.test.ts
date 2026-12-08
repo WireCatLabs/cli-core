@@ -1134,7 +1134,8 @@ describe("the runner's configuration seam", () => {
       }
       const code = await run(["--timeout", "1s", "--quiet", resource, "show"], provider, { env, streams, tty: false })
       expect(code).toBe(2)
-      expect(scopes).toEqual([resource === "bot" ? "bot" : "personal"])
+      // The level check before the run reads the same scope as the failure's record.
+      expect(new Set(scopes)).toEqual(new Set([resource === "bot" ? "bot" : "personal"]))
       const runs = listRuns(join(state, "runs"))
       expect(runs).toHaveLength(resource === "bot" ? 1 : 0)
       if (resource === "bot")

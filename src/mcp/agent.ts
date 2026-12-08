@@ -11,7 +11,12 @@ import { queryDescription } from "@wirecat/cli-base/query"
 import { type ErrorObject, writes } from "@wirecat/cli-base/standards"
 import { VOCABULARY } from "@wirecat/cli-base/standards/tables"
 import * as v from "valibot"
-import { type CommandAvailability, commandAvailability } from "../cli/command-availability.js"
+import {
+  availabilityRefusal,
+  type CommandAvailability,
+  commandAvailability,
+  judgeCommand,
+} from "../cli/command-availability.js"
 import { changesMessenger } from "../cli/effects.js"
 import { QUERY_ARGUMENT } from "../cli/list-query.js"
 import type { CommandPermissions } from "../cli/permission-keys.js"
@@ -42,6 +47,10 @@ export interface AgentContext {
   env?: NodeJS.ProcessEnv
   /** The levels in force now, this server's stricter ones included; read on every call. */
   levels?: () => Readonly<Record<PermissionKey, Level>>
+  /** The CLI's command word, `tg`: with it a refusal carries the terminal's fix line. */
+  command?: string
+  /** Where each of `levels` came from, as a refusal names it: `config file`, `--permission`. */
+  permissionSources?: () => Readonly<Record<PermissionKey, string>>
   /** This server's own stricter levels, `key=level`, which the command's guard applies too. */
   overrides?: readonly string[]
   /** The key a CLI's own command is checked against, when `keyForCommand` does not know it. */
@@ -62,6 +71,8 @@ export interface AgentContext {
   environment?: Readonly<Record<string, unknown>>
   /** Who made the call (`callerOf`); the run records it rather than this server's environment. */
   caller?: RunCaller
+  /** The server's profile came from the first word: a missing sign-in may be a typo (`AgentRun.typedProfile`). */
+  typedProfile?: boolean
   /** The caller's cancellation: a run that is not cooperative stops on it, as it does on a terminal's Ctrl-C. */
   signal?: AbortSignal
   /** The answer goes out lean (`agentView`): cli-core's own servers set it on a read. */
@@ -113,6 +124,8 @@ export interface CatalogueOptions {
   fetchOnly?: (path: readonly string[]) => boolean
   /** Whether a command changes only this computer (`staysLocalAt`): setup's "read only" answer lets it run. */
   fetches?: (path: readonly string[]) => boolean
+  /** Whether the read-only lock refuses a command as a change of the store (`storeChangeAt`). */
+  storeChange?: (path: readonly string[]) => boolean
   /** Arguments left out of every tool, by name. */
   omit?: readonly string[]
   /** Offer `offline` on commands that read the messenger: answer from the copy on this machine. */
@@ -133,6 +146,37 @@ const TYPES = new Map(VOCABULARY.flags.map((flag) => [flag.name, flag.type]))
 const snake = (name: string) => name.replaceAll("|", "_or_").replace(/[^a-z0-9]+/gi, "_")
 
 const longOf = (option: OptionInfo): string | undefined => option.flags.match(/--[a-z0-9][a-z0-9-]*/)?.[0]
+
+/**
+ * What an agent reads names its fields, not the command line's flags: `--output-dir` is `"output_dir"`, and an
+ * owner-only flag says it is the owner's, and a flag with no field here (`--json`, `--yes`) says it is the terminal's.
+ * Text in backticks is a command someone runs in a terminal, and stays as it is.
+ */
+export const mcpWording = (
+  info: Pick<CommandInfo, "options">,
+  fields: ReadonlySet<string> = new Set(),
+): ((text: string) => string) => {
+  const options = new Map(info.options.map((option) => [longOf(option), option]))
+  const field = (flag: string): string => {
+    const own = options.get(flag)
+    if (own) return own.mcp === false ? `${flag} (the owner's, in a terminal)` : `"${snake(flag.slice(2))}"`
+    const positive = flag.startsWith("--no-") ? options.get(`--${flag.slice(5)}`) : undefined
+    if (positive && positive.mcp !== false) return `"${snake(flag.slice(5))}": false`
+    return fields.has(snake(flag.slice(2))) ? `"${snake(flag.slice(2))}"` : `${flag} (in a terminal)`
+  }
+  return (text) =>
+    text
+      .split(/(`[^`]*`)/)
+      .map((part, at) => (at % 2 === 1 ? part : part.replace(/--[a-z0-9][a-z0-9-]*/g, field)))
+      .join("")
+}
+
+const shown = (value: unknown): string | undefined =>
+  value === undefined || value === null || value === false || value === "" || (Array.isArray(value) && !value.length)
+    ? undefined
+    : Array.isArray(value)
+      ? value.map(String).join(",")
+      : String(value)
 
 const text = (description: string) =>
   v.pipe(
@@ -205,9 +249,19 @@ const optionKind = (option: OptionInfo, long: string): ValueKind => {
 // The command line's own promise: `--location ""` clears the field, so an agent may send "" too.
 const CLEARS = /\bempty clears\b/
 
-const optionField = (option: OptionInfo, long: string, negated?: OptionInfo): Field => {
+const optionField = (
+  option: OptionInfo,
+  long: string,
+  negated: OptionInfo | undefined,
+  worded: (text: string) => string,
+): Field => {
   const kind = optionKind(option, long)
-  const about = negated ? `${option.description}; false: ${negated.description}` : option.description
+  const described = negated ? `${option.description}; false: ${negated.description}` : option.description
+  const fallback = kind === "switch" ? undefined : shown(option.default)
+  // The terminal's help shows the default; an agent reads it here, unless the description already says it.
+  const about = worded(
+    fallback === undefined || /\bdefault\b/i.test(described) ? described : `${described}; default: ${fallback}`,
+  )
   const schema =
     kind === "switch"
       ? v.pipe(v.boolean(), v.description(about))
@@ -247,17 +301,18 @@ const optionField = (option: OptionInfo, long: string, negated?: OptionInfo): Fi
 }
 
 /** A list's query names its fields here: the help's Fields section, which its description points to, is not sent. */
-const argumentField = (argument: ArgumentInfo, query?: CommandInfo["query"]): Field => {
+const argumentField = (
+  argument: ArgumentInfo,
+  query: CommandInfo["query"] | undefined,
+  worded: (text: string) => string,
+): Field => {
   const own = argument.description || argument.name
-  const about =
-    query && argument.name === "query"
-      ? own === QUERY_ARGUMENT
-        ? queryDescription(query)
-        : `${own}; ${queryDescription(query)}`
-      : own
-  const one = argument.choices
-    ? v.pipe(v.picklist(argument.choices as string[]), v.description(argument.description))
-    : text(about)
+  const terms = query && argument.name === "query" ? queryDescription(query) : undefined
+  // A list that filters by nothing yet already says so in its own description, which the query's repeats.
+  const about = worded(
+    terms === undefined ? own : own === QUERY_ARGUMENT || terms.startsWith(own) ? terms : `${own}; ${terms}`,
+  )
+  const one = argument.choices ? v.pipe(v.picklist(argument.choices as string[]), v.description(about)) : text(about)
   return {
     name: snake(argument.name),
     required: argument.required,
@@ -312,7 +367,10 @@ const fieldsOf = (
     long,
   }: Pick<CatalogueOptions, "omit" | "offline" | "stdin" | "ref" | "long">,
 ) => {
-  const fields: Field[] = info.arguments.map((argument) => argumentField(argument, info.query))
+  const offered = offline && info.effects?.remote === "read" && info.offline !== false
+  const timed = info.cooperative === true || long?.(info.path) === true
+  const worded = mcpWording(info, new Set([...(offered ? ["offline"] : []), ...(timed ? ["timeout"] : [])]))
+  const fields: Field[] = info.arguments.map((argument) => argumentField(argument, info.query, worded))
   const read = stdin?.(info.path)
   if (read) fields.push(stdinField(read))
   const switches = new Map(info.options.filter((one) => !one.takes_value).map((one) => [longOf(one), one]))
@@ -322,13 +380,17 @@ const fieldsOf = (
     // `--x` false already says `--no-x`: one boolean, not two that could disagree.
     const positive = long.startsWith("--no-") ? switches.get(`--${long.slice(5)}`) : undefined
     if (positive && positive.mcp !== false) continue
-    const field = optionField(option, long, option.takes_value ? undefined : switches.get(`--no-${long.slice(2)}`))
+    const field = optionField(
+      option,
+      long,
+      option.takes_value ? undefined : switches.get(`--no-${long.slice(2)}`),
+      worded,
+    )
     // A positional and its flag alternative share one MCP input; emitting both supplies the value twice.
     if (!fields.some((existing) => existing.name === field.name)) fields.push(field)
   }
-  if (offline && info.effects?.remote === "read" && info.offline !== false) fields.push(OFFLINE)
-  if ((info.cooperative === true || long?.(info.path) === true) && !fields.some((field) => field.name === "timeout"))
-    fields.push(TIMEOUT)
+  if (offered) fields.push(OFFLINE)
+  if (timed && !fields.some((field) => field.name === "timeout")) fields.push(TIMEOUT)
   return withRef(info, fields, ref?.(info.path)).filter((field) => !omit.includes(field.name))
 }
 
@@ -349,7 +411,17 @@ const keywordsOf = (examples: readonly string[], more: readonly string[]): { key
 
 /** Build the discoverable command catalogue; profile permissions annotate availability. */
 export const toolsFromCommands = (commands: readonly CommandInfo[], options: CatalogueOptions = {}): AgentTool[] => {
-  const { root = [], exclude = [], levels, keyOf, authority, readOnly = false, permissions, fetches } = options
+  const {
+    root = [],
+    exclude = [],
+    levels,
+    keyOf,
+    authority,
+    readOnly = false,
+    permissions,
+    fetches,
+    storeChange,
+  } = options
   return flatten(commands)
     .filter(
       (info) =>
@@ -361,11 +433,20 @@ export const toolsFromCommands = (commands: readonly CommandInfo[], options: Cat
         info.mcp !== false &&
         info.lifetime === undefined &&
         (options.includeUnavailable === true ||
-          (!(readOnly && (changesMessenger(info) || authority?.(info.path))) &&
+          (!(readOnly && (changesMessenger(info) || authority?.(info.path) || storeChange?.(info.path))) &&
             (levels === undefined && !(readOnly && permissions)
               ? true
-              : commandAvailability(info, levels ?? {}, keyOf, authority, readOnly, true, permissions, fetches)
-                  .available))),
+              : commandAvailability(
+                  info,
+                  levels ?? {},
+                  keyOf,
+                  authority,
+                  readOnly,
+                  true,
+                  permissions,
+                  fetches,
+                  storeChange,
+                ).available))),
     )
     .map((info) => ({
       availability: () =>
@@ -378,11 +459,11 @@ export const toolsFromCommands = (commands: readonly CommandInfo[], options: Cat
           true,
           permissions,
           fetches,
+          storeChange,
         ),
       command: info.path.slice(root.length).join(" "),
       path: info.path,
-      title: info.summary ?? info.description,
-      description: info.description,
+      ...described(info, options),
       ...keywordsOf(info.examples ?? [], options.keywords?.(info.path) ?? []),
       writes: writes(info.effects) && options.fetchOnly?.(info.path) !== true,
       input: schemaOf(fieldsOf(info, options)),
@@ -455,23 +536,24 @@ export const runCommandForAgent = async (
     if (info.lifetime)
       throw new CliError("validation_error", `"${path.join(" ")}" runs until it is stopped; an agent call must return`)
     const levels = ctx.levels?.()
-    const availability =
+    const judged =
       (levels || ctx.readOnly || ctx.permissions) &&
-      commandAvailability(
-        info,
-        levels ?? {},
-        ctx.keyOf,
-        ctx.authority,
-        ctx.readOnly,
-        true,
-        ctx.permissions,
-        ctx.fetches,
-      )
-    if (availability && !availability.available)
-      throw new CliError("permission_error", `${path.join(" ")}: ${availability.reason}`, {
-        sent: false,
-        ...(availability.permission ? { permission: availability.permission } : {}),
-      })
+      judgeCommand(info, levels ?? {}, ctx.keyOf, ctx.authority, ctx.readOnly, true, ctx.permissions, ctx.fetches)
+    if (judged && !judged.availability.available) {
+      const refusal = ctx.command
+        ? availabilityRefusal(info, judged, {
+            profile: ctx.profile,
+            command: ctx.command,
+            levels: levels ?? {},
+            permissionSources: ctx.permissionSources?.() ?? {},
+            ...(ctx.permissions ? { defaults: ctx.permissions.defaults, declared: true } : {}),
+          })
+        : new CliError("permission_error", `${path.join(" ")}: ${judged.availability.reason}`, {
+            ...(judged.availability.permission ? { permission: judged.availability.permission } : {}),
+          })
+      // The lock is refused by the run itself, in the terminal's words.
+      if (refusal) throw new CliError(refusal.code, refusal.message, { ...refusal.details, sent: false })
+    }
     const { argv, stdin } = argvOf(info, input, ctx.profile, ctx.stdin, ctx.ref, ctx.long)
     const lend = ctx.connection
     let borrowed: Promise<MessengerAdapter> | undefined
@@ -509,6 +591,7 @@ export const runCommandForAgent = async (
             failure = object
           },
           ...(ctx.overrides?.length ? { overrides: ctx.overrides } : {}),
+          ...(ctx.typedProfile ? { typedProfile: true } : {}),
           authority: levels !== undefined && authorityAllowed(levels),
           botApi: levels !== undefined && botApiAllowed(levels),
           ...((ctx.caller ?? currentCaller()) ? { caller: ctx.caller ?? currentCaller() } : {}),
@@ -529,7 +612,7 @@ export const runCommandForAgent = async (
           : {}),
       }),
     )
-    if (failure) return { error: failure }
+    if (failure) return { error: reworded(failure, info) }
     if (answered) return { result }
     if (code !== 0) throw new CliError("invalid_response", `the command exited with ${code} and said nothing`)
     if (streams.stdout.length > 0)
@@ -539,6 +622,26 @@ export const runCommandForAgent = async (
       )
     return { result: null }
   } catch (error) {
-    return { error: errorObjectOf(error) }
+    const object = errorObjectOf(error)
+    const info = flatten(program.commands).find((one) => one.path.join(" ") === path.join(" "))
+    return { error: info ? reworded(object, info) : object }
+  }
+}
+
+/** A tool's title and description as an agent reads them, in the names of its own fields. */
+const described = (info: CommandInfo, options: CatalogueOptions) => {
+  const worded = mcpWording(info, new Set(fieldsOf(info, options).map((field) => field.name)))
+  return { title: worded(info.summary ?? info.description), description: worded(info.description) }
+}
+
+const reworded = (object: ErrorObject, info: CommandInfo): ErrorObject => {
+  const worded = mcpWording(info, new Set(fieldsOf(info, { offline: true }).map((field) => field.name)))
+  const { message, param } = object.error
+  return {
+    error: {
+      ...object.error,
+      message: worded(message),
+      ...(param === undefined ? {} : { param: worded(param).replace(/^"(.*)"$/, "$1") }),
+    },
   }
 }

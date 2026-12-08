@@ -25,18 +25,23 @@ import { recorded, wasSettled } from "../runs/recording.js"
 import { runContextOf } from "../runs/run-context.js"
 import { processRun, useAsProcessRun } from "../runs/scope.js"
 import { withSyncProgress } from "../runs/sync-progress.js"
-import { AUTHORITY_KEY, BOT_API_KEY, isBotApi, keyForCommand } from "../sends/permissions.js"
+import { isBotApi, keyForCommand } from "../sends/permissions.js"
 import { refuseLockedOutput } from "../sends/upload.js"
 import type { AppUpdate, UpdateEnvironment } from "../update/index.js"
 import { liftOptionsAfterDashes } from "./after-dashes.js"
 import { logParsedArgv, logVersion } from "./argv-log.js"
-import { commandAvailability } from "./command-availability.js"
+import { authorityRefusal, botApiRefusal, commandAvailability } from "./command-availability.js"
 import { commandPathOf } from "./command-contract.js"
 import { enterCommandServer } from "./command-server.js"
 import { exitCodeSet } from "./command-server-request.js"
 import { entityRows, type RowTable } from "./compact.js"
 import { type BaseEnvironment, outputFieldsOf, outputFor, provide, withoutOwnPaging } from "./context.js"
-import { refuseByCommandPermissions, refuseOfflineCommand, refuseWriteBeforeConnecting } from "./early-refusal.js"
+import {
+  refuseByCommandPermissions,
+  refuseByLevel,
+  refuseOfflineCommand,
+  refuseWriteBeforeConnecting,
+} from "./early-refusal.js"
 import {
   admittedUnderLock,
   changesAuthorityAt,
@@ -535,6 +540,7 @@ const runOnce = async (typed: string[], definition: ProgramDefinition, options: 
         dryRun: flags.dryRun === true,
         resolve: definition.configuration.resolveSettings,
       })
+    else refuseByLevel(action, definition, commandEnv, flags.dryRun === true)
     // A client older than the relay's refusal to forward a login still sends one; on serve it would log out serve.
     if (options.relayed && isLogin(action))
       throw new CliError(
@@ -550,21 +556,9 @@ const runOnce = async (typed: string[], definition: ProgramDefinition, options: 
           `run it without ${lock}`,
       )
     if (options.agent && options.agent.authority !== true && changesAuthorityNow(action))
-      throw new CliError(
-        "permission_error",
-        `\`${command} ${path.join(" ")}\` changes what a later run may do, and this profile keeps that from agents ` +
-          `(${AUTHORITY_KEY}) — the owner turns it on in a terminal: ` +
-          `\`${command} <profile> config set${path[0] === "bot" ? " --bot" : ""} permissions.${AUTHORITY_KEY} allow\``,
-        { permission: AUTHORITY_KEY, sent: false },
-      )
+      throw authorityRefusal(command, path, flags.profile ?? "<profile>")
     if (options.agent && options.agent.botApi !== true && isBotApi(path))
-      throw new CliError(
-        "permission_error",
-        `\`${command} ${path.join(" ")}\` calls the Bot API directly, past the send guard and the recipient list, ` +
-          `and this profile keeps that from agents (${BOT_API_KEY}) — the owner turns it on in a terminal: ` +
-          `\`${command} <profile> config set --bot permissions.${BOT_API_KEY} allow\``,
-        { permission: BOT_API_KEY, sent: false },
-      )
+      throw botApiRefusal(command, path, flags.profile ?? "<profile>")
     const { lifetime, cooperative: stopsAtItsPace } = metaOf(action)
     const persistent = lifetime === "persistent"
     listens = persistent
@@ -802,9 +796,10 @@ const runOnce = async (typed: string[], definition: ProgramDefinition, options: 
     if (!options.agent) error = queryAfterDashes(error, commandAt(program, typedCommandPath(program, rest)), rest)
     const settled = await settleFailure(error, { definition, program, rest, argv, profile, options, startedAt })
     // An MCP call's profile is the one its server was started for, not a word typed now.
-    const told = options.agent
-      ? error
-      : unknownProfile(error, () => failureSettings(definition, program, rest, profile, options))
+    const told =
+      options.agent && options.agent.typedProfile !== true
+        ? error
+        : unknownProfile(error, () => failureSettings(definition, program, rest, profile, options))
     const exit = report(streams, reporting, failed(definition, program, rest, told, settled, debug))
     return signalExit ?? exit
   } finally {

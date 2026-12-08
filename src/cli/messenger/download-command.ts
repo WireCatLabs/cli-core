@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs"
-import { join } from "node:path"
+import { homedir } from "node:os"
+import { join, resolve } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { CliError, writeSecurely } from "@wirecat/cli-base"
 import { annotate } from "@wirecat/cli-base/commands"
@@ -46,7 +47,12 @@ export const downloadSubcommand = (messages: Command, messenger: Messenger): Com
     )
     .argument("<chat>", `${messenger.chatArgument}; or a msg: locator, with no message id after it`)
     .argument("[message]", "the message id; left out with --all or a locator")
-    .option("--output-dir <dir>", "where to save them; created if missing", ".")
+    .option(
+      "--output-dir <dir>",
+      "where to save them, created if missing; default: the current folder, and over MCP the owner's Downloads " +
+        "folder (~/Downloads); the answer gives each file's absolute path",
+      ".",
+    )
     .option("--attachment <n>", "which file of the message, from 1; needed when it has more than one", count)
     .option("--all", "every file of the chat, newest first; run it again to continue where it stopped")
     .option(
@@ -58,12 +64,18 @@ export const downloadSubcommand = (messages: Command, messenger: Messenger): Com
     .action(async function (this: Command, chat: string, messageId: string | undefined) {
       const context = messengerContext(this, messenger)
       const {
-        outputDir: output,
+        outputDir: given,
         all,
         pause,
         extract,
         attachment,
       } = this.opts<{ outputDir: string; all?: boolean; pause: string; extract?: boolean; attachment?: number }>()
+      // An MCP server's working folder is wherever its client started it, which the agent cannot see.
+      const output = resolve(
+        context.agent && this.getOptionValueSource("outputDir") === "default"
+          ? join(context.env.HOME ?? homedir(), "Downloads")
+          : given,
+      )
       if (refusedPlace(output, messenger.app, context.env))
         throw new CliError(
           "validation_error",
