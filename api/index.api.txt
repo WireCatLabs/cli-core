@@ -4437,6 +4437,7 @@ entityFields · const · export declare const entityFields: (table: Readonly<Rec
 environmentOf · const · export declare const environmentOf: <E extends BaseEnvironment = BaseEnvironment>(command: Command) => E;
 failureContext · const · export declare const failureContext: (errors?: AppErrors) => FailureContext;
 fetchesOnly · const · export declare const fetchesOnly: (command: Command) => boolean;
+fileOptionOf · const · export declare const fileOptionOf: (command: Command) => string | undefined;
 findRun · const · export declare const findRun: (runsDir: string, id: string) => {
 findRun · const · dir: string;
 findRun · const · metadata: RunMetadata;

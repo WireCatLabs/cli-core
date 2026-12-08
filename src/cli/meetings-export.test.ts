@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest"
 import { toolsFromCommands } from "../mcp/agent.js"
 import { addMeetingCommands, type MeetingCommandDeps } from "../meetings/cli/index.js"
 import { flagPaging, memoryMeetingStore, sampleMeeting } from "../meetings/testing/index.js"
-import { isStoreChange, readsOverMcpAt, writesNewFileOnlyWith } from "./effects.js"
+import { fileOptionOf, isStoreChange, readsOverMcp, readsOverMcpAt, writesNewFileOnlyWith } from "./effects.js"
 import { writeNewFile } from "./new-file.js"
 
 const program = async (deps: Partial<MeetingCommandDeps> = {}) => {
@@ -39,6 +39,16 @@ describe("meetings export with the new-file mark", () => {
     expect(isStoreChange(exporter)).toBe(false)
     exporter.setOptionValue("output", "meeting.md")
     expect(isStoreChange(exporter)).toBe(false)
+  })
+
+  it("**names its file option, which a local write of the store has none of**, so a CLI opens the store read-only", async () => {
+    const { root, exporter } = await program()
+    expect(fileOptionOf(exporter)).toBe("output")
+    const repair = root.commands
+      .find((one) => one.name() === "meetings")
+      ?.commands.find((one) => one.name() === "repair")
+    expect(repair && readsOverMcp(repair)).toBe(true)
+    expect(repair && fileOptionOf(repair)).toBeUndefined()
   })
 
   it("is still a store change for a host that does not mark it", async () => {
