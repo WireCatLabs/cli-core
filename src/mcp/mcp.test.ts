@@ -3013,6 +3013,27 @@ describe("the photo tool", () => {
     expect(readdirSync(into)).toHaveLength(1)
   })
 
+  it("**sets a group's rules through the read tool where chats are readonly**, once the owner allows mcp.authority", async () => {
+    const tool = async (config: object, name: string) => {
+      const { raw } = await connect(scripted(), { config })
+      const result = await raw.callTool({
+        name,
+        arguments: { command: "chats rules set", arguments: { chat: "7", key: "links", value: "delete" } },
+      })
+      return { isError: result.isError, text: (result.content as { text: string }[])[0]?.text ?? "" }
+    }
+    const allowed = { chats: "readonly", messages: "readonly", "mcp.authority": "allow" }
+
+    const read = await tool(levels(allowed), "chat_read")
+    const write = await tool(levels(allowed), "chat_write")
+    const unauthorised = await tool(levels({ chats: "readonly" }), "chat_read")
+
+    expect(read.isError, read.text).not.toBe(true)
+    expect(JSON.parse(read.text).item).toMatchObject({ saved: true, rules: { links: "delete" } })
+    expect(write).toMatchObject({ isError: true, text: expect.stringContaining("chat_read") })
+    expect(unauthorised).toMatchObject({ isError: true, text: expect.stringContaining("mcp.authority") })
+  })
+
   it("refuses anything else with the command that saves it", async () => {
     const voice = await look(holding({ kind: "voice" }))
     const large = await look(holding({ kind: "photo", size: 600 * 1024 }))

@@ -240,9 +240,17 @@ describe("command effects", () => {
       "models download",
       "search conversations",
     ])
-    for (const path of ["messages download", "tags add", "contacts notes add", "store backup", "store repair"])
+    for (const path of [
+      "messages download",
+      "tags add",
+      "contacts notes add",
+      "store backup",
+      "store repair",
+      "chats rules set",
+      "bot chats rules unset",
+    ])
       expect(changesSource(commands.find((one) => one.path === path)?.command as Command), path).toBe(false)
-    for (const path of ["messages send", "config set", "chats rules set", "store restore", "models add"])
+    for (const path of ["messages send", "config set", "recipients add", "store restore", "models add"])
       expect(changesSource(commands.find((one) => one.path === path)?.command as Command), path).toBe(true)
     expect(changesSource(reachesOtherService(annotate(new Command("deliver"), { effects: FETCH })))).toBe(true)
     expect(changesSource(processesElsewhere(annotate(new Command("embed"), { effects: REMOTE_WRITE })))).toBe(false)

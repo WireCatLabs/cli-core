@@ -1399,6 +1399,28 @@ describe("chats create, join and leave", () => {
     expect(Object.keys(saved.checkedUntil ?? {})).toEqual(["7"])
   })
 
+  it("**sets a group's rules where chats are readonly**, as they change no chat (owner, 2026-12-08), not under the lock", async () => {
+    const env = sandbox()
+    mkdirSync(env.CHAT_CONFIG_DIR, { recursive: true })
+    writeFileSync(
+      join(env.CHAT_CONFIG_DIR, "config.json"),
+      JSON.stringify({ profiles: { default: { permissions: { chats: "readonly", messages: "readonly" } } } }),
+    )
+
+    const set = await call(["chats", "rules", "set", "Book club", "links", "delete", "--json"], base, env)
+    const unset = await call(["chats", "rules", "unset", "Book club", "links", "--json"], base, env)
+    const locked = await call(["chats", "rules", "set", "Book club", "links", "delete"], base, {
+      ...env,
+      CHAT_READ_ONLY: "1",
+    })
+
+    expect([set.code, unset.code], set.stderr.join("\n")).toEqual([0, 0])
+    expect(answer(set)).toMatchObject({ chat_id: "7", saved: true, rules: { links: "delete" } })
+    expect(answer(unset).rules.links).not.toBe("delete")
+    expect(locked.code).toBe(5)
+    expect(locked.stderr.join("\n")).toContain("changes what a later run may do")
+  })
+
   it("judges a link as an invite by the messenger's own `inviteLinks`", async () => {
     const adapter: MessengerAdapter = {
       ...base,

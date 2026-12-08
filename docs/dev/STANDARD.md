@@ -1554,8 +1554,9 @@ The three tools, their arguments and what each permission shows are on the handb
   transcription, embeddings or a model's analysis even by a cloud model (`processesElsewhere`), the derived data
   (`attachments extract`, `conversations rebuild|embed|links`, `mentions rebuild`) and local metadata (contact notes,
   aliases and links, tags, tasks, saved searches, chat tracking, `mentions confirm|reject`). Still a change: a write
-  on the service, an authority change (`grantsAuthority`), a command that destroys or replaces the owner's data
-  (`destroysLocalData`: `store reset|clear|import|migrate|decrypt`, `store copies delete`), a call to another service
+  on the service, an authority change (`grantsAuthority`; not a chat's moderation rules, `chats rules set|unset` and the
+  bot's, marked `grantsAuthorityWithinLimits`, which still need `mcp.authority` over MCP), a command that destroys or
+  replaces the owner's data (`destroysLocalData`: `store reset|clear|import|migrate|decrypt`, `store copies delete`), a call to another service
   not marked `processesElsewhere` (a delivery to a CRM), and a command without effects. Only `deny` stops the rest. A
   sign-in runs under `readonly` but never through the read tool. A config file cannot name `*`; only the question at a terminal writes it, and
   an unreadable `setup` section limits nothing. A slip in the shared file with one reading (a byte-order mark, a
