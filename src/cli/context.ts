@@ -26,6 +26,8 @@ export interface BaseEnvironment {
   discoveryAvailability?: (
     command: import("./command-availability.js").AvailabilityCommand,
   ) => import("./command-availability.js").CommandAvailability | undefined
+  /** The permission key a command path is judged by, as the CLI declares its keys; set by `run()`. */
+  permissionKeyOf?: (path: readonly string[]) => string | null | undefined
   streams?: Streams
   /** Whether a person is looking. Defaults to whether stdout is a terminal. */
   tty?: boolean

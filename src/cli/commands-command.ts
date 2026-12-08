@@ -103,7 +103,7 @@ export const commandsCommand = upkeepCommand((app: AppIdentity): Command => {
           contract: CONTRACT,
           ...(path.length
             ? {
-                ...commandContract(findCommand(rootOf(this), path)),
+                ...commandContract(findCommand(rootOf(this), path), environmentOf(this).permissionKeyOf),
                 ...(() => {
                   const found = findCommand(rootOf(this), path)
                   const availability = environmentOf(this).discoveryAvailability?.({

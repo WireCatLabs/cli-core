@@ -37,9 +37,9 @@ export interface BotServerOptions {
   keyOf?: (path: readonly string[]) => PermissionKey | null | undefined
   /** Whether a command changes what a later run may do; such a command requires `mcp.authority` to execute. */
   authority?: (path: readonly string[]) => boolean
-  /** Whether a command only fetches into this machine (`fetchesOnlyAt`): offered through the read tool. */
+  /** Whether a command does not change the source (`readsOverMcpAt`): offered through the read tool. */
   fetchOnly?: (path: readonly string[]) => boolean
-  /** Whether a command only fetches into the store (`fetchesOnlyAt`): setup's "read only" answer lets it run. */
+  /** Whether a command changes only this computer (`staysLocalAt`): setup's "read only" answer lets it run. */
   fetches?: (path: readonly string[]) => boolean
   /** The lane a call runs in (`laneAt`); unset, every call is a write and the server runs one call at a time. */
   lane?: (path: readonly string[], input: Record<string, unknown>, writes: boolean) => Lane

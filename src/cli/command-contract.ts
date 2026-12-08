@@ -43,7 +43,10 @@ export const findCommand = (root: Command, path: readonly string[]): Command => 
 }
 
 /** @experimental */
-export const commandContract = (command: Command) => {
+export const commandContract = (
+  command: Command,
+  keyOf: (path: readonly string[]) => string | null | undefined = keyForCommand,
+) => {
   const path = commandPathOf(command)
   const ancestors: Command[] = []
   for (let at: Command | null = command; at; at = at.parent) ancestors.unshift(at)
@@ -87,7 +90,7 @@ export const commandContract = (command: Command) => {
   )
   const meta = metaOf(command)
   const output = outputOf(command)
-  const permission = keyForCommand(path)
+  const permission = keyOf(path)
   return {
     schemaVersion: 1,
     path,

@@ -157,7 +157,7 @@ const OWNER_FILES = new WeakSet<Command>()
 
 /**
  * Marks a command that writes the owner's files outside the store through a folder it does not take as an option, a
- * saved job's folder say: it stays a write, which a `readonly` level stops.
+ * saved job's folder say: it is not a fetch (`fetchesOnly`), though a `readonly` level lets it run (`changesSource`).
  */
 export const writesOwnerFiles = <T extends Command>(command: T): T => {
   OWNER_FILES.add(command)
@@ -173,12 +173,10 @@ const savesFiles = (command: Command): boolean =>
     .some((name) => name === "dir" || name.endsWith("dir") || name === "output")
 
 /**
- * Reads the provider and only keeps what it read in the owner's store — a sync, a list that refreshes it. An MCP server
- * offers it through the read tool (owner ruling, 2026-10-27; WC-CMD-17): it changes nothing at the provider or for
- * other people. A local edit (`changesStore`), an authority change, a call to another service
- * (`reachesOtherService`, a model download) and a command that saves files (a download, a folder to write into,
- * `writesOwnerFiles`) stay writes. A sign-in (`logsInOrOut`) counts as a fetch, so a `readonly` level lets the owner
- * sign in, but no MCP server runs one through its read tool.
+ * Reads the provider and only keeps what it read in the owner's store — a sync, a list that refreshes it. A local
+ * edit (`changesStore`), an authority change, a call to another service (`reachesOtherService`) and a command that
+ * saves files (a download, a folder to write into, `writesOwnerFiles`) are not. What a `readonly` level and the MCP
+ * read tool let through is wider: `changesSource`.
  */
 export const fetchesOnly = (command: Command): boolean => {
   const effects = metaOf(command).effects
@@ -236,12 +234,70 @@ const writesFileNow = (command: Command): boolean => {
   return option === undefined || command.opts()[option] !== undefined
 }
 
+const DESTROYS = new WeakSet<Command>()
+
 /**
- * What an MCP server runs through `read`: a command that only fetches into the store (`fetchesOnly`), and one whose
- * only write is a file the tool cannot name (`writesFileOnlyWith`).
+ * Marks a local write that deletes or replaces the owner's data as a whole: a store reset, clear, import, restore,
+ * migration or decryption, the copies a repair kept. It changes only this computer, yet a `readonly` level and the
+ * MCP read tool refuse it as they refuse a change on the service (`changesSource`). On a group it marks every command
+ * under it.
+ */
+export const destroysLocalData = <T extends Command>(command: T): T => {
+  DESTROYS.add(command)
+  for (const child of command.commands) destroysLocalData(child)
+  return command
+}
+
+const PROCESSING = new WeakSet<Command>()
+
+/**
+ * `reachesOtherService` for a call that only has another service work on what it is sent and keeps the answer here:
+ * a transcription, embeddings, a model's analysis, a model download. It writes nothing there anyone sees, so it is
+ * not a change of the source (owner, 2026-12-08). A call to another service without this mark, a delivery to a CRM
+ * say, stays a write.
+ */
+export const processesElsewhere = <T extends Command>(command: T): T => {
+  PROCESSING.add(command)
+  return reachesOtherService(command)
+}
+
+/**
+ * Whether the command changes the source: the service the CLI works with, or another service it writes to. What
+ * only changes the owner's computer is a read for a `readonly` level and the MCP read tool (owner, 2026-12-08,
+ * replacing the rulings of 2026-10-27 and 2026-11-14): a sync, a download into a folder, an export, a transcription
+ * or embeddings, even by a cloud model, and local metadata such as notes, tags, tasks and saved searches. Still a
+ * change: a command without effects (fails closed), an authority change, which could lift the profile's own limits,
+ * a local write that destroys or replaces the owner's data (`destroysLocalData`), and a call to another service not
+ * marked `processesElsewhere`. Not `writes()`: a retry and the MCP queue still judge every local write.
+ */
+export const changesSource = (command: Command): boolean => {
+  const effects = metaOf(command).effects
+  if (!effects || changesAuthority(command) || DESTROYS.has(command)) return true
+  if (OTHER_SERVICE.has(command)) return !PROCESSING.has(command)
+  return effects.remote === "write"
+}
+
+/** `changesSource` by command path under `root`; an unknown path does. */
+export const changesSourceAt =
+  (root: Command) =>
+  (path: readonly string[]): boolean => {
+    let at: Command | undefined = root
+    for (const word of path) at = at?.commands.find((one) => one.name() === word)
+    return at === undefined || changesSource(at)
+  }
+
+/** What a `readonly` level lets run, as `commandAvailability` and the MCP catalogues ask it: not `changesSourceAt`. */
+export const staysLocalAt = (root: Command) => {
+  const changes = changesSourceAt(root)
+  return (path: readonly string[]): boolean => !changes(path)
+}
+
+/**
+ * What an MCP server runs through `read`: what does not change the source (`changesSource`) but a sign-in, and a
+ * command whose only write is a file the tool cannot name (`writesFileOnlyWith`).
  */
 export const readsOverMcp = (command: Command): boolean =>
-  (fetchesOnly(command) && !LOGIN.has(command)) || FILE_OPTION.has(command)
+  (!changesSource(command) && !LOGIN.has(command)) || FILE_OPTION.has(command)
 
 /** `readsOverMcp` by command path under `root`, as an MCP catalogue asks it; an unknown path is not one. */
 export const readsOverMcpAt =
@@ -264,8 +320,9 @@ export const readsOverMcpAt =
 export type Lane = "free" | "writes" | "fetch" | "service" | "alone"
 
 /**
- * The lane of one call, by the command's effects and the input it was given, never by a list of paths. A command that
- * only fetches into the store is offered as a read (`fetchesOnly`), so `writes` alone cannot tell a sync from a search.
+ * The lane of one call, by the command's effects and the input it was given, never by a list of paths. What only
+ * changes this computer is offered as a read (`changesSource`), so `writes` alone cannot tell a sync, a tag or a
+ * store backup from a search.
  */
 export const laneAt =
   (root: Command) =>
@@ -275,9 +332,10 @@ export const laneAt =
     if (!at) return "writes"
     const effects = metaOf(at).effects
     const localWrite = effects?.local === "write"
-    if ((path[0] === "store" && writes) || (input.dry_run === true && localWrite && effects?.remote === "none"))
-      return "alone"
-    if (writes) return OTHER_SERVICE.has(at) ? "service" : "writes"
+    const localOnly = localWrite && effects?.remote === "none"
+    if ((path[0] === "store" && (writes || localOnly)) || (input.dry_run === true && localOnly)) return "alone"
+    if (OTHER_SERVICE.has(at) && (writes || effects?.remote === "write" || localWrite)) return "service"
+    if (writes || (localOnly && !FILE_OPTION.has(at))) return "writes"
     if ((localWrite && effects?.remote === "read") || input.sync_first === true) return "fetch"
     return "free"
   }

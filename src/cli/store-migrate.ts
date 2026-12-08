@@ -1,6 +1,7 @@
 import { annotate } from "@wirecat/cli-base/commands"
 import type { Command } from "commander"
 import type { AppIdentity } from "../ports/app.js"
+import { destroysLocalData } from "./effects.js"
 import { migrateCommand } from "./messenger/store-maintenance-command.js"
 import { sharedStoreCommand } from "./store-info.js"
 import { upkeepCommand } from "./upkeep.js"
@@ -18,5 +19,5 @@ export const addStoreMigrate = upkeepCommand((program: Command, app: AppIdentity
     program.addCommand(store)
   }
   if (store.commands.some((command) => command.name() === "migrate")) return
-  store.addCommand(annotate(migrateCommand({ app }), { examples: [`${app.command} store migrate`] }))
+  store.addCommand(annotate(destroysLocalData(migrateCommand({ app })), { examples: [`${app.command} store migrate`] }))
 })

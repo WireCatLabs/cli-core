@@ -39,7 +39,7 @@ import { choose } from "../../speech/transcribe.js"
 import { readSecret } from "../../terminal/prompt.js"
 import { chatSendingCommand } from "../chat-sending-command.js"
 import { baseContext, environmentOf } from "../context.js"
-import { FETCH, grantsAuthority, LOCAL_READ, LOCAL_WRITE, reachesOtherService } from "../effects.js"
+import { FETCH, grantsAuthority, LOCAL_READ, LOCAL_WRITE, processesElsewhere } from "../effects.js"
 import { engineInstall } from "../engines.js"
 import { type Body, itemOf, listOf, renderAnswer } from "../envelope.js"
 import { listQuery, nativeTerms, typedQuery, unfilteredQuery, withQuery } from "../list-query.js"
@@ -300,7 +300,7 @@ export const modelsCommand = upkeepCommand((messenger: Messenger): Command => {
         )
       })
     })
-  reachesOtherService(
+  processesElsewhere(
     annotate(models.command("download"), {
       effects: FETCH,
       output: { entity: "model" },
@@ -342,7 +342,7 @@ export const modelsCommand = upkeepCommand((messenger: Messenger): Command => {
       })
     })
   // A model added here is loaded by every CLI once chosen: an agent needs the owner's mcp.authority for it.
-  reachesOtherService(
+  processesElsewhere(
     grantsAuthority(
       annotate(models.command("add"), {
         effects: FETCH,
@@ -399,7 +399,7 @@ export const imageModelsCommand = (messenger: Messenger): Command => {
       })
     })
 
-  reachesOtherService(
+  processesElsewhere(
     annotate(image.command("download"), {
       effects: FETCH,
       output: { entity: "model" },

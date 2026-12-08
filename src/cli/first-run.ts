@@ -210,7 +210,7 @@ const askTools = async (run: FirstRun) => {
 }
 
 const PERMISSION_CHOICES: { answer: PermissionAnswer; text: string }[] = [
-  { answer: "readonly", text: "read only — search and read; nothing sends or changes" },
+  { answer: "readonly", text: "read only — search and read; nothing is sent or changed in your accounts" },
   { answer: "allow", text: "read and write — as each profile's permissions allow" },
 ]
 

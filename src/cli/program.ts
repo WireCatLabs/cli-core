@@ -41,12 +41,12 @@ import {
   admittedUnderLock,
   changesAuthorityAt,
   changesAuthorityNow,
-  fetchesOnlyAt,
   fileOptionOf,
   isLogin,
   isStoreChange,
   judgedEffects,
   judgedTargets,
+  staysLocalAt,
   storeChangeRefusal,
 } from "./effects.js"
 import { itemOf, renderAnswer, snakeKeys } from "./envelope.js"
@@ -407,6 +407,10 @@ const runOnce = async (typed: string[], definition: ProgramDefinition, options: 
     platform: options.platform ?? process.platform,
     exit,
     runCommand: (words, given) => run(words, definition, given as RunOptions),
+    permissionKeyOf: (path) => {
+      const { permissions, permissionKey } = definition.configuration ?? {}
+      return permissions ? permissions.keyOf(path) : (permissionKey?.(path) ?? keyForCommand(path))
+    },
     discoveryAvailability: (info) => {
       const inspected = info.path.reduce<Command | undefined>(
         (parent, word) => parent?.commands.find((one) => one.name() === word),
@@ -431,7 +435,7 @@ const runOnce = async (typed: string[], definition: ProgramDefinition, options: 
           readOnlyLockOf(definition.app, env) !== undefined,
           options.agent !== undefined,
           definition.configuration?.permissions,
-          fetchesOnlyAt(program),
+          staysLocalAt(program),
         )
       } catch {
         // Help must still work when the configuration needs repair.

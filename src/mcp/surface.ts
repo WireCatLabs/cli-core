@@ -829,7 +829,7 @@ export const registerCommands = (
     {
       outputSchema: listedAs(prefix, false),
       title: "Run a reading command",
-      description: `Run one command that only reads, with the arguments ${prefix}_tools_search showed. ${untrusted}`,
+      description: `Run one command that changes no service, with the arguments ${prefix}_tools_search showed. ${untrusted}`,
       inputSchema: toStandardJsonSchema(call),
       annotations: READ,
     },

@@ -1518,7 +1518,8 @@ The three tools, their arguments and what each permission shows are on the handb
   and over MCP they go ahead as any `ask` write: `store backup|restore|migrate|repair|reset|clear|decrypt` and
   `store copies delete` (`store.<command>`), `server start|stop|restart`, `models audio|text download` and `images
   models download`, `schedule run|exec`, `doctor report create`, `account devices end`, `chats delete|clear`, and
-  `bot messages sync`. The key is the command's path; `deny` or `readonly` marks the command unavailable without hiding it. `store reset|clear|decrypt`
+  `bot messages sync`. The key is the command's path; `deny` marks the command unavailable without hiding it, and so
+  does `readonly` where the command changes the source (below). `store reset|clear|decrypt`
   are still stopped by `deny messages` too. On the command line nothing changes: these commands ask no new question.
 - **A command that changes what a later run may do requires `mcp.authority` to execute** (NEED-1662 B): `config
   set|unset`, `schedule command|agent|remove`, `replies` rules, pause and consents, `recipients add|remove|clear`
@@ -1546,11 +1547,17 @@ The three tools, their arguments and what each permission shows are on the handb
   and the system's language, and only the answer writes the setting), other tools to install, and what commands and agents may do — and keeps the answers in the
   `setup` section of the shared `~/.config/WireCat/config.json`. "Read only" puts the `*` key at `readonly` among a
   profile's levels: `levelFor` never returns a level above it, so it holds over a profile's own `allow`, over MCP
-  and over `--permission`. A command that only fetches from the service into the store (`fetchesOnly`, such as
-  `sync`, and `--sync-first`, `metadata sync`, `store gaps repair`) still runs under any `readonly` level, the
-  profile's own or a group key's as well as this one; only `deny` stops it. An authority change, a local edit, a call
-  to another service and a command that writes the owner's files (a download, a folder to write into,
-  `writesOwnerFiles`) stay writes that `readonly` stops. A config file cannot name `*`; only the question at a terminal writes it, and
+  and over `--permission`. **`readonly` stops only a change of the source** (owner, 2026-12-08, replacing the rulings
+  of 2026-10-27 and 2026-11-14): what changes only the owner's computer runs under any `readonly` level, the
+  profile's own or a group key's as well as this one, and an MCP server offers it through the read tool
+  (`changesSource`, `readsOverMcp`). That is a sync and `--sync-first`, a download into a folder, an export, a
+  transcription, embeddings or a model's analysis even by a cloud model (`processesElsewhere`), the derived data
+  (`attachments extract`, `conversations rebuild|embed|links`, `mentions rebuild`) and local metadata (contact notes,
+  aliases and links, tags, tasks, saved searches, chat tracking, `mentions confirm|reject`). Still a change: a write
+  on the service, an authority change (`grantsAuthority`), a command that destroys or replaces the owner's data
+  (`destroysLocalData`: `store reset|clear|import|migrate|decrypt`, `store copies delete`), a call to another service
+  not marked `processesElsewhere` (a delivery to a CRM), and a command without effects. Only `deny` stops the rest. A
+  sign-in runs under `readonly` but never through the read tool. A config file cannot name `*`; only the question at a terminal writes it, and
   an unreadable `setup` section limits nothing. A slip in the shared file with one reading (a byte-order mark, a
   comment, a trailing comma, a missing comma between two lines) is mended in place when it is read, the old file kept
   as `config.json.bak-<time>`; any other damage is refused with its line, column and likely fix. Nothing is asked of a run that is not a person at a terminal

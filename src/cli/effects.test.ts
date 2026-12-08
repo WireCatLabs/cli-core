@@ -11,6 +11,7 @@ import { messenger, sharedProgram } from "../testing/shared-program.js"
 import {
   admittedUnderLock,
   changesAuthority,
+  changesSource,
   destroysNothing,
   FETCH,
   grantsAuthority,
@@ -23,7 +24,10 @@ import {
   logsInOrOut,
   narrowsUnderLock,
   PROPOSE_COMMANDS,
+  processesElsewhere,
   proposesOnly,
+  REMOTE_WRITE,
+  reachesOtherService,
   refuseUnderReadOnly,
 } from "./effects.js"
 import { chatsCommand } from "./messenger/chats-command.js"
@@ -214,6 +218,35 @@ describe("command effects", () => {
         .filter(({ command }) => isStoreChange(command) && metaOf(command).effects?.remote !== "none")
         .map(({ path }) => path),
     ).toEqual(["tags rebuild"])
+  })
+
+  it("change the source only on the service, by an authority change, a destroyed store or a call that writes elsewhere", () => {
+    const local = commands.filter(({ command }) => metaOf(command).effects?.remote !== "write")
+    const changing = local.filter(({ command }) => changesSource(command) && !changesAuthority(command))
+    const processing = commands.filter(({ command }) => isOtherServiceCall(command) && !changesSource(command))
+
+    expect(changing.map(({ path }) => path).sort()).toEqual([
+      "store clear",
+      "store copies delete",
+      "store decrypt",
+      "store import",
+      "store migrate",
+      "store reset",
+    ])
+    expect(processing.map(({ path }) => path).sort()).toEqual([
+      "conversations embed",
+      "conversations links rebuild",
+      "images models download",
+      "models download",
+      "search conversations",
+    ])
+    for (const path of ["messages download", "tags add", "contacts notes add", "store backup", "store repair"])
+      expect(changesSource(commands.find((one) => one.path === path)?.command as Command), path).toBe(false)
+    for (const path of ["messages send", "config set", "chats rules set", "store restore", "models add"])
+      expect(changesSource(commands.find((one) => one.path === path)?.command as Command), path).toBe(true)
+    expect(changesSource(reachesOtherService(annotate(new Command("deliver"), { effects: FETCH })))).toBe(true)
+    expect(changesSource(processesElsewhere(annotate(new Command("embed"), { effects: REMOTE_WRITE })))).toBe(false)
+    expect(changesSource(new Command("undeclared"))).toBe(true)
   })
 
   it("let through every task write the follow-ups skill makes on a timer, but the owner's tasks reject", () => {

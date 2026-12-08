@@ -175,14 +175,14 @@ describe("searches", () => {
     expect((await call("searches", "delete", "invoices")).stdout.join("")).toContain("deleted invoices")
   })
 
-  it("**writes nothing where searches are read-only**, and still lists", async () => {
+  it("**saves searches where searches are read-only**, as they stay on this computer, and writes nothing where denied", async () => {
     const call = await setup({ profiles: { default: { permissions: { searches: "readonly" } } } })
-    const refused = await call("searches", "create", "invoices", "invoice", "--json")
-    expect([refused.code, refused.stdout]).toEqual([5, []])
-    expect(refused.stderr).toContain("permissions.searches.create allow")
-    expect((await call("searches", "clear", "--json")).code).toBe(5)
-    expect((await call("searches", "delete", "x", "--json")).code).toBe(5)
+    expect((await call("searches", "create", "invoices", "invoice", "--json")).code).toBe(0)
     expect((await call("searches", "list", "--json")).code).toBe(0)
+    const denied = await setup({ profiles: { default: { permissions: { searches: "deny" } } } })
+    const refused = await denied("searches", "create", "invoices", "invoice", "--json")
+    expect([refused.code, refused.stdout]).toEqual([5, []])
+    expect((await denied("searches", "clear", "--json")).code).toBe(5)
   })
 
   it("answers --chat with the chat: query that searches one chat, and that query runs", async () => {

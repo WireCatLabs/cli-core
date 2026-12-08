@@ -10,7 +10,7 @@ import { McpServer, StdioServerTransport, serveStdio } from "../bundled/mcp-serv
 import { findCommand } from "../cli/command-contract.js"
 import { environmentOf } from "../cli/context.js"
 import { refuseWriteBeforeConnecting } from "../cli/early-refusal.js"
-import { changesAuthorityAt, fetchesOnlyAt, judgedTargets, laneAt, readsOverMcpAt } from "../cli/effects.js"
+import { changesAuthorityAt, judgedTargets, laneAt, readsOverMcpAt, staysLocalAt } from "../cli/effects.js"
 import { itemOf } from "../cli/envelope.js"
 import { DEFAULT_OUTPUT_BYTES } from "../cli/execution.js"
 import { longKindAt, mayRunLongAt } from "../cli/long.js"
@@ -87,6 +87,7 @@ export const PER_RUN = new Set([
   "exit",
   "runCommand",
   "discoveryAvailability",
+  "permissionKeyOf",
   "app",
   "relayed",
   "agent",
@@ -210,7 +211,7 @@ export const createServer = (
     }
   }
   const authority = changesAuthorityAt(root)
-  const fetches = fetchesOnlyAt(root)
+  const fetches = staysLocalAt(root)
   const ref = takesRefAt(root)
   const long = mayRunLongAt(root)
   const kindOf = longKindAt(root)

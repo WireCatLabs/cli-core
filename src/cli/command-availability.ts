@@ -42,7 +42,7 @@ export const commandAvailability = (
   readOnly = false,
   mcp = true,
   declared?: CommandPermissions,
-  /** Whether a command only fetches into the store (`fetchesOnlyAt`): a `readonly` level lets it run. */
+  /** Whether a command changes only this computer (`staysLocalAt`): a `readonly` level lets it run. */
   fetches?: (path: readonly string[]) => boolean,
 ): CommandAvailability => {
   const declaredKey = declared?.keyOf(info.path)

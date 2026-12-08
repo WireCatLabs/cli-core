@@ -4,7 +4,7 @@ import { writes as writesAnything } from "@wirecat/cli-base/standards"
 import type { Command } from "commander"
 import { keyForCommand, levelFor, type PermissionKey, readKeysForCommand, WRITE_KEYS } from "../sends/permissions.js"
 import { commandPathOf } from "./command-contract.js"
-import { fetchesOnly } from "./effects.js"
+import { changesSource } from "./effects.js"
 import { type CommandPermissions, refuseUnknownPermissionKeys } from "./permission-keys.js"
 import type { Settings } from "./settings.js"
 
@@ -29,10 +29,11 @@ export const preview = (
       throw new CliError("permission_error", `this profile does not permit ${source}`, { permission: source })
   }
   const meta = metaOf(command)
+  // A read behind a key a profile must allow, the session list say, stays refused as a write.
   const writes =
-    ((meta.effects !== undefined && writesAnything(meta.effects)) ||
-      (!declared && key !== null && key !== undefined && WRITE_KEYS.includes(key))) &&
-    !fetchesOnly(command)
+    meta.effects === undefined || writesAnything(meta.effects)
+      ? changesSource(command)
+      : !declared && key !== null && key !== undefined && WRITE_KEYS.includes(key)
   if (level === "deny" || (writes && level === "readonly"))
     throw new CliError("permission_error", `this profile does not permit ${path.join(" ")}`, { permission: key })
   const also = (declared?.alsoChecks?.(path) ?? []).map((one) => {

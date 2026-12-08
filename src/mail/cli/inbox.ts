@@ -5,7 +5,7 @@ import { Command } from "commander"
 import * as v from "valibot"
 import { answerEntity } from "../../cli/answer-entity.js"
 import { environmentOf, outputFor } from "../../cli/context.js"
-import { FETCH, reachesOtherService, refuseUnderReadOnly } from "../../cli/effects.js"
+import { FETCH, processesElsewhere, refuseUnderReadOnly } from "../../cli/effects.js"
 import { listOf } from "../../cli/envelope.js"
 import { answerLocally } from "../../cli/local-times.js"
 import { answerOf as askOwner } from "../../cli/messenger/ask.js"
@@ -126,7 +126,7 @@ const missingOf = (run: Run | undefined, command: string): Missing[] => {
 export const mailInboxCommand = sharedCommand(
   (mail: MailReads, options: MailInboxOptions = {}): Command =>
     answerEntity(
-      reachesOtherService(
+      processesElsewhere(
         annotate(new Command("inbox"), {
           effects: FETCH,
           partial: true,

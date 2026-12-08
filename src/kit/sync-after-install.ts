@@ -17,7 +17,7 @@ export interface SyncAfterInstallOptions {
    * on cli-core's program passes `run(argv, definition, { ...fakes, env: { ...process.env, ...env } })`.
    */
   run: (argv: string[], env: NodeJS.ProcessEnv) => Promise<{ code: number; err: string; out?: string }>
-  /** Words of a change that a `readonly` level must still refuse, as a check it opens no more. */
+  /** Words of a change of the source (`changesSource`) that a `readonly` level must still refuse, as a check it opens no more. */
   refusedUnderReadOnly?: readonly string[]
   /**
    * The profile's own levels, set in a config of its own: `variable` names the CLI's config folder

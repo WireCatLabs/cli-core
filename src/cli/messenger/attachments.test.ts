@@ -549,14 +549,15 @@ describe("attachments extract", () => {
     expect(row?.local_path).toBe(join(into, "fetched.txt"))
   })
 
-  it("refuses --download without a folder, a folder without --download, and a read-only profile", async () => {
+  it("refuses --download without a folder, a folder without --download, and a denied profile, not a readonly one", async () => {
     const { call } = await setup()
     expect((await call("attachments", "extract", "--download")).stderr).toContain("--output-dir")
     expect((await call("attachments", "extract", "--output-dir", "x")).stderr).toContain("add --download")
-    const locked = await setup({ config: { profiles: { default: { permissions: { attachments: "readonly" } } } } })
-    const refused = await locked.call("attachments", "extract")
-    expect(refused.code).toBe(5)
-    expect(refused.stderr).toContain("permissions.attachments.extract allow")
+    const readonly = await setup({ config: { profiles: { default: { permissions: { attachments: "readonly" } } } } })
+    const kept = await readonly.call("attachments", "extract")
+    expect(kept.code, String(kept.stderr)).toBe(0)
+    const denied = await setup({ config: { profiles: { default: { permissions: { attachments: "deny" } } } } })
+    expect((await denied.call("attachments", "extract")).code).toBe(5)
   })
 
   it("**store rebuild rebuilds the files' word index**", async () => {
@@ -694,7 +695,7 @@ describe("an agent's text for a file", () => {
     expect(await hits(call, "content:сверки")).toEqual(["4"])
   })
 
-  it("refuses empty text, a message the store lacks, an unknown file number, another account and read-only", async () => {
+  it("refuses empty text, a message the store lacks, an unknown file number, another account and deny", async () => {
     const { piped, env } = await setup()
     expect((await piped("  ")("attachments", "update", "7", "4")).stderr).toContain("empty")
     expect((await piped("x")("attachments", "update", "7", "99")).code).toBe(6)
@@ -712,10 +713,12 @@ describe("an agent's text for a file", () => {
     expect(json(await piped("x")("attachments", "update", "7", "8", "--attachment", "2", "--json"))).toMatchObject({
       attachment: 2,
     })
-    const locked = await setup({
+    const readonly = await setup({
       config: { profiles: { default: { permissions: { "attachments.update": "readonly" } } } },
     })
-    expect((await locked.piped("x")("attachments", "update", "7", "4")).code).toBe(5)
+    expect((await readonly.piped("x")("attachments", "update", "7", "4")).code).toBe(0)
+    const denied = await setup({ config: { profiles: { default: { permissions: { "attachments.update": "deny" } } } } })
+    expect((await denied.piped("x")("attachments", "update", "7", "4")).code).toBe(5)
   })
 })
 
@@ -784,6 +787,15 @@ describe("a search hit's files", () => {
     expect((await call("messages", "download", "msg:chat/501/7/1", "--offline")).stderr).toContain("another account")
     expect((await call("messages", "download", "7", "--all", "--offline")).stderr).toContain("leave out --all")
     expect((await call("messages", "download", "7", "1", "--attachment", "1")).stderr).toContain("add --offline")
+  })
+
+  it("**downloads where messages are readonly**: a download changes only this computer (owner, 2026-12-08)", async () => {
+    const { call, root } = await setup({ config: { profiles: { default: { permissions: { messages: "readonly" } } } } })
+    const into = join(root, "kept")
+    const done = await call("messages", "download", "msg:chat/500/7/7", "--output-dir", into, "--json")
+    expect(done.code, String(done.stderr)).toBe(0)
+    expect(json(done).files).toEqual([expect.objectContaining({ path: join(into, "fetched.txt") })])
+    expect((await call("messages", "send", "7", "hi")).code).toBe(5)
   })
 
   it("downloads by locator over the network as by chat and id", async () => {

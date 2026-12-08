@@ -109,9 +109,9 @@ export interface CatalogueOptions {
   permissions?: CommandPermissions | undefined
   /** Whether a command changes what a later run may do (`grantsAuthority`): execution requires `mcp.authority`. */
   authority?: (path: readonly string[]) => boolean
-  /** Whether a command only fetches into this machine (`fetchesOnlyAt`): offered as a read. Unset, every write stays one. */
+  /** Whether a command does not change the source (`readsOverMcpAt`): offered as a read. Unset, every write stays one. */
   fetchOnly?: (path: readonly string[]) => boolean
-  /** Whether a command only fetches into the store (`fetchesOnlyAt`): setup's "read only" answer lets it run. */
+  /** Whether a command changes only this computer (`staysLocalAt`): setup's "read only" answer lets it run. */
   fetches?: (path: readonly string[]) => boolean
   /** Arguments left out of every tool, by name. */
   omit?: readonly string[]

@@ -4580,7 +4580,7 @@ describe("the shared read commands", () => {
       mkdirSync(env.CHAT_CONFIG_DIR, { recursive: true })
       writeFileSync(
         join(env.CHAT_CONFIG_DIR, "config.json"),
-        JSON.stringify({ profiles: { default: { permissions: { "conversations.embeddings": "readonly" } } } }),
+        JSON.stringify({ profiles: { default: { permissions: { "conversations.embeddings": "deny" } } } }),
       )
       const refused = await call(["search", "conversations", "chapter", "--catch-up", "--json"], never, env)
       expect([refused.code, refused.stdout]).toEqual([5, []])
@@ -4745,7 +4745,7 @@ describe("the shared read commands", () => {
     }
   })
 
-  it("**stores the agent's answer from stdin** with messages read-only, and not with conversations.links read-only", async () => {
+  it("**stores the agent's answer from stdin** with messages or conversations.links read-only, and not where it is denied", async () => {
     const root = mkdtempSync(join(tmpdir(), "messenger-"))
     const env = {
       CHAT_PROFILE: "default",
@@ -4783,9 +4783,11 @@ describe("the shared read commands", () => {
     )
 
     permissions({ "conversations.links": "readonly" })
+    expect(JSON.parse((await answer(batch)).stdout[0] ?? "").item).toEqual({ chat: "7", stored: 1 })
+    permissions({ "conversations.links": "deny" })
     const refused = await answer(batch)
     expect(refused.code).toBe(5)
-    expect(refused.stderr.join("\n")).toContain("permissions.conversations.links is readonly")
+    expect(refused.stderr.join("\n")).toContain("conversations.links")
 
     permissions({})
     const cleared = await call(["conversations", "links", "clear", "--chat", "7", "--json"], never, env)

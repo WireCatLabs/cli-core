@@ -29,7 +29,7 @@ import {
   LOCAL_READ,
   LOCAL_WRITE,
   NO_EFFECTS,
-  reachesOtherService,
+  processesElsewhere,
 } from "./effects.js"
 import { type Body, itemOf } from "./envelope.js"
 
@@ -330,7 +330,7 @@ export const aiModelCommand = (app: AppIdentity, options: AiModelCommandOptions)
       options.output(itemOf({ ...view(app, options, kept), changed: images !== undefined }), this)
     })
   ai.addCommand(aiKeysCommand(app, options))
-  reachesOtherService(
+  processesElsewhere(
     annotate(ai.command("check"), {
       effects: FETCH,
       mcp: false,
