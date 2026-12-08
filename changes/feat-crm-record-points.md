@@ -9,7 +9,9 @@
   `ambiguous`, with the records found, or as `no CRM record`. A CRM CLI without the command still gets the client's
   one contact in WireCat's copy, and the run log says why. Each write names in `by` which rule chose its record.
 - **`recordings rules test --crm <tool>/<profile>`** shows, for each recording, the record a note would go on in that
-  CRM, and the rule's own CRM places show theirs too. It asks the CRM and writes nothing.
+  CRM, whether the rule has a place there yet or not. It asks the CRM once a number and writes nothing.
+- A CRM that could not be asked (a timeout, a lost sign-in) skips the place and is reported among the run's failures,
+  with the `rules run --meeting` command that tries it again.
 
 ### Changed
 

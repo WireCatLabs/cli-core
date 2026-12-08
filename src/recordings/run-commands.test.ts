@@ -953,7 +953,7 @@ describe("deliveries", () => {
       what: "hubspot/work",
       status: "skipped",
       error: expect.objectContaining({
-        fix: "hubspot upgrade",
+        fix: "hubspot work people list",
         next: `once fixed: fixture recordings rules run "sales calls" --meeting ${ref}`,
       }),
     })
@@ -1119,7 +1119,7 @@ describe("deliveries", () => {
             what: "hubspot/work",
             status: "skipped",
             error: expect.objectContaining({
-              why: "the installed hubspot cannot find records by phone, so only the client's one contact in WireCat's copy was looked for, and the client has 2 contacts in hubspot work",
+              why: "the installed hubspot does not find records by phone, so only the client's one contact in WireCat's copy was looked for, and the client has 2 contacts in hubspot work",
             }),
           }),
         ]),
@@ -1213,6 +1213,29 @@ describe("deliveries", () => {
       error: expect.objectContaining({ why: expect.stringMatching(/^no CRM record: /), candidates: [] }),
     })
     expect(ran).toEqual([])
+  })
+
+  it("looks the number up when the binding is another account's, and reports a CRM that does not answer", async () => {
+    const { root, env, call, run, rule, ran, machine, looked } = await fixture()
+    await signedIn(root, env, "hubspot")
+    await rule({ ...RULE, deliver: [{ to: "crm", tool: "hubspot", profile: "work", comment: "summary" }] })
+    machine.find = () => ({
+      code: 1,
+      stdout: "",
+      stderr: JSON.stringify({ error: { code: "rate_limited", message: "rate limited" } }),
+    })
+    const ref = await call("a", { meeting: { metadata: { crmRecord: { kind: "lead", externalId: "77" } } } })
+
+    const [result] = (await run("rules", "run")).items as { failures: Record<string, unknown>[] }[]
+    expect(looked).toEqual(["+15550100"])
+    expect(ran).toEqual([])
+    expect(result?.failures).toEqual([
+      expect.objectContaining({
+        reason: "recordings.delivery-failed",
+        why: "hubspot work could not look up the call's number: rate limited",
+        next: `once fixed: fixture recordings rules run "sales calls" --meeting ${ref}`,
+      }),
+    ])
   })
 
   it("rules test shows the record a CRM place would write on, and sends nothing", async () => {

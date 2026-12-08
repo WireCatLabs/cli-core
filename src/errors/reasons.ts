@@ -496,6 +496,7 @@ const OTHERS: Entry[] = [
   ),
   validation("crm.stage-unknown", "a CRM item stands in a stage the store does not hold; it was not kept"),
   validation("crm.item-invalid", "a CRM item has a field the store refuses, such as a status it does not know"),
+  validation("crm.phone-invalid", "records find was given a file that holds no phone number"),
   validation(
     "crm.amount-unkept",
     "a CRM deal's amount is in a currency or with decimals the store cannot hold: the deal is kept without it",

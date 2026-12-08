@@ -155,7 +155,8 @@ profile the rule names.
 
   Otherwise nothing is sent: `ambiguous` when there are records but none of these (only junk or converted leads, or
   two contacts), with the records found, or `no CRM record`. `show` says why. Once fixed, `rules run "<rule>" --meeting
-  <ref>` sends it with the outputs already made, so no model is called again. A CRM CLI without `records find` gets
+  <ref>` sends it with the outputs already made, so no model is called again. A CRM that could not be asked (a
+  timeout, a lost sign-in) is also among the run's failures. A CRM CLI without `records find` gets
   the comment on the client's one contact in WireCat's copy, and the run log says so. With `"on": "contact+deal"`, a
   contact's one open deal in WireCat's copy gets the comment too, and the tasks instead of the contact.
 - The comment starts with the call it is about, then a blank line and the note: `Заметка по звонку 7 декабря, 14:05

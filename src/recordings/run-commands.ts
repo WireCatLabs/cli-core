@@ -423,7 +423,7 @@ export const addRunCommands = (
     .option("--since <time>", "recordings from this time on: 7d ago, or a date", "7d")
     .option(
       "--crm <tool/profile>",
-      "also show the record a note would go on in this CRM, as a deliver: crm place the rule does not have yet would choose; asks the CRM, writes nothing",
+      "also show the record each note would go on in this CRM, as the rule's deliver: crm place there chooses it, or one it does not have yet; asks the CRM once a number, writes nothing",
     )
     .addOption(
       ownerOnlyOption("--draft", "with --meeting: also ask the model, which costs tokens, and show what it writes"),
@@ -456,12 +456,15 @@ export const addRunCommands = (
           const body = rule.body as RuleBody
           const writers = body.steps.map((step) => stepWriter(step, deps, app.command))
           for (const one of writers) options.diagnostic(one.says)
-          const places = [
-            ...body.deliver.filter((one): one is Extract<RuleDestination, { to: "crm" }> => one.to === "crm"),
-            ...(crmTool && crmProfile
-              ? [{ to: "crm" as const, tool: crmTool, profile: crmProfile, on: "contact" as const }]
-              : []),
-          ]
+          // Only on request: each number asked costs the CRM requests from its daily limit.
+          const own = body.deliver.find(
+            (one): one is Extract<RuleDestination, { to: "crm" }> =>
+              one.to === "crm" && one.tool === crmTool && one.profile === crmProfile,
+          )
+          const places =
+            crmTool && crmProfile
+              ? [own ?? { to: "crm" as const, tool: crmTool, profile: crmProfile, on: "contact" as const }]
+              : []
           const lookup = crmLookupOf(deps.system, deps.env)
           // The record each CRM place would write on, chosen as a run chooses it; nothing is sent.
           const recordsOf = async (subject: Subject) => {

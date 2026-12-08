@@ -39,6 +39,8 @@ export type Write = { what: string; text: string; edited?: true } & (
 export interface Skip {
   why: string
   fix: string
+  /** The CRM could not be asked now (a timeout, a lost sign-in): the run reports it, not only the log. */
+  failed?: true
 }
 
 /** What a write ended in. `unknown`: it may have happened, so it is never repeated by itself. */
@@ -142,10 +144,10 @@ const copiedContact = async (
   { client }: Subject,
 ): Promise<Chosen | Skip> => {
   const people = `${tool} ${profile} people list`
-  const missing = `the installed ${tool} cannot find records by phone, so only the client's one contact in WireCat's copy was looked for`
-  if (!client) return { why: `${missing}, and WireCat does not know who the client is`, fix: `${tool} upgrade` }
+  const missing = `the installed ${tool} does not find records by phone, so only the client's one contact in WireCat's copy was looked for`
+  if (!client) return { why: `${missing}, and WireCat does not know who the client is`, fix: people }
   if (client.personId === null)
-    return { why: `${missing}, and the client is not linked to a person in ${tool}`, fix: `${tool} upgrade` }
+    return { why: `${missing}, and the client is not linked to a person in ${tool}`, fix: people }
   const contacts = await store.crm.externalIdsOf(account, `person:${client.personId}`)
   const [contact] = contacts
   if (!contact || contacts.length > 1)
@@ -153,7 +155,7 @@ const copiedContact = async (
       why: contact
         ? `${missing}, and the client has ${contacts.length} contacts in ${tool} ${profile}`
         : `${missing}, and the client has no contact in ${tool} ${profile}`,
-      fix: contact ? people : `${tool} upgrade`,
+      fix: contact ? people : `${tool} ${profile} sync`,
     }
   return { subject: subjectOfRecord("person", contact), by: `the client's one contact in WireCat's copy; ${missing}` }
 }
@@ -314,11 +316,13 @@ export const planned = async (
       },
     ]
   const { tool, profile } = destination
+  const comment = destination.comment === undefined ? undefined : outputs[destination.comment]
+  const tasks = destination.tasks === undefined ? undefined : outputs[destination.tasks]
+  // Nothing to send costs the CRM no request.
+  if (!comment && tasks?.shape !== "tasks") return []
   const record = await recordOf(store, destination, subject, lookup)
   if (!("subject" in record)) return record
   const subjects = [record.subject, ...(record.deal ? [record.deal] : [])]
-  const comment = destination.comment === undefined ? undefined : outputs[destination.comment]
-  const tasks = destination.tasks === undefined ? undefined : outputs[destination.tasks]
   const on = subjects.at(-1) as string
   const header = comment ? noteHeader(subject, noteLanguage(rule.body, subject)) : ""
   return [
@@ -500,7 +504,11 @@ export const crmLookupOf = (system: ServerSystem, env: NodeJS.ProcessEnv): CrmLo
     const program = findProgram(tool, env, system.platform)
     if (!program)
       return {
-        failed: { why: `${tool} is not installed, or not on PATH`, fix: `install ${tool}, then run the rule again` },
+        failed: {
+          why: `${tool} is not installed, or not on PATH`,
+          fix: `install ${tool}, then run the rule again`,
+          failed: true,
+        },
       }
     const ran = await system.run(
       [program, profile, "records", "find", "--phone-file", "-", "--json"],
@@ -522,6 +530,7 @@ export const crmLookupOf = (system: ServerSystem, env: NodeJS.ProcessEnv): CrmLo
           ran.code === TIMED_OUT ? "no answer in a minute" : error?.message || `it ended with code ${ran.code}`
         }`,
         fix: `${tool} ${profile} session status --check`,
+        failed: true,
       },
     }
   }
