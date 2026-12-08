@@ -197,11 +197,12 @@ export const meanOf = (data: Float32Array, tokens: number, dims: number): Float3
 
 /** A model's tokenizer and ONNX session, from its folder. */
 export const loadModel = async (
-  model: { id: string; onnx: string; externalData?: string },
+  model: { id: string; onnx?: string | undefined; externalData?: string | undefined },
   directory: string,
   threads: number,
   engine: EngineContext = {},
 ) => {
+  if (!model.onnx) throw new Error(`${model.id} names no ONNX file`)
   const { Tokenizer, folders } = await meaningEngine(engine)
   const path = (name: string) => join(directory, model.id, name)
   const tokenizer = loadTokenizer(Tokenizer, join(directory, model.id), folders.tokenizers)
@@ -230,7 +231,7 @@ export const openEmbedder = async (
   directory: string,
   options: EmbedderOptions = {},
 ): Promise<Embedder> => {
-  if (keepsOwnModels) return openLocalEmbedder(model, directory, options)
+  if (keepsOwnModels || model.gguf) return openLocalEmbedder(model, directory, options)
   const { embedWorker, viaWorker } = await import("./embed-worker.js")
   const folder = embedWorker(options.engine?.env ?? process.env)
   if (!folder) return openLocalEmbedder(model, directory, options)
@@ -246,6 +247,8 @@ export const openLocalEmbedder = async (
   directory: string,
   { threads = defaultThreads(), engine }: EmbedderOptions = {},
 ): Promise<Embedder> => {
+  const { gguf } = model
+  if (gguf) return (await import("./llama.js")).openLlamaEmbedder({ ...model, gguf }, directory, { threads, engine })
   const { ort, tokenizer, session } = await loadModel(model, directory, threads, engine)
   const typeIds = session.inputNames.includes("token_type_ids")
   const input = session.inputMetadata.find((one) => one.name === "input_ids")

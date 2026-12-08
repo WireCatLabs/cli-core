@@ -61,7 +61,7 @@ export const downloadTextModel = async (
   // The licence asks for a notice with each copy, not for a click: it is kept beside the files.
   if (model.notice) writeFileSync(join(directory, model.id, "NOTICE"), `${model.notice}\n`)
   const engine = { env, progress, retry: modelRetry(model.id, undefined) }
-  await nativeRuntime({ env, progress }, engine.retry)
+  if (!model.gguf) await nativeRuntime({ env, progress }, engine.retry)
   progress(`${model.id}: loading it once to check it works`)
   const { openEmbedder } = await import("../embeddings/embed.js")
   const embedder = await openEmbedder(model, directory, { engine })

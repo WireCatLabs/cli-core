@@ -43,8 +43,13 @@ export interface TextModel {
   prefix: { query: string; passage: string }
   files: ModelFile[]
   /** The ONNX file among `files`, and the weights it keeps beside itself, if any. */
-  onnx: string
+  onnx?: string
   externalData?: string
+  /**
+   * The GGUF file among `files`, for a model llama.cpp runs instead of ONNX Runtime: on the GPU through Vulkan or
+   * Metal where one answers, else on the CPU from the same file, so a store never holds vectors of two runtimes.
+   */
+  gguf?: string
 }
 
 const huggingFace = (repository: string, commit: string) => (name: string) =>
@@ -53,6 +58,16 @@ const huggingFace = (repository: string, commit: string) => (name: string) =>
 const e5 = huggingFace("Xenova/multilingual-e5-small", "761b726dd34fb83930e26aab4e9ac3899aa1fa78")
 const e5Large = huggingFace("Xenova/multilingual-e5-large", "00fc3aeb3dbb95842de2ac1961d33c6319acf57b")
 const gemma = huggingFace("onnx-community/embeddinggemma-300m-ONNX", "5090578d9565bb06545b4552f76e6bc2c93e4a66")
+const gemmaGguf = huggingFace("ggml-org/embeddinggemma-300M-GGUF", "0f741b5a6585bd53aeb15cd1372c56f2a0f65e12")
+
+const GEMMA_TERMS = {
+  licence: "Gemma Terms of Use",
+  terms: "https://ai.google.dev/gemma/terms",
+  // Gemma Terms of Use §3.1: every copy carries this notice and the use restrictions of §3.2.
+  notice:
+    "Gemma is provided under and subject to the Gemma Terms of Use found at ai.google.dev/gemma/terms. Its use is " +
+    "restricted by the Gemma Prohibited Use Policy: https://ai.google.dev/gemma/prohibited_use_policy",
+}
 
 export const TEXT_MODELS: TextModel[] = [
   {
@@ -94,12 +109,7 @@ export const TEXT_MODELS: TextModel[] = [
     title: "EmbeddingGemma 300M, 4-bit",
     size: "medium",
     languages: "over 100 languages — the best of the two on chat, about seven times slower",
-    licence: "Gemma Terms of Use",
-    terms: "https://ai.google.dev/gemma/terms",
-    // Gemma Terms of Use §3.1: every copy carries this notice and the use restrictions of §3.2.
-    notice:
-      "Gemma is provided under and subject to the Gemma Terms of Use found at ai.google.dev/gemma/terms. Its use is " +
-      "restricted by the Gemma Prohibited Use Policy: https://ai.google.dev/gemma/prohibited_use_policy",
+    ...GEMMA_TERMS,
     dims: 768,
     maxTokens: 2048,
     // 2026-11-08, 1,200-character chunks, 8 threads on the Ryzen AI 9 HX 470: 8.3 chunks/s against e5-small's 52.7, so
@@ -134,6 +144,30 @@ export const TEXT_MODELS: TextModel[] = [
         url: gemma("tokenizer_config.json"),
         sha256: "3ca953eea6c3c9fcda9cf3df22949ff18b216f7c74bd6459230f3f1013953f3a",
         bytes: 1_156_830,
+      },
+    ],
+  },
+  {
+    id: "embeddinggemma-gpu",
+    title: "EmbeddingGemma 300M, 8-bit GGUF, on the GPU through llama.cpp",
+    size: "medium",
+    languages: "over 100 languages — EmbeddingGemma for computers with a GPU; on the CPU alone it is slower",
+    ...GEMMA_TERMS,
+    dims: 768,
+    maxTokens: 2048,
+    // 2026-12-08, Radeon 890M through Vulkan, CPU load 15-50: 38-57 chunks/s; llama.cpp on 6 CPU threads 5-10.
+    // Its vectors are closer to the full-precision model than the 4-bit ONNX file's (cosine 0.9997 against 0.966) and
+    // found as many key records (cli-testing performance/search/embedding-speed).
+    chunksPerSecond: 30,
+    pooling: "sentence_embedding",
+    prefix: { query: "task: search result | query: ", passage: "title: none | text: " },
+    gguf: "embeddinggemma-300M-Q8_0.gguf",
+    files: [
+      {
+        name: "embeddinggemma-300M-Q8_0.gguf",
+        url: gemmaGguf("embeddinggemma-300M-Q8_0.gguf"),
+        sha256: "b5ce9d77a3fc4b3b39ccb5643c36777911cc4eb46a66962eadfa3f5f60490d63",
+        bytes: 333_590_944,
       },
     ],
   },

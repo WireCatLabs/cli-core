@@ -178,6 +178,7 @@ describe("models text", () => {
     ).toEqual([
       ["e5-small", true, true],
       ["embeddinggemma", false, false],
+      ["embeddinggemma-gpu", false, false],
       ["e5-large", false, false],
     ])
   })

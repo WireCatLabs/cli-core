@@ -21,7 +21,14 @@ export const ENGINE_ROOTS = [
   "defuddle",
   "unpdf",
   "@resvg/resvg-js",
+  "node-llama-cpp",
 ]
+
+/**
+ * Install scripts an engine may carry because cli-core never needs them run: node-llama-cpp's postinstall only builds
+ * llama.cpp from source when no prebuilt binary fits, and cli-core loads it with `build: "never"`.
+ */
+const SKIPPED_SCRIPTS: Record<string, string[]> = { "node-llama-cpp": ["postinstall"] }
 
 const REGISTRY = "https://registry.npmjs.org"
 const root = join(import.meta.dirname, "..")
@@ -59,7 +66,9 @@ for (const engine of ENGINE_ROOTS) {
     const manifest = await manifestOf(locked.name, locked.version)
     if (manifest.dist.integrity !== locked.integrity)
       throw new Error(`${locked.name}@${locked.version}: the lockfile and the registry disagree on its integrity`)
-    const scripts = SCRIPTS.filter((script) => manifest.scripts?.[script])
+    const scripts = SCRIPTS.filter(
+      (script) => manifest.scripts?.[script] && !SKIPPED_SCRIPTS[locked.name]?.includes(script),
+    )
     if (scripts.length > 0)
       throw new Error(`${locked.name}@${locked.version} needs ${scripts.join(", ")}; engines never run package scripts`)
     packages.push({
