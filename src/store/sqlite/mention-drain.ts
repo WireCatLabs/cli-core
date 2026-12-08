@@ -191,7 +191,7 @@ const OUTGOING = ["outgoing = 0", "outgoing = 1", "outgoing IS NULL"]
 const SENDERS = OUTGOING.map(
   (outgoing, n) =>
     `s${n}(id) AS (SELECT -1 UNION ALL SELECT (SELECT min(sender_identity_id) FROM messages ` +
-    `WHERE chat_id = ?1 AND ${outgoing} AND sender_identity_id > s${n}.id) FROM s${n} WHERE s${n}.id IS NOT NULL)`,
+    `WHERE chat_id = ? AND ${outgoing} AND sender_identity_id > s${n}.id) FROM s${n} WHERE s${n}.id IS NOT NULL)`,
 ).join(", ")
 
 /** Who wrote in a chat, as people: a name alone is linked by rule only to someone the chat already holds. */
@@ -202,7 +202,9 @@ export const participants = (database: CacheDatabase) => {
   )
   const cached = new Map<number, Set<number>>()
   return (chat: number): Set<number> => {
-    const known = cached.get(chat) ?? new Set(query.all(chat).map((row) => Number(row.person_id)))
+    // Plain `?` once per sender walk: node:sqlite before Node 22.23 binds no numbered `?N` from a list of values.
+    const known =
+      cached.get(chat) ?? new Set(query.all(...OUTGOING.map(() => chat)).map((row) => Number(row.person_id)))
     cached.set(chat, known)
     return known
   }
