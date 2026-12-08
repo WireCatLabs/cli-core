@@ -5,7 +5,7 @@ import type { Message, MessageHit } from "../../domain/models.js"
 import { portOf, publicUrlOf } from "../../http/public-url.js"
 import { renderMessages } from "../../render/messages.js"
 import { environmentOf } from "../context.js"
-import { REMOTE_WRITE } from "../effects.js"
+import { FETCH } from "../effects.js"
 import { withoutProviderRefs } from "../provider-refs.js"
 import { type BotContext, botContext, online } from "./context.js"
 import { botExamples } from "./examples.js"
@@ -109,7 +109,7 @@ const keep = async (
  */
 export const botWatchCommand = (bot: BotMessenger): Command =>
   annotate(new Command("watch"), {
-    effects: REMOTE_WRITE,
+    effects: FETCH,
     lifetime: "persistent",
     examples: botExamples(bot, "watch --jsonl", "watch --events"),
   })
