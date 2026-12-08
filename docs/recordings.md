@@ -157,12 +157,14 @@ profile the rule names.
   5. a closed lead (lost, a duplicate, converted).
 
   Inside a level the call's own binding wins, else the newest. A bound record the lookup did not return counts as an
-  open one of its kind. Only a call with no candidate at all is skipped, as `no CRM record`. The run log names the
+  open one of its kind. Only a call with no candidate at all is skipped, as `no CRM record`; a company, or an open lead
+  made later than an hour after the call and not bound to it, is no candidate. The run log names the
   chosen record's level and the other candidates with theirs, so you or your agent can send the note elsewhere.
   `show` says why a place was skipped. Once fixed, `rules run "<rule>" --meeting <ref>` sends it with the outputs
   already made, so no model is called again. A CRM that could not be asked (a timeout, a lost sign-in) is also among
-  the run's failures. A CRM CLI without `records lookup` gets
-  the comment on the client's one contact in WireCat's copy, and the run log says so. With `"on": "contact+deal"`, a
+  the run's failures, unless the call is bound: then the note goes on the binding and the run log says the lookup
+  failed. A CRM CLI without `records lookup` (or without its `--target`) leaves only the binding; for a call bound to
+  none, the comment goes on the client's one contact in WireCat's copy, and the run log says so. With `"on": "contact+deal"`, a
   contact's one open deal in WireCat's copy gets the comment too, and the tasks instead of the contact.
 - The comment starts with the call it is about, then a blank line and the note: `Заметка по звонку 7 декабря, 14:05
   МСК (<manager>), WireCat:` for a rule in Russian, `Note on the call of December 7, 14:05 MSK (<manager>), WireCat:`

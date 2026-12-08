@@ -219,17 +219,19 @@ export const recordOf = async (
   const phone = recording.clientPhone ?? client?.phone ?? null
   const none = {
     why: phone
-      ? `no CRM record: ${tool} ${profile} has no lead, deal or contact under the call's number, and the call is bound to none`
+      ? `no CRM record: ${tool} ${profile} has no lead, deal or contact under the call's number (an open lead made over an hour after the call does not count), and the call is bound to none`
       : "no CRM record: the call has no client number to look one up by, and is bound to none",
     fix: `add the client to ${tool}, or bind the call to a record there`,
   }
   const target = binding && subjectOfRecord(binding.kind, binding.externalId)
   const looked: Looked = phone ? await lookup(tool, profile, phone, target) : { found: [] }
-  if ("failed" in looked) return looked.failed
+  if ("failed" in looked && !bound) return looked.failed
+  // The binding alone is an answer, so a failed lookup only costs the other candidates.
+  const told = bound && "failed" in looked ? { ...bound, by: `${bound.by}; ${looked.failed.why}` } : bound
   const chosen =
     "missing" in looked && !bound
       ? await copiedContact(store, account, destination, subject)
-      : chosenRecord("found" in looked ? looked.found : [], startedAt, bound)
+      : chosenRecord("found" in looked ? looked.found : [], startedAt, told)
   return chosen ? withDeal(store, account, destination, subject, chosen) : none
 }
 

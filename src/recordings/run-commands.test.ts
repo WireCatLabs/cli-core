@@ -1159,6 +1159,35 @@ describe("deliveries", () => {
     expect(fed[0]).toMatch(/^Заметка по звонку 3 декабря, 23:40 МСК, WireCat:\n\n\S/)
   })
 
+  it.each([
+    ["a CRM CLI without --target", 2, "unknown option '--target'", "the call's own binding in b24 work"],
+    ["a failed lookup", 1, "sign-in expired", "the call's own binding in b24 work; b24 work could not look up"],
+  ])("writes a bound call on its binding after %s", async (_case, code, message, by) => {
+    const { root, env, call, run, rule, ran, machine, logOf } = await fixture({
+      source: { tool: "b24", provider: "b24", account: "acme-b24" },
+    })
+    await signedIn(root, env, "b24")
+    await rule({
+      ...RULE,
+      sources: [{ tool: "b24", profile: "work" }],
+      deliver: [{ to: "crm", tool: "b24", profile: "work", comment: "summary" }],
+    })
+    machine.answer = done
+    machine.find = () => ({
+      code,
+      stdout: "",
+      stderr: JSON.stringify({ error: { code: "validation_error", message } }),
+    })
+    const ref = await call("a", { meeting: { metadata: { crmRecord: { kind: "deal", externalId: "77" } } } })
+
+    await run("rules", "run")
+    expect(ran.map((argv) => argv[5])).toEqual(["--subject=deal:crm:77"])
+    expect((await logOf(ref)).find((one) => one.kind === "delivery")).toMatchObject({
+      status: "done",
+      output: expect.objectContaining({ by: expect.stringContaining(by), level: "open deal" }),
+    })
+  })
+
   it("asks the CRM for the records under the number once, picks by level, and logs the level and the others", async () => {
     const { root, env, call, run, rule, ran, machine, looked, logOf } = await fixture()
     await signedIn(root, env, "hubspot")
