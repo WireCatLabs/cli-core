@@ -5,6 +5,18 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.17.6 — 08.12.2026
+
+### Fixed
+
+- **`models list` no longer calls the default model a GPU-only choice.** `embeddinggemma-gpu` said it was for
+  computers with a GPU and slower on the CPU alone. It is the default now, and on the CPU it is about as fast as the
+  4-bit file.
+- **The shared CRM command that lists the records under a phone number is `records lookup --file -`**, not
+  `records by-phone --phone-file -` (3.17.5): "by-phone" is not a verb and `--phone-file` not a flag of the command
+  vocabulary, so a CRM CLI that mounted it failed its command lint. No CLI on npm shipped the old name. A recording
+  rule asks `records lookup`, and a CRM CLI without it still gets the one-contact fallback.
+
 ## 3.17.5 — 08.12.2026
 
 ### Added
