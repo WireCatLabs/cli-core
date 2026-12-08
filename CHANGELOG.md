@@ -13,6 +13,11 @@ shape of this file.
   and the MCP read tool judge it. **`destroysLocalData`** marks a local write that deletes or replaces the owner's
   data, and **`processesElsewhere`** a call to another service that only processes what it is sent.
   `BaseEnvironment.permissionKeyOf` gives the key a command path is judged by.
+- **`fileOptionOf(command)` is exported:** the option a command marked `writesFileOnlyWith` (or `newFileOutput`)
+  writes its one file through, `undefined` for any other. A command with one never writes the store, so a CLI may
+  open the store read-only for it. `readsOverMcp(command) && !fetchesOnly(command)` no longer says this since 3.18.0:
+  it is also true of every local write (`tags add`, `meetings repair`), which then failed with "attempt to write a
+  readonly database".
 
 ### Changed — may break callers
 
@@ -34,6 +39,13 @@ shape of this file.
   and null fields (`tasks release` no longer shows `claimed_by: null`). A skill or agent that called them through
   `<cli>_write` is refused there and told to use `<cli>_read`. `syncAfterInstallCases`'s `refusedUnderReadOnly` must
   now name a change of the source.
+
+### Fixed
+
+- **`storeMigrateCommand` refuses a `readonly` level and the MCP read tool on its own.** Only `addStoreMigrate` marked
+  it `destroysLocalData`, so a CLI that mounts the exported command (beeline, zoom, drive, memo) offered
+  `store migrate` as a read after 3.18.0. The command now carries the mark where it is built. The other store
+  commands that replace data (`reset`, `clear`, `import`, `decrypt`, `copies delete`) reach a CLI only already marked.
 
 ## 3.17.7 — 08.12.2026
 
