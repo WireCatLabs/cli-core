@@ -15,7 +15,7 @@ import type { Effects } from "@wirecat/cli-base/standards"
 import { Command } from "commander"
 import { lockPath, readLock, servingProfiles } from "../background/lock.js"
 import { alive } from "../background/processes.js"
-import { listSchedules, type Schedule, scheduleFile, timerFor } from "../background/schedules.js"
+import { listSchedules, type Schedule, scheduleFile, scheduleProfile, timerFor } from "../background/schedules.js"
 import { type ServerSystem, thisMachine } from "../background/system.js"
 import { locationVariables, platformFor, type Unit } from "../background/units.js"
 import type { Provider } from "../domain/models.js"
@@ -318,7 +318,7 @@ const accountRemoveCommandDefinition = (
       const schedules =
         movedFolders && (inOwners(state) || ownerHomeHere)
           ? []
-          : listSchedules(state).filter((schedule) => schedule.environment[`${app.envPrefix}_PROFILE`] === profile)
+          : listSchedules(state).filter((schedule) => scheduleProfile(app, schedule) === profile)
       const serveLock = lockPath(app, profile, env)
       const staleLock = readLock(serveLock)
       const stateFiles = theRun([

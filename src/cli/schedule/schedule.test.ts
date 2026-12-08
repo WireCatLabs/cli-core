@@ -1046,25 +1046,28 @@ describe("a run", () => {
     expect(readFileSync(lastRunOutput(file), "utf8")).toContain("work")
   })
 
-  it("runs a schedule saved under the tool's old env prefix with the new names (WC-CMD-35)", async () => {
-    const { root } = setup()
-    const tg = { ...app, command: "tg", appName: "tg-cli", envPrefix: "WCTG" }
-    const state = join(root, "tg-state")
-    const env = { HOME: join(root, "home"), WCTG_STATE_DIR: state, PATH: process.env.PATH ?? "" }
-    const { system } = machine("linux", [process.execPath, "-e", "console.log(process.env.WCTG_PROFILE)"])
-    const file = scheduleFile(state, "sync")
-    mkdirSync(join(file, ".."), { recursive: true })
-    const saved = { name: "sync", kind: "command", argv: [], when: { every: 5 }, createdAt: "" }
-    writeFileSync(file, JSON.stringify({ ...saved, environment: { TG_PROFILE: "work", TG_STATE_DIR: state } }))
-    const streams = captureStreams()
-    const code = await run(
-      ["schedule", "exec", file],
-      { app: tg, commands: () => [scheduleCommand({ ...messenger, app: tg })] },
-      { streams, env, system },
-    )
-    expect(code, streams.stderr.join("")).toBe(0)
-    expect(readFileSync(lastRunOutput(file), "utf8")).toContain("work")
-  })
+  it.each(["WCTG", "TG"])(
+    "runs a schedule saved under TG_ names for a tg whose prefix is %s (WC-CMD-35)",
+    async (prefix) => {
+      const { root } = setup()
+      const tg = { ...app, command: "tg", appName: "tg-cli", envPrefix: prefix }
+      const state = join(root, "tg-state")
+      const env = { HOME: join(root, "home"), [`${prefix}_STATE_DIR`]: state, PATH: process.env.PATH ?? "" }
+      const { system } = machine("linux", [process.execPath, "-e", `console.log(process.env.${prefix}_PROFILE)`])
+      const file = scheduleFile(state, "sync")
+      mkdirSync(join(file, ".."), { recursive: true })
+      const saved = { name: "sync", kind: "command", argv: [], when: { every: 5 }, createdAt: "" }
+      writeFileSync(file, JSON.stringify({ ...saved, environment: { TG_PROFILE: "work", TG_STATE_DIR: state } }))
+      const streams = captureStreams()
+      const code = await run(
+        ["schedule", "exec", file],
+        { app: tg, commands: () => [scheduleCommand({ ...messenger, app: tg })] },
+        { streams, env, system },
+      )
+      expect(code, streams.stderr.join("")).toBe(0)
+      expect(readFileSync(lastRunOutput(file), "utf8")).toContain("work")
+    },
+  )
 
   it("runs only a schedule file in the tool's own schedules folder, however the path reaches it", async () => {
     const { env } = setup()

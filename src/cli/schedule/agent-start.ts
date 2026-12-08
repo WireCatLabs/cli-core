@@ -127,7 +127,12 @@ export const guardSchedule = (
   const spec = saved.agent
   if (saved.kind === "agent" && spec === undefined)
     refuse("it was saved by an older version, which kept no agent to rebuild its start from; save it again to run it")
-  const asSaved = checkedEnvironment(site, withCurrentEnvNames(saved.environment ?? {}), byHand, HARNESS_VARIABLES)
+  const asSaved = checkedEnvironment(
+    site,
+    withCurrentEnvNames(saved.environment ?? {}, site.app.envPrefix),
+    byHand,
+    HARNESS_VARIABLES,
+  )
   if (typeof asSaved === "string") return refuse(asSaved)
   const { files: _, ...rest } = saved
   if (saved.kind !== "agent" || spec === undefined) return { ...rest, environment: asSaved }
