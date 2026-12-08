@@ -366,7 +366,7 @@ describe("people, organizations and users, read live", () => {
     expect((await cli("users", "show", "7")).item).toMatchObject({ email: "emma@example.com", department_ids: ["1"] })
   })
 
-  it("records by-phone answers the records under a number from a file, with status and time, and nothing else", async () => {
+  it("records lookup answers the records under a number from a file, with status and time, and nothing else", async () => {
     const { cli, source } = await setup({}, { live: ["phone"] })
     const asked: string[] = []
     Object.assign(source, {
@@ -380,13 +380,13 @@ describe("people, organizations and users, read live", () => {
     })
     const file = join(mkdtempSync(join(tmpdir(), "crm-phone-")), "phone")
     writeFileSync(file, "+15550100\n")
-    expect((await cli("records", "by-phone", "--phone-file", file)).items).toEqual([
+    expect((await cli("records", "lookup", "--file", file)).items).toEqual([
       expect.objectContaining({ kind: "lead", id: "31", status: "junk", created_at: "2026-12-01T00:00:00.000Z" }),
       { kind: "person", id: "p1", status: null, created_at: null },
     ])
     expect(asked).toEqual(["+15550100"])
     writeFileSync(file, "anna")
-    await expect(cli("records", "by-phone", "--phone-file", file)).rejects.toMatchObject({
+    await expect(cli("records", "lookup", "--file", file)).rejects.toMatchObject({
       details: { reason: "crm.phone-invalid" },
     })
   })

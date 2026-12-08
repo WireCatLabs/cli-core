@@ -124,7 +124,7 @@ headings.
 | `crm.own-unknown` | `validation_error` | no own company is marked by the owner or flagged by this CRM, so its users are no one's employees yet |  |
 | `crm.owner-unknown` | `validation_error` | owner: names no CRM user: me without a known sign-in user, or not a user id |  |
 | `crm.pending-dropped` | `validation_error` | relationships waited too long for an end that never came; they were dropped |  |
-| `crm.phone-invalid` | `validation_error` | records by-phone was given a file that holds no phone number |  |
+| `crm.phone-invalid` | `validation_error` | records lookup was given a file that holds no phone number |  |
 | `crm.pipeline-required` | `validation_error` | the CRM has more than one pipeline of the kind; the command names one |  |
 | `crm.record-ambiguous` | `validation_error` | more than one contact or company has that name; name one by its id |  |
 | `crm.record-field` | `validation_error` | a contact's or company's field is not valid |  |

@@ -82,7 +82,7 @@ export interface Candidate {
   created_at: string | null
 }
 
-/** What a CRM's `records by-phone` answered for one number: its records, or that the installed CLI has no such command. */
+/** What a CRM's `records lookup` answered for one number: its records, or that the installed CLI has no such command. */
 export type Looked = { found: CrmCandidate[] } | { missing: true } | { failed: Skip }
 
 /** Asks a CRM's CLI for the records under a phone number; the runner asks once a run for each number. */
@@ -136,7 +136,7 @@ export const crmRecordOf = (metadata: Metadata): MeetingCrmRecord | undefined =>
     : undefined
 }
 
-/** The client's one contact in WireCat's copy: what an older CRM CLI without `records by-phone` leaves to go on. */
+/** The client's one contact in WireCat's copy: what an older CRM CLI without `records lookup` leaves to go on. */
 const copiedContact = async (
   store: MessageStore,
   account: AccountKey,
@@ -495,7 +495,7 @@ const candidatesIn = (stdout: string): CrmCandidate[] | undefined => {
 }
 
 /**
- * Asks the CRM's CLI for the records under a number with `records by-phone`, the number on stdin; each number once for
+ * Asks the CRM's CLI for the records under a number with `records lookup`, the number on stdin; each number once for
  * the lookup's life, since a CRM limits its requests a day. An older CLI without the command answers `missing`.
  */
 export const crmLookupOf = (system: ServerSystem, env: NodeJS.ProcessEnv): CrmLookup => {
@@ -511,7 +511,7 @@ export const crmLookupOf = (system: ServerSystem, env: NodeJS.ProcessEnv): CrmLo
         },
       }
     const ran = await system.run(
-      [program, profile, "records", "by-phone", "--phone-file", "-", "--json"],
+      [program, profile, "records", "lookup", "--file", "-", "--json"],
       withoutProfileOf(env, tool),
       {
         timeoutMs: LOOKUP_TIMEOUT_MS,
@@ -523,7 +523,7 @@ export const crmLookupOf = (system: ServerSystem, env: NodeJS.ProcessEnv): CrmLo
       if (found) return { found }
     }
     const error = errorLineOf(ran.stderr)
-    if (error?.message.startsWith("unknown command 'records'")) return { missing: true }
+    if (/^unknown command '(records|lookup)'/.test(error?.message ?? "")) return { missing: true }
     return {
       failed: {
         why: `${tool} ${profile} could not look up the call's number: ${

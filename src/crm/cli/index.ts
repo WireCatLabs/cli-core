@@ -73,6 +73,7 @@ export {
   refuseCsvConflict,
 } from "./csv.js"
 export {
+  addCrmRecordCommands,
   CRM_ORGANIZATIONS_QUERY,
   CRM_PEOPLE_QUERY,
   CRM_USERS_QUERY,

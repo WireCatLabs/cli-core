@@ -144,7 +144,7 @@ const fixture = async ({
   const looked: (string | undefined)[] = []
   const machine: { answer: (argv: string[]) => Ran | Promise<Ran>; find: (argv: string[]) => Ran } = {
     answer: () => ({ code: 0, stdout: "", stderr: "" }),
-    // A CRM CLI from before `records by-phone`, as commander refuses it.
+    // A CRM CLI from before `records lookup`, as commander refuses it.
     find: () => ({
       code: 2,
       stdout: "",

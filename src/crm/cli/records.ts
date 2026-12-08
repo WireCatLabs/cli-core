@@ -383,7 +383,7 @@ export const addCrmRecordCommands = (program: Command, options: CrmRecordCommand
 
   for (const kind of ["person", "organization"] as const) if (options.live.includes(kind)) records(NOUNS[kind])
   if (options.live.includes("user")) users(program, options)
-  if (options.live.includes("phone")) byPhone(program, options)
+  if (options.live.includes("phone")) lookup(program, options)
 }
 
 export const crmCandidateSchema = v.strictObject({
@@ -401,16 +401,16 @@ const crmCandidateOf = (one: CrmCandidate): v.InferOutput<typeof crmCandidateSch
 })
 
 /**
- * `records by-phone`: what a recording rule asks before it writes a note on a call; the number goes on stdin. Not
+ * `records lookup`: what a recording rule asks before it writes a note on a call; the number goes on stdin. Not
  * `find`: an agent that asks to find a contact must reach `people list` first.
  */
-const byPhone = (program: Command, { within, example }: CrmRecordCommandOptions) => {
+const lookup = (program: Command, { within, example }: CrmRecordCommandOptions) => {
   const group = annotate(program.command("records"), { effects: REMOTE_READ }).description(
     "the CRM's leads, contacts and companies of every kind at once, read live",
   )
   example(
     answerEntity(
-      annotate(group.command("by-phone"), { effects: REMOTE_READ, offline: false }),
+      annotate(group.command("lookup"), { effects: REMOTE_READ, offline: false }),
       "crm_candidate",
       crmCandidateSchema,
     )
@@ -419,18 +419,16 @@ const byPhone = (program: Command, { within, example }: CrmRecordCommandOptions)
           "was made; no names, phones or e-mails",
       )
       .requiredOption(
-        "--phone-file <path>",
+        "--file <file>",
         "a file holding the phone number; - reads stdin, so the number is not on the command line",
       ),
-    "records by-phone --phone-file - --json",
-  ).action(async (opts: { phoneFile: string }, command: Command) => {
-    const phone = (
-      opts.phoneFile === "-" ? await readAll(process.stdin) : await readFile(opts.phoneFile, "utf8")
-    ).trim()
+    "records lookup --file - --json",
+  ).action(async (opts: { file: string }, command: Command) => {
+    const phone = (opts.file === "-" ? await readAll(process.stdin) : await readFile(opts.file, "utf8")).trim()
     if (!/^\+?[\d\s().-]{5,}$/.test(phone))
-      throw new CliError("validation_error", "the phone file holds no phone number", {
+      throw new CliError("validation_error", "the file holds no phone number", {
         reason: "crm.phone-invalid",
-        param: "--phone-file",
+        param: "--file",
       })
     const path = commandPath(command)
     await within(command, async (run) => {
