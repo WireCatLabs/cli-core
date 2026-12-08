@@ -166,7 +166,26 @@ export const unit = (vector: Float32Array): Float32Array => {
   return length === 0 ? vector : vector.map((value) => value / length)
 }
 
-/** The mean over a single text's tokens: one text a run, so no padding to mask. */
+/**
+ * Texts that go into one run, by index: the same token count only, since a padded row drifts (EmbeddingGemma's lowest
+ * cosine fell to 0.9998 on short texts, `performance/search/embedding-speed` in cli-testing) and same-length rows
+ * give a single run's vector (0.99999). Up to `rows` texts and `tokens` tokens a run, so a batch of long documents
+ * does not hold one run's memory several times over. Only models marked `batches` get more than one row.
+ */
+export const sameLength = (ids: number[][], { rows = 32, tokens = 8_192 } = {}): number[][] => {
+  const byCount = new Map<number, number[]>()
+  ids.forEach((one, index) => {
+    const group = byCount.get(one.length) ?? []
+    group.push(index)
+    byCount.set(one.length, group)
+  })
+  return [...byCount].flatMap(([count, group]) => {
+    const size = Math.max(1, Math.min(rows, Math.floor(tokens / Math.max(1, count))))
+    return Array.from({ length: Math.ceil(group.length / size) }, (_, at) => group.slice(at * size, (at + 1) * size))
+  })
+}
+
+/** The mean over a single text's tokens: same-length rows only, so no padding to mask. */
 export const meanOf = (data: Float32Array, tokens: number, dims: number): Float32Array => {
   const mean = new Float32Array(dims)
   for (let token = 0; token < tokens; token++) {
@@ -229,30 +248,42 @@ export const openLocalEmbedder = async (
 ): Promise<Embedder> => {
   const { ort, tokenizer, session } = await loadModel(model, directory, threads, engine)
   const typeIds = session.inputNames.includes("token_type_ids")
+  const input = session.inputMetadata.find((one) => one.name === "input_ids")
+  const rows = !model.batches || (input?.isTensor && input.shape[0] === 1) ? 1 : undefined
 
-  const one = async (text: string): Promise<Float32Array> => {
-    const ids = truncated(tokenizer.encode(text).ids, model.maxTokens)
-    const shape = [1, ids.length]
+  /** Texts of one token count, so no row is padded and each vector is the one a run of its own gives. */
+  const run = async (rows: number[][]): Promise<Float32Array[]> => {
+    const tokens = rows[0]?.length ?? 0
+    const shape = [rows.length, tokens]
     const feeds: Record<string, InstanceType<typeof ort.Tensor>> = {
-      input_ids: new ort.Tensor("int64", BigInt64Array.from(ids, BigInt), shape),
-      attention_mask: new ort.Tensor("int64", new BigInt64Array(ids.length).fill(1n), shape),
+      input_ids: new ort.Tensor("int64", BigInt64Array.from(rows.flat(), BigInt), shape),
+      attention_mask: new ort.Tensor("int64", new BigInt64Array(rows.length * tokens).fill(1n), shape),
     }
-    if (typeIds) feeds.token_type_ids = new ort.Tensor("int64", new BigInt64Array(ids.length), shape)
+    if (typeIds) feeds.token_type_ids = new ort.Tensor("int64", new BigInt64Array(rows.length * tokens), shape)
     const output = await session.run(feeds)
     if (model.pooling === "sentence_embedding") {
-      return unit(Float32Array.from(output.sentence_embedding?.data as Float32Array))
+      const data = output.sentence_embedding?.data as Float32Array
+      const dims = data.length / rows.length
+      return rows.map((_, row) => unit(data.slice(row * dims, (row + 1) * dims)))
     }
     const hidden = output.last_hidden_state
     if (!hidden) throw new Error(`${model.id} gave no last_hidden_state`)
-    return unit(meanOf(hidden.data as Float32Array, ids.length, hidden.dims.at(-1) as number))
+    const data = hidden.data as Float32Array
+    const dims = hidden.dims.at(-1) as number
+    const width = tokens * dims
+    return rows.map((_, row) => unit(meanOf(data.subarray(row * width, (row + 1) * width), tokens, dims)))
   }
 
   return {
     model,
     embed: async (texts, kind) => {
-      const vectors: Float32Array[] = []
-      for (const text of texts) {
-        vectors.push(await one(`${model.prefix[kind]}${text}`))
+      const ids = texts.map((text) => truncated(tokenizer.encode(`${model.prefix[kind]}${text}`).ids, model.maxTokens))
+      const vectors: Float32Array[] = new Array(texts.length)
+      for (const group of sameLength(ids, rows ? { rows } : {})) {
+        const found = await run(group.map((index) => ids[index] as number[]))
+        group.forEach((index, row) => {
+          vectors[index] = found[row] as Float32Array
+        })
         // session.run settles without giving the event loop a turn: a 1,500-message rebuild held it for 270 s, and
         // no deadline, Ctrl-C or SIGTERM could act until it ended (slack-cli exited 9 once, after finishing).
         await setImmediate()

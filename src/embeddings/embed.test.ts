@@ -1,12 +1,19 @@
 import { fileURLToPath } from "node:url"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { type Embedder, meanOf, openEmbedder, truncated, unit, warmEmbedders } from "./embed.js"
+import { type Embedder, meanOf, openEmbedder, sameLength, truncated, unit, warmEmbedders } from "./embed.js"
 import type { TextModel } from "./models.js"
 
 describe("embedding arithmetic", () => {
   it("**cuts a long text** to the model's limit, keeping the closing special token", () => {
     expect(truncated([101, 1, 2, 3, 4, 102], 4)).toEqual([101, 1, 2, 102])
     expect(truncated([101, 1, 102], 4)).toEqual([101, 1, 102])
+  })
+
+  it("**runs only texts of one token count together**, within the row and token limits", () => {
+    const ids = [[1, 2], [3], [4, 5], [6], [7, 8], [9, 9, 9, 9]]
+    expect(sameLength(ids)).toEqual([[0, 2, 4], [1, 3], [5]])
+    expect(sameLength(ids, { rows: 2 })).toEqual([[0, 2], [4], [1, 3], [5]])
+    expect(sameLength(ids, { tokens: 4 })).toEqual([[0, 2], [4], [1, 3], [5]])
   })
 
   it("averages the tokens' vectors", () => {
@@ -49,11 +56,32 @@ describe("openEmbedder", () => {
     }
   })
 
+  it.each([
+    ["a free batch dimension", "tiny-batch", true],
+    ["a batch of one", "tiny", true],
+    ["no measured batches", "tiny-batch", false],
+  ])("**gives each text the vector it gets alone**, on a model with %s", async (_, id, batches) => {
+    const model = { ...tiny, id, batches }
+    const embedder = await openEmbedder(model, fileURLToPath(new URL("./fixtures", import.meta.url)), { threads: 1 })
+    try {
+      const texts = ["cat dog", "dog", "dog cat", "cat", "fish dog"]
+      const together = await embedder.embed(texts, "passage")
+      const alone = []
+      for (const text of texts) alone.push((await embedder.embed([text], "passage"))[0])
+      expect(together.map(rounded)).toEqual(alone.map(rounded))
+      expect(rounded(together[2])).toEqual(["0.7071", "0.7071", "0.0000", "0.0000"])
+    } finally {
+      await embedder.close()
+    }
+  })
+
   it("**lets a timer run between texts**, so a deadline or a signal acts during a long batch", async () => {
     const embedder = await openEmbedder(tiny, fileURLToPath(new URL("./fixtures", import.meta.url)), { threads: 1 })
     try {
       const order: string[] = []
       setTimeout(() => order.push("timer"), 0)
+      // A timer of 0 is due after 1 ms; five tiny texts can finish sooner, and the test then failed under load.
+      for (const until = Date.now() + 5; Date.now() < until; );
       await embedder.embed(["cat", "cat dog", "dog", "fish dog", "cat fish"], "passage")
       order.push("embedded")
       expect(order).toEqual(["timer", "embedded"])
