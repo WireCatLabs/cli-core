@@ -789,6 +789,15 @@ describe("a search hit's files", () => {
     expect((await call("messages", "download", "7", "1", "--attachment", "1")).stderr).toContain("add --offline")
   })
 
+  it("**downloads where messages are readonly**: a download changes only this computer (owner, 2026-12-08)", async () => {
+    const { call, root } = await setup({ config: { profiles: { default: { permissions: { messages: "readonly" } } } } })
+    const into = join(root, "kept")
+    const done = await call("messages", "download", "msg:chat/500/7/7", "--output-dir", into, "--json")
+    expect(done.code, String(done.stderr)).toBe(0)
+    expect(json(done).files).toEqual([expect.objectContaining({ path: join(into, "fetched.txt") })])
+    expect((await call("messages", "send", "7", "hi")).code).toBe(5)
+  })
+
   it("downloads by locator over the network as by chat and id", async () => {
     const { call, root } = await setup()
     const into = join(root, "net")

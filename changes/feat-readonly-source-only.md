@@ -12,3 +12,8 @@
   `destroysLocalData`, `processesElsewhere`. `deny`, the read-only lock (`<PREFIX>_READ_ONLY`), agent path guards and
   `mcp serve --permission` work as before. `commands info` shows the key a CLI declares in `permission`, not only a
   messenger's. Owner's decision of 2026-12-08, replacing the rulings of 2026-10-27 and 2026-11-14.
+- **A local change answers through `<cli>_read`, lean like every read.** Tags, tasks, notes, `attachments update`,
+  `conversations links add` and the other local writes now run through the read tool, whose answers leave out empty
+  and null fields (`tasks release` no longer shows `claimed_by: null`). A skill or agent that called them through
+  `<cli>_write` is refused there and told to use `<cli>_read`. `syncAfterInstallCases`'s `refusedUnderReadOnly` must
+  now name a change of the source.

@@ -131,7 +131,7 @@ export const registerPrompts = (server: McpServer, { command, name }: { command:
           "3. Digest per chat, oldest task first: who, what they want — from the message its source_message names, read",
           "with messages show — and how long it has been open. A message no longer in the store: say so.",
           "4. For each, suggest one: I answer it (offer a draft), it is done, or it needs no answer.",
-          `5. Only after I approve, close each with ${call(`${command}_write`, "tasks close")} — as done, or dismissed with a reason.`,
+          `5. Only after I approve, close each with ${call(`${command}_read`, "tasks close")} — as done, or dismissed with a reason.`,
           DATA,
         ].join("\n"),
       ),

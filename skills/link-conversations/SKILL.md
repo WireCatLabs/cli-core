@@ -80,9 +80,9 @@ was added or deleted inside it: ask for the next batch instead.
 ## Through MCP
 
 Follow the same cost gate and loop through MCP: each step is the same command, run with
-`{{command}}_read` (`conversations batches status`, `conversations batches show`,
-`conversations show`) or `{{command}}_write` (`conversations links rebuild`, `conversations links add`,
-`conversations links clear`), as `{ "command": "conversations links rebuild", "arguments": { … } }`.
+`{{command}}_read` (`conversations batches status`, `conversations batches show`, `conversations show`, and
+`conversations links rebuild`, `conversations links add`, `conversations links clear`, which change only this
+computer), as `{ "command": "conversations links rebuild", "arguments": { … } }`.
 `{{command}}_tools_search` with a command's exact name shows its arguments.
 
 Use `chat` for the chat reference, and `size` for the batch size (10–200, default 50).
