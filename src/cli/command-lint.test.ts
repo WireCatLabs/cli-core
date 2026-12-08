@@ -7,6 +7,7 @@ import { annotate, metaOf } from "@wirecat/cli-base/commands"
 import { Command } from "commander"
 import { expect, it } from "vitest"
 import { addContentCommands } from "../content/cli/index.js"
+import { addCrmRecordCommands } from "../crm/cli/index.js"
 import { ENTITIES } from "../entities/index.js"
 import { recordingsCommand } from "../recordings/rules-command.js"
 import { sharedProgram } from "../testing/shared-program.js"
@@ -95,6 +96,35 @@ it("a calls host's shared commands pass the command lint with no overrides", asy
       },
     },
     // The baseline is the messenger program's: here its entries are stale, and only a new violation fails.
+    ["--allow-stale"],
+  )
+
+  expect(`${lint.stdout}${lint.stderr}`).toMatch(/lint: ok/)
+  expect(lint.status).toBe(0)
+})
+
+// b24 mounts it, and a recording rule runs it in a child process before it writes on a call's record.
+it("a CRM host's records lookup passes the command lint with no overrides", async () => {
+  const refuse = async (): Promise<never> => {
+    throw new Error("not read in a lint")
+  }
+  const app = { command: "crmx", appName: "crmx-cli", envPrefix: "CRMX", description: "synthetic", version: "1.0.0" }
+  const lint = await lintOf(
+    {
+      app,
+      commands: () => {
+        const holder = new Command("crmx").addCommand(commandsCommand(app))
+        addCrmRecordCommands(holder, {
+          within: refuse,
+          open: refuse,
+          example: (command) => command,
+          app,
+          live: ["phone"],
+          now: () => 0,
+        })
+        return [...holder.commands, runsCommand(app)]
+      },
+    },
     ["--allow-stale"],
   )
 
