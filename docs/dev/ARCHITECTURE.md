@@ -998,7 +998,9 @@ MCP, `grantsAuthority` offers a command only where the profile allows `mcp.autho
 
 A long call is answered by what its client can do (WC-LIFE-5, `src/mcp/surface.ts`). A command is long when it is
 `cooperative`, or marked with `runsLong` (`src/cli/long.ts`), wholly or only with an option such as `--transcribe`;
-only such a command takes a `timeout` input. A client that declares the tasks extension on its 2026-07-28 request gets
+only such a command takes a `timeout` input. `runsLong(command, { limitMs })` gives a command its own default limit
+in place of its kind's 5 minutes (tg's `import` of a full archive: 60 minutes); the owner's shared
+`long_command_timeout`, the `<APP>_TIMEOUT` variable and `--timeout` still win. A client that declares the tasks extension on its 2026-07-28 request gets
 a task (`src/mcp/tasks.ts`, kept per server so any instance answers `tasks/get`), and the run gets a terminal's bound
 or the shared `long_command_timeout`; a long command that cannot be split tells any other client that it started,
 with the run's id, once `recorded` has written that run.

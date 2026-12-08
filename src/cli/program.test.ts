@@ -545,6 +545,32 @@ describe("the deadline of a long command", () => {
     expect(await deadlineOf(["--transcribe"], { ...env, APP_TIMEOUT: "1m" })).toBe(60_000)
     expect(await deadlineOf(["--transcribe", "--timeout", "2m"], env)).toBe(2 * 60_000)
   })
+
+  it("is the command's own limit where it declares one, under the owner's bound and --timeout", async () => {
+    const env = home()
+    let ms: number | undefined
+    const load = runsLong(
+      new Command("import").action(function (this: Command) {
+        ms = environmentOf(this).deadline?.()?.ms
+      }),
+      { limitMs: 60 * 60_000 },
+    )
+    const imported = async (argv: string[], at: NodeJS.ProcessEnv) => {
+      await run(
+        ["import", ...argv],
+        { app, commands: () => [load] },
+        { streams: captureStreams(), tty: false, env: at },
+      )
+      return ms
+    }
+    expect(await imported([], env)).toBe(60 * 60_000)
+    expect(await imported(["--timeout", "2m"], env)).toBe(2 * 60_000)
+    const streams = captureStreams()
+    await run(["import", "--help"], { app, commands: () => [load] }, { streams, tty: false, env })
+    expect(streams.stdout.join("")).toContain("Its limit is --timeout, else 60 min")
+    writeLongTimeout(env, "20m")
+    expect(await imported([], env)).toBe(20 * 60_000)
+  })
 })
 
 describe("a phase that runs until stopped", () => {
