@@ -260,6 +260,8 @@ export const exampleTrackerRows = (): Required<FakeTrackerRows> => ({
       updatedAt: T0,
     },
   ],
+  // A Linear-like workspace has no project fields; a GitHub-like test gives its own.
+  field: [],
   milestone: [
     { externalId: "milestone-1", name: "Beta", project: "project-1", targetDate: "2026-12-10", updatedAt: T0 },
   ],
@@ -317,6 +319,7 @@ export const exampleTrackerRows = (): Required<FakeTrackerRows> => ({
       completedAt: T0 + 30,
     },
   ],
+  item: [],
   comment: [
     { externalId: "comment-1", issue: "issue-1", body: "Seen on three accounts", author: "user-2", updatedAt: T0 + 11 },
   ],
