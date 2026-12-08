@@ -29,10 +29,11 @@ export { messagePassage } from "./message-vectors.js"
 
 /**
  * Chunks per batch for one local session; one short transaction writes each batch. 128, not 8: the session runs texts
- * of one token count together, and 8 texts rarely share one (1.36x on short texts at 256, cli-testing
- * `performance/search/embedding-speed`).
+ * of one token count together, and 8 texts rarely share one (cli-testing `performance/search/embedding-speed`).
  */
 const PER_SESSION = 128
+/** The MCP server's warm model takes one call at a time: a search must not wait behind 128 passages. */
+const PER_SHARED_SESSION = 8
 /** Texts per remote request; `concurrency` of them run at once. */
 const PER_REQUEST = 256
 /** e5's tokenizer reads ~3.7 characters a token in Russian; 3 keeps the bound above the real count. */
@@ -78,7 +79,7 @@ export const embeddingTarget = (deps: ModelDeps, choice: ModelChoice = chosenTex
     speed: model.chunksPerSecond ?? null,
     price: undefined,
     installed: isTextModelInstalled(model, directory),
-    perBatch: PER_SESSION,
+    perBatch: deps.embedders ? PER_SHARED_SESSION : PER_SESSION,
     open: async ({
       threads,
       apart = false,

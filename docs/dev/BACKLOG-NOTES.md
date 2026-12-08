@@ -143,8 +143,8 @@ chat kinds use query terms. CLI and MCP both accept only canonical argument name
   cli-testing `performance/agents/knowledge-graph-memory/embedding-batches/` (e5c0a53).
 - **Same-length batches built (2026-12-07).** The drift comes from padding: texts of one token count run together
   with no padding give a lowest cosine of 0.99999 against one a run, so `embed()` now groups by token count for
-  models marked `batches`, and conversations and message vectors pass 128 texts a call. 1.3x on EmbeddingGemma at load
-  11-22, 1.6x at load 45-54. e5-small is not marked: its 8-bit file quantizes a call's texts together, and even
+  models marked `batches`, and conversations and message vectors pass 128 texts a call. On EmbeddingGemma about
+  1.2-1.4x at 64-256 texts a call and load 11-22; 1.6-1.7x end to end at 128 and load 45-54. e5-small is not marked: its 8-bit file quantizes a call's texts together, and even
   same-length rows drift (lowest cosine 0.9927). More
   sessions and more threads did not help on this laptop under load; 24 threads was 3x slower. Page and script:
   cli-testing `performance/search/embedding-speed/`.
