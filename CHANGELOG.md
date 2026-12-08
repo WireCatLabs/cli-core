@@ -5,6 +5,16 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.17.7 — 08.12.2026
+
+### Added
+
+- **A long command can set its own default limit.** `runsLong(command, { limitMs })` puts the command's own limit in
+  place of the 5 minutes a long command gets by default, and its `--help` says so. For work the command knows takes
+  longer, such as tg's import of a full Telegram archive (about 6 minutes for 690 MB). The owner's shared
+  `long_command_timeout`, the `<APP>_TIMEOUT` variable and `--timeout` still win. `runsLong(command, "--transcribe")`
+  works as before.
+
 ## 3.17.6 — 08.12.2026
 
 ### Fixed
