@@ -253,5 +253,7 @@ export interface CrmCandidate {
   externalId: string
   /** Epoch ms; null when the CRM did not say. */
   createdAt: number | null
+  /** Epoch ms of the record's last change; absent or null when the CRM did not say. */
+  updatedAt?: number | null
   status: CrmCandidateStatus | null
 }

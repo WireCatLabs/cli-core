@@ -109,4 +109,20 @@ describe("chosenRecord", () => {
     const closed = [one("deal", "30", "closed", -5), one("person", "31", null)]
     expect(pick(closed, { kind: "deal", externalId: "30" })).toBe("person:crm:31 contact")
   })
+
+  it("counts an open deal unchanged for over three months before the call as a closed deal", () => {
+    const DAY = 24 * HOUR
+    const deal = (id: string, changedDaysAgo?: number) => ({
+      ...one("deal", id, "open", -400 * 24),
+      updatedAt: changedDaysAgo === undefined ? null : START - changedDaysAgo * DAY,
+    })
+    const leads = [one("lead", "40", "open", -1), one("lead", "41", "open", 0.2)]
+    expect(pick([deal("50", 120), ...leads])).toBe("lead:crm:41 open lead")
+    expect(pick([deal("50", 120), one("person", "60", null)])).toBe("person:crm:60 contact")
+    expect(pick([deal("50", 120), one("deal", "51", "closed", -1)])).toBe("deal:crm:51 closed deal")
+    expect(pick([deal("50", 120), one("lead", "52", "closed", -1)])).toBe("deal:crm:50 closed deal")
+    expect(pick([deal("50", 120), ...leads], { kind: "deal", externalId: "50" })).toBe("lead:crm:41 open lead")
+    expect(pick([deal("50", 30), ...leads])).toBe("deal:crm:50 open deal")
+    expect(pick([deal("50"), ...leads])).toBe("deal:crm:50 open deal")
+  })
 })

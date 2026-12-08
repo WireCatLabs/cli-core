@@ -391,6 +391,7 @@ export const crmCandidateSchema = v.strictObject({
   id: v.string(),
   status: v.nullable(v.picklist(["open", "closed"])),
   created_at: time,
+  updated_at: time,
 })
 
 const crmCandidateOf = (one: CrmCandidate): v.InferOutput<typeof crmCandidateSchema> => ({
@@ -398,6 +399,7 @@ const crmCandidateOf = (one: CrmCandidate): v.InferOutput<typeof crmCandidateSch
   id: one.externalId,
   status: one.status,
   created_at: iso(one.createdAt),
+  updated_at: iso(one.updatedAt),
 })
 
 /**
@@ -416,7 +418,7 @@ const lookup = (program: Command, { within, example }: CrmRecordCommandOptions) 
     )
       .description(
         "the leads, contacts and companies the CRM holds under one phone number, with each one's status and when it " +
-          "was made; no names, phones or e-mails",
+          "was made and last changed; no names, phones or e-mails",
       )
       .requiredOption(
         "--file <file>",

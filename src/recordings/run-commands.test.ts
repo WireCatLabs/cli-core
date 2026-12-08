@@ -1224,6 +1224,29 @@ describe("deliveries", () => {
     expect(looked).toHaveLength(1)
   })
 
+  it("passes over an open deal the CRM last changed over three months before the call for a fresh open lead", async () => {
+    const { root, env, call, run, rule, ran, machine, logOf } = await fixture()
+    await signedIn(root, env, "hubspot")
+    await rule({ ...RULE, deliver: [{ to: "crm", tool: "hubspot", profile: "work", comment: "summary" }] })
+    machine.answer = done
+    const at = (hours: number) => new Date(START + hours * HOUR).toISOString()
+    machine.find = () =>
+      found([
+        { kind: "deal", id: "20", status: "open", created_at: at(-24 * 160), updated_at: at(-24 * 120) },
+        { kind: "lead", id: "21", status: "open", created_at: at(-2), updated_at: at(-2) },
+      ])
+    const ref = await call("a")
+
+    await run("rules", "run")
+    expect(ran.map((argv) => argv[5])).toEqual(["--subject=lead:crm:21"])
+    expect((await logOf(ref)).find((one) => one.kind === "delivery")).toMatchObject({
+      output: expect.objectContaining({
+        level: "open lead",
+        others: [{ kind: "deal", id: "20", level: "closed deal" }],
+      }),
+    })
+  })
+
   it("writes on the newest closed lead when nothing else is under the number, and skips only with no record", async () => {
     const { root, env, call, run, rule, ran, machine, logOf } = await fixture()
     await signedIn(root, env, "hubspot")

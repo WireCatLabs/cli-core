@@ -153,7 +153,8 @@ profile the rule names.
   1. an open deal;
   2. an open lead, made before the call or within an hour after it;
   3. a contact;
-  4. a closed deal (won or lost);
+  4. a closed deal (won or lost), or an open deal the CRM last changed over three months (90 days) before the call:
+     such a deal was left, not closed;
   5. a closed lead (lost, a duplicate, converted).
 
   Inside a level the call's own binding wins, else the newest. A bound record the lookup did not return counts as an
