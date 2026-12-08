@@ -6,6 +6,7 @@ import type { Message } from "../domain/models.js"
 import { openCache } from "./open.js"
 import { type WriteSeen, watchWrites } from "./sqlite/transaction.js"
 import { openStore } from "./store.js"
+import { VECTORS_PER_WRITE } from "./vectors.js"
 
 // Rows one write may change. Every path below works in pages far under it, and the store here is big enough that a
 // write over all of an account crosses it: such a write held the lock 13 s on a 5.5 GB store.
@@ -229,4 +230,47 @@ it("a CRM sync that finds every deal gone marks them over several writes", async
     unwatch()
   }
   expectSplit(seen)
+})
+
+it("an embed batch saves its message vectors and plain vectors over several writes", async () => {
+  const path = join(mkdtempSync(join(tmpdir(), "write-budget-")), "store.db")
+  const store = await openStore({ path, now: () => 1000 })
+  opened.push(store)
+  await store.accounts.saveAccount(account, { name: "Invented" })
+  await store.messages.saveMessages(
+    account,
+    "room",
+    Array.from({ length: PAGE }, (_, n) => messageOf(n)),
+    { via: "fixture" },
+  )
+  const page = await store.vectors.messagesToEmbed(account, { model: MODEL, after: 0, limit: PAGE })
+  const seen: WriteSeen[] = []
+  const unwatch = watchWrites((write) => seen.push(write))
+  try {
+    await store.vectors.saveMessageVectors(
+      account,
+      MODEL,
+      2,
+      page.map(({ messagePk, text }) => ({
+        messagePk,
+        hash: `invented-hash-${messagePk}`,
+        length: text.length,
+        occurredAt: 1000,
+        vector: new Float32Array([1, 0]),
+      })),
+    )
+    expect(seen.length).toBe(Math.ceil(PAGE / VECTORS_PER_WRITE))
+    expectSplit(seen)
+    seen.length = 0
+    await store.vectors.saveVectors(
+      MODEL,
+      2,
+      Array.from({ length: PAGE }, (_, n) => ({ hash: `invented-chunk-${n}`, vector: new Float32Array([0, 1]) })),
+    )
+    expect(seen.length).toBe(Math.ceil(PAGE / VECTORS_PER_WRITE))
+  } finally {
+    unwatch()
+  }
+  const after = await store.vectors.messagesToEmbed(account, { model: MODEL, after: 0, limit: PAGE })
+  expect(after.filter(({ embedded }) => !embedded)).toEqual([])
 })
