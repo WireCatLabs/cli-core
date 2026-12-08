@@ -10,13 +10,26 @@ import { LONG_TIMEOUT_SECTION, readLongTimeout } from "./long-timeout.js"
 export type LongKind = "cooperative" | "resumable" | "indivisible"
 
 const marked = new WeakMap<Command, string | true>()
+const ownLimits = new WeakMap<Command, number>()
+
+/** How a long command is marked: the option that makes it long, and its own default limit. */
+export interface RunsLong {
+  option?: `--${string}`
+  /**
+   * The command's default limit in ms, in place of its kind's 5 minutes, for work whose size the command knows takes
+   * longer (a full Telegram archive's import, ~6 min). The owner's shared bound, the variable and --timeout still win.
+   */
+  limitMs?: number
+}
 
 /**
  * Marks a command that cannot be split and can take minutes; with `option` (`--transcribe`), only when that option is
  * given. Over MCP it gets a `timeout` input, and a client that cannot poll a task is told it started. @experimental
  */
-export const runsLong = <T extends Command>(command: T, option?: `--${string}`): T => {
+export const runsLong = <T extends Command>(command: T, marking?: `--${string}` | RunsLong): T => {
+  const { option, limitMs } = typeof marking === "string" ? { option: marking, limitMs: undefined } : (marking ?? {})
   marked.set(command, option ?? true)
+  if (limitMs !== undefined) ownLimits.set(command, limitMs)
   return command
 }
 
@@ -65,9 +78,16 @@ export const longKindAt =
     return command && longKindOf(command, (flag) => input[fieldOf(flag)])
   }
 
-/** A long command's deadline when nobody set one and nobody waits on its answer: the owner's, else its kind's. */
-export const longBound = (kind: LongKind, env: NodeJS.ProcessEnv): number =>
-  readLongTimeout(env) ?? (kind === "resumable" ? DEFAULT_SYNC_MS : DEFAULT_COOPERATIVE_MS)
+const kindBound = (kind: LongKind) => (kind === "resumable" ? DEFAULT_SYNC_MS : DEFAULT_COOPERATIVE_MS)
+
+/**
+ * A long command's deadline when nobody set one and nobody waits on its answer: the owner's, else the command's own,
+ * else its kind's.
+ */
+export const longBound = (kind: LongKind, env: NodeJS.ProcessEnv, command?: Command): number =>
+  readLongTimeout(env) ?? (command && ownLimits.get(command)) ?? kindBound(kind)
+
+const minutes = (ms: number) => `${Math.round(ms / 60_000)} min`
 
 const explained = new WeakSet<Command>()
 
@@ -77,7 +97,7 @@ export const explainLong = (command: Command): void => {
   if (!kind || explained.has(command)) return
   explained.add(command)
   const option = longOption(command)
-  const limit = `${kind === "resumable" ? "15 min" : "5 min"}, or the shared \`${LONG_TIMEOUT_SECTION}\``
+  const limit = `${minutes(ownLimits.get(command) ?? kindBound(kind))}, or the shared \`${LONG_TIMEOUT_SECTION}\``
   const lines = {
     cooperative: "it stops by itself before it, keeps what it did and says so; run it again to go on",
     resumable: "it stops by itself before it, keeps what it fetched and answers partial, with the command that goes on",

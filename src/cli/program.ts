@@ -579,7 +579,7 @@ const runOnce = async (typed: string[], definition: ProgramDefinition, options: 
           : lifetime === "interactive"
             ? HEADLESS_INTERACTIVE_MS
             : long !== undefined && !waiting
-              ? longBound(long, commandEnv)
+              ? longBound(long, commandEnv, action)
               : stopsAtItsPace === true
                 ? DEFAULT_AGENT_COOPERATIVE_MS
                 : DEFAULT_COMMAND_MS
