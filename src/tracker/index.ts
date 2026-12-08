@@ -1,14 +1,19 @@
 export {
   STATE_TYPES,
   type StateType,
+  TRACKER_FIELD_TYPES,
   TRACKER_KINDS,
   type TrackerComment,
+  type TrackerField,
+  type TrackerFieldOption,
+  type TrackerFieldType,
   type TrackerIssue,
   type TrackerKind,
   type TrackerLabel,
   type TrackerLink,
   type TrackerMilestone,
   type TrackerProject,
+  type TrackerProjectItem,
   type TrackerRecords,
   type TrackerState,
   type TrackerTeam,
@@ -16,6 +21,7 @@ export {
 } from "../domain/tracker.js"
 export { trackerApiReferences } from "./cli/api-references.js"
 export { addTrackerCommands, type TrackerCommandOptions, type TrackerRun, type TrackerWords } from "./cli/index.js"
+export { viewOf as trackerItemView } from "./cli/views.js"
 export {
   parseTrackerManifest,
   TRACKER_WRITE_FIELDS,

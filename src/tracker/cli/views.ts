@@ -16,9 +16,11 @@ const UNTRUSTED: Record<TrackerKind, string[]> = {
   state: ["name"],
   label: ["name"],
   project: ["name", "description", "status"],
+  field: ["name", "tracker_type", "options.*"],
   milestone: ["name", "description"],
   sprint: ["name", "description"],
   issue: ["title", "description", "state_name", "labels_names", "project_name", "milestone_name", "links.*"],
+  item: ["title", "key", "values.*"],
   comment: ["body"],
 }
 

@@ -2,8 +2,17 @@ import { CliError } from "@wirecat/cli-base"
 import { type GraphqlFakeCall, graphqlFake, type Selection } from "@wirecat/cli-base/codegen"
 import { describe, expect, it } from "vitest"
 import { serviceApiCall } from "../../cli/service-api-call.js"
-import type { TrackerKind } from "../../domain/tracker.js"
-import { ALL, api, definitions, FIELDS, KEY, MANIFEST, PAGE_INFO, URL } from "../../testing/tracker-graphql.js"
+import {
+  ALL,
+  api,
+  definitions,
+  FIELDS,
+  KEY,
+  MANIFEST,
+  PAGE_INFO,
+  type TrackerKind,
+  URL,
+} from "../../testing/tracker-graphql.js"
 import { trackerSourceContract } from "../testing/index.js"
 import type { TrackerManifest } from "./manifest.js"
 import { parseTrackerManifest } from "./manifest.js"

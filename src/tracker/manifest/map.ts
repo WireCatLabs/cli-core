@@ -2,7 +2,7 @@ import { crmValues } from "../../crm/index.js"
 import type { CrmRule } from "../../crm/manifest/manifest.js"
 import type { Conversion } from "../../crm/manifest/map.js"
 import { convert, mapFields, rulePaths } from "../../crm/manifest/map.js"
-import { STATE_TYPES, type TrackerKind, type TrackerRecords } from "../../domain/tracker.js"
+import { STATE_TYPES, TRACKER_FIELD_TYPES, type TrackerKind, type TrackerRecords } from "../../domain/tracker.js"
 
 const TIMES = {
   externalId: "id",
@@ -31,6 +31,8 @@ export const TRACKER_FIELDS: { readonly [K in TrackerKind]: Readonly<Record<stri
     url: "text",
     slug: "text",
   },
+  // A field's options and an item's values are lists of objects no rule maps: an adapter or `hooks.after` fills them.
+  field: { ...TIMES, name: "text", project: "id", type: "text", trackerType: "text" },
   milestone: { ...TIMES, name: "text", description: "text", project: "id", targetDate: "day" },
   sprint: {
     ...TIMES,
@@ -62,6 +64,7 @@ export const TRACKER_FIELDS: { readonly [K in TrackerKind]: Readonly<Record<stri
     canceledAt: "epoch",
     url: "text",
   },
+  item: { ...TIMES, project: "id", title: "text", contentType: "text", issue: "id", key: KEY, url: "text" },
   comment: { ...TIMES, issue: "id", body: "text", author: "id", url: "text" },
 }
 
@@ -72,9 +75,11 @@ const REQUIRED: { readonly [K in TrackerKind]: Readonly<Record<string, unknown>>
   state: { name: "" },
   label: { name: "" },
   project: { name: "" },
+  field: { name: "", type: "other" },
   milestone: { name: "" },
   sprint: { name: "" },
   issue: { title: "" },
+  item: { title: "", contentType: "" },
   comment: { body: "" },
 }
 
@@ -107,5 +112,7 @@ export const mapTrackerRecord = <K extends TrackerKind>(
   // "Open work" is read by the type, so a state of an unknown type would hide its issues from every filter.
   if (kind === "state" && !(STATE_TYPES as readonly unknown[]).includes(out.type)) return null
   if (kind === "comment" && typeof out.issue !== "string") return null
+  if ((kind === "field" || kind === "item") && typeof out.project !== "string") return null
+  if (kind === "field" && !(TRACKER_FIELD_TYPES as readonly unknown[]).includes(out.type)) out.type = "other"
   return out as unknown as TrackerRecords[K]
 }
