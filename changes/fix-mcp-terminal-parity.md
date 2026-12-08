@@ -17,10 +17,11 @@
 - **An MCP permission refusal carries the terminal's fix line.** Over MCP a `readonly` or `deny` refusal, and the
   `mcp.authority` and `bot.api` ones, now say which key, its level, where it came from and the `config set` line the
   owner runs in a terminal, word for word as the terminal does; the read-only lock is refused in the terminal's words.
-- **Under `<PREFIX>_READ_ONLY` tools search no longer offers the local writes every call refuses** (`tags add`,
-  `messages download`, `store backup` and the others the lock stops as a change of the store).
+- **Under `<PREFIX>_READ_ONLY` tools search no longer offers the local writes every call refuses** (`tags add` and
+  the others the lock stops as a change of the store).
 - **`messages download` over MCP saves to the owner's `~/Downloads`** when no `output_dir` is given, not to the MCP
   server's working folder, which the agent cannot see; its description says so, and the answer's paths are absolute.
+  Under `<PREFIX>_READ_ONLY` it does not: the call is refused outside a scheduled run's work folder, as typed.
 - **What an agent reads names MCP fields, not terminal flags.** Descriptions and errors call `--output-dir`
   `"output_dir"` and `--offline` `"offline"`; an owner-only flag says it is the owner's, in a terminal, and a flag
   with no field over MCP (`--json`, `--yes`) says it is the terminal's. `stats charts --output` is owner-only: over
