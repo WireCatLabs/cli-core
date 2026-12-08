@@ -422,8 +422,8 @@ export const addRunCommands = (
     .option("--meeting <id>", "only this recording, with the whole prompt: its ref from recordings list")
     .option("--since <time>", "recordings from this time on: 7d ago, or a date", "7d")
     .option(
-      "--crm <tool/profile>",
-      "also show the record each note would go on in this CRM, as the rule's deliver: crm place there chooses it, or one it does not have yet; asks the CRM once a number, writes nothing",
+      "--account <account>",
+      "a CRM account as <tool>/<profile>, such as b24/work: also show the record each note would go on there, as the rule's deliver: crm place there chooses it, or one it does not have yet; asks the CRM once a number, writes nothing",
     )
     .addOption(
       ownerOnlyOption("--draft", "with --meeting: also ask the model, which costs tokens, and show what it writes"),
@@ -433,15 +433,15 @@ export const addRunCommands = (
     .action(async function (
       this: Command,
       ref: string,
-      given: { meeting?: string; since: string; crm?: string; draft?: boolean; yes?: boolean },
+      given: { meeting?: string; since: string; account?: string; draft?: boolean; yes?: boolean },
     ) {
       const env = options.env()
       refuseAgent(this, env, "tests a recording rule")
-      const [crmTool, crmProfile, ...rest] = given.crm?.split("/") ?? []
-      if (given.crm !== undefined && (!crmTool || !crmProfile || rest.length))
-        throw new CliError("validation_error", "--crm takes <tool>/<profile>, such as b24/work", {
+      const [crmTool, crmProfile, ...rest] = given.account?.split("/") ?? []
+      if (given.account !== undefined && (!crmTool || !crmProfile || rest.length))
+        throw new CliError("validation_error", "--account takes a CRM's <tool>/<profile>, such as b24/work", {
           reason: "recordings.rule-invalid",
-          param: "--crm",
+          param: "--account",
         })
       if (given.draft && given.meeting === undefined)
         throw new CliError("validation_error", "--draft needs --meeting <id>: it asks the model about one recording", {

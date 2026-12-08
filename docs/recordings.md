@@ -162,7 +162,7 @@ profile the rule names.
 - The comment starts with the call it is about, then a blank line and the note: `Заметка по звонку 7 декабря, 14:05
   МСК (<manager>), WireCat:` for a rule in Russian, `Note on the call of December 7, 14:05 MSK (<manager>), WireCat:`
   otherwise. The time is in the call's own zone (the portal's for Bitrix24), or else this computer's.
-- `rules test "<rule>" --crm <tool>/<profile>` shows the record each recording's note would go on in that CRM, before
+- `rules test "<rule>" --account <tool>/<profile>` shows the record each recording's note would go on in that CRM, before
   the rule has such a place. It asks the CRM and writes nothing.
 - Whether a CRM takes tasks depends on the version of its CLI. Saving a rule (`rules create`, `update`, `import`)
   asks the installed CLI with `<tool> commands info activities create --json`, and refuses `tasks` (or `comment`) for

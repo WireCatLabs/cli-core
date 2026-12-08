@@ -8,12 +8,12 @@
   latest open lead made by an hour after the call, else the one contact. Otherwise the place is skipped as
   `ambiguous`, with the records found, or as `no CRM record`. A CRM CLI without the command still gets the client's
   one contact in WireCat's copy, and the run log says why. Each write names in `by` which rule chose its record.
-- **`recordings rules test --crm <tool>/<profile>`** shows, for each recording, the record a note would go on in that
+- **`recordings rules test --account <tool>/<profile>`** shows, for each recording, the record a note would go on in that
   CRM, whether the rule has a place there yet or not. It asks the CRM once a number and writes nothing.
 - A CRM that could not be asked (a timeout, a lost sign-in) skips the place and is reported among the run's failures,
   with the `rules run --meeting` command that tries it again.
 
-### Changed
+### Changed — experimental
 
 - **A CRM note starts with the call it is about:** `Заметка по звонку 7 декабря, 14:05 МСК (<manager>), WireCat:`
   for a rule in Russian, `Note on the call of December 7, 14:05 MSK (<manager>), WireCat:` otherwise, in the call's

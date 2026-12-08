@@ -1245,7 +1245,7 @@ describe("deliveries", () => {
     machine.find = () => found([{ kind: "person", id: "501", status: null, created_at: null }])
     const ref = await call("a")
 
-    const tested = await run("rules", "test", "sales calls", "--crm", "hubspot/work")
+    const tested = await run("rules", "test", "sales calls", "--account", "hubspot/work")
     expect(tested.item?.recordings).toEqual([
       expect.objectContaining({
         ref,
