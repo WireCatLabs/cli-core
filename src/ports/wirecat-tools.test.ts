@@ -2,7 +2,9 @@ import { readdirSync, readFileSync } from "node:fs"
 import { join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
-import { WIRECAT_TOOLS } from "./wirecat-tools.js"
+import { COMMENTING_CRMS, RECORDING_SOURCES } from "../recordings/rule.js"
+import { TRANSCRIBERS } from "../recordings/source-cli.js"
+import { WIRECAT_TOOLS, withoutProfileOf } from "./wirecat-tools.js"
 
 const SRC = fileURLToPath(new URL("..", import.meta.url))
 
@@ -33,5 +35,43 @@ describe("WireCat's tools", () => {
     })
     expect(named).toEqual([])
     expect(WIRECAT_TOOLS.map((tool) => tool.command)).toEqual(expect.arrayContaining(["wcat", "files"]))
+  })
+
+  it("**list every tool a recording rule runs**, so core knows its variables", () => {
+    const commands = WIRECAT_TOOLS.map((tool) => tool.command)
+    expect(commands).toEqual(
+      expect.arrayContaining([...TRANSCRIBERS, ...RECORDING_SOURCES, ...COMMENTING_CRMS, "notion"]),
+    )
+  })
+
+  it("**never share a prefix**, old or new, so no two tools read the same variable", () => {
+    const prefixes = WIRECAT_TOOLS.flatMap((tool) => [
+      tool.envPrefix,
+      ...(tool.legacyEnvPrefix ? [tool.legacyEnvPrefix] : []),
+    ])
+    // Without `_` in a prefix, `<A>_<NAME>` and `<B>_<OTHER>` are one variable only when A is B.
+    for (const prefix of prefixes) expect(prefix).toMatch(/^[A-Z][A-Z0-9]*$/)
+    expect(new Set(prefixes).size).toBe(prefixes.length)
+  })
+})
+
+describe("withoutProfileOf", () => {
+  const env = { WCNOTION_PROFILE: "work", NOTION_PROFILE: "theirs", WCNOTION_TIMEOUT: "5", PATH: "/bin" }
+
+  it("**drops the tool's own profile variable** and keeps a variable of the same name without WC", () => {
+    expect(withoutProfileOf(env, "notion")).toEqual({ NOTION_PROFILE: "theirs", WCNOTION_TIMEOUT: "5", PATH: "/bin" })
+  })
+
+  it("**drops the old name too** while the tool still reads it", () => {
+    const tools = [
+      { command: "tg", appName: "tg-cli", envPrefix: "WCTG", legacyEnvPrefix: "TG", package: "", does: "" },
+    ]
+    expect(withoutProfileOf({ WCTG_PROFILE: "a", TG_PROFILE: "b", TG_TIMEOUT: "5" }, "tg", tools)).toEqual({
+      TG_TIMEOUT: "5",
+    })
+  })
+
+  it("**refuses a tool it does not list**", () => {
+    expect(() => withoutProfileOf(env, "nope")).toThrow("nope is not in WIRECAT_TOOLS")
   })
 })

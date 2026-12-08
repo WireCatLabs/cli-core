@@ -3,6 +3,11 @@ export interface WireCatTool {
   /** Its `AppIdentity.appName` and `envPrefix`: where its folders are, which no other tool may send. */
   appName: string
   envPrefix: string
+  /**
+   * The prefix it had before its `WC` one. It still reads those names for a while, so core treats both as its own:
+   * an installed copy may be from before the change or after it.
+   */
+  legacyEnvPrefix?: string
   /** The npm package `setup` installs it from. */
   package: string
   /** The program on PATH, when it is not `command`: every WireCat tool writes a `wcat` launcher. */
@@ -107,6 +112,13 @@ export const WIRECAT_TOOLS: readonly WireCatTool[] = [
     does: "Asterisk PBX calls and recordings, searchable with your other WireCat data",
   },
   {
+    command: "beeline",
+    appName: "beeline-cli",
+    envPrefix: "BEELINE",
+    package: "@wirecat/beeline-cli",
+    does: "Beeline Cloud PBX calls, transcribed on your computer and searchable with your other WireCat data",
+  },
+  {
     command: "notion",
     appName: "notion-cli",
     envPrefix: "WCNOTION",
@@ -163,3 +175,18 @@ export const WIRECAT_TOOLS: readonly WireCatTool[] = [
     does: "Slack channels, direct messages and threads, searchable with your other WireCat data",
   },
 ]
+
+/**
+ * `env` for a run of `command` without the variables that name its profile, so the profile on the command line is the
+ * one it uses. Throws for a tool `WIRECAT_TOOLS` does not list: its variables are unknown.
+ */
+export const withoutProfileOf = (
+  env: NodeJS.ProcessEnv,
+  command: string,
+  tools: readonly WireCatTool[] = WIRECAT_TOOLS,
+): NodeJS.ProcessEnv => {
+  const tool = tools.find((one) => one.command === command)
+  if (!tool) throw new Error(`${command} is not in WIRECAT_TOOLS`)
+  const names = [tool.envPrefix, tool.legacyEnvPrefix].flatMap((prefix) => (prefix ? [`${prefix}_PROFILE`] : []))
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !names.includes(name)))
+}

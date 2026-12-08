@@ -38,6 +38,7 @@ import { terminalAsker } from "./messenger/ask.js"
 import { type ConditionalKey, markRenamedPermissionKeys } from "./permission-keys.js"
 import type { PreviewPlan } from "./preview-plan.js"
 import {
+  answerAt,
   manifestBaseUrl,
   nextPage,
   parameterValue,
@@ -70,9 +71,21 @@ export interface ServiceApiLimits {
   leftOutPaths?: readonly string[]
   /**
    * Fields removed from every answer before it is printed, at any depth: `patch` wherever an object has it,
-   * `config.secret` wherever an object's `config` has a `secret`. The answer's `missing` names each one removed.
+   * `config.secret` wherever an object's `config` has a `secret`. The answer's `missing` names each one removed, by
+   * the path it had in the answer (`files.patch`).
    */
   removedFields?: readonly string[]
+  /**
+   * By operation id: fields of `removedFields` this operation's answers keep, because there they mean something else
+   * (GitHub's event `payload` is what happened; a deployment's is what the deployer sent). The other removed fields
+   * still leave from inside them.
+   */
+  keptFields?: Readonly<Record<string, readonly string[]>>
+  /**
+   * By operation id: the most results the service serves of the list, however many match (GitHub's search: 1,000).
+   * `--all` stops there instead of asking for a page the service refuses, and says so under `missing`.
+   */
+  mostResults?: Readonly<Record<string, number>>
 }
 
 /** What both halves of the group, the permissions and the command, are built from. */
@@ -138,6 +151,11 @@ export interface ServiceApiOptions extends ServiceApiPermissionsInput {
   references?: ServiceApiReferences
   /** The service's refusal inside a 2xx answer, such as Slack's `{"ok": false}`: see `HttpApiExecutorOptions`. */
   failedAnswer?: (answer: unknown, operation: ManifestOperation) => CliError | undefined
+  /**
+   * What a read's answer may lack that only the CLI knows, added to its `missing`: a search across repositories with a
+   * sign-in that sees only some of them. Read once the answer is in.
+   */
+  gaps?: (command: Command, operation: ManifestOperation) => readonly Missing[] | Promise<readonly Missing[]>
 }
 
 /**
@@ -175,16 +193,18 @@ const limitedOut = (operation: ManifestOperation, limits: ServiceApiLimits | und
 }
 
 /**
- * The answer without each of `fields` wherever an object in it has that path, and the fields it held. A bare name
- * matches at any depth; `config.secret` matches a `secret` under any `config`. Lists are walked through.
+ * The answer without each of `fields` wherever an object in it has that path, the fields it held, and the paths they
+ * were found at (`files.patch`, lists walked through). A bare name matches at any depth; `config.secret` matches a
+ * `secret` under any `config`. Lists are walked through.
  * @experimental
  */
 export const withoutFields = (
   value: unknown,
   fields: readonly string[],
-): { value: unknown; removed: readonly string[] } => {
+): { value: unknown; removed: readonly string[]; at: readonly string[] } => {
   const paths = fields.map((field) => ({ field, words: field.split(".") }))
   const removed = new Set<string>()
+  const found = new Set<string>()
   const walk = (node: unknown, above: readonly string[]): unknown => {
     if (Array.isArray(node)) return node.map((one) => walk(one, above))
     if (!isObject(node)) return node
@@ -197,6 +217,7 @@ export const withoutFields = (
         )
         if (match) {
           removed.add(match.field)
+          found.add(at.join("."))
           return []
         }
         return [[key, walk(child, at)]]
@@ -204,7 +225,7 @@ export const withoutFields = (
     )
   }
   const kept = fields.length === 0 ? value : walk(value, [])
-  return { value: kept, removed: fields.filter((field) => removed.has(field)) }
+  return { value: kept, removed: fields.filter((field) => removed.has(field)), at: [...found] }
 }
 
 /** How far `--all` reads: a service that never stops paging must not run a command forever. */
@@ -567,13 +588,32 @@ const serviceApiCore = (options: ServiceApiOptions) => {
   }
 
   /** The answer as it may be printed, and a `missing` entry for each field the limits removed from it. */
-  const printable = (answer: unknown): { value: unknown; missing: Missing[] } => {
-    const { value, removed: gone } = withoutFields(answer, removed)
+  const printable = (
+    answer: unknown,
+    operation?: ManifestOperation,
+  ): { value: unknown; missing: Missing[]; gone: { field: string }[] } => {
+    const kept = (operation && options.limits?.keptFields?.[operation.id]) ?? []
+    const {
+      value,
+      removed: gone,
+      at,
+    } = withoutFields(
+      answer,
+      removed.filter((field) => !kept.includes(field)),
+    )
     return {
       value,
-      missing: gone.map((field) => ({ field, why: `${app.command} removes it from every api answer` })),
+      // Where it was, not the rule's name: `payload` alone reads as an event's, `commit.verification.payload` does not.
+      missing: at.map((field) => ({ field, why: `${app.command} removes it from every api answer` })),
+      gone: gone.map((field) => ({ field })),
     }
   }
+
+  /** The CLI's own gaps of a read, after those of the removed fields. */
+  const gapsOf = async (command: Command, operation: ManifestOperation, missing: Missing[]): Promise<Missing[]> => [
+    ...missing,
+    ...((await options.gaps?.(command, operation)) ?? []),
+  ]
 
   return {
     operations,
@@ -585,6 +625,7 @@ const serviceApiCore = (options: ServiceApiOptions) => {
     readsFreely,
     refuseBeforeBody,
     printable,
+    gapsOf,
     signed,
     write,
   }
@@ -592,8 +633,18 @@ const serviceApiCore = (options: ServiceApiOptions) => {
 
 export const serviceApiCommand = (options: ServiceApiOptions): Command => {
   const { app, configuration, manifest } = options
-  const { operations, baseUrlOf, exchange, operationOf, readsFreely, refuseBeforeBody, printable, signed, write } =
-    serviceApiCore(options)
+  const {
+    operations,
+    baseUrlOf,
+    exchange,
+    operationOf,
+    readsFreely,
+    refuseBeforeBody,
+    printable,
+    gapsOf,
+    signed,
+    write,
+  } = serviceApiCore(options)
   const send = async (command: Command, operation: ManifestOperation, request: HttpApiRequest) =>
     (await exchange(command, operation, request)).answer
   let schemas: Readonly<Record<string, v.GenericSchema>> | undefined
@@ -620,8 +671,10 @@ export const serviceApiCommand = (options: ServiceApiOptions): Command => {
     const items: unknown[] = []
     const asked = new Set<string>()
     const baseUrl = baseUrlOf(command)
+    const most = options.limits?.mostResults?.[operation.id]
     let call = input
     let url: URL | undefined
+    let capped: Missing | undefined
     await baseContext(command, configuration.resolveSettings).run(async () => {
       for (let page = 0; ; page++) {
         if (page >= MOST_PAGES)
@@ -641,6 +694,19 @@ export const serviceApiCommand = (options: ServiceApiOptions): Command => {
         const step = nextPage(pagination, call, answer, headers)
         for (const item of step.items) items.push(item)
         if (!step.next) return
+        if (most !== undefined && items.length >= most) {
+          const total = "total" in pagination && pagination.total ? Number(answerAt(answer, pagination.total)) : NaN
+          const more = Number.isFinite(total) ? total > items.length : true
+          if (more)
+            capped = {
+              field: "items",
+              why:
+                `${options.service} serves only the first ${most.toLocaleString("en-US")} results` +
+                `${Number.isFinite(total) ? `, of ${total.toLocaleString("en-US")} that match` : ""}; ` +
+                "narrow the query to read the rest",
+            }
+          return
+        }
         if ("url" in step.next) {
           url = new URL(step.next.url, request.url)
           if (!underBase(url, baseUrl))
@@ -648,12 +714,17 @@ export const serviceApiCommand = (options: ServiceApiOptions): Command => {
         } else call = step.next.input
       }
     })
-    const { value, missing } = printable(items)
-    refuseAbsentFields(command, value, { list: true, removed: missing })
+    const { value, missing, gone } = printable(items, operation)
+    refuseAbsentFields(command, value, { list: true, removed: [...missing, ...gone] })
     renderAnswer(
       command,
       outputFor(command),
-      listOf(`api ${pathOf(operation)}`, { items: value as unknown[], limit: items.length, has_more: false, missing }),
+      listOf(`api ${pathOf(operation)}`, {
+        items: value as unknown[],
+        limit: items.length,
+        has_more: capped !== undefined,
+        missing: await gapsOf(command, operation, [...missing, ...(capped ? [capped] : [])]),
+      }),
     )
   }
 
@@ -744,10 +815,14 @@ export const serviceApiCommand = (options: ServiceApiOptions): Command => {
             `${options.service} has the change, but the local copy does not yet (${error instanceof Error ? error.message : String(error)}); run sync`,
           )
         }
-      const { value, missing } = printable(answer)
+      const { value, missing, gone } = printable(answer, operation)
       // A write has been sent: refusing its answer now would read as a failure and invite sending it again.
-      if (read) refuseAbsentFields(command, value, { list: false, removed: missing })
-      renderAnswer(command, outputFor(command), itemOf(value, { missing }))
+      if (read) refuseAbsentFields(command, value, { list: false, removed: [...missing, ...gone] })
+      renderAnswer(
+        command,
+        outputFor(command),
+        itemOf(value, { missing: read ? await gapsOf(command, operation, missing) : missing }),
+      )
     },
   })
 

@@ -9,7 +9,13 @@ import { describe, expect, it } from "vitest"
 import { appMcpCommand } from "./app-mcp-command.js"
 import { commandPermissions } from "./permission-keys.js"
 import { run } from "./program.js"
-import { type ServiceApiLimits, serviceApiPermissions, serviceApiWriter, withoutFields } from "./service-api.js"
+import {
+  type ServiceApiLimits,
+  type ServiceApiOptions,
+  serviceApiPermissions,
+  serviceApiWriter,
+  withoutFields,
+} from "./service-api.js"
 import type { ServiceApiManifest } from "./service-api-manifest.js"
 import { settingsFor } from "./settings.js"
 import { serviceApiCommand } from "./shared-command-exports.js"
@@ -60,6 +66,21 @@ const operations: ManifestOperation[] = [
     pagination: { style: "page", page: { in: "query", name: "page" }, items: "", start: 1 },
   }),
   operation("hooks-get", "GET", "/repos/{owner}/{repo}/hooks/{hook}"),
+  operation("events-list", "GET", "/repos/{owner}/{repo}/events"),
+  operation("issues-search", "GET", "/search/issues", {
+    parameters: [
+      { name: "page", in: "query", required: false, schema: { type: "integer" } },
+      { name: "per_page", in: "query", required: false, schema: { type: "integer" } },
+    ],
+    pagination: {
+      style: "page",
+      page: { in: "query", name: "page" },
+      limit: { in: "query", name: "per_page" },
+      items: "items",
+      total: "total_count",
+      start: 1,
+    },
+  }),
   operation("contents-get", "GET", "/repos/{owner}/{repo}/contents/{file}"),
   operation("blobs-get", "GET", "/repos/{owner}/{repo}/git/blobs/{sha}"),
   operation("gists-list", "GET", "/gists"),
@@ -95,9 +116,19 @@ const answers = {
   "hooks-get": () => ({
     body: { id: 1, config: { url: "https://hooks.test/in", secret: "hook-secret" }, last_response: { secret: "kept" } },
   }),
+  "events-list": () => ({
+    body: [{ type: "PushEvent", payload: { ref: "refs/heads/main", before: "a1", head: "b2", patch: PATCH } }],
+  }),
+  // Every page is full, as a search with more matches than the service serves: 3 a page, 50 matching.
+  "issues-search": (call: FakeCall) => ({
+    body: {
+      total_count: 50,
+      items: [1, 2, 3].map((at) => ({ number: (Number(call.query.page ?? 1) - 1) * 3 + at })),
+    },
+  }),
 }
 
-const fixture = (given: ServiceApiLimits = limits) => {
+const fixture = (given: ServiceApiLimits = limits, extra: Partial<ServiceApiOptions> = {}) => {
   const root = mkdtempSync(join(tmpdir(), "service-api-limits-"))
   const env = {
     HUB_CONFIG_DIR: join(root, "config"),
@@ -129,6 +160,7 @@ const fixture = (given: ServiceApiLimits = limits) => {
       quoted.push(answer)
       return undefined
     },
+    ...extra,
   }
   let written: unknown
   const writer = new Command("write").action(async function (this: Command) {
@@ -200,6 +232,8 @@ describe("the api group's declared limits", () => {
       "commits-get",
       "pulls-files-list",
       "hooks-get",
+      "events-list",
+      "issues-search",
     ])
     const why = async (name: string) => (await cli("work", "api", "show", name, "--json")).error?.message
     expect(await why("contents-get")).toBe("contents-get is not offered: this CLI leaves out contents")
@@ -217,12 +251,12 @@ describe("the api group's declared limits", () => {
     expect(serviceApiPermissions({ manifest }).extra).toContain("hooks.delete")
   })
 
-  it("**removes the fields at any depth and names them in `missing`**, the rest of the answer whole", async () => {
+  it("**removes the fields at any depth and names them in `missing`** where they were, the rest whole", async () => {
     const { cli, fake } = fixture()
     const { code, out, json } = await cli(...commit, "--json")
     expect(code).toBe(0)
     expect(json.item.files).toEqual([{ filename: "a.ts" }, { filename: "b.ts" }])
-    expect(json.missing).toEqual([{ field: "patch", why: "hub removes it from every api answer" }])
+    expect(json.missing).toEqual([{ field: "files.patch", why: "hub removes it from every api answer" }])
     expect(json.item.sha).toBe("abc")
     expect(out).not.toContain(PATCH)
     expect(fake.refusals).toEqual([])
@@ -285,7 +319,7 @@ describe("the api group's declared limits", () => {
     ])
     const answer = JSON.parse(text(2) ?? "null")
     expect(answer.item.files).toEqual([{ filename: "a.ts" }, { filename: "b.ts" }])
-    expect(answer.missing).toEqual([{ field: "patch", why: "hub removes it from every api answer" }])
+    expect(answer.missing).toEqual([{ field: "files.patch", why: "hub removes it from every api answer" }])
     expect(text(2)).not.toContain(PATCH)
   })
 
@@ -304,7 +338,65 @@ describe("the api group's declared limits", () => {
     ).toEqual({
       value: [{ config: [{ url: "u" }], "config.secret": "kept" }],
       removed: ["config.secret"],
+      at: ["config.secret"],
     })
-    expect(withoutFields({ a: 1 }, ["secret"])).toEqual({ value: { a: 1 }, removed: [] })
+    expect(withoutFields({ a: 1 }, ["secret"])).toEqual({ value: { a: 1 }, removed: [], at: [] })
+    expect(withoutFields({ commit: { verification: { payload: "p" } } }, ["payload"]).at).toEqual([
+      "commit.verification.payload",
+    ])
+  })
+
+  it("**keeps a removed field in the answers of the operations that keep it**, the other removed fields still out", async () => {
+    const events = ["work", "api", "events-list", "--owner", "o", "--repo", "r", "--json"]
+    const strict = await fixture({ removedFields: ["patch", "payload"] }).cli(...events)
+    expect(strict.json.item).toEqual([{ type: "PushEvent" }])
+    expect(strict.json.missing.map((one: { field: string }) => one.field)).toEqual(["payload"])
+    const { cli } = fixture({ removedFields: ["patch", "payload"], keptFields: { "events-list": ["payload"] } })
+    const { json, out } = await cli(...events)
+    expect(json.item).toEqual([{ type: "PushEvent", payload: { ref: "refs/heads/main", before: "a1", head: "b2" } }])
+    expect(json.missing).toEqual([{ field: "payload.patch", why: "hub removes it from every api answer" }])
+    expect(out).not.toContain(PATCH)
+    expect((await cli(...commit, "--json")).json.missing.map((one: { field: string }) => one.field)).toEqual([
+      "files.patch",
+    ])
+  })
+
+  it("**stops --all at the most results the service serves**, says how many more match, and has_more", async () => {
+    const { cli, fake } = fixture({ ...limits, mostResults: { "issues-search": 9 } })
+    const { code, json } = await cli("work", "api", "issues-search", "--all", "--json")
+    expect(code).toBe(0)
+    expect(json.items.map((one: { number: number }) => one.number)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9])
+    expect(json.page.has_more).toBe(true)
+    expect(json.missing).toEqual([
+      {
+        field: "items",
+        why: "Hub serves only the first 9 results, of 50 that match; narrow the query to read the rest",
+      },
+    ])
+    expect(fake.calls.map((call) => call.query.page)).toEqual([undefined, "2", "3"])
+  })
+
+  it("**adds the CLI's own gaps to a read's `missing`**, after the removed fields, on one page and on --all", async () => {
+    const gaps = () => [{ field: "items", why: "this sign-in sees only the repositories it was granted" }]
+    const { cli } = fixture(limits, { gaps })
+    expect((await cli(...commit, "--json")).json.missing).toEqual([
+      { field: "files.patch", why: "hub removes it from every api answer" },
+      ...gaps(),
+    ])
+    const all = await cli(
+      "work",
+      "api",
+      "pulls-files-list",
+      "--owner",
+      "o",
+      "--repo",
+      "r",
+      "--pull",
+      "7",
+      "--all",
+      "--json",
+    )
+    expect(all.json.missing).toEqual([{ field: "patch", why: "hub removes it from every api answer" }, ...gaps()])
+    expect((await cli("work", "api", "issues-search", "--page", "1", "--json")).json.missing).toEqual(gaps())
   })
 })

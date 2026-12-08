@@ -394,12 +394,13 @@ account check (`claimDocumentAccount`: one provider account per profile) and the
 `idOf`, `isFolder`, a `documents list` `row`, its limits and `coverage`, and optionally `folder` (how `folders add`
 reads what the user typed: Yandex Disk reads a path) and `browse`. It answers the commands to add to the program.
 A CLI whose own command chooses the folders (gthb makes one per repository in `repos add`) passes
-`sourceFolders: true`: `folders add` and `folders remove` are not mounted, `folders list` stays, and the CLI writes the
+`sourceFolders: true`: `folders add` and `folders remove` are not mounted, nor `folders list`, since the CLI's own
+command lists them (gthb's `repos list`; cli-core#3624), unless the CLI adds its own `browse`. The CLI writes the
 choice itself with `documentProfile(app, env, profile).saveFolders(roots, files)`, so `status` and the next sync see it
 as they see a `folders add`. That command marks itself with `writesOwnerFiles`, as `folders add` is marked, so an
 agent asks for it through the write tool. Its `words.text.addFolder` (`repos add OWNER/REPO`) is what a hint before any folder
 tells the person to run; it defaults to `folders add <folderToAdd>`. The contract kit's fixture says
-`sourceFolders: true` too, and then checks that the two commands are absent.
+`sourceFolders: true` too, and then checks that the two commands are absent and needs no `folders list`.
 notion-cli and drive-cli predate it and keep their own wiring. `documentLibrary(options)` answers the same commands
 without `sync`, and that sync as a step (`DocumentSyncStep`) for a CLI whose own `sync` brings the documents too: a
 tracker's ([TRACKER.md](TRACKER.md#one-sync-with-documents)). The step answers what the shared `sync` would have, its
