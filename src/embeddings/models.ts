@@ -151,7 +151,7 @@ export const TEXT_MODELS: TextModel[] = [
     id: "embeddinggemma-gpu",
     title: "EmbeddingGemma 300M, 8-bit GGUF, on the GPU through llama.cpp",
     size: "medium",
-    languages: "over 100 languages — EmbeddingGemma for computers with a GPU; on the CPU alone it is slower",
+    languages: "over 100 languages — the default; fast on a GPU, and on the CPU about as fast as the 4-bit file",
     ...GEMMA_TERMS,
     dims: 768,
     maxTokens: 2048,
