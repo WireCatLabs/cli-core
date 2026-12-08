@@ -80,6 +80,8 @@ describe("openEmbedder", () => {
     try {
       const order: string[] = []
       setTimeout(() => order.push("timer"), 0)
+      // A timer of 0 is due after 1 ms; five tiny texts can finish sooner, and the test then failed under load.
+      for (const until = Date.now() + 5; Date.now() < until; );
       await embedder.embed(["cat", "cat dog", "dog", "fish dog", "cat fish"], "passage")
       order.push("embedded")
       expect(order).toEqual(["timer", "embedded"])
