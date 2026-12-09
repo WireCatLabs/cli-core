@@ -752,8 +752,10 @@ proposes them instead. A no-reply address (`isNoReplyAddress`) is no one's: it n
   same members clears nothing). The next list works out the cleared people without the write lock, then keeps them
   at most `PERSONS_PER_WRITE` (500) per write and fewer when they move onto bots with much mail (each mail's type is
   cleared, about 5,000 rows a write), each write only while no other process wrote since the read
-  (`PRAGMA data_version`); the people not kept stay cleared for the next pass, and a list with any left answers from
-  memory. `KIND_RULES` in `people-list.ts` is bumped when the rules change in code: every kind is cleared in short
+  (`PRAGMA data_version`). A write that finds another process wrote stops the pass, and the people not kept stay
+  cleared for the next try. When another process's write outdates the read before anything is kept, as on a store
+  that services write to all the time, each write works out and keeps 200 people under the lock instead (tens of
+  milliseconds each). `KIND_RULES` in `people-list.ts` is bumped when the rules change in code: every kind is cleared in short
   writes, then worked out the same way. A read-only open with anything to work out answers from memory (cli-testing
   `performance/memo/people-list`).
   Each row of a page also carries `reach` and `signals` (`sender-signals.ts`), worked out for that page only and

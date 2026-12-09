@@ -602,6 +602,8 @@ export const PERSONS_PER_WRITE = 500
  * sender over the budget goes alone.
  */
 const KEPT_ROWS_PER_WRITE = 5_000
+/** People one write works out under the lock when the store is too busy for a read without it: under 50 ms on 30,000. */
+const SLICE_UNDER_LOCK = 200
 /** Rows one write marks for working out again after the rules changed: one column of each, by key. */
 const FORGET_PER_WRITE = 2_000
 const TRIES = 3
@@ -628,17 +630,13 @@ interface Worked extends Omit<Classified, "kind"> {
   lastContact: number | undefined
 }
 
-/** What a pass found without the lock, and the organizations as they stood, which its writes keep up to date. */
-interface Found {
-  worked: Worked[]
-  back: number[]
-  holders: DomainHolders
-}
-
-/** The people the triggers left without a kind, worked out, and the rule bots to give back; `undefined` for none. */
-const workOut = (database: CacheDatabase): Found | undefined => {
+/** The people the triggers left without a kind, worked out; `undefined` for none. `most` takes the first so many. */
+const workOut = (database: CacheDatabase, most?: number): Worked[] | undefined => {
   const rows = database
-    .prepare(`SELECT id, name, owner, ${mergedAwaySql("p")} AS merged FROM persons p WHERE kind IS NULL`)
+    .prepare(
+      `SELECT id, name, owner, ${mergedAwaySql("p")} AS merged FROM persons p WHERE kind IS NULL` +
+        (most === undefined ? "" : ` ORDER BY id LIMIT ${most}`),
+    )
     .all()
   if (rows.length === 0) return undefined
   const merged = new Set(rows.filter((row) => Number(row.merged) === 1).map((row) => Number(row.id)))
@@ -652,11 +650,11 @@ const workOut = (database: CacheDatabase): Found | undefined => {
       lastContact: contacts.get(person.id),
     }),
   )
-  return { worked, back: botsBack(database), holders: holdersOf(database) }
+  return worked
 }
 
 /** Groups people with their bots and organizations, and stores what was worked out of them. The caller holds the lock. */
-const keep = (database: CacheDatabase, worked: Worked[], holders: DomainHolders, at: number): void => {
+const keep = (database: CacheDatabase, worked: Worked[], holders: DomainHolders | undefined, at: number): void => {
   const bots: Sorted[] = []
   for (const person of worked)
     if (person.move === "bot" && person.kind !== MERGED) {
@@ -722,23 +720,40 @@ const forgetKinds = (database: CacheDatabase): void => {
 }
 
 /**
- * Keeps what was worked out `PERSONS_PER_WRITE` people per write, each only while no other process wrote since it was
- * read: such a write may change what decides the kind of someone not kept yet, and the triggers cannot clear a kind
- * that is still clear. Answers whether all of it was kept; the people left have no kind, so the next pass takes them.
+ * Keeps what was worked out in parts, one write each, each only while no other process wrote since it was read: such a
+ * write may change what decides the kind of someone not kept yet, and the triggers cannot clear a kind that is still
+ * clear. Answers how many parts were kept and whether that was all; the people left keep no kind.
  */
-const keepInParts = (database: CacheDatabase, { worked, back, holders }: Found, before: number) => {
-  for (const [n, part] of partsOf(worked).entries()) {
+const keepInParts = (database: CacheDatabase, worked: Worked[], holders: DomainHolders, before: number) => {
+  const parts = partsOf(worked)
+  for (const [n, part] of parts.entries()) {
     if (n > 0) letWaitersIn()
     const kept = writeBatch(database, () => {
       if (dataVersion(database) !== before) return false
-      const at = Date.now()
-      if (n === 0) ruleBotsBack(database, back, at)
-      keep(database, part, holders, at)
+      keep(database, part, holders, Date.now())
       return true
     })
-    if (!kept) return false
+    if (!kept) return { kept: n, all: false }
   }
-  return true
+  return { kept: parts.length, all: true }
+}
+
+/**
+ * On a store other processes write to all the time, a read of the whole pass is outdated before its first write. Then
+ * each write works out and keeps a few people under the lock, which always gets through: a short hold each.
+ */
+const keepUnderLock = (database: CacheDatabase): boolean => {
+  const most = Number(database.prepare("SELECT count(*) AS n FROM persons WHERE kind IS NULL").get()?.n)
+  for (let slice = 0; slice < most; slice++) {
+    if (slice > 0) letWaitersIn()
+    const more = writeBatch(database, () => {
+      const [part] = partsOf(workOut(database, SLICE_UNDER_LOCK) ?? [])
+      if (part !== undefined) keep(database, part, undefined, Date.now())
+      return part !== undefined
+    })
+    if (!more) return true
+  }
+  return current(database)
 }
 
 /** A move onto a bot writes the bot, its identity, the link it leaves and the log, besides the mail. */
@@ -767,8 +782,9 @@ const partsOf = (worked: readonly Worked[]): Worked[][] => {
 /**
  * Works out and keeps the kind, name order and counts of every person whose stored ones the triggers cleared.
  * The work reads the whole store and runs without the write lock; what it found is kept in short writes, so an import
- * that leaves tens of thousands of people to work out never holds the lock for seconds. Answers whether every stored
- * one is current.
+ * that leaves tens of thousands of people to work out never holds the lock for seconds. A read that another process's
+ * write outdates before anything is kept gives way to small slices worked out under the lock. Answers whether every
+ * stored one is current.
  */
 export const storeKinds = (database: CacheDatabase): boolean => {
   if (isQueryOnly(database)) return current(database)
@@ -779,12 +795,20 @@ export const storeKinds = (database: CacheDatabase): boolean => {
   if (mail !== undefined) writeBatch(database, () => settleNewsletterBots(database, mail, Date.now()))
   if (current(database)) return true
   if (rulesOf(database) !== KIND_RULES) forgetKinds(database)
+  const back = read(database, () => botsBack(database))
+  if (back.length > 0) writeBatch(database, () => ruleBotsBack(database, back, Date.now()))
   for (let attempt = 0; attempt < TRIES; attempt++) {
     const before = dataVersion(database)
-    const found = read(database, () => workOut(database))
-    if (found === undefined || keepInParts(database, found, before)) return true
+    const found = read(database, () => {
+      const worked = workOut(database)
+      return worked === undefined ? undefined : { worked, holders: holdersOf(database) }
+    })
+    if (found === undefined) return true
+    const { kept, all } = keepInParts(database, found.worked, found.holders, before)
+    if (all) return true
+    if (kept === 0) break
   }
-  return false
+  return keepUnderLock(database)
 }
 
 const STORED_ORDER: Record<PeopleSort, string> = {

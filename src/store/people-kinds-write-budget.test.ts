@@ -119,6 +119,28 @@ it("keeps what it kept when another process writes between two parts, and the ne
   expect(database.prepare("SELECT count(*) AS n FROM persons WHERE kind IS NULL").get()?.n).toBe(0)
 })
 
+it("keeps every kind when another process writes after each write of the pass", async () => {
+  const { store, database } = await storeWithPeople(PERSONS_PER_WRITE * 3)
+  await store.people.list({ limit: 1, kind: "all" })
+  database.prepare("UPDATE persons SET kind = NULL").run()
+  let other = 0
+  const writes = await kindWrites(async () => {
+    const unwatch = watchWrites((write) => {
+      if (write.caller.includes("storeKinds"))
+        database
+          .prepare("INSERT OR REPLACE INTO store_settings (key, value, at) VALUES ('invented.other', ?, 1)")
+          .run(String(other++))
+    })
+    try {
+      await store.people.list({ limit: 1, kind: "all" })
+    } finally {
+      unwatch()
+    }
+  })
+  expect(database.prepare("SELECT count(*) AS n FROM persons WHERE kind IS NULL").get()?.n).toBe(0)
+  expect(writes.some((write) => write.caller.startsWith("keepUnderLock"))).toBe(true)
+})
+
 // What share of the pass holds the lock depends on the machine, so this runs only with WRITE_BUDGET_TIME=1.
 it.runIf(process.env.WRITE_BUDGET_TIME === "1")(
   "works the kinds out without the lock: the writes hold it for a small share of the pass",

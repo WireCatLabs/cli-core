@@ -17,7 +17,7 @@ Classes:
 The rows were classified by reading the SQL and the helpers, not by measuring; a claim that an index is missing is
 inferred from the SQL. `src/store/write-budget.test.ts` measures the paths fixed so far.
 
-Counts: key 183, page 102, one-off 67, UNSURE 50, UNBOUNDED 36.
+Counts: key 184, page 103, one-off 67, UNSURE 50, UNBOUNDED 36.
 
 file:line | function or method | class | why
 --- | --- | --- | ---
@@ -329,10 +329,12 @@ store/sqlite/own-identities.ts:69 | linkOwnIdentities | key | persons holding an
 store/sqlite/own-identities.ts:124 | linkToOwner | key | merges one person's identities into the owner
 store/sqlite/payment-facts.ts:32 | movePaymentFacts | one-off | open-time move, setting-guarded; reads all payment facts, UPDATE facts WHERE type='payment'
 store/sqlite/payment-facts.ts:78 | movePaymentFacts (per fact) | one-off | savepoint inside the line 32 write
-store/sqlite/people-list.ts:702 | storeKinds (forgetKinds) | page | after a rules change, clears FORGET_PER_WRITE kinds by id per write
-store/sqlite/people-list.ts:728 | storeKinds (keepInParts) | page | up to PERSONS_PER_WRITE people and KEPT_ROWS_PER_WRITE rows of bot moves per write; work and rule bots read without the lock
-store/sqlite/people-list.ts:773 | storeKinds | one-off | settleLegacyBots loops only bots left by pre-v75 builds
-store/sqlite/people-list.ts:775 | storeKinds | key | settleNewsletterBots: rule bots found without the lock, checked again by id, one settings upsert
+store/sqlite/people-list.ts:708 | storeKinds (forgetKinds) | page | after a rules change, clears FORGET_PER_WRITE kinds by id per write
+store/sqlite/people-list.ts:731 | storeKinds (keepInParts) | page | up to PERSONS_PER_WRITE people and KEPT_ROWS_PER_WRITE rows of bot moves per write, worked out without the lock
+store/sqlite/people-list.ts:749 | storeKinds (keepUnderLock) | page | busy store only: works out and keeps SLICE_UNDER_LOCK people per write
+store/sqlite/people-list.ts:793 | storeKinds | one-off | settleLegacyBots loops only bots left by pre-v75 builds
+store/sqlite/people-list.ts:795 | storeKinds | key | settleNewsletterBots: rule bots found without the lock, checked again by id, one settings upsert
+store/sqlite/people-list.ts:799 | storeKinds | key | ruleBotsBack: rule bots found without the lock, each checked again by id
 store/sqlite/person-match-scan.ts:787 | scanMatches | UNBOUNDED | settleLinks reads every open identity_link proposal, sidesOf per row
 store/sqlite/person-match-scan.ts:796 | scanMatches (sameEmail) | UNSURE | per address group; mergePerson calls settleLinks, which reads all open proposals
 store/sqlite/person-match-scan.ts:798 | scanMatches (samePhone) | UNSURE | per phone group; mergePerson calls settleLinks over all open proposals
