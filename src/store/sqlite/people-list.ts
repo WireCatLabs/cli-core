@@ -17,7 +17,7 @@ import {
 import { outOfTime } from "../../search/lucene/types.js"
 import { type CacheDatabase, isQueryOnly, type SqlValue } from "../driver.js"
 import { fold } from "../normalize.js"
-import { groupByDomain, type Sorted } from "./domain-organizations.js"
+import { type DomainHolders, groupByDomain, holdersOf, type Sorted } from "./domain-organizations.js"
 import { mergedAwaySql } from "./merged-persons.js"
 import { ALWAYS_SHOWN, OWNER_WROTE_IN, type ShownBecause, shownReasons } from "./person-ties.js"
 import {
@@ -628,8 +628,15 @@ interface Worked extends Omit<Classified, "kind"> {
   lastContact: number | undefined
 }
 
+/** What a pass found without the lock, and the organizations as they stood, which its writes keep up to date. */
+interface Found {
+  worked: Worked[]
+  back: number[]
+  holders: DomainHolders
+}
+
 /** The people the triggers left without a kind, worked out, and the rule bots to give back; `undefined` for none. */
-const workOut = (database: CacheDatabase): { worked: Worked[]; back: number[] } | undefined => {
+const workOut = (database: CacheDatabase): Found | undefined => {
   const rows = database
     .prepare(`SELECT id, name, owner, ${mergedAwaySql("p")} AS merged FROM persons p WHERE kind IS NULL`)
     .all()
@@ -645,11 +652,11 @@ const workOut = (database: CacheDatabase): { worked: Worked[]; back: number[] } 
       lastContact: contacts.get(person.id),
     }),
   )
-  return { worked, back: botsBack(database) }
+  return { worked, back: botsBack(database), holders: holdersOf(database) }
 }
 
 /** Groups people with their bots and organizations, and stores what was worked out of them. The caller holds the lock. */
-const keep = (database: CacheDatabase, worked: Worked[], at: number): void => {
+const keep = (database: CacheDatabase, worked: Worked[], holders: DomainHolders, at: number): void => {
   const bots: Sorted[] = []
   for (const person of worked)
     if (person.move === "bot" && person.kind !== MERGED) {
@@ -678,6 +685,7 @@ const keep = (database: CacheDatabase, worked: Worked[], at: number): void => {
         })),
     ],
     at,
+    holders,
   )
   const row = database.prepare(
     "UPDATE persons SET kind = ?, name_order = ?, messages_from = ?, task_count = ?, last_contact = ? WHERE id = ?",
@@ -718,18 +726,14 @@ const forgetKinds = (database: CacheDatabase): void => {
  * read: such a write may change what decides the kind of someone not kept yet, and the triggers cannot clear a kind
  * that is still clear. Answers whether all of it was kept; the people left have no kind, so the next pass takes them.
  */
-const keepInParts = (
-  database: CacheDatabase,
-  { worked, back }: { worked: Worked[]; back: number[] },
-  before: number,
-) => {
+const keepInParts = (database: CacheDatabase, { worked, back, holders }: Found, before: number) => {
   for (const [n, part] of partsOf(worked).entries()) {
     if (n > 0) letWaitersIn()
     const kept = writeBatch(database, () => {
       if (dataVersion(database) !== before) return false
       const at = Date.now()
       if (n === 0) ruleBotsBack(database, back, at)
-      keep(database, part, at)
+      keep(database, part, holders, at)
       return true
     })
     if (!kept) return false
