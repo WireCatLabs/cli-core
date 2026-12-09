@@ -285,7 +285,7 @@ export const accountVectorsOver = (context: StoreContext, mail: () => MailStore)
     markMessagesChecked: async (key, model, at) => {
       const accountPk = findAccountPk(key)
       if (accountPk !== undefined)
-        write(database, () => messageChunks.markMessagesChecked(context, accountPk, model, at), { rebuildable: true })
+        write(database, () => messageChunks.markMessagesChecked(context, accountPk, model, at))
     },
 
     saveMessageVectors: async (key, model, dims, messages) => {
@@ -295,19 +295,15 @@ export const accountVectorsOver = (context: StoreContext, mail: () => MailStore)
       for (let at = 0; at < messages.length; at += VECTORS_PER_WRITE) {
         if (at > 0) letWaitersIn()
         const part = messages.slice(at, at + VECTORS_PER_WRITE)
-        write(
-          database,
-          () => {
-            vectors.saveVectors(
-              context,
-              model,
-              dims,
-              part.map(({ hash, vector }) => ({ hash, vector })),
-            )
-            messageChunks.saveMessageChunks(context, accountPk, part)
-          },
-          { rebuildable: true },
-        )
+        write(database, () => {
+          vectors.saveVectors(
+            context,
+            model,
+            dims,
+            part.map(({ hash, vector }) => ({ hash, vector })),
+          )
+          messageChunks.saveMessageChunks(context, accountPk, part)
+        })
       }
     },
 
@@ -490,7 +486,7 @@ export const vectorsStoreOver = (context: StoreContext, keyed: AccountVectors): 
     for (let at = 0; at < rows.length; at += VECTORS_PER_WRITE) {
       if (at > 0) letWaitersIn()
       const part = rows.slice(at, at + VECTORS_PER_WRITE)
-      write(context.database, () => vectors.saveVectors(context, model, dims, part), { rebuildable: true })
+      write(context.database, () => vectors.saveVectors(context, model, dims, part))
     }
   },
   embeddedHashes: async (model, hashes) => imageChunks.embeddedHashes(context, model, hashes),

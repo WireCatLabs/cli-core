@@ -39,17 +39,13 @@ export const dropGoneChunks = (
     const rows = page.all(type, owner, position, scanPage)
     const gone = rows.filter((row) => Number(row.gone)).map((row) => Number(row.id))
     for (let from = 0; from < gone.length; from += GONE_DROP_BATCH) {
-      write(
-        database,
-        () => {
-          const hashes = drop
-            .all(JSON.stringify(gone.slice(from, from + GONE_DROP_BATCH)))
-            .map(({ hash }) => String(hash))
-          dropUnusedVectors(database, hashes)
-          dropped += hashes.length
-        },
-        { rebuildable: true },
-      )
+      write(database, () => {
+        const hashes = drop
+          .all(JSON.stringify(gone.slice(from, from + GONE_DROP_BATCH)))
+          .map(({ hash }) => String(hash))
+        dropUnusedVectors(database, hashes)
+        dropped += hashes.length
+      })
       letWaitersIn()
     }
     const last = rows.at(-1)
