@@ -131,6 +131,8 @@ export const oneList = (
   cosines: Map<string, number>,
   everyWord = false,
   query?: string,
+  /** Filled with each hit's score in the merge, by ref: what a page compares to stretch past its limit. */
+  scores?: Map<string, number>,
 ): SearchAllItem[] => {
   const place = new Map<string, Placed>()
   const gain = (item: SearchAllItem) =>
@@ -167,6 +169,8 @@ export const oneList = (
   const sorted = placed.sort((a, b) => head(a) - head(b) || b.cosine - a.cosine || a.rank - b.rank)
   // Only the head is rearranged, so only its hits are stemmed: a lane reads 100 deep under a named period.
   for (const one of sorted.slice(0, FAIR_DEPTH)) one.words = shown(one.item)
+  if (scores)
+    for (const { item, cosine } of sorted) scores.set(item.ref, Math.max(cosine, scores.get(item.ref) ?? cosine))
   return fairBlocks(sorted).map(({ item }) => item)
 }
 

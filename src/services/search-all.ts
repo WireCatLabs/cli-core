@@ -28,7 +28,7 @@ import type {
 } from "../store/store.js"
 import { nearestCrmActivities } from "./crm-meaning.js"
 import { calendarAccounts, searchEvents } from "./events-search.js"
-import { contentStems, excerpt, stemsIn, WHOLE_HIT_CHARS } from "./excerpt.js"
+import { excerpt, WHOLE_HIT_CHARS } from "./excerpt.js"
 import type { FoundMessage, SearchFound, SearchQuery } from "./messages.js"
 import { MAX_SEARCH_OFFSET, searchStore } from "./messages-archive-search.js"
 import { filterPks, type MeaningLane, type MeaningSkipped, nearEligible } from "./messages-discovery.js"
@@ -43,6 +43,7 @@ import {
   withMeetingDocuments,
 } from "./search-all-meetings.js"
 import { newerFirst } from "./search-all-newer.js"
+import { eventBelow, OWN_HITS, ownLane, pageOf, withDirections, withFolds, withOwnSlots } from "./search-all-page.js"
 import { type HeldPeriods, heldPeriodsOf } from "./search-all-periods.js"
 import {
   type Named,
@@ -73,6 +74,7 @@ import { listContextOf } from "./search-kind.js"
 import { type LaterItem, withLater } from "./search-later.js"
 import type { Backend, ServerOptions, ServerSearched } from "./server-search.js"
 
+export { ALSO_TITLE_WORDS, eventBelow } from "./search-all-page.js"
 export { titleWords } from "./search-all-rank.js"
 
 /** How many of the newest messages, and of the newest mails, a 1–2 letter quick search reads. */
@@ -142,6 +144,10 @@ export interface SearchAllRecordItem {
   from?: { name: string | null; ref: string | null }
   /** A message's, mail's, call's or event's: whether that person is the owner. */
   senderIsMe?: boolean
+  /** A message in a private chat: `me → <the other side>` or `<the other side> → me`. */
+  direction?: string
+  /** On the last hit shown from a chat whose other hits were folded: how many, and the command that lists them. */
+  moreInChat?: { count: number; line: string }
   /** A mail's people, labels and thread, as `search mail` gives them. */
   email?: MailFields
   /** A message's or a mail's files, as `search messages` names them. */
@@ -315,6 +321,13 @@ export interface SearchAllRequest {
    * unless false; never under `quick`.
    */
   later?: boolean
+  /**
+   * The most hits a page grows to past `limit` while they score close to its first ones; absent, a page is `limit`
+   * long. A page never holds more than `CHAT_HITS` of one chat either way: the rest are counted under its last one.
+   */
+  stretch?: number
+  /** False leaves out the owner's own messages that a first page gets slots for. */
+  own?: false
 }
 
 const refusal = (error: CliError, text: string): { why?: string; token?: string } => {
@@ -533,6 +546,8 @@ export const searchAll = async (
   const meetingAccountsRead = new Set<number>()
   let meetings: MeetingAccountCoverage[] | undefined
   const reads: SearchReads = new Map()
+  let ownHits: SearchAllItem[] = []
+  const ownCosines = new Map<string, number>()
   // Read as each lane starts: the lanes run one after another, so each gets what the ones before it left.
   const laneTime = () => laneTimeLimit(request.deadline)
 
@@ -540,8 +555,13 @@ export const searchAll = async (
    * A lane's hits; `inside` reads one person's private chat or mail alone, from the archive, and tells the answer
    * nothing.
    */
-  const messagesOf = async (kind: "messages" | "mail", inside?: PersonChat | PersonMail) => {
-    const given = inside && "account" in inside ? [inside.account] : scope?.[kind]
+  const messagesOf = async (
+    kind: "messages" | "mail",
+    inside?: PersonChat | (PersonMail & { accounts?: undefined }) | { text: string; accounts: AccountKey[] },
+    /** An inside lane's meaning cosines, kept apart from the page's own. */
+    insideCosines?: Map<string, number>,
+  ) => {
+    const given = inside && "account" in inside ? [inside.account] : (inside?.accounts ?? scope?.[kind])
     // The server still gets the question as typed: a query that is not a sentence still finds what it holds.
     const discovers = discover && (kind === "mail" || request.backend !== "server")
     const text = inside?.text ?? request.text
@@ -637,6 +657,7 @@ export const searchAll = async (
     })
     near.forEach((hit, rank) => {
       if (!inside) cosines.set(hit.locator, hit.cosine)
+      else insideCosines?.set(hit.locator, hit.cosine)
       const held = fused.get(hit.locator)
       if (held) held.item.foundBy = ["words", "meaning"]
       const vote = 1 / (RRF_K + rank + 1)
@@ -962,6 +983,14 @@ export const searchAll = async (
         skipped.push({ resource, code: error.code, reason: error.message, ...refusal(error, request.text) })
       }
     }
+    // Last, so the lanes the page is built from never wait for it; a failure leaves the page as it is.
+    if (ownLane(request, offset, searched) && messageAccounts?.length)
+      try {
+        const inside = { text: `from:me ${request.text}`, accounts: messageAccounts }
+        ownHits = (await messagesOf("messages", inside, ownCosines)).slice(0, OWN_HITS)
+      } catch (error) {
+        if (!(error instanceof CliError)) throw error
+      }
   } finally {
     await embedders.close()
   }
@@ -977,8 +1006,9 @@ export const searchAll = async (
         command: [command, "store migrate"].filter(Boolean).join(" "),
       }
     : undefined
+  const scores = new Map<string, number>()
   const merged = newerFirst(
-    oneList(await withMeetingDocuments(store, lists, meetingAccountsRead), cosines, !discover, request.text),
+    oneList(await withMeetingDocuments(store, lists, meetingAccountsRead), cosines, !discover, request.text, scores),
   )
   const found = new Map(merged.map((item) => [item.ref, item]))
   const top = personHits.map((item) => found.get(item.ref) ?? item)
@@ -998,9 +1028,16 @@ export const searchAll = async (
     ordered = done.items
     harder = done.harder
   }
+  const cut = pageOf(ordered, {
+    offset,
+    limit: request.limit,
+    ...(request.stretch === undefined ? {} : { stretch: request.stretch }),
+    scores,
+  })
+  const next = cut.next
   // Meaning ranks every record, so a neighbour past the page is no sign of more: only a hit by words or title is.
   const matched = (item: SearchAllItem) => item.foundBy?.some((by) => by !== "meaning") ?? true
-  const more = ordered.slice(window).some(matched) || (hasMore && ordered.slice(offset, window).every(matched))
+  const more = ordered.slice(next).some(matched) || (hasMore && ordered.slice(offset, next).every(matched))
   const { backend: _backend, server: _server, harder: _harder, later: _later, ...local } = asked
   const lone = coverage?.chat !== undefined && coverage.accounts.length === 1 ? coverage.accounts[0] : undefined
   const periods =
@@ -1033,9 +1070,12 @@ export const searchAll = async (
       })
       if (!alone.items.length && !timedOut(alone.skipped)) unmatched.push(word)
     }
-  const page = ordered.slice(offset, window)
+  const page = await withDirections(
+    store,
+    withFolds(withOwnSlots(cut, ownHits, ownCosines, scores), cut.folded, asked.text, command),
+  )
   const besidePage =
-    !request.quick && offset === 0 && page.length === request.limit && only.some((one) => one !== "events")
+    !request.quick && offset === 0 && cut.items.length >= request.limit && only.some((one) => one !== "events")
   const also = besidePage ? eventBelow(eventHits, page, request.text) : undefined
   return {
     query: asked.text,
@@ -1045,7 +1085,7 @@ export const searchAll = async (
         ? await withLater(store.searchIndex.later(), page, request.now ?? Date.now())
         : page,
     hasMore: more,
-    ...(more && window <= MAX_SEARCH_OFFSET ? { nextOffset: window } : {}),
+    ...(more && next <= MAX_SEARCH_OFFSET ? { nextOffset: next } : {}),
     searched,
     accounts,
     skipped: holdsWords(request.text) ? skipped : skipped.filter(told(request.named ?? asked.only ?? [])),
@@ -1067,28 +1107,4 @@ export const searchAll = async (
     ...(periods === undefined ? {} : { periods }),
     ...(also === undefined ? {} : { also }),
   }
-}
-
-/** Content words of the query an event's title must hold to be named beside a page it ranked below. */
-export const ALSO_TITLE_WORDS = 2
-
-/**
- * A short calendar event holds few words, so a full page of long records outranks it in `search all` although its
- * title names what was asked (an event at rank 3 of its own kind sat past 30 of the merged list, 2026-12-06). One line
- * beside the page names it; a slot on the page would push out the tenth hit, which held the answer as often.
- */
-export const eventBelow = (
-  events: readonly SearchAllRecordItem[],
-  page: readonly SearchAllItem[],
-  query: string,
-): SearchAllRecordItem | undefined => {
-  const shown = new Set(page.map(({ ref }) => ref))
-  const wanted = contentStems(query)
-  if (wanted.size < ALSO_TITLE_WORDS) return undefined
-  return events.find(
-    (event) =>
-      !shown.has(event.ref) &&
-      event.foundBy.some((by) => by !== "meaning") &&
-      stemsIn(event.title ?? "", wanted).size >= ALSO_TITLE_WORDS,
-  )
 }

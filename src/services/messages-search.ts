@@ -599,8 +599,15 @@ export const searchLucene = async (
       : await execute(prepared.execution)
   const found = await withSubjectPieces(store, request, mailAccounts, byWords)
   // Coverage counts messenger chats fetched from a server; mail is imported whole, so for mail it says nothing.
+  // `search all`'s lanes over the same chats share it: it lists every chat.
   const { completeness, coverage } =
-    request.kind === "mail" ? { completeness: [], coverage: undefined } : await coverageOf(store, prepared, messenger)
+    request.kind === "mail"
+      ? { completeness: [], coverage: undefined }
+      : await readOnce(
+          request.reads,
+          `coverage:${JSON.stringify([prepared.scopeAccounts, prepared.selectedChat ?? null])}`,
+          () => coverageOf(store, prepared, messenger),
+        )
   const items = await Promise.all(
     found.items.map(async (item) => {
       // A garbled spelling is not among the typed words, so the excerpt looks for it too.
