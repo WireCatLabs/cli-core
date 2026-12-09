@@ -15,6 +15,8 @@ type Connection = {
   stemmerFor: (stemmers: Stemmers) => Stemmer
   /** When this connection last released the write lock, for `WIRECAT_LOCK_SLOW_MS`. */
   released?: number
+  /** Whether this SQLite answers `wal_checkpoint(NOOP)`, read once. */
+  countsWal?: boolean
 }
 
 type Drained = { stems: number; mentions: number; involvements: number }
@@ -30,6 +32,8 @@ type Hold = {
   /** Since this connection last released the lock: a loop that leaves no gap starves another process. */
   gap: number | undefined
   phases: Record<string, number>
+  /** The automatic checkpoint, run after the lock is released. */
+  checkpoint?: number
   drained?: Drained
   stack: string | undefined
 }
@@ -86,7 +90,8 @@ const reportHold = (hold: Hold | undefined, outcome: "commit" | "rollback" | "bu
     const took = outcome === "busy" ? performance.now() - hold.asked : hold.at - hold.began
     // The wait counts too: a write that waited 3 s for another process and then held the lock for 10 ms names who
     // was kept waiting, which a hold alone does not.
-    if (took < hold.threshold && hold.began - hold.asked < hold.threshold) return
+    const checkpoint = hold.checkpoint ?? 0
+    if (took < hold.threshold && hold.began - hold.asked < hold.threshold && checkpoint < hold.threshold) return
     const phases = Object.entries(hold.phases).map(([phase, ms]) => `${phase} ${ms.toFixed(0)} ms`)
     const { drained } = hold
     const parts =
@@ -95,6 +100,7 @@ const reportHold = (hold: Hold | undefined, outcome: "commit" | "rollback" | "bu
         : [
             `lock ${took.toFixed(0)} ms ${outcome}`,
             ...(phases.length ? [phases.join(" ")] : []),
+            ...(hold.checkpoint === undefined ? [] : [`checkpoint after the lock ${checkpoint.toFixed(0)} ms`]),
             `waited ${(hold.began - hold.asked).toFixed(0)} ms`,
             ...(hold.gap === undefined ? [] : [`${hold.gap.toFixed(1)} ms after the last commit`]),
             ...(drained
@@ -211,6 +217,50 @@ const syncOnlyAtCheckpoint = (database: CacheDatabase): (() => void) | undefined
   if (!(level > 1)) return undefined
   database.exec("PRAGMA synchronous = NORMAL")
   return () => database.exec(`PRAGMA synchronous = ${level}`)
+}
+
+const pragmaValues = (database: CacheDatabase, sql: string): number[] =>
+  Object.values(database.prepare(sql).get() ?? {}).map(Number)
+
+/** SQLite 3.51.0 added `NOOP`; an older one takes an unknown mode for PASSIVE and would copy pages on every write. */
+const NOOP_SINCE = [3, 51, 0]
+
+const countsWal = (database: CacheDatabase, connection: Connection): boolean => {
+  connection.countsWal ??= (() => {
+    const version = String(Object.values(database.prepare("SELECT sqlite_version()").get() ?? {})[0]).split(".")
+    for (const [at, least] of NOOP_SINCE.entries()) {
+      const part = Number(version[at])
+      if (part !== least) return part > least
+    }
+    return true
+  })()
+  return connection.countsWal
+}
+
+/**
+ * SQLite runs its automatic checkpoint inside the `COMMIT` call but after it lets the write lock go
+ * (https://www.sqlite.org/c3ref/wal_hook.html), so a timed write counted it as time under the lock, and a slow
+ * checkpoint read as a hold that kept other processes waiting. A timed write holds it off over `COMMIT` and runs it
+ * right after (`checkpointPast`): the same PASSIVE checkpoint at the same WAL size. Answers the size to put back, or
+ * nothing when the automatic checkpoint is off or this SQLite cannot read the WAL's size without copying pages.
+ */
+const holdCheckpoint = (database: CacheDatabase, connection: Connection): number | undefined => {
+  const every = pragmaValues(database, "PRAGMA wal_autocheckpoint")[0] ?? 0
+  if (!(every > 0) || !countsWal(database, connection)) return undefined
+  database.exec("PRAGMA wal_autocheckpoint = 0")
+  return every
+}
+
+/** Answers whether it ran one. */
+const checkpointPast = (database: CacheDatabase, every: number): boolean => {
+  try {
+    const [, frames = -1] = pragmaValues(database, "PRAGMA wal_checkpoint(NOOP)")
+    if (frames < every) return false
+    database.exec("PRAGMA wal_checkpoint(PASSIVE)")
+    return true
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -344,9 +394,12 @@ const transact = <T>(
     beforeCommit?.()
     if (outer) checkJournal(database)
     lap(hold, "check")
-    database.exec(outer ? "COMMIT" : `RELEASE ${name}`)
-    // Also counts an automatic WAL checkpoint, which SQLite runs inside this call but after it releases the lock
-    // (https://www.sqlite.org/c3ref/wal_hook.html): a long commit part may not have kept anyone waiting.
+    const checkpointAt = outer && (hold || watched) ? holdCheckpoint(database, connection) : undefined
+    try {
+      database.exec(outer ? "COMMIT" : `RELEASE ${name}`)
+    } finally {
+      if (checkpointAt) database.exec(`PRAGMA wal_autocheckpoint = ${checkpointAt}`)
+    }
     lap(hold, "commit")
     if (outer) committedWrites(database)
     if (watched) {
@@ -358,6 +411,10 @@ const transact = <T>(
       for (const watcher of watchers) watcher(seen)
     }
     if (hold) connection.released = hold.at
+    if (checkpointAt) {
+      const began = performance.now()
+      if (checkpointPast(database, checkpointAt) && hold) hold.checkpoint = performance.now() - began
+    }
     reportHold(hold, "commit")
     // A write that had to wait has others waiting behind it, and its caller's next write would begin before they see
     // the lock free. Pausing only then costs an uncontended write nothing.
