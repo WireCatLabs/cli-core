@@ -8,7 +8,7 @@ import { CEILING_KEY, keyForCommand, levelFor, writeOfKey } from "../sends/permi
 import { newOperationId } from "../sends/send-id.js"
 import { alwaysAlsoChecked, availabilityRefusal, deniedRefusal, judgeCommand } from "./command-availability.js"
 import { commandPathOf } from "./command-contract.js"
-import { withAgentLevels } from "./context.js"
+import { outputFor, withAgentLevels } from "./context.js"
 import { changesMessenger, changesSource } from "./effects.js"
 import { type CommandPermissions, refuseUnknownPermissionKeys } from "./permission-keys.js"
 import type { ProgramDefinition } from "./program.js"
@@ -129,7 +129,9 @@ export const refuseByCommandPermissions = (
     readOnly: true,
   }) as Pick<Settings, "profile" | "permissions" | "permissionSources" | "configPath"> &
     Partial<Pick<Settings, "savedPermissions" | "sources">>
-  refuseUnknownPermissionKeys(action, settings, app.command, permissions)
+  refuseUnknownPermissionKeys(action, settings, app.command, permissions, (line) =>
+    outputFor(action).renderer.warn(line),
+  )
   if (dryRun || settings.sources?.profile === NONE_NAMED) return
   const { level, key: named } = levelFor(settings.permissions, key, permissions.defaults)
   if (level === "deny") {

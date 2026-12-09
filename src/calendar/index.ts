@@ -42,6 +42,7 @@ export { type IcsEvent, type IcsOverride, type IcsRead, type IcsSkip, readIcs, w
 export { envelopeOfIcs, type IcsEnvelopeOptions } from "./ics-envelope.js"
 export {
   accountsMeta,
+  calendarIn,
   EVENT_TYPES,
   EVENTS_QUERY,
   EVENTS_QUERY_NOTE,

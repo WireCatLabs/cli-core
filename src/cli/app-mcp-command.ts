@@ -43,7 +43,7 @@ export const appMcpCommand = upkeepCommand(
     })
     // `mcp serve` has no key of its own, so the shared check before a run never looks at the keys --permission names.
     const checked = (self: Command, context: ReturnType<McpHost["context"]>) =>
-      refuseUnknownPermissionKeys(self, context.settings, app.command, configuration.permissions)
+      refuseUnknownPermissionKeys(self, context.settings, app.command, configuration.permissions, context.renderer.warn)
     const host: McpHost = {
       app,
       name: options.name,
