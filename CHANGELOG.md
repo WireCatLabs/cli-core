@@ -5,6 +5,31 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.20.3 — 09.12.2026
+
+### Fixed
+
+- **`WIRECAT_LOCK_SLOW_MS` no longer counts SQLite's automatic checkpoint as time under the write lock.** SQLite runs
+  that checkpoint inside the `COMMIT` call, but only after it releases the lock, so other processes can write while it
+  runs. The log line counted it in the commit part, and a slow checkpoint looked like a hold of several seconds. A
+  timed write now runs the same checkpoint itself, right after the commit, and the line shows it as `checkpoint after
+  the lock N ms`, outside the lock time. Untimed writes are unchanged. On SQLite before 3.51.0, which cannot read the
+  log's size without copying pages, the line counts the checkpoint in the commit as before.
+- **Working out people's kinds no longer holds the store's write lock for seconds.** After an import left tens of
+  thousands of people to sort, the people pass (run by `people list`, the people matcher and search upkeep) worked
+  them out and kept them all in one write, which held the lock for up to 19 s while other tools waited. The work now
+  runs without the lock and is kept in short writes: at most 500 people each, and fewer when they move onto sender
+  bots with much mail. A pass cut by another process's write keeps what it already wrote and sorts only the rest. On a
+  store that other tools write to all the time, the pass sorts 200 people per write under the lock instead, so it
+  still finishes. The check of sender bots that new mail may give back to people also runs without the lock now.
+- **Saving one model's vectors no longer rewrites every other model's index rows (store version 91).** Each indexed
+  embedding model has a trigger that keeps its index in step with the stored vectors. A saved vector started all of
+  them, and each one deleted and wrote again its own row for the same text. A store with vectors of several models
+  (after a change of the default model, for example) paid that for every model on every save, under the write lock.
+  A changed vector now names its model, and only that model's index redoes its row. A change to a chunk, a message,
+  an attachment, a conversation or a chat still reaches every model's index. Older builds keep working on the
+  migrated store: an index they make sees every change, as before.
+
 ## 3.20.2 — 09.12.2026
 
 ### Fixed
