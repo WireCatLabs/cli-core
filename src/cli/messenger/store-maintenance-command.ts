@@ -61,7 +61,7 @@ import {
 import { environmentOf, outputFor } from "../context.js"
 import { destroysLocalData, destroysNothing, grantsAuthority, LOCAL_READ, LOCAL_WRITE } from "../effects.js"
 import { itemOf, renderAnswer, snakeKeys } from "../envelope.js"
-import { inStoreBackups } from "../path-options.js"
+import { inStoreBackups, writesFileAt } from "../path-options.js"
 import { commandAt, lineOf, nextStep } from "../steps.js"
 import { storeInfoCommand } from "../store-info.js"
 import { storeRecoverCommand } from "../store-recover.js"
@@ -214,7 +214,7 @@ export const storeMaintenanceCommands = (owner: StoreOwner): Command[] => [
   checkCommand(owner),
   migrateCommand(owner),
   reindexCommand(owner),
-  backupCommand(),
+  writesFileAt(backupCommand(), "file"),
   restoreCommand(owner),
   destroysLocalData(decryptCommand()),
   repairCommand(owner),

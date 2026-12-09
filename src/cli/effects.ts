@@ -249,18 +249,27 @@ const writesFileNow = (command: Command): boolean => {
   return option === undefined || command.opts()[option] !== undefined
 }
 
-const DESTROYS = new WeakSet<Command>()
+const DESTROYS = new WeakMap<Command, string | undefined>()
 
 /**
  * Marks a local write that deletes or replaces the owner's data as a whole: a store reset, clear, import, restore,
  * migration or decryption, the copies a repair kept. It changes only this computer, yet a `readonly` level and the
  * MCP read tool refuse it as they refuse a change on the service (`changesSource`). On a group it marks every command
- * under it.
+ * under it. `when` names the flag that makes a run delete (`account remove --delete-data`); only a command never
+ * offered over MCP takes it, as a catalogue judges a command before any flag is given.
  */
-export const destroysLocalData = <T extends Command>(command: T): T => {
-  DESTROYS.add(command)
-  for (const child of command.commands) destroysLocalData(child)
+export const destroysLocalData = <T extends Command>(command: T, { when }: { when?: string } = {}): T => {
+  if (when !== undefined && metaOf(command).mcp !== false)
+    throw new Error(`${command.name()}: destroysLocalData with \`when\` needs a command that is mcp: false`)
+  DESTROYS.set(command, when)
+  for (const child of command.commands) destroysLocalData(child, { when })
   return command
+}
+
+const destroysNow = (command: Command): boolean => {
+  if (!DESTROYS.has(command)) return false
+  const when = DESTROYS.get(command)
+  return when === undefined || command.opts()[when] === true
 }
 
 const PROCESSING = new WeakSet<Command>()
@@ -287,7 +296,7 @@ export const processesElsewhere = <T extends Command>(command: T): T => {
  */
 export const changesSource = (command: Command): boolean => {
   const effects = metaOf(command).effects
-  if (!effects || DESTROYS.has(command)) return true
+  if (!effects || destroysNow(command)) return true
   if (changesAuthority(command) && !WITHIN_LIMITS.has(command)) return true
   if (OTHER_SERVICE.has(command)) return !PROCESSING.has(command)
   return effects.remote === "write"

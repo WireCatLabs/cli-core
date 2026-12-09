@@ -2,8 +2,9 @@ import { dirname, isAbsolute, join, resolve } from "node:path"
 import { CliError } from "@wirecat/cli-base"
 import type { Argument, Command, Option } from "commander"
 import type { AppIdentity } from "../ports/app.js"
-import { inside, realPathOf, refusedPlace } from "../sends/upload.js"
+import { inside, lockedWorkFolder, realPathOf, refusedPlace } from "../sends/upload.js"
 import { storePath } from "../store/path.js"
+import { fileOptionOf, storeChangeAt } from "./effects.js"
 
 const PATH_NAME = /^([a-z]+-)*(file|path|dir|directory|folder)s?$/
 const PATH_PLACEHOLDER = /[<[]([a-z]+-)*(file|path|dir|directory|folder)s?(\.\.\.)?[>\]]/
@@ -99,6 +100,62 @@ export const refuseAgentPaths = (action: Command, app: AppIdentity, env: NodeJS.
           "not the message store — the owner runs it in a terminal",
         { param: flag, sent: false },
       )
+  }
+}
+
+const OUTPUT_OPTIONS = [
+  ["output", "--output"],
+  ["outputDir", "--output-dir"],
+] as const
+
+const WRITES_AT = new WeakMap<Command, Set<string>>()
+
+/**
+ * Arguments that name a file the command writes (`store backup <file>`): the read-only lock keeps it inside a
+ * scheduled run's work folder, as it keeps `--output`.
+ */
+export const writesFileAt = <T extends Command>(command: T, ...names: string[]): T => mark(WRITES_AT, command, names)
+
+/**
+ * The files a run writes, as the read-only lock checks them: `--output`, `--output-dir`, the owner-only file option
+ * (`writesFileOnlyWith`) and an argument `writesFileAt` names.
+ */
+export const outputsOf = (action: Command): { flag: string; value: string }[] => {
+  const values = action.opts()
+  const owned = fileOptionOf(action)
+  const options = owned === undefined ? OUTPUT_OPTIONS : [...OUTPUT_OPTIONS, [owned, `--${owned}`] as const]
+  const found: { flag: string; value: string }[] = options.flatMap(([key, flag]) =>
+    typeof values[key] === "string" ? [{ flag, value: values[key] }] : [],
+  )
+  action.registeredArguments.forEach((argument, index) => {
+    const value = action.processedArgs[index]
+    if (typeof value === "string" && marked(WRITES_AT, action, argument.name()))
+      found.push({ flag: `<${argument.name()}>`, value })
+  })
+  return found
+}
+
+/** Whether `outputsOf` names a file in every run, whatever the caller gives: a required or default output. */
+const alwaysWritesFile = (command: Command): boolean =>
+  command.options.some(
+    (option) =>
+      OUTPUT_OPTIONS.some(([key]) => key === option.attributeName()) &&
+      (option.mandatory || typeof option.defaultValue === "string"),
+  ) || command.registeredArguments.some((argument) => argument.required && marked(WRITES_AT, command, argument.name()))
+
+/**
+ * What `<PREFIX>_READ_ONLY` refuses by command path, as an MCP catalogue asks it before any input: a change of the
+ * store (`storeChangeAt`), and, with no scheduled run's work folder to write into, a command that writes a file in
+ * every run (`refuseLockedOutput`).
+ */
+export const lockRefusesAt = (root: Command, app: AppIdentity, env: NodeJS.ProcessEnv) => {
+  const storeChange = storeChangeAt(root)
+  return (path: readonly string[]): boolean => {
+    if (storeChange(path)) return true
+    if (lockedWorkFolder(app, env) !== undefined) return false
+    let at: Command | undefined = root
+    for (const word of path) at = at?.commands.find((one) => one.name() === word)
+    return at !== undefined && alwaysWritesFile(at)
   }
 }
 

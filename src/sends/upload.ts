@@ -162,6 +162,12 @@ export const realPathOf = (path: string): string => {
   }
 }
 
+/** The scheduled run's work folder, the one place a read-only process writes a file (`refuseLockedOutput`). */
+export const lockedWorkFolder = (app: AppIdentity, env: NodeJS.ProcessEnv): string | undefined => {
+  const named = ancestorValue(envName(app, "WORK_FOLDER"), env)
+  return named ? realPathOf(named) : undefined
+}
+
 /**
  * Refuses a file or folder a read-only process would write outside its scheduled run's work folder. The run names
  * that empty folder in `<PREFIX>_WORK_FOLDER` on the agent it starts, and it is read from there, so neither a `cd` nor
@@ -171,8 +177,7 @@ export const realPathOf = (path: string): string => {
 export const refuseLockedOutput = (path: string, app: AppIdentity, env: NodeJS.ProcessEnv, flag: string): void => {
   const lock = readOnlyLockOf(app, env)
   if (lock === undefined) return
-  const named = ancestorValue(envName(app, "WORK_FOLDER"), env)
-  const work = named ? realPathOf(named) : undefined
+  const work = lockedWorkFolder(app, env)
   const real = realPathOf(path)
   if (work !== undefined && (real === work || real.startsWith(`${work}${sep}`))) return
   throw new CliError(

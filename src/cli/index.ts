@@ -655,7 +655,7 @@ export {
   oauthPreset,
 } from "./oauth-session.js"
 export { pagingOf, positiveCount, window, withPaging } from "./paging.js"
-export { notLocalPaths } from "./path-options.js"
+export { notLocalPaths, writesFileAt } from "./path-options.js"
 export {
   type CommandPermissions,
   type ConditionalKey,
