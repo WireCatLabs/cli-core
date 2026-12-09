@@ -289,47 +289,60 @@ const ONE_TO_ONE =
   `BETWEEN 1 AND ${SMALL_GROUP_MEMBERS})`
 
 /**
- * A rule's bot the owner wrote to, or a newsletter's that wrote to the owner alone, by mail or in a private chat both wrote in, goes back to the people its identities
- * came from; a messenger's own bot flag holds anyway. The caller holds the write lock.
+ * A rule's bot the owner wrote to, or a newsletter's that wrote to the owner alone, by mail or in a private chat both
+ * wrote in: it goes back to the people its identities came from; a messenger's own bot flag holds anyway. `only` keeps
+ * the check to these bots. Over every bot it reads mail and messages of each, so it runs without the lock.
  */
-export const ruleBotsBack = (database: CacheDatabase, at: number): void => {
-  const back = database
+export const botsBack = (database: CacheDatabase, only?: readonly number[]): number[] =>
+  qualifying(database, only).map(({ id }) => id)
+
+const qualifying = (database: CacheDatabase, only?: readonly number[]) =>
+  database
     .prepare(
-      "SELECT b.id, b.reason FROM sender_bots b WHERE b.author = 'rules' AND NOT EXISTS (SELECT 1 FROM " +
+      "SELECT b.id, b.reason FROM sender_bots b WHERE b.author = 'rules' " +
+        `${only === undefined ? "" : "AND b.id IN (SELECT value FROM json_each(?)) "}AND NOT EXISTS (SELECT 1 FROM ` +
         "sender_bot_identities s JOIN identities i ON i.id = s.identity_id WHERE s.bot_id = b.id AND i.bot = 1) " +
         "AND EXISTS (SELECT 1 FROM sender_bot_identities s WHERE s.bot_id = b.id AND (" +
         "EXISTS (SELECT 1 FROM email_recipients r JOIN emails e ON e.id = r.email_id WHERE r.identity_id = s.identity_id " +
         "AND e.outgoing = 1 AND e.deleted_at IS NULL AND e.draft IS NOT 1) OR " +
         "EXISTS (SELECT 1 FROM messages m JOIN chats c ON c.id = m.chat_id WHERE m.sender_identity_id = s.identity_id " +
         "AND m.outgoing IS NOT 1 AND c.kind = 'dialog' AND EXISTS (SELECT 1 FROM messages o WHERE o.chat_id = c.id " +
-        `AND o.outgoing = 1)) OR (b.reason = '${NEWSLETTER_ONLY}' AND ${ONE_TO_ONE})))`,
+        `AND o.outgoing = 1)) OR (b.reason = '${NEWSLETTER_ONLY}' AND ${ONE_TO_ONE}))) ORDER BY b.id`,
     )
-    .all()
-  for (const row of back) {
-    const reason = row.reason === NEWSLETTER_ONLY ? "a 1-to-1 mail or the owner wrote to it" : "the owner wrote to it"
-    outOfBot(database, botIdentitiesOf(database, Number(row.id)), undefined, { author: "rules", reason, at })
+    .all(...(only === undefined ? [] : [JSON.stringify(only)]))
+    .map((row) => ({ id: Number(row.id), newsletter: row.reason === NEWSLETTER_ONLY }))
+
+/**
+ * Gives back those of `candidates`, found by `botsBack` without the lock, that still qualify: checked again by id, so a
+ * write in between is seen. The caller holds the write lock.
+ */
+export const ruleBotsBack = (database: CacheDatabase, candidates: readonly number[], at: number): void => {
+  if (candidates.length === 0) return
+  for (const { id, newsletter } of qualifying(database, candidates)) {
+    const reason = newsletter ? "a 1-to-1 mail or the owner wrote to it" : "the owner wrote to it"
+    outOfBot(database, botIdentitiesOf(database, id), undefined, { author: "rules", reason, at })
   }
 }
 
 const MAIL_CHECKED = "people.newsletter_bots_mail_checked"
 
+/** The newest email id checked, and the rule bots to give back. */
+export interface NewsletterMail {
+  newest: number
+  back: number[]
+}
+
 /**
  * Mail a newsletter's bot sent since the last check: no trigger makes a kind stale for it, so a 1-to-1 mail would wait
- * for someone else's change to give the bot back. Answers the newest email id to check up to, or `undefined`.
+ * for someone else's change to give the bot back. On an import timer new mail comes every run, so the check of every
+ * rule bot runs here, without the lock. `undefined` when no mail came since.
  */
-export const newsletterBotsMail = (database: CacheDatabase): number | undefined => {
+export const newsletterBotsMail = (database: CacheDatabase): NewsletterMail | undefined => {
   const newest = Number(database.prepare("SELECT coalesce(max(id), 0) AS n FROM emails").get()?.n)
   const checked = Number(
     database.prepare("SELECT value FROM store_settings WHERE key = ?").get(MAIL_CHECKED)?.value ?? 0,
   )
-  return newest > checked ? newest : undefined
-}
-
-/** Gives back the newsletter bots a 1-to-1 mail came from, and keeps how far the mail was checked. */
-export const settleNewsletterBots = (database: CacheDatabase, newest: number, at: number): void => {
-  const checked = Number(
-    database.prepare("SELECT value FROM store_settings WHERE key = ?").get(MAIL_CHECKED)?.value ?? 0,
-  )
+  if (newest <= checked) return undefined
   const sent = database
     .prepare(
       "SELECT 1 FROM sender_bots b CROSS JOIN sender_bot_identities s ON s.bot_id = b.id CROSS JOIN emails e " +
@@ -337,13 +350,18 @@ export const settleNewsletterBots = (database: CacheDatabase, newest: number, at
         "AND e.id > ? AND e.id <= ? LIMIT 1",
     )
     .get(checked, newest)
-  if (sent !== undefined) ruleBotsBack(database, at)
+  return { newest, back: sent === undefined ? [] : botsBack(database) }
+}
+
+/** Gives back the newsletter bots a 1-to-1 mail came from, and keeps how far the mail was checked. */
+export const settleNewsletterBots = (database: CacheDatabase, mail: NewsletterMail, at: number): void => {
+  ruleBotsBack(database, mail.back, at)
   database
     .prepare(
       "INSERT INTO store_settings (key, value, at) VALUES (?, ?, ?) " +
         "ON CONFLICT (key) DO UPDATE SET value = excluded.value, at = excluded.at",
     )
-    .run(MAIL_CHECKED, String(newest), at)
+    .run(MAIL_CHECKED, String(mail.newest), at)
 }
 
 /** Whether a build before version 75 sorted a bot onto a person row since the last kept list. */

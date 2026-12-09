@@ -749,11 +749,13 @@ proposes them instead. A no-reply address (`isNoReplyAddress`) is no one's: it n
   and deal links, version 64 makes the deal-link ones look a deal's people up by the deal, version 66 adds account names to the identity one), so a list filters, counts, sorts and pages in SQL
   and works out ties, signals and contacts only for the page it returns. Triggers on every table they are made from
   clear a person's `kind` when a value they read changes (chat members are kept row by row, so a sync that writes the
-  same members clears nothing). The next list works out up to 5,000 cleared people under the write lock; more, or
-  everyone after an upgrade, are worked out outside it and kept only if no other process wrote meanwhile
-  (`PRAGMA data_version`), else the list answers from memory. `KIND_RULES` in `people-list.ts`
-  is bumped when the rules change in code, which works out everyone again; a read-only open with anything to work out
-  answers from memory (cli-testing `performance/memo/people-list`).
+  same members clears nothing). The next list works out the cleared people without the write lock, then keeps them
+  at most `PERSONS_PER_WRITE` (500) per write and fewer when they move onto bots with much mail (each mail's type is
+  cleared, about 5,000 rows a write), each write only while no other process wrote since the read
+  (`PRAGMA data_version`); the people not kept stay cleared for the next pass, and a list with any left answers from
+  memory. `KIND_RULES` in `people-list.ts` is bumped when the rules change in code: every kind is cleared in short
+  writes, then worked out the same way. A read-only open with anything to work out answers from memory (cli-testing
+  `performance/memo/people-list`).
   Each row of a page also carries `reach` and `signals` (`sender-signals.ts`), worked out for that page only and
   never stored: `broadcast` for mail with a one-click unsubscribe or a `Feedback-ID` its domain signed, in the bulk
   box, or with no To or Cc; `group` for a List-Id that `DISCUSSION_SENDERS` (3) addresses send to, `+tag` aside, or
