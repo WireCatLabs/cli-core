@@ -6,7 +6,7 @@ import { ceilingRefusal, levelRefusal } from "../sends/guard.js"
 import { SendJournal, sendsPathFor } from "../sends/journal.js"
 import { CEILING_KEY, keyForCommand, levelFor, writeOfKey } from "../sends/permissions.js"
 import { newOperationId } from "../sends/send-id.js"
-import { availabilityRefusal, deniedRefusal, judgeCommand } from "./command-availability.js"
+import { alwaysAlsoChecked, availabilityRefusal, deniedRefusal, judgeCommand } from "./command-availability.js"
 import { commandPathOf } from "./command-contract.js"
 import { withAgentLevels } from "./context.js"
 import { changesMessenger, changesSource } from "./effects.js"
@@ -104,7 +104,7 @@ export const refuseWriteBeforeConnecting = (
 
 /**
  * A command of a CLI that declares its own keys (`commandPermissions`), refused by its key before anything connects:
- * `deny` stops it, `readonly` stops a change of the source but lets what only changes this computer run
+ * `deny` stops it, on its own key or on one it always also checks (`alsoChecks`, a read's `messages` say), `readonly` stops a change of the source but lets what only changes this computer run
  * (`changesSource`), whichever key set it, and
  * the read-only lock stops a write to the service; a command that declares no effects counts as both. `ask` is left to the write
  * guard, which can put the question. A saved or `--permission` key that names no command stops every keyed command;
@@ -149,6 +149,18 @@ export const refuseByCommandPermissions = (
       named,
       permissionSources: settings.permissionSources,
     })
+  // After the own key's levels, in `judgeCommand`'s order, so a terminal and an agent name the same key.
+  const also = alwaysAlsoChecked(permissions, commandPathOf(action)).find(
+    (one) => levelFor(settings.permissions, one, permissions.defaults).level === "deny",
+  )
+  if (also === undefined) return
+  const { key: alsoNamed } = levelFor(settings.permissions, also, permissions.defaults)
+  if (alsoNamed === CEILING_KEY) throw ceilingRefusal(also, app.command, settings.permissionSources[CEILING_KEY])
+  throw deniedRefusal(
+    { profile: settings.profile, command: app.command, permissionSources: settings.permissionSources },
+    also,
+    alsoNamed,
+  )
 }
 
 /**

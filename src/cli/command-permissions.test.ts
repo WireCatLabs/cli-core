@@ -464,6 +464,57 @@ describe("a CLI that declares its own permission keys", () => {
     expect(called).not.toHaveBeenCalled()
   })
 
+  it("**deny on a key a command always also checks stops it** at the terminal and over MCP, a key with `when` never", async () => {
+    const { definition, env, called } = fixture({ messages: "deny" })
+    const permissions = commandPermissions({
+      extra: ["messages", "api.calendar.events.delete"],
+      alsoChecks: (path) =>
+        path.join(" ") === "events list"
+          ? ["messages"]
+          : path.join(" ") === "api list"
+            ? [{ key: "messages", when: "with --bodies" }]
+            : [],
+    })
+    const configuration = settingsFor(app, { permissions })
+    const keyed = { ...definition, configuration }
+    const streams = captureStreams()
+    expect(await run(["work", "events", "list", "--json"], keyed, { streams, env, tty: false })).not.toBe(0)
+    expect(JSON.parse(streams.stderr.join("")).error).toMatchObject({
+      code: "permission_error",
+      message: expect.stringMatching(/denies messages .*cal work config set permissions\.messages allow/),
+      details: { permission: "messages" },
+    })
+    expect(await run(["work", "api", "list"], keyed, { streams: captureStreams(), env, tty: false })).toBe(0)
+    expect(called).toHaveBeenCalledTimes(1)
+
+    const commands = describeProgram(createProgram(keyed))
+    const levels = () => configuration.resolveSettings({ profile: "work" }, { env }).permissions
+    const tools = toolsFromCommands(commands, { includeUnavailable: true, levels: levels(), permissions })
+    expect(tools.find((tool) => tool.command === "events list")?.availability?.()).toEqual({
+      available: false,
+      reason: "the profile denies messages",
+      permission: "messages",
+      level: "deny",
+    })
+    expect(tools.find((tool) => tool.command === "api list")?.availability?.()).toMatchObject({ available: true })
+    const program = { commands, run: (argv: string[], given: object) => run(argv, keyed, { ...given, env }) }
+    const answer = await runCommandForAgent(
+      program,
+      ["events", "list"],
+      {},
+      {
+        profile: "work",
+        command: "cal",
+        levels,
+        permissions,
+      },
+    )
+    expect(answer).toMatchObject({
+      error: { error: { code: "permission_error", message: expect.stringContaining("denies messages") } },
+    })
+    expect(called).toHaveBeenCalledTimes(1)
+  })
+
   it("**over MCP, an agent with mcp.authority cannot change the settings the CLI keeps for its owner**", async () => {
     const ownerOnly = { ownerOnly: { settings: ["limit"], permissions: ["api.call"] } }
     const { definition, configuration, env, permissions, cal } = fixture({ "mcp.authority": "allow" }, {}, ownerOnly)

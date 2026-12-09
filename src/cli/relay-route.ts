@@ -6,7 +6,7 @@ import { alive } from "../background/processes.js"
 import { RELAY_PROTOCOL } from "../background/relay.js"
 import type { AppIdentity } from "../ports/app.js"
 import { commandPathOf } from "./command-contract.js"
-import { isLogin, isOtherServiceCall } from "./effects.js"
+import { isLogin, isOtherServiceCall, leavesBySetting } from "./effects.js"
 import { absoluteFrom, isLocalPathArgument, isLocalPathOption } from "./path-options.js"
 
 /** Not through serve: serve itself, its unit, and what has no messenger profile. */
@@ -26,7 +26,7 @@ export const relayTarget = (
   app: AppIdentity,
   action: Command,
   flags: { offline?: boolean; http?: boolean },
-  profileOf: () => string | undefined,
+  settingsOf: () => { profile: string | undefined; configured?: Readonly<Record<string, unknown>> },
   env: NodeJS.ProcessEnv,
 ): RelayTarget | undefined => {
   const { effects, lifetime } = metaOf(action)
@@ -35,19 +35,20 @@ export const relayTarget = (
     effects.remote === "none" ||
     lifetime === "interactive" ||
     isLogin(action) ||
-    isOtherServiceCall(action)
+    (isOtherServiceCall(action) && !leavesBySetting(action))
   )
     return undefined
   const path = commandPathOf(action)
   if (LOCAL_ROOTS.has(path[0] ?? "") || flags.offline === true) return undefined
   if (path[0] === "mcp" && flags.http === true) return undefined
-  let profile: string | undefined
+  let settings: ReturnType<typeof settingsOf>
   try {
-    profile = profileOf()
+    settings = settingsOf()
   } catch {
     return undefined
   }
-  if (profile === undefined) return undefined
+  const { profile, configured } = settings
+  if (profile === undefined || isOtherServiceCall(action, configured && { env, configured })) return undefined
   const lock = readLock(lockPath(app, profile, env))
   if (lock?.relay === undefined || !alive(lock.pid)) return undefined
   if (lock.relay.protocol !== RELAY_PROTOCOL) {

@@ -588,7 +588,7 @@ const runOnce = async (typed: string[], definition: ProgramDefinition, options: 
                 env: commandEnv,
                 needsProfile: false,
                 readOnly: true,
-              }).profile,
+              }),
             commandEnv,
           )
     if (!options.streams) {

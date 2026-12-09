@@ -402,7 +402,7 @@ export const createServer = (
       })
     })
   const queue = callQueue({ note: (line) => context.renderer.note(`mcp: ${line}`) })
-  const laneOf = laneAt(root)
+  const laneOf = laneAt(root, () => ({ env: context.env, configured: resolved().configured }))
   const queued = (
     one: AgentTool,
     input: Record<string, unknown>,

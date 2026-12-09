@@ -188,16 +188,19 @@ const savesFiles = (command: Command): boolean =>
  * Reads the provider and only keeps what it read in the owner's store — a sync, a list that refreshes it. A local
  * edit (`changesStore`), an authority change, a call to another service (`reachesOtherService`) and a command that
  * saves files (a download, a folder to write into, `writesOwnerFiles`) are not. What a `readonly` level and the MCP
- * read tool let through is wider: `changesSource`.
+ * read tool let through is wider: `changesSource`. A `processesElsewhereWhen` command counts as leaving here;
+ * `fetchesOnlyAt` asks its setting.
  */
-export const fetchesOnly = (command: Command): boolean => {
+export const fetchesOnly = (command: Command): boolean => fetchesOnlyWith(command)
+
+const fetchesOnlyWith = (command: Command, context?: ElsewhereContext): boolean => {
   const effects = metaOf(command).effects
   return (
     effects?.remote === "read" &&
     effects.local === "write" &&
     !STORE_WRITES.has(command) &&
     !changesAuthority(command) &&
-    !OTHER_SERVICE.has(command) &&
+    !leavesNow(command, context) &&
     !savesFiles(command)
   )
 }
@@ -207,11 +210,11 @@ export const fetchesOnly = (command: Command): boolean => {
  * @experimental
  */
 export const fetchesOnlyAt =
-  (root: Command) =>
+  (root: Command, context?: () => ElsewhereContext) =>
   (path: readonly string[]): boolean => {
     let at: Command | undefined = root
     for (const word of path) at = at?.commands.find((one) => one.name() === word)
-    return at !== undefined && fetchesOnly(at)
+    return at !== undefined && fetchesOnlyWith(at, ELSEWHERE_WHEN.has(at) ? context?.() : undefined)
   }
 
 const FILE_OPTION = new WeakMap<Command, string>()
@@ -283,14 +286,60 @@ const destroysNow = (command: Command): boolean => {
 const PROCESSING = new WeakSet<Command>()
 
 /**
+ * What `processesElsewhereWhen` is asked with: the run's environment and the profile's settings.
+ * @experimental
+ */
+export interface ElsewhereContext {
+  env: NodeJS.ProcessEnv
+  /** The profile's entries and the shared defaults (`Settings.configured`). */
+  configured: Readonly<Record<string, unknown>>
+}
+
+const ELSEWHERE_WHEN = new WeakMap<Command, (context: ElsewhereContext) => boolean>()
+
+/**
  * `reachesOtherService` for a call that only has another service work on what it is sent and keeps the answer here:
  * a transcription, embeddings, a model's analysis, a model download. It writes nothing there anyone sees, so it is
  * not a change of the source (owner, 2026-12-08). A call to another service without this mark, a delivery to a CRM
- * say, stays a write.
+ * say, stays a write. `processesElsewhereWhen` is for a command that leaves only by a setting.
  */
 export const processesElsewhere = <T extends Command>(command: T): T => {
   PROCESSING.add(command)
   return reachesOtherService(command)
+}
+
+/**
+ * `processesElsewhere` for a command that reaches the service only by a setting, a transcription whose engine is
+ * local unless the owner picks a cloud one (`speechLeavesMachine`): `when` is asked per run, and false keeps it a
+ * plain fetch (MCP lane, serve's relay, `fetchesOnlyAt`). Where no settings are at hand, and when `when` throws, it
+ * counts as leaving. Its description leaves `reaches` out, which would wrongly say every run leaves. A remote write
+ * may not take it: such a command changes the source either way. Annotate the effects first; the check reads them here.
+ * @experimental
+ */
+export const processesElsewhereWhen = <T extends Command>(
+  command: T,
+  when: (context: ElsewhereContext) => boolean,
+): T => {
+  const effects = metaOf(command).effects
+  if (effects === undefined || effects.remote === "write")
+    throw new Error(
+      `${command.name()}: processesElsewhereWhen is for a command whose effects, annotated first, only read its source`,
+    )
+  PROCESSING.add(command)
+  ELSEWHERE_WHEN.set(command, when)
+  OTHER_SERVICE.add(command)
+  return command
+}
+
+const leavesNow = (command: Command, context?: ElsewhereContext): boolean => {
+  if (!OTHER_SERVICE.has(command)) return false
+  const when = ELSEWHERE_WHEN.get(command)
+  if (!when || !context) return true
+  try {
+    return when(context)
+  } catch {
+    return true
+  }
 }
 
 /**
@@ -355,10 +404,11 @@ export type Lane = "free" | "writes" | "fetch" | "service" | "alone"
 /**
  * The lane of one call, by the command's effects and the input it was given, never by a list of paths. What only
  * changes this computer is offered as a read (`changesSource`), so `writes` alone cannot tell a sync, a tag or a
- * store backup from a search.
+ * store backup from a search. `context` answers a `processesElsewhereWhen` mark, asked only for such a command,
+ * so a cloud transcription waits behind other model calls and a local one behind syncs.
  */
 export const laneAt =
-  (root: Command) =>
+  (root: Command, context?: () => ElsewhereContext) =>
   (path: readonly string[], input: Record<string, unknown>, writes: boolean): Lane => {
     let at: Command | undefined = root
     for (const word of path) at = at?.commands.find((one) => one.name() === word)
@@ -367,7 +417,11 @@ export const laneAt =
     const localWrite = effects?.local === "write"
     const localOnly = localWrite && effects?.remote === "none"
     if ((path[0] === "store" && (writes || localOnly)) || (input.dry_run === true && localOnly)) return "alone"
-    if (OTHER_SERVICE.has(at) && (writes || effects?.remote === "write" || localWrite)) return "service"
+    if (
+      leavesNow(at, ELSEWHERE_WHEN.has(at) ? context?.() : undefined) &&
+      (writes || effects?.remote === "write" || localWrite)
+    )
+      return "service"
     if (writes || (localOnly && !FILE_OPTION.has(at))) return "writes"
     if ((localWrite && effects?.remote === "read") || input.sync_first === true) return "fetch"
     return "free"
@@ -464,7 +518,10 @@ export const reachesOtherService = <T extends Command>(command: T): T => {
 }
 
 /** @experimental */
-export const isOtherServiceCall = (command: Command): boolean => OTHER_SERVICE.has(command)
+export const isOtherServiceCall = (command: Command, context?: ElsewhereContext): boolean => leavesNow(command, context)
+
+/** Whether the command's mark depends on the settings (`processesElsewhereWhen`), so a caller resolves them first. */
+export const leavesBySetting = (command: Command): boolean => ELSEWHERE_WHEN.has(command)
 
 /** An option only the owner passes: MCP tools leave it out of their input (`mcp: false`). */
 export const ownerOnlyOption = (flags: string, description: string): Option =>
