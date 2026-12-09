@@ -5,11 +5,17 @@ import { type MailStore, threadConversation } from "./sqlite/emails.js"
 import * as imageChunks from "./sqlite/image-chunks.js"
 import * as messageChunks from "./sqlite/message-chunks.js"
 import type { StoreContext } from "./sqlite/open.js"
-import { write } from "./sqlite/transaction.js"
+import { assertOutsideWrite, letWaitersIn, write } from "./sqlite/transaction.js"
 import { dropModelVectors } from "./sqlite/vector-index.js"
 import type { ChunkToEmbed } from "./sqlite/vectors.js"
 import * as vectors from "./sqlite/vectors.js"
 import type { AccountKey, ConversationHit, PictureInput, StoredReadiness } from "./types.js"
+
+/**
+ * Messages one write saves with their vectors. Each costs several vec0 index rows per indexed model, read from disk
+ * when the pages are cold: the owner's store held the lock up to 3.3 s for 128 after a minute of embedding.
+ */
+export const VECTORS_PER_WRITE = 16
 
 /** @experimental */
 export interface AccountVectors {
@@ -52,7 +58,11 @@ export interface AccountVectors {
     key: AccountKey,
     options: { chatId?: Id; model: string; after: number; limit: number },
   ): Promise<messageChunks.MessageToEmbed[]>
-  /** Keeps each message's vector of `model` and makes its hash the message's chunk. */
+  /**
+   * Keeps each message's vector of `model` and makes its hash the message's chunk, `VECTORS_PER_WRITE` messages per
+   * write: a message's vector and chunk always commit together, so a run cut between writes leaves the rest unembedded
+   * for the next one. Throws inside another write.
+   */
   saveMessageVectors(
     key: AccountKey,
     model: string,
@@ -124,6 +134,7 @@ export interface AccountVectors {
 
 /** @experimental */
 export interface VectorsStore extends AccountVectors {
+  /** Keeps each vector of `model`, `VECTORS_PER_WRITE` per write. Throws inside another write. */
   saveVectors(model: string, dims: number, vectors: { hash: string; vector: Float32Array }[]): Promise<void>
   /** Which of these chunk hashes already have a vector of `model`. */
   embeddedHashes(model: string, hashes: string[]): Promise<Set<string>>
@@ -248,19 +259,24 @@ export const accountVectorsOver = (context: StoreContext, mail: () => MailStore)
     saveMessageVectors: async (key, model, dims, messages) => {
       const accountPk = findAccountPk(key)
       if (accountPk === undefined) return
-      write(
-        database,
-        () => {
-          vectors.saveVectors(
-            context,
-            model,
-            dims,
-            messages.map(({ hash, vector }) => ({ hash, vector })),
-          )
-          messageChunks.saveMessageChunks(context, accountPk, messages)
-        },
-        { rebuildable: true },
-      )
+      assertOutsideWrite(database)
+      for (let at = 0; at < messages.length; at += VECTORS_PER_WRITE) {
+        if (at > 0) letWaitersIn()
+        const part = messages.slice(at, at + VECTORS_PER_WRITE)
+        write(
+          database,
+          () => {
+            vectors.saveVectors(
+              context,
+              model,
+              dims,
+              part.map(({ hash, vector }) => ({ hash, vector })),
+            )
+            messageChunks.saveMessageChunks(context, accountPk, part)
+          },
+          { rebuildable: true },
+        )
+      }
     },
 
     dropGoneMessages: async (key) => {
@@ -438,7 +454,12 @@ export const accountVectorsOver = (context: StoreContext, mail: () => MailStore)
 export const vectorsStoreOver = (context: StoreContext, keyed: AccountVectors): VectorsStore => ({
   ...keyed,
   saveVectors: async (model, dims, rows) => {
-    write(context.database, () => vectors.saveVectors(context, model, dims, rows), { rebuildable: true })
+    assertOutsideWrite(context.database)
+    for (let at = 0; at < rows.length; at += VECTORS_PER_WRITE) {
+      if (at > 0) letWaitersIn()
+      const part = rows.slice(at, at + VECTORS_PER_WRITE)
+      write(context.database, () => vectors.saveVectors(context, model, dims, part), { rebuildable: true })
+    }
   },
   embeddedHashes: async (model, hashes) => imageChunks.embeddedHashes(context, model, hashes),
   vectorCounts: async (models) => vectors.vectorCounts(context, models),
