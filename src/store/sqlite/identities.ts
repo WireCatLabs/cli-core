@@ -442,11 +442,15 @@ const startingContacts = (database: CacheDatabase, accountKey: number, typed: st
 
 /**
  * Their private chat when it records no members, named by their id as `chatsWith` reads it: neither a Telegram sync
- * nor `tg import` writes a dialog's members, so without this no Telegram contact has a private chat.
+ * nor `tg import` writes a dialog's members, so without this no Telegram contact has a private chat. Telegram keeps
+ * bots and its service accounts (777000, Replies) in private chats too; the messenger's marks on the chat leave them
+ * out, since an import saves the chat before any message could mark the bot's identity.
  */
 const unrecordedDialog = (column: SQL, partnerId: SQL = sql`${identities.externalId}`) =>
   sql`SELECT ${column} FROM chats d WHERE d.account_id = ${accountIdentities.accountId}
         AND d.external_id = ${partnerId} AND d.kind = 'dialog'
+        AND json_extract(d.metadata, '$.isBot') IS NOT 1
+        AND coalesce(json_extract(d.metadata, '$.peerKind'), '') NOT IN ('bot', 'service')
         AND NOT EXISTS (SELECT 1 FROM chat_members dm WHERE dm.chat_id = d.id)`
 
 // The CROSS JOINs keep chat_members first, and the unary plus keeps aliases on their aliasable index: SQLite led by
@@ -477,7 +481,7 @@ const contactsWhere = (
     sql`(EXISTS (SELECT 1 FROM ${chatMembers} CROSS JOIN ${chats} ON ${chats.id} = ${chatMembers.chatId}
                  WHERE ${chatMembers.identityId} = ${identities.id} AND ${chats.accountId} = ${accountIdentities.accountId}
                    AND ${chats.kind} = 'dialog')
-         OR EXISTS (${unrecordedDialog(sql`1`)}))`,
+         OR (${identities.bot} IS NOT 1 AND EXISTS (${unrecordedDialog(sql`1`)})))`,
     text === undefined
       ? undefined
       : isShortQuery(text)
@@ -557,6 +561,17 @@ export const countContacts = (
       .innerJoin(identities, eq(identities.id, accountIdentities.identityId))
       .where(contactsWhere(database, accountKey, key, filter))
       .get()?.n,
+  )
+
+export const contactAliases = ({ orm }: StoreContext, accountKey: number): Map<Id, string> =>
+  new Map(
+    orm
+      .select({ id: identities.externalId, alias: aliases.name })
+      .from(aliases)
+      .innerJoin(identities, eq(identities.id, aliases.aliasableId))
+      .where(and(eq(aliases.aliasableType, "identity"), eq(aliases.display, 1), eq(aliases.accountId, accountKey)))
+      .all()
+      .flatMap(({ id, alias }) => (alias === null ? [] : [[id, alias] as const])),
   )
 
 export const refreshRecency = ({ orm }: StoreContext, accountKey: number): void => {

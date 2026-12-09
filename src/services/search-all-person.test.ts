@@ -216,4 +216,21 @@ describe("search all's person chat on top", () => {
     })
     expect(items[0]?.ref).toBe("msg:telegram/500/800/1")
   })
+
+  it("does not take a bot or a service account for the person a question names", async () => {
+    const telegram: AccountKey = { provider: "telegram", account: "500" }
+    const store = await openStore({ path: join(mkdtempSync(join(tmpdir(), "search-all-person-")), "store.db") })
+    live.push(store)
+    await store.people.savePeople(telegram, [
+      { id: "500", name: "Feng Haoran" },
+      { id: "93372553", name: "BotFather" },
+      { id: "777000", name: "Telegram Notifications" },
+    ])
+    await store.chats.saveChats(telegram, [
+      { ...chat("93372553", "dialog", "BotFather"), providerMetadata: { isBot: true } },
+      { ...chat("777000", "dialog", "Telegram Notifications"), providerMetadata: { peerKind: "service" } },
+    ])
+
+    expect(await peopleNamed(store, [telegram], "what did my father say about Telegram notifications?")).toEqual([])
+  })
 })

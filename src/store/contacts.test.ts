@@ -208,6 +208,28 @@ describe("contacts", () => {
     await store.close()
   })
 
+  it("leave out bots and service accounts whose dialog records no members", async () => {
+    const telegram: AccountKey = { provider: "telegram", account: "1" }
+    const store = await openStore({ path: fresh() })
+    await store.people.savePeople(telegram, [
+      { id: "1", name: "Owner" },
+      { id: "7", name: "Vera" },
+      { id: "93372553", name: "BotFather", isBot: true },
+      { id: "50", name: "Weather" },
+      { id: "777000", name: "Telegram" },
+    ])
+    await store.chats.saveChats(telegram, [
+      chat("7", "dialog", "2026-09-01T00:00:00.000Z"),
+      chat("93372553", "dialog", "2026-09-02T00:00:00.000Z"),
+      { ...chat("50", "dialog", "2026-09-03T00:00:00.000Z"), providerMetadata: { isBot: true } },
+      { ...chat("777000", "dialog", "2026-09-04T00:00:00.000Z"), providerMetadata: { peerKind: "service" } },
+    ])
+
+    expect(ids(await store.people.contacts(telegram, { order: "recent", limit: 10 }))).toEqual(["7"])
+    expect(await store.people.countContacts(telegram, { query: "father" })).toBe(0)
+    await store.close()
+  })
+
   it("look a contact's private chat up through their own memberships, not every chat of the account", async () => {
     const path = fresh()
     const store = await seeded(path)

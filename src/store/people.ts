@@ -98,6 +98,8 @@ export interface AccountPeople {
     options: { order: "recent" | "name"; limit: number; offset?: number } & ContactFilter,
   ): Promise<Page<Contact>>
   countContacts(key: AccountKey, options?: ContactFilter): Promise<number>
+  /** The owner's alias for each person who has one, by their id. */
+  contactAliases(key: AccountKey): Promise<Map<Id, string>>
   /** Works out again when each contact was last written to, from their one-to-one chats. */
   refreshRecency(key: AccountKey): Promise<void>
   /** Every name and username this account's store recorded for one person, the current ones included. */
@@ -336,6 +338,11 @@ export const accountPeopleOver = (context: StoreContext): AccountPeople => {
     countContacts: async (key, filter = {}) => {
       const accountKey = findAccountPk(key)
       return accountKey === undefined ? 0 : identities.countContacts(context, accountKey, key, filter)
+    },
+
+    contactAliases: async (key) => {
+      const accountKey = findAccountPk(key)
+      return accountKey === undefined ? new Map() : identities.contactAliases(context, accountKey)
     },
 
     refreshRecency: async (key) => {

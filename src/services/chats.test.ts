@@ -1,6 +1,7 @@
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import type { Predicate } from "@wirecat/cli-base/query"
 import { afterEach, describe, expect, it } from "vitest"
 import type { Messenger } from "../cli/messenger/context.js"
 import type { Chat } from "../domain/models.js"
@@ -35,6 +36,9 @@ const people = [
   { id: "22", name: "Anton" },
   { id: "23", name: "Boris" },
 ]
+
+const nameTerm = (value: string) =>
+  ({ kind: "predicate", field: "name", operator: "term", value, span: [0, 0] }) as unknown as Predicate
 
 const opened: MessageStore[] = []
 const keptStore = async () => {
@@ -139,7 +143,7 @@ describe("the people service", () => {
     expect(found.items.map((one) => one.name)).toEqual(["Olga", "Anton"])
   })
 
-  it("asks the store after the messenger's chats, so a login that brings the people counts", async () => {
+  it("answers a name query from the store after the chats, so a login that brings the people counts", async () => {
     const store = await keptStore()
     const login = async () => {
       await store.sync.applyDelta(account, { people, members: new Map([["8", ["500", "21"]]]) })
@@ -151,9 +155,33 @@ describe("the people service", () => {
       store: async () => store,
     })
 
-    const found = await service.list({ order: "name", offset: 0 })
+    const found = await service.list({ order: "name", name: nameTerm("olg"), offset: 0 })
 
     expect(found.items.map((one) => one.id)).toEqual(["21"])
+  })
+
+  it("lists every dialog of the messenger online, with the stored alias, though the store keeps one contact", async () => {
+    const telegram = { provider: "telegram", account: "500" }
+    const store = await openStore({ path: join(mkdtempSync(join(tmpdir(), "services-")), "m.db") })
+    opened.push(store)
+    await store.people.savePeople(telegram, [
+      { id: "500", name: "Me" },
+      { id: "8", name: "Olga" },
+    ])
+    await store.chats.saveChats(telegram, [chats[1] as Chat])
+    await store.people.setContactAlias(telegram, "8", "Olya")
+    const adapter = { self: () => "500", chats: async () => ({ items: chats, hasMore: false }) }
+    const service = peopleService({
+      ...onlineDeps({ ...messenger, provider: "telegram" }, adapter as unknown as MessengerAdapter, guard),
+      store: async () => store,
+    })
+
+    const found = await service.list({ order: "name", offset: 0 })
+
+    expect(found.items.map(({ id, displayName }) => [id, displayName ?? null])).toEqual([
+      ["9", null],
+      ["8", "Olya"],
+    ])
   })
 
   it("lists the dialogs online when the store does not know whose account this is yet", async () => {
