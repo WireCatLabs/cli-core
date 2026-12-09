@@ -104,8 +104,17 @@ const mailOf = (database: CacheDatabase, sorted: readonly Sorted[]) => {
   return found
 }
 
-/** Every organization by the company domains of the addresses it holds, and which identities are held at all. */
-const holdersOf = (database: CacheDatabase) => {
+export interface DomainHolders {
+  byDomain: Map<string, Set<number>>
+  held: Map<number, number>
+}
+
+/**
+ * Every organization by the company domains of the addresses it holds, and which identities are held at all. It reads
+ * and parses every held address, so a pass that groups people over several writes reads it once, without the lock, and
+ * hands it to each: `groupByDomain` keeps it up to date with what it adds.
+ */
+export const holdersOf = (database: CacheDatabase): DomainHolders => {
   const byDomain = new Map<string, Set<number>>()
   const held = new Map<number, number>()
   for (const row of database
@@ -173,11 +182,16 @@ const othersAt = (database: CacheDatabase, domains: ReadonlySet<string>, seen: R
  * The owner's word holds: a membership the owner removed and a domain whose organization the owner erased are not made
  * again. The caller holds the write lock.
  */
-export const groupByDomain = (database: CacheDatabase, people: readonly Sorted[], at: number): void => {
+export const groupByDomain = (
+  database: CacheDatabase,
+  people: readonly Sorted[],
+  at: number,
+  holders?: DomainHolders,
+): void => {
   refreshSectors(database, at)
   const mail = mailOf(database, people)
   if (mail.size === 0) return
-  const { byDomain, held } = holdersOf(database)
+  const { byDomain, held } = holders ?? holdersOf(database)
   const refused = refusedDomains(database)
   const created = new Set<string>()
   const create = database.prepare(

@@ -17,10 +17,11 @@ import {
 import { outOfTime } from "../../search/lucene/types.js"
 import { type CacheDatabase, isQueryOnly, type SqlValue } from "../driver.js"
 import { fold } from "../normalize.js"
-import { groupByDomain, type Sorted } from "./domain-organizations.js"
+import { type DomainHolders, groupByDomain, holdersOf, type Sorted } from "./domain-organizations.js"
 import { mergedAwaySql } from "./merged-persons.js"
 import { ALWAYS_SHOWN, OWNER_WROTE_IN, type ShownBecause, shownReasons } from "./person-ties.js"
 import {
+  botsBack,
   hasLegacyBots,
   NEWSLETTER_ONLY,
   newsletterBotsMail,
@@ -33,7 +34,7 @@ import {
 import { LIST_ID, type Reach, type SenderSignal, senderSignalsOf, sentMailOf } from "./sender-signals.js"
 import { mergedAssignees } from "./task-board.js"
 import { hiddenTestPeople } from "./test-people.js"
-import { read, writeBatch } from "./transaction.js"
+import { assertOutsideWrite, letWaitersIn, read, writeBatch } from "./transaction.js"
 import { trigramPart } from "./trigram-match.js"
 import { idsIn, isShortQuery, startsAWord } from "./word-start.js"
 
@@ -593,8 +594,18 @@ const KIND_RULES = "11"
 const RULES_KEY = "people.kind_rules"
 /** Past this many people to work out, one pass over everyone beats a lookup per person. */
 const WHOLE_PASS = 20_000
-/** About 0.7 s of work on 113,000 people: well inside another writer's 5 s wait for the lock. */
-const UNDER_LOCK = 5_000
+/** People one write keeps at most: storing a kind is one row each. */
+export const PERSONS_PER_WRITE = 500
+/**
+ * Rows one write of kept kinds may change. A person moved onto a bot clears the type of each of their mails through a
+ * trigger, so a newsletter sender with years of mail costs thousands of rows and a write counts those, not people. One
+ * sender over the budget goes alone.
+ */
+const KEPT_ROWS_PER_WRITE = 5_000
+/** People one write works out under the lock when the store is too busy for a read without it: under 50 ms on 30,000. */
+const SLICE_UNDER_LOCK = 200
+/** Rows one write marks for working out again after the rules changed: one column of each, by key. */
+const FORGET_PER_WRITE = 2_000
 const TRIES = 3
 
 const dataVersion = (database: CacheDatabase): number =>
@@ -619,31 +630,31 @@ interface Worked extends Omit<Classified, "kind"> {
   lastContact: number | undefined
 }
 
-/** The people whose stored kind is not current, worked out; `undefined` when there are none. */
-const workOut = (database: CacheDatabase, all: boolean, most?: number): Worked[] | undefined => {
+/** The people the triggers left without a kind, worked out; `undefined` for none. `most` takes the first so many. */
+const workOut = (database: CacheDatabase, most?: number): Worked[] | undefined => {
   const rows = database
     .prepare(
-      `SELECT id, name, owner, ${mergedAwaySql("p")} AS merged FROM persons p` +
-        `${all ? "" : " WHERE kind IS NULL"}${most === undefined ? "" : ` LIMIT ${most + 1}`}`,
+      `SELECT id, name, owner, ${mergedAwaySql("p")} AS merged FROM persons p WHERE kind IS NULL` +
+        (most === undefined ? "" : ` ORDER BY id LIMIT ${most}`),
     )
     .all()
-  if (rows.length === 0 && !all) return undefined
-  if (most !== undefined && rows.length > most) return undefined
+  if (rows.length === 0) return undefined
   const merged = new Set(rows.filter((row) => Number(row.merged) === 1).map((row) => Number(row.id)))
   const stale = rows.map(candidateOf)
-  const scope: Scope = all || stale.length > WHOLE_PASS ? "all" : stale.map(({ id }) => id)
+  const scope: Scope = stale.length > WHOLE_PASS ? "all" : stale.map(({ id }) => id)
   const contacts = lastContacts(database, scope)
-  return classified(database, stale, scope).map((person) => ({
-    ...person,
-    kind: merged.has(person.id) ? MERGED : person.kind,
-    lastContact: contacts.get(person.id),
-  }))
+  const worked = classified(database, stale, scope).map(
+    (person): Worked => ({
+      ...person,
+      kind: merged.has(person.id) ? MERGED : person.kind,
+      lastContact: contacts.get(person.id),
+    }),
+  )
+  return worked
 }
 
-const keep = (database: CacheDatabase, worked: Worked[]): void => {
-  const at = Date.now()
-  settleLegacyBots(database, at)
-  ruleBotsBack(database, at)
+/** Groups people with their bots and organizations, and stores what was worked out of them. The caller holds the lock. */
+const keep = (database: CacheDatabase, worked: Worked[], holders: DomainHolders | undefined, at: number): void => {
   const bots: Sorted[] = []
   for (const person of worked)
     if (person.move === "bot" && person.kind !== MERGED) {
@@ -672,63 +683,132 @@ const keep = (database: CacheDatabase, worked: Worked[]): void => {
         })),
     ],
     at,
+    holders,
   )
   const row = database.prepare(
     "UPDATE persons SET kind = ?, name_order = ?, messages_from = ?, task_count = ?, last_contact = ? WHERE id = ?",
   )
   for (const person of worked)
     row.run(person.kind, person.nameOrder, person.messagesFrom, person.tasks, person.lastContact ?? null, person.id)
-  database
-    .prepare(
-      "INSERT INTO store_settings (key, value, at) VALUES (?, ?, ?) " +
-        "ON CONFLICT (key) DO UPDATE SET value = excluded.value, at = excluded.at",
-    )
-    .run(RULES_KEY, KIND_RULES, Date.now())
+}
+
+const current = (database: CacheDatabase): boolean =>
+  rulesOf(database) === KIND_RULES &&
+  database.prepare("SELECT 1 FROM persons WHERE kind IS NULL LIMIT 1").get() === undefined
+
+/**
+ * New rules make every stored kind stale: cleared in parts, then the rules noted. A run cut in between clears them
+ * again, which is cheap; the people pass then works on the cleared ones as on any a sync leaves.
+ */
+const forgetKinds = (database: CacheDatabase): void => {
+  const clear = database.prepare(
+    "UPDATE persons SET kind = NULL WHERE id IN (SELECT id FROM persons WHERE id > ? ORDER BY id LIMIT ?) RETURNING id",
+  )
+  for (let after = 0; ; letWaitersIn()) {
+    const ids = writeBatch(database, () => clear.all(after, FORGET_PER_WRITE).map((row) => Number(row.id)))
+    if (ids.length === 0) break
+    after = ids.reduce((top, id) => Math.max(top, id), after)
+  }
+  writeBatch(database, () =>
+    database
+      .prepare(
+        "INSERT INTO store_settings (key, value, at) VALUES (?, ?, ?) " +
+          "ON CONFLICT (key) DO UPDATE SET value = excluded.value, at = excluded.at",
+      )
+      .run(RULES_KEY, KIND_RULES, Date.now()),
+  )
+}
+
+/**
+ * Keeps what was worked out in parts, one write each, each only while no other process wrote since it was read: such a
+ * write may change what decides the kind of someone not kept yet, and the triggers cannot clear a kind that is still
+ * clear. Answers how many parts were kept and whether that was all; the people left keep no kind.
+ */
+const keepInParts = (database: CacheDatabase, worked: Worked[], holders: DomainHolders, before: number) => {
+  const parts = partsOf(worked)
+  for (const [n, part] of parts.entries()) {
+    if (n > 0) letWaitersIn()
+    const kept = writeBatch(database, () => {
+      if (dataVersion(database) !== before) return false
+      keep(database, part, holders, Date.now())
+      return true
+    })
+    if (!kept) return { kept: n, all: false }
+  }
+  return { kept: parts.length, all: true }
+}
+
+/**
+ * On a store other processes write to all the time, a read of the whole pass is outdated before its first write. Then
+ * each write works out and keeps a few people under the lock, which always gets through: a short hold each.
+ */
+const keepUnderLock = (database: CacheDatabase): boolean => {
+  const most = Number(database.prepare("SELECT count(*) AS n FROM persons WHERE kind IS NULL").get()?.n)
+  for (let slice = 0; slice < most; slice++) {
+    if (slice > 0) letWaitersIn()
+    const more = writeBatch(database, () => {
+      const [part] = partsOf(workOut(database, SLICE_UNDER_LOCK) ?? [])
+      if (part !== undefined) keep(database, part, undefined, Date.now())
+      return part !== undefined
+    })
+    if (!more) return true
+  }
+  return current(database)
+}
+
+/** A move onto a bot writes the bot, its identity, the link it leaves and the log, besides the mail. */
+const BOT_MOVE_ROWS = 10
+
+const rowsOf = (person: Worked): number => (person.move === "bot" ? BOT_MOVE_ROWS + person.messagesFrom : 1)
+
+const partsOf = (worked: readonly Worked[]): Worked[][] => {
+  const parts: Worked[][] = []
+  let part: Worked[] = []
+  let rows = 0
+  for (const person of worked) {
+    const cost = rowsOf(person)
+    if (part.length > 0 && (part.length === PERSONS_PER_WRITE || rows + cost > KEPT_ROWS_PER_WRITE)) {
+      parts.push(part)
+      part = []
+      rows = 0
+    }
+    part.push(person)
+    rows += cost
+  }
+  if (part.length > 0) parts.push(part)
+  return parts
 }
 
 /**
  * Works out and keeps the kind, name order and counts of every person whose stored ones the triggers cleared.
- * A few, as a sync leaves, are worked out under the write lock. Everyone, after an upgrade, would hold the lock for
- * seconds: that pass runs outside it and is kept only when no other process wrote meanwhile, else it runs again.
- * Answers whether every stored one is current.
+ * The work reads the whole store and runs without the write lock; what it found is kept in short writes, so an import
+ * that leaves tens of thousands of people to work out never holds the lock for seconds. A read that another process's
+ * write outdates before anything is kept gives way to small slices worked out under the lock. Answers whether every
+ * stored one is current.
  */
 export const storeKinds = (database: CacheDatabase): boolean => {
+  if (isQueryOnly(database)) return current(database)
+  assertOutsideWrite(database)
   // A 1.0 build keeps the kinds of the people it sorts onto a bot, so nothing else would bring their bot here.
-  if (!isQueryOnly(database) && hasLegacyBots(database))
-    writeBatch(database, () => settleLegacyBots(database, Date.now()))
-  const newest = isQueryOnly(database) ? undefined : newsletterBotsMail(database)
-  if (newest !== undefined) writeBatch(database, () => settleNewsletterBots(database, newest, Date.now()))
-  if (isQueryOnly(database))
-    return (
-      rulesOf(database) === KIND_RULES &&
-      database.prepare("SELECT 1 FROM persons WHERE kind IS NULL LIMIT 1").get() === undefined
-    )
-  if (
-    rulesOf(database) === KIND_RULES &&
-    database.prepare("SELECT 1 FROM persons WHERE kind IS NULL LIMIT 1").get() === undefined
-  )
-    return true
-  const few = writeBatch(database, () => {
-    if (rulesOf(database) !== KIND_RULES) return false
-    const worked = workOut(database, false, UNDER_LOCK)
-    if (worked !== undefined) keep(database, worked)
-    return (
-      worked !== undefined || database.prepare("SELECT 1 FROM persons WHERE kind IS NULL LIMIT 1").get() === undefined
-    )
-  })
-  if (few) return true
+  if (hasLegacyBots(database)) writeBatch(database, () => settleLegacyBots(database, Date.now()))
+  const mail = read(database, () => newsletterBotsMail(database))
+  if (mail !== undefined) writeBatch(database, () => settleNewsletterBots(database, mail, Date.now()))
+  if (current(database)) return true
+  if (rulesOf(database) !== KIND_RULES) forgetKinds(database)
+  const back = read(database, () => botsBack(database))
+  if (back.length > 0) writeBatch(database, () => ruleBotsBack(database, back, Date.now()))
   for (let attempt = 0; attempt < TRIES; attempt++) {
     const before = dataVersion(database)
-    const worked = read(database, () => workOut(database, rulesOf(database) !== KIND_RULES))
-    if (worked === undefined) return true
-    const kept = writeBatch(database, () => {
-      if (dataVersion(database) !== before) return false
-      keep(database, worked)
-      return true
+    const found = read(database, () => {
+      const worked = workOut(database)
+      return worked === undefined ? undefined : { worked, holders: holdersOf(database) }
     })
-    if (kept) return true
+    if (found === undefined) return true
+    const { kept, all } = keepInParts(database, found.worked, found.holders, before)
+    if (all) return true
+    if (kept === 0) break
   }
-  return false
+  return keepUnderLock(database)
 }
 
 const STORED_ORDER: Record<PeopleSort, string> = {
