@@ -62,8 +62,12 @@ const chat = sql.prepare(
   "INSERT INTO chats (account_id, external_id, title, kind, participants_count, created_at, updated_at) " +
     "VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
 )
-const groups = Array.from({ length: GROUPS }, (_, n) => Number(chat.get(tg, `g${n}`, `Group ${n}`, "group", 300, at, at)?.id))
-const dialogs = Array.from({ length: 2_000 }, (_, n) => Number(chat.get(tg, `d${n}`, `Dialog ${n}`, "dialog", 2, at, at)?.id))
+const groups = Array.from({ length: GROUPS }, (_, n) =>
+  Number(chat.get(tg, `g${n}`, `Group ${n}`, "group", 300, at, at)?.id),
+)
+const dialogs = Array.from({ length: 2_000 }, (_, n) =>
+  Number(chat.get(tg, `d${n}`, `Dialog ${n}`, "dialog", 2, at, at)?.id),
+)
 const member = sql.prepare("INSERT OR IGNORE INTO chat_members (chat_id, identity_id, created_at) VALUES (?, ?, ?)")
 for (let n = 0; n < CHAT_PEOPLE; n++) member.run(groups[n % GROUPS] as number, firstTg + n, at)
 const message = sql.prepare(
@@ -171,9 +175,13 @@ newMail(imported, 20)
 await measured(`import of ${IMPORTED} new list senders, 20 mails each`)
 
 for (const count of STALE) {
-  sql.prepare("UPDATE persons SET kind = NULL WHERE id IN (SELECT id FROM persons ORDER BY random() LIMIT ?)").run(count)
+  sql
+    .prepare("UPDATE persons SET kind = NULL WHERE id IN (SELECT id FROM persons ORDER BY random() LIMIT ?)")
+    .run(count)
   await measured(`${count} people stale`)
 }
 sql.close()
 await store.close()
-console.log(JSON.stringify({ persons, newsletterBots: bots.length, messages: MESSAGES, emails: EMAILS, rounds }, null, 2))
+process.stdout.write(
+  `${JSON.stringify({ persons, newsletterBots: bots.length, messages: MESSAGES, emails: EMAILS, rounds }, null, 2)}\n`,
+)
