@@ -155,10 +155,12 @@ const helpPlainWords = async (store: MessageStore, account: AccountKey, request:
     )
   const named =
     request.chat === undefined && bare === text && request.kind !== "mail"
-      ? await namedChat(store, account, messenger, request.accounts, words).catch((error: unknown) => {
-          if (isQueryLimit(error)) return undefined
-          throw error
-        })
+      ? await namedChat(store, account, messenger, request.accounts, words, request.timeLimitMs).catch(
+          (error: unknown) => {
+            if (isQueryLimit(error)) return undefined
+            throw error
+          },
+        )
       : undefined
   return { text: helped, respelled: respellings, named }
 }

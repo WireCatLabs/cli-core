@@ -139,6 +139,44 @@ describe("search all's lanes of the owner's own records", () => {
     expect(readings).toBeGreaterThan(1)
   })
 
+  it("gives no word lane more time than the run's deadline leaves, so the lanes after it end with the time limit", async () => {
+    const store = await seeded()
+    const start = Date.now()
+    let readings = 0
+    vi.spyOn(Date, "now").mockImplementation(() => start + 3_000 * readings++)
+    vi.spyOn(performance, "now").mockImplementation(() => 3_000 * readings++)
+    const found = await searchAll(store, ME, {
+      text: "harbour",
+      limit: 20,
+      only: ["notes", "memories", "people", "tags", "messages"],
+      quick: true,
+      env: {},
+      deadline: { endsAt: start + 10_000 },
+    })
+    expect(found.skipped.length).toBeGreaterThan(0)
+    for (const one of found.skipped) {
+      expect(one).toMatchObject({ code: "timeout" })
+      const limit = /time limit of (\d+(?:\.\d+)?)s/.exec(one.reason)?.[1]
+      if (limit === undefined) expect(one.reason).toMatch(/deadline left no time/)
+      else expect(Number(limit) * 1000).toBeLessThan(10_000)
+    }
+    expect(found.skipped.map(({ resource }) => resource)).toContain("messages")
+  })
+
+  it("names no word as unmatched when the deadline left its lanes unread", async () => {
+    const store = await seeded()
+    const found = await searchAll(store, ME, {
+      text: "harbour zebrafish",
+      limit: 20,
+      only: ["notes", "memories", "people", "tags"],
+      env: {},
+      deadline: { endsAt: Date.now() },
+    })
+    expect(found.items).toEqual([])
+    expect(found.skipped.map(({ code }) => code)).toEqual(["timeout", "timeout", "timeout", "timeout"])
+    expect(found.unmatched).toBeUndefined()
+  })
+
   it("**the memories lane answers exact: and body:**, which the name lanes cannot read", async () => {
     const store = await seeded()
     for (const text of ["exact:harbour", "body:/.*harbour.*/"]) {

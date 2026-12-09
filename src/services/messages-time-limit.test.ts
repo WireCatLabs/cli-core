@@ -2,7 +2,7 @@ import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, expect, it, vi } from "vitest"
-import { QUERY_LIMITS, searchTimeLimit } from "../search/lucene/types.js"
+import { laneTimeLimit, QUERY_LIMITS, searchTimeLimit } from "../search/lucene/types.js"
 import { type MessageStore, openStore } from "../store/store.js"
 import { searchStore } from "./messages-archive-search.js"
 
@@ -87,6 +87,14 @@ it("gives a search the run's deadline less a second to answer, set by the caller
   expect(searchTimeLimit({ endsAt: now + 300_000 }, now)).toBe(299_000)
   expect(searchTimeLimit({ endsAt: now + 1_500 }, now)).toBe(1_000)
   expect(searchTimeLimit(undefined, now)).toBeUndefined()
+})
+
+it("gives a search all lane the smaller of its own limit and what the deadline leaves, and none when nothing is left", () => {
+  const now = 1_000_000
+  expect(laneTimeLimit({ endsAt: now + 30_000 }, now)).toBe(29_000)
+  expect(laneTimeLimit({ endsAt: now + 300_000 }, now)).toBe(QUERY_LIMITS.milliseconds)
+  expect(() => laneTimeLimit({ endsAt: now + 500 }, now)).toThrow(/deadline left no time/)
+  expect(laneTimeLimit(undefined, now)).toBe(QUERY_LIMITS.milliseconds)
 })
 
 it("keeps a lane that a busy computer slows past seconds, with no deadline of the caller's", async () => {

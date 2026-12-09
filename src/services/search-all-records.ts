@@ -117,7 +117,7 @@ const recordLane = async (
     /** Read only by the lanes that take plain words: memories read the whole query language. */
     words: () => Words
     window: number
-  } & Pick<MemoriesQuery, "quick" | "exact" | "env" | "command" | "embedders">,
+  } & Pick<MemoriesQuery, "quick" | "exact" | "env" | "command" | "embedders" | "timeLimitMs">,
 ): Promise<RecordLaneFound> => {
   if (lane === "memories") {
     const found = await searchMemoriesQuery(store, text, { limit: window, ...options })
@@ -152,7 +152,7 @@ const recordLane = async (
       query: text,
       kind: "all",
       limit: window,
-      timeLimitMs: QUERY_LIMITS.milliseconds,
+      timeLimitMs: options.timeLimitMs ?? QUERY_LIMITS.milliseconds,
     })
     const members = await store.knowledge.organizationMembers()
     const work = new Map<string, string[]>()

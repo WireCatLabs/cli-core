@@ -159,6 +159,7 @@ export interface MemoryQuery {
   /** `false`: a word no memory holds stays as typed, with no nearest spellings, for `search all --quick`. */
   respell?: boolean
   signal?: AbortSignal
+  timeLimitMs?: number
 }
 
 type Row = Record<string, unknown>
@@ -337,6 +338,7 @@ export type MemoryRanker = (query: {
   stemmer?: Stemmer
   ids?: number[]
   signal?: AbortSignal
+  timeLimitMs?: number
 }) => { id: number }[]
 
 /** The pieces of live memories, as SQL over chunks `k`; an enrichment's piece has no text of its own here. */
@@ -553,6 +555,7 @@ export const memoriesStoreOver = (
     offset: from = 0,
     respell = true,
     signal,
+    timeLimitMs,
   }: MemoryQuery): Promise<ListResult<Memory>> => {
     const limit = Math.min(Math.max(asked, 1), 200)
     const offset = Math.max(from, 0)
@@ -568,6 +571,7 @@ export const memoriesStoreOver = (
       ...(stemmer ? { stemmer } : {}),
       ...(ids ? { ids } : {}),
       ...(signal ? { signal } : {}),
+      ...(timeLimitMs === undefined ? {} : { timeLimitMs }),
     })
     const named = database.prepare(`${NAMED} WHERE m.id = ?`)
     return pageOfRows(

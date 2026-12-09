@@ -54,6 +54,7 @@ export interface NotesSearchRequest {
   /** For `date:` — the zone a bare day is read in. */
   timezone?: string
   signal?: AbortSignal
+  timeLimitMs?: number
 }
 
 /**
@@ -123,6 +124,7 @@ export const searchNotesQuery = async (
     ...(request.withInternal ? { withInternal: true } : {}),
     ...(request.source ? { source: request.source } : {}),
     ...(request.signal ? { signal: request.signal } : {}),
+    ...(request.timeLimitMs === undefined ? {} : { timeLimitMs: request.timeLimitMs }),
     ...(stemmer ? { stemmer } : {}),
     ...(request.quick ? { respell: false } : {}),
   })
@@ -465,7 +467,7 @@ export interface NotesFound {
   pictures_skipped?: string
 }
 
-export interface NotesQuery {
+export interface NotesQuery extends Pick<NotesSearchRequest, "timezone" | "timeLimitMs"> {
   limit?: number
   offset?: number
   tag?: string
@@ -483,7 +485,6 @@ export interface NotesQuery {
    * false is passed, and never with `exact` or `quick`.
    */
   discover?: boolean
-  timezone?: string
   env?: NodeJS.ProcessEnv
   /** The tool's command, named in the hint when the model is missing. */
   command?: string
@@ -724,6 +725,7 @@ export const searchNotes = async (
     quick = false,
     discover = true,
     timezone,
+    timeLimitMs,
     env,
     command,
     embedders,
@@ -816,6 +818,7 @@ export const searchNotes = async (
     offset: slice ? offset : 0,
     exact,
     ...(quick ? { quick } : {}),
+    ...(timeLimitMs === undefined ? {} : { timeLimitMs }),
     ...scope,
   })
   const ranked = new Map<string, Held>()

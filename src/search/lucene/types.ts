@@ -10,7 +10,8 @@ export const QUERY_LIMITS = {
   candidates: 50_000,
   bodyBytes: 8_388_608,
   // Not below a command's deadline, or a busy computer drops a lane the same query finds on an idle one; the deadline
-  // ends a slow run and says so. A statement holds the thread the deadline's timer needs, so this still bounds it.
+  // ends a slow run and says so. A statement holds the thread the deadline's timer needs, so this still bounds it,
+  // and a `search all` lane gets less when the deadline is nearer (`laneTimeLimit`).
   milliseconds: 60_000,
   work: 10_000_000,
 } as const
@@ -30,6 +31,22 @@ const ANSWER_MS = 1000
 /** A search's time limit: the run's deadline less the time to answer, so the search says it stopped, not the run. */
 export const searchTimeLimit = (deadline: { endsAt: number } | undefined, now = Date.now()) =>
   deadline ? Math.max(ANSWER_MS, deadline.endsAt - now - ANSWER_MS) : undefined
+/**
+ * A `search all` lane's time limit, from when it starts: `milliseconds`, or what the run's deadline leaves to answer
+ * when that is shorter. No floor: the lanes run one after another, and a second each past the deadline adds up, so a
+ * lane with nothing left is not started.
+ */
+export const laneTimeLimit = (deadline: { endsAt: number } | undefined, now = Date.now()): number => {
+  if (!deadline) return QUERY_LIMITS.milliseconds
+  const left = deadline.endsAt - now - ANSWER_MS
+  if (left <= 0)
+    throw new CliError(
+      "timeout",
+      "not searched: the command's deadline left no time for it — give a longer --timeout, or fewer sources with --only",
+      { reason: "query.time-limit", budget: "time", limit_ms: 0, complete: false },
+    )
+  return Math.min(QUERY_LIMITS.milliseconds, left)
+}
 /**
  * The search ran out of time, not the query out of bounds: a valid query over a large store. `timeout`, so a caller
  * does not tell the person to fix what they typed.

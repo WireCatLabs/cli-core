@@ -28,6 +28,7 @@ export interface MemoriesQuery {
   env?: NodeJS.ProcessEnv
   command?: string
   embedders?: Pick<WarmEmbedders, "get">
+  timeLimitMs?: number
 }
 
 export interface FoundMemory {
@@ -130,6 +131,7 @@ export const searchMemoriesQuery = async (
     env,
     command,
     embedders,
+    timeLimitMs,
   }: MemoriesQuery = {},
 ): Promise<MemoriesFound> => {
   const query = plainQuery(text, FIELDS)
@@ -174,6 +176,7 @@ export const searchMemoriesQuery = async (
     limit: meaning === undefined ? limit : Math.max(window, CANDIDATES),
     offset: meaning === undefined ? offset : 0,
     ...(quick ? { respell: false } : {}),
+    ...(timeLimitMs === undefined ? {} : { timeLimitMs }),
   })
   const skipped = meaningSkipped === undefined ? {} : { meaningSkipped }
   if (meaning === undefined)

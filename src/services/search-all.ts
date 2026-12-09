@@ -9,12 +9,11 @@ import { holdsKind, INTERNAL_NOTES, isDocumentAccountProvider } from "../domain/
 import { runEmbedders } from "../embeddings/embed.js"
 import { skipsMeaning } from "../embeddings/engine.js"
 import { chosenTextModel } from "../embeddings/models.js"
-import { formatMeetingReference } from "../meetings/index.js"
 import type { MessengerTraits } from "../ports/traits.js"
 import { entriesOfList, fitting, type ListedAccount, listedHolds } from "../search/account-list.js"
 import { RRF_K } from "../search/fusion.js"
 import { plainQuery } from "../search/lucene/plain.js"
-import { MESSAGE_PARSING } from "../search/lucene/types.js"
+import { laneTimeLimit, MESSAGE_PARSING } from "../search/lucene/types.js"
 import { questionPeriod } from "../search/question-period.js"
 import { planQuestion, questionLookup, questionText } from "../search/question-plan.js"
 import { START_LETTERS } from "../search/stem.js"
@@ -37,7 +36,12 @@ import type { SearchCoverage, SearchReads } from "./messages-search.js"
 import { importAccounts, notesScopeOf, searchNotes } from "./notes-search.js"
 import { searchBusiness } from "./search-all-business.js"
 import { type CodeHitKind, codeLane } from "./search-all-code.js"
-import { type MeetingAccountCoverage, type MeetingSearchItem, meetingLane } from "./search-all-meetings.js"
+import {
+  type MeetingAccountCoverage,
+  type MeetingSearchItem,
+  meetingLane,
+  withMeetingDocuments,
+} from "./search-all-meetings.js"
 import { newerFirst } from "./search-all-newer.js"
 import { type HeldPeriods, heldPeriodsOf } from "./search-all-periods.js"
 import {
@@ -266,6 +270,8 @@ export interface SearchAllRequest {
   server?: ServerOptions
   env?: NodeJS.ProcessEnv
   signal?: AbortSignal
+  /** The run's deadline: a word lane that starts near it gets only the time left (`laneTimeLimit`). */
+  deadline?: { endsAt: number }
   /** The accounts `--source` chose, per kind; a kind left out reads every account of its own. */
   scope?: Partial<Record<SearchedResource, AccountKey[]>>
   /**
@@ -527,6 +533,8 @@ export const searchAll = async (
   const meetingAccountsRead = new Set<number>()
   let meetings: MeetingAccountCoverage[] | undefined
   const reads: SearchReads = new Map()
+  // Read as each lane starts: the lanes run one after another, so each gets what the ones before it left.
+  const laneTime = () => laneTimeLimit(request.deadline)
 
   /**
    * A lane's hits; `inside` reads one person's private chat or mail alone, from the archive, and tells the answer
@@ -558,6 +566,7 @@ export const searchAll = async (
       ...(inside ? { followUps: false as const } : {}),
       ...(request.timezone === undefined ? {} : { timezone: request.timezone }),
       ...(request.signal === undefined ? {} : { signal: request.signal }),
+      timeLimitMs: laneTime(),
       reads,
     }
     // Messages go the way `search messages` goes, server included, so `search all` finds whatever it finds.
@@ -673,6 +682,7 @@ export const searchAll = async (
             limit: depth,
             command,
             embedders,
+            timeLimitMs: laneTime(),
             ...(chosen === undefined ? {} : notesScopeOf(chosen, await store.accounts.storedAccounts())),
             ...(request.exact ? { exact: true } : {}),
             ...(request.quick ? { quick: true } : {}),
@@ -714,6 +724,7 @@ export const searchAll = async (
             limit: depth,
             accounts: read,
             embedders,
+            timeLimitMs: laneTime(),
             ...(command === undefined ? {} : { command }),
             ...(request.env === undefined ? {} : { env: request.env }),
             ...(request.exact ? { exact: true } : {}),
@@ -903,6 +914,7 @@ export const searchAll = async (
             words: () => contentWords(titleWords(request.text, RECORD_WORDS_ONLY), discover),
             window: depth,
             embedders,
+            timeLimitMs: laneTime(),
             ...(request.quick ? { quick: true } : {}),
             ...(request.exact ? { exact: true } : {}),
             ...(command === undefined ? {} : { command }),
@@ -1005,7 +1017,9 @@ export const searchAll = async (
           ...(lone && coverage?.chat ? { chat: { ...lone, chatId: coverage.chat } } : {}),
         })
   const unmatched = []
-  if (!ordered.length && !offset && !discover && !request.quick)
+  // A lane the deadline left unread says nothing of a word, in this run or in the one per word.
+  const timedOut = (left: typeof skipped) => left.some(({ code }) => code === "timeout")
+  if (!ordered.length && !offset && !discover && !request.quick && !timedOut(skipped))
     for (const word of strictWords(request.text)) {
       const alone = await searchAll(store, account, {
         ...local,
@@ -1015,7 +1029,7 @@ export const searchAll = async (
         periods: false,
         later: false,
       })
-      if (!alone.items.length) unmatched.push(word)
+      if (!alone.items.length && !timedOut(alone.skipped)) unmatched.push(word)
     }
   const page = ordered.slice(offset, window)
   const besidePage =
@@ -1074,41 +1088,5 @@ export const eventBelow = (
       !shown.has(event.ref) &&
       event.foundBy.some((by) => by !== "meaning") &&
       stemsIn(event.title ?? "", wanted).size >= ALSO_TITLE_WORDS,
-  )
-}
-
-/**
- * A document that is a meeting's transcript, recording or notes names that meeting, when this search read the
- * meeting's account: a search that may not read meetings, or not that account, never learns of it. A transcript that Drive also
- * imported as a document is one thing with its meeting: when the meeting is among the hits, the document's hit is
- * dropped. Alone, the document stays, so nothing found is lost.
- */
-const withMeetingDocuments = async (
-  store: MessageStore,
-  lists: SearchAllItem[][],
-  read: ReadonlySet<number>,
-): Promise<SearchAllItem[][]> => {
-  if (!read.size) return lists
-  const documentOf = (item: SearchAllItem) =>
-    item.kind === "document" && /^document:\d+$/.test(item.ref) ? Number(item.ref.slice("document:".length)) : undefined
-  const documents = lists.flat().flatMap((item) => documentOf(item) ?? [])
-  if (!documents.length) return lists
-  const owners = await store.meetings.documentMeetings(documents)
-  if (!owners.size) return lists
-  const meetings = new Set(lists.flat().flatMap((item) => (item.kind === "meeting" ? [item.meetingId] : [])))
-  return lists.map((list) =>
-    list.flatMap((item) => {
-      const document = documentOf(item)
-      const owner = document === undefined ? undefined : owners.get(document)
-      if (owner === undefined || item.kind === "meeting") return [item]
-      if (owner.role === "transcript" && meetings.has(owner.meetingId)) return []
-      if (!read.has(owner.accountId)) return [item]
-      return [
-        {
-          ...item,
-          meeting: formatMeetingReference({ type: "meeting", accountId: owner.accountId, meetingId: owner.meetingId }),
-        },
-      ]
-    }),
   )
 }

@@ -4,6 +4,7 @@ import { Command } from "commander"
 import { searchNotesOf } from "../../services/notes-search.js"
 import type { SearchAllFound, SearchAllItem } from "../../services/search-all.js"
 import { heldPeriodLines } from "../../services/search-all-periods.js"
+import { environmentOf } from "../context.js"
 import { LOCAL_READ, REMOTE_READ } from "../effects.js"
 import { renderAnswer } from "../envelope.js"
 import { AROUND_HINT, END_FLAGS, hintsFor, SENDER_FLAGS, START_FLAGS, withOptionHints } from "../option-hints.js"
@@ -111,6 +112,7 @@ const allCommand = (messenger: Messenger): Command => {
       }>()
       const limit = typed ?? context.settings.limit
       const offset = offsetOf(page, limit)
+      const deadline = environmentOf(this).deadline?.()
       const found = await context.withServices<SearchAllFound>(
         (services) =>
           services.messages.searchAll({
@@ -126,6 +128,7 @@ const allCommand = (messenger: Messenger): Command => {
             ...(only?.includes("meetings") ? { meetingsAsked: true } : {}),
             named: only ?? [],
             ...(source === undefined ? {} : { source }),
+            ...(deadline ? { deadline } : {}),
           }),
         { readOnly: true },
       )

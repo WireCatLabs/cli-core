@@ -22,7 +22,7 @@ import { meaningModel } from "./meaning-model.js"
 import { resolveMeetingSelection } from "./meeting-hit-search.js"
 import { localModel, withLocal } from "./notes-search.js"
 import { plainQueryText } from "./notes-title-tier.js"
-import type { Skipped } from "./search-all.js"
+import type { SearchAllItem, Skipped } from "./search-all.js"
 import { QUICK_WORDS_ONLY } from "./search-all-rank.js"
 
 export interface MeetingSearchItem {
@@ -574,3 +574,39 @@ const titleItem = (account: StoredAccount, meeting: Meeting, query: string): Mee
   startMs: null,
   foundBy: ["title"],
 })
+
+/**
+ * A document that is a meeting's transcript, recording or notes names that meeting, when this search read the
+ * meeting's account: a search that may not read meetings, or not that account, never learns of it. A transcript that Drive also
+ * imported as a document is one thing with its meeting: when the meeting is among the hits, the document's hit is
+ * dropped. Alone, the document stays, so nothing found is lost.
+ */
+export const withMeetingDocuments = async (
+  store: MessageStore,
+  lists: SearchAllItem[][],
+  read: ReadonlySet<number>,
+): Promise<SearchAllItem[][]> => {
+  if (!read.size) return lists
+  const documentOf = (item: SearchAllItem) =>
+    item.kind === "document" && /^document:\d+$/.test(item.ref) ? Number(item.ref.slice("document:".length)) : undefined
+  const documents = lists.flat().flatMap((item) => documentOf(item) ?? [])
+  if (!documents.length) return lists
+  const owners = await store.meetings.documentMeetings(documents)
+  if (!owners.size) return lists
+  const meetings = new Set(lists.flat().flatMap((item) => (item.kind === "meeting" ? [item.meetingId] : [])))
+  return lists.map((list) =>
+    list.flatMap((item) => {
+      const document = documentOf(item)
+      const owner = document === undefined ? undefined : owners.get(document)
+      if (owner === undefined || item.kind === "meeting") return [item]
+      if (owner.role === "transcript" && meetings.has(owner.meetingId)) return []
+      if (!read.has(owner.accountId)) return [item]
+      return [
+        {
+          ...item,
+          meeting: formatMeetingReference({ type: "meeting", accountId: owner.accountId, meetingId: owner.meetingId }),
+        },
+      ]
+    }),
+  )
+}
