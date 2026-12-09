@@ -2,6 +2,7 @@ import { CliError } from "@wirecat/cli-base"
 import { type Predicate, queryError } from "@wirecat/cli-base/query"
 import { displayName } from "../domain/display-names.js"
 import type { Chat, Contact, Id, Member, Page, PersonCard, PersonProfile, PhoneBookEntry } from "../domain/models.js"
+import { CONTACT_KINDS, type ContactKind } from "../domain/person-kinds.js"
 import { isCliFailure } from "../errors/failures.js"
 import { capability } from "../ports/messenger.js"
 import { pickPerson } from "../resolve.js"
@@ -38,20 +39,35 @@ export interface ContactSync {
  * a flag somebody maintains. Online: the messenger's dialogs with the stored aliases; a `name:`, `notes:`, `email:`
  * or `phone:` query asks the store. Offline: the stored contacts, else the stored dialogs.
  */
+export interface ContactQuery {
+  order: "recent" | "name"
+  name?: Predicate
+  notes?: Predicate
+  email?: Predicate
+  phone?: Predicate
+  kind?: Predicate
+  notKinds?: Predicate[]
+}
+
+const contactKindOf = (term: Predicate): ContactKind => {
+  const kind = term.value.toLowerCase()
+  if ((CONTACT_KINDS as readonly string[]).includes(kind)) return kind as ContactKind
+  return queryError(
+    "query.unknown-value",
+    term.span,
+    `kind: is one of ${CONTACT_KINDS.join(", ")}, got "${term.value}"`,
+    { command: "contacts list" },
+    { supported: [...CONTACT_KINDS] },
+  )
+}
+
 export interface PeopleService {
   /**
    * `name` matches the name, the local alias or the @username, as the store searches them; `notes` the owner's
-   * private notes. Both are answered only from the contacts the store keeps: never filtered in memory.
+   * private notes; `kind` what the contact is, `notKinds` what it is not. All are answered only from the contacts the
+   * store keeps: never filtered in memory.
    */
-  list(
-    options: {
-      order: "recent" | "name"
-      name?: Predicate
-      notes?: Predicate
-      email?: Predicate
-      phone?: Predicate
-    } & PageWindow,
-  ): Promise<Page<Contact>>
+  list(options: ContactQuery & PageWindow): Promise<Page<Contact>>
   show(person: string, options?: { notes?: boolean }): Promise<PersonCard>
   /**
    * What the messenger says about them, and their stored activity in each shared chat. `known`: their card, already
@@ -148,7 +164,14 @@ export const peopleService = (deps: ServiceDeps): PeopleService => {
         ? undefined
         : (await capability(await deps.connection(), "chats", "list chats")({ offset: 0 })).items
       const held = stored ? { store: await deps.store(), account: await deps.account() } : await storeIfOpen(deps)
-      const terms = [options.name, options.notes, options.email, options.phone].filter((term) => term !== undefined)
+      const terms = [
+        options.name,
+        options.notes,
+        options.email,
+        options.phone,
+        options.kind,
+        ...(options.notKinds ?? []),
+      ].filter((term) => term !== undefined)
       // Online the store answers only a query: it may hold just the chats read so far, not the messenger's whole list.
       if (held && (stored || terms.length > 0) && (await held.store.people.countContacts(held.account)) > 0)
         return storedContacts(held.store, held.account, options)
@@ -412,21 +435,7 @@ export const phoneOf = (typed: string): string => {
 const storedContacts = async (
   store: MessageStore,
   account: AccountKey,
-  {
-    order,
-    name,
-    notes,
-    email,
-    phone,
-    limit,
-    offset,
-  }: {
-    order: "recent" | "name"
-    name?: Predicate
-    notes?: Predicate
-    email?: Predicate
-    phone?: Predicate
-  } & PageWindow,
+  { order, name, notes, email, phone, kind, notKinds, limit, offset }: ContactQuery & PageWindow,
 ): Promise<Page<Contact>> => {
   // Chats saved since the last refresh may have moved someone up; the order is worked out again here.
   if (order === "recent") await store.people.refreshRecency(account)
@@ -436,6 +445,8 @@ const storedContacts = async (
     ...(notes ? { notes: notes.value.replace(/^\*+|\*+$/g, "") } : {}),
     ...(email ? { email: email.value.replace(/^\*+|\*+$/g, "") } : {}),
     ...(phone ? { phone: phone.value.replace(/^\*+|\*+$/g, "") } : {}),
+    ...(kind ? { kind: contactKindOf(kind) } : {}),
+    ...(notKinds?.length ? { notKinds: notKinds.map(contactKindOf) } : {}),
   }
   return store.people.contacts(account, {
     order,

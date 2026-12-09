@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { describe, expect, it, vi } from "vitest"
 import type { Chat } from "../domain/models.js"
+import type { ContactFilter } from "./sqlite/identities.js"
 import { type AccountKey, openStore } from "./store.js"
 
 const fresh = () => join(mkdtempSync(join(tmpdir(), "contacts-")), "messages.db")
@@ -208,7 +209,7 @@ describe("contacts", () => {
     await store.close()
   })
 
-  it("leave out bots and service accounts whose dialog records no members", async () => {
+  it("keep bots, service accounts and organizations, each found by its kind", async () => {
     const telegram: AccountKey = { provider: "telegram", account: "1" }
     const store = await openStore({ path: fresh() })
     await store.people.savePeople(telegram, [
@@ -217,16 +218,28 @@ describe("contacts", () => {
       { id: "93372553", name: "BotFather", isBot: true },
       { id: "50", name: "Weather" },
       { id: "777000", name: "Telegram" },
+      { id: "60", name: "CZECH AIRLINES" },
+      { id: "70", name: "Уведомления Госуслуг" },
     ])
     await store.chats.saveChats(telegram, [
-      chat("7", "dialog", "2026-09-01T00:00:00.000Z"),
-      chat("93372553", "dialog", "2026-09-02T00:00:00.000Z"),
-      { ...chat("50", "dialog", "2026-09-03T00:00:00.000Z"), providerMetadata: { isBot: true } },
-      { ...chat("777000", "dialog", "2026-09-04T00:00:00.000Z"), providerMetadata: { peerKind: "service" } },
+      chat("7", "dialog", "2026-09-06T00:00:00.000Z"),
+      chat("93372553", "dialog", "2026-09-05T00:00:00.000Z"),
+      { ...chat("50", "dialog", "2026-09-04T00:00:00.000Z"), providerMetadata: { isBot: true } },
+      { ...chat("777000", "dialog", "2026-09-03T00:00:00.000Z"), providerMetadata: { peerKind: "service" } },
+      chat("60", "dialog", "2026-09-02T00:00:00.000Z"),
+      chat("70", "dialog", "2026-09-01T00:00:00.000Z"),
     ])
+    const listed = async (filter: ContactFilter) =>
+      ids(await store.people.contacts(telegram, { order: "recent", limit: 10, ...filter }))
 
-    expect(ids(await store.people.contacts(telegram, { order: "recent", limit: 10 }))).toEqual(["7"])
-    expect(await store.people.countContacts(telegram, { query: "father" })).toBe(0)
+    expect(await listed({})).toEqual(["7", "93372553", "50", "777000", "60", "70"])
+    expect(await listed({ kind: "person" })).toEqual(["7"])
+    // "70" has no mark: the people list's `automated` (its name) makes it a bot.
+    expect(await listed({ kind: "bot" })).toEqual(["93372553", "50", "70"])
+    expect(await listed({ kind: "service" })).toEqual(["777000"])
+    expect(await listed({ kind: "organization" })).toEqual(["60"])
+    expect(await listed({ notKinds: ["person"] })).toEqual(["93372553", "50", "777000", "60", "70"])
+    expect(await store.people.countContacts(telegram, { query: "father", kind: "person" })).toBe(0)
     await store.close()
   })
 
@@ -234,7 +247,7 @@ describe("contacts", () => {
     const path = fresh()
     const store = await seeded(path)
     const prepare = vi.spyOn(DatabaseSync.prototype, "prepare")
-    await store.people.contacts(OWNER, { order: "recent", query: "vera", limit: 10 })
+    await store.people.contacts(OWNER, { order: "recent", query: "vera", kind: "person", limit: 10 })
     const [query] = prepare.mock.calls.map(([sql]) => sql).filter((sql) => sql.includes("CROSS JOIN"))
     prepare.mockRestore()
     const database = new DatabaseSync(path, { readOnly: true })

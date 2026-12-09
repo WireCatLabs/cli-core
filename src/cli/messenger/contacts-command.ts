@@ -15,7 +15,17 @@ import { actorOf } from "../author.js"
 import { secretInputOf } from "../context.js"
 import { FETCH, LOCAL_WRITE, REMOTE_READ } from "../effects.js"
 import { itemOf, listOf, renderAnswer, snakeKeys } from "../envelope.js"
-import { listQuery, nativeField, nativeTerms, termField, timeBounds, typedQuery, withQuery } from "../list-query.js"
+import {
+  listQuery,
+  nativeField,
+  nativeTermLists,
+  nativeTerms,
+  negatableOf,
+  termField,
+  timeBounds,
+  typedQuery,
+  withQuery,
+} from "../list-query.js"
 import { positiveCount, window, withPaging } from "../paging.js"
 import { casKey } from "../registry-keys.js"
 import { commandAt, nextStep } from "../steps.js"
@@ -56,7 +66,8 @@ export const contactsCommand = (messenger: Messenger): Command => {
             .summary("people you have a one-to-one chat with")
             .description(
               "people you have a one-to-one chat with; name: matches the name, your local alias or the @username, " +
-                "notes: your private notes about them",
+                "notes: your private notes about them, kind: what the contact is (person, bot, service, " +
+                "organization; -kind:person for all the others)",
             ),
         ).option("--order <recent|name>", "newest conversation first, or alphabetical", "recent"),
         { output: { entity: "contact" } },
@@ -67,11 +78,18 @@ export const contactsCommand = (messenger: Messenger): Command => {
       if (order !== "recent" && order !== "name") {
         throw new CliError("validation_error", `--order is recent or name, not "${order}"`)
       }
-      const terms = nativeTerms(listQuery(typedQuery(words), CONTACTS_QUERY, "contacts list"), "contacts list")
-      const name = terms.get("name")
-      const notes = terms.get("notes")
-      const email = terms.get("email")
-      const phone = terms.get("phone")
+      const terms = nativeTermLists(
+        listQuery(typedQuery(words), CONTACTS_QUERY, "contacts list"),
+        "contacts list",
+        [],
+        negatableOf(CONTACTS_QUERY),
+      )
+      const [name] = terms.get("name") ?? []
+      const [notes] = terms.get("notes") ?? []
+      const [email] = terms.get("email") ?? []
+      const [phone] = terms.get("phone") ?? []
+      const [kind] = terms.get("kind") ?? []
+      const notKinds = terms.get("-kind")
       const context = messengerContext(this, messenger)
       notesAllowed(context.settings.permissions, notes)
       const { found, account } = await context.withServices(async (services) => ({
@@ -81,6 +99,8 @@ export const contactsCommand = (messenger: Messenger): Command => {
           ...(notes ? { notes } : {}),
           ...(email ? { email } : {}),
           ...(phone ? { phone } : {}),
+          ...(kind ? { kind } : {}),
+          ...(notKinds ? { notKinds } : {}),
           ...window(context.settings),
         }),
         account: await services.chats.account(),

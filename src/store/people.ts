@@ -286,6 +286,10 @@ export interface PeopleStore extends AccountPeople {
 export const accountPeopleOver = (context: StoreContext): AccountPeople => {
   const { database } = context
   const { accountPk, findAccountPk, identityPk } = keysOver(context)
+  // A write clears the people kinds it touches, and a contact's `organization` and `automated` come from them.
+  const kindsFor = ({ kind, notKinds }: ContactFilter) => {
+    if (kind !== undefined || (notKinds?.length ?? 0) > 0) storeKinds(database)
+  }
   const save = (key: AccountKey, people: PersonFacts[]): number[] => {
     const accountKey = accountPk(key)
     const saved: number[] = []
@@ -332,12 +336,15 @@ export const accountPeopleOver = (context: StoreContext): AccountPeople => {
     contacts: async (key, options) => {
       const accountKey = findAccountPk(key)
       if (accountKey === undefined) return { items: [], hasMore: false }
+      kindsFor(options)
       return identities.contacts(context, accountKey, key, options)
     },
 
     countContacts: async (key, filter = {}) => {
       const accountKey = findAccountPk(key)
-      return accountKey === undefined ? 0 : identities.countContacts(context, accountKey, key, filter)
+      if (accountKey === undefined) return 0
+      kindsFor(filter)
+      return identities.countContacts(context, accountKey, key, filter)
     },
 
     contactAliases: async (key) => {

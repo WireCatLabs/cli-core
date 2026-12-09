@@ -72,13 +72,19 @@ export interface Named {
 
 /**
  * The people a question names by a part of their own name, not their alias, who have a private chat with the owner:
- * at most two, in the order the question names them.
+ * at most two, in the order the question names them. Bots, service chats and organizations stay out: "Telegram" must
+ * not find Telegram's service notifications.
  */
 export const peopleNamed = async (store: MessageStore, accounts: AccountKey[], text: string): Promise<Named[]> => {
   const found: Named[] = []
   for (const word of nameWords(text))
     for (const account of accounts) {
-      const { items } = await store.people.contacts(account, { query: word, order: "recent", limit: CONTACTS })
+      const { items } = await store.people.contacts(account, {
+        query: word,
+        kind: "person",
+        order: "recent",
+        limit: CONTACTS,
+      })
       for (const { id, name } of items) {
         if (found.length === PEOPLE) return found
         const own = parts(name ?? "")
