@@ -4432,7 +4432,9 @@ dateWindow · const · now?: number;
 dateWindow · const · names?: [string, string];
 dateWindow · const · }) => DateWindow;
 defineSetup · const · export declare const defineSetup: (definition: SetupDefinition) => Setup;
-destroysLocalData · const · export declare const destroysLocalData: <T extends Command>(command: T) => T;
+destroysLocalData · const · export declare const destroysLocalData: <T extends Command>(command: T, { when }?: {
+destroysLocalData · const · when?: string;
+destroysLocalData · const · }) => T;
 doctorCommand · const · export declare const doctorCommand: (messenger: import("./index.js").Messenger) => import("commander").Command;
 e164Of · const · export declare const e164Of: (phone: string, region: string | undefined) => string | null | undefined;
 entityFields · const · export declare const entityFields: (table: Readonly<Record<string, EntityFields>>) => JsonFieldsResolver;
@@ -5058,6 +5060,7 @@ withSettingDefaults · const · };
 withSqliteSidecars · const · export declare const withSqliteSidecars: (path: string) => string[];
 withTimeLimit · const · export declare const withTimeLimit: <T>(ms: number, run: (deadline: AbortSignal) => Promise<T>) => Promise<T>;
 writeNewFile · const · export declare const writeNewFile: (path: string, content: string) => Promise<void>;
+writesFileAt · const · export declare const writesFileAt: <T extends Command>(command: T, ...names: string[]) => T;
 writesNewFileOnlyWith · const · export declare const writesNewFileOnlyWith: <T extends Command>(command: T, option: string) => T;
 writesOwnerFiles · const · export declare const writesOwnerFiles: <T extends Command>(command: T) => T;
 writesRows · const · export declare const writesRows: (app: Pick<AppIdentity, "command">, env: NodeJS.ProcessEnv) => {
