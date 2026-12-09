@@ -86,20 +86,21 @@ describe("a CLI that declares its own permission keys", () => {
     expect(commandPathKey(["doctor", "reports", "show"])).toBeNull()
   })
 
-  it("**lets the owner sign in under readonly**, the profile's or setup's: a sign-in is housekeeping", async () => {
+  it("**lets the owner sign in under readonly**, the profile's, setup's or this tool's writes switch: a sign-in is housekeeping", async () => {
     const { definition, env } = fixture()
     const signedIn = vi.fn()
+    // REMOTE_WRITE, as cli-core's OAuth `session start` is annotated: the sign-in still runs with writes off.
     const session = new Command("session").addCommand(
-      logsInOrOut(annotate(new Command("start").action(signedIn), { effects: FETCH })),
+      logsInOrOut(annotate(new Command("start").action(signedIn), { effects: REMOTE_WRITE })),
     )
     const withSession: ProgramDefinition = { ...definition, commands: () => [...definition.commands(), session] }
     const shared = mkdtempSync(join(tmpdir(), "command-permissions-shared-"))
-    const signIn = async (saved: Record<string, Level>, answer?: "readonly") => {
+    const signIn = async (saved: Record<string, Level>, setup?: object) => {
       writeFileSync(
         join(env.CAL_CONFIG_DIR, "config.json"),
         JSON.stringify({ profiles: { work: { permissions: saved } } }),
       )
-      writeFileSync(join(shared, "config.json"), JSON.stringify(answer ? { setup: { permissions: answer } } : {}))
+      writeFileSync(join(shared, "config.json"), JSON.stringify(setup ? { setup } : {}))
       const streams = captureStreams()
       return run(["work", "session", "start", "--json"], withSession, {
         streams,
@@ -108,8 +109,9 @@ describe("a CLI that declares its own permission keys", () => {
       })
     }
     expect(await signIn({ session: "readonly" })).toBe(0)
-    expect(await signIn({}, "readonly")).toBe(0)
-    expect(signedIn).toHaveBeenCalledTimes(2)
+    expect(await signIn({}, { permissions: "readonly" })).toBe(0)
+    expect(await signIn({}, { writes_off: ["cal"] })).toBe(0)
+    expect(signedIn).toHaveBeenCalledTimes(3)
   })
 
   it("**saves a key that names a command or group, and refuses one that names none**, listing the ones beside it", async () => {

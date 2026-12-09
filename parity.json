@@ -56,7 +56,7 @@
       "value": "<ids>"
     },
     "--allow-writes": {
-      "meaning": "acknowledge that the profile offers writing tools when installing local MCP"
+      "meaning": "not needed any more: mcp add installs a profile that may write without it, and says how many tools may write"
     },
     "--analysis-provider": {
       "value": "<provider>",

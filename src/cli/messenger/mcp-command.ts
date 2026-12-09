@@ -5,6 +5,7 @@ import type { Readable, Writable } from "node:stream"
 import type { Tool } from "@modelcontextprotocol/server"
 import { CliError, resolvePaths, visibleControls } from "@wirecat/cli-base"
 import { annotate, describeProgram } from "@wirecat/cli-base/commands"
+import type { installStdioEntry as InstallStdioEntry } from "@wirecat/cli-base/mcp"
 import { installerOf } from "@wirecat/cli-base/update"
 import { Command } from "commander"
 import { ATTACHMENT_LIMIT_ENV } from "../../attachments/limits.js"
@@ -23,12 +24,27 @@ import { servingLock } from "../relay-route.js"
 import { type GlobalFlags, NoProfileHere, namedProfile, type ResolveOptions, type Settings } from "../settings.js"
 import { nextStep } from "../steps.js"
 import { upkeepCommand } from "../upkeep.js"
+import { WRITES, WRITES_ALL, writesState } from "../writes-switch.js"
 import { recalledAccount } from "./accounts.js"
 import { type Messenger, type MessengerContext, messengerContext } from "./context.js"
 
+type McpClientRun = NonNullable<NonNullable<Parameters<typeof InstallStdioEntry>[3]>["run"]>
+
+/** What `mcp add` says of a profile that may write: how many tools, and the switch that stops them (NEED-3032). */
+const writesNote = (app: AppIdentity, env: NodeJS.ProcessEnv, writing: number, total: number): string => {
+  const count = `${writing} of its ${total} ${total === 1 ? "tool" : "tools"} may write`
+  const state = writesState(app, env)
+  if (!state.on)
+    return `${count}, but WireCat writes are off for ${state.all === "off" ? "every tool" : app.command}, so they refuse`
+  return (
+    `${count}. To turn writes off: ${app.command} config set ${WRITES} off, or ${app.command} config set ` +
+    `${WRITES_ALL} off for every WireCat tool`
+  )
+}
+
 /** Where the running CLI really lives; a test hands in its own. @experimental */
 export interface McpEnvironment extends BaseEnvironment {
-  mcp?: { scriptPath?: string; execPath?: string }
+  mcp?: { scriptPath?: string; execPath?: string; run?: McpClientRun }
   system?: ServerSystem
 }
 
@@ -407,12 +423,16 @@ export const mcpGroup = upkeepCommand((host: McpHost): Command => {
       grantsAuthority(
         annotate(new Command("add"), {
           effects: LOCAL_WRITE,
-          examples: [`${app.command} personal mcp add codex --allow-writes`],
+          examples: [`${app.command} personal mcp add codex`],
         }),
       )
-        .description("add this profile's local MCP server to Codex, Claude Code or Hermes Agent")
+        .description(
+          "add this profile's local MCP server to Codex, Claude Code or Hermes Agent, and say how many of its tools " +
+            "may write",
+        )
         .argument("<client>", "codex, claude-code or hermes")
-        .option("--allow-writes", "acknowledge that this profile offers writing tools"),
+        // Writes are on by default with a switch to turn them off (NEED-3032); older scripts still pass the flag.
+        .option("--allow-writes", "not needed any more: mcp add installs a profile that may write without it"),
     ).action(async function (this: Command, client: string) {
       if (client !== "codex" && client !== "claude-code" && client !== "hermes")
         throw new CliError("validation_error", "choose codex, claude-code or hermes")
@@ -431,16 +451,11 @@ export const mcpGroup = upkeepCommand((host: McpHost): Command => {
       const { installStdioEntry, probeStdio } = await import("@wirecat/cli-base/mcp")
       try {
         const server = entry as Parameters<typeof probeStdio>[0]
-        const { potentialWrites } = await probeStdio(server)
-        if (potentialWrites.length > 0 && this.opts<{ allowWrites?: boolean }>().allowWrites !== true)
-          throw new Error(
-            `this profile offers ${potentialWrites.length} ${potentialWrites.length === 1 ? "tool" : "tools"} that may write; review its permissions, then pass --allow-writes to install it`,
-          )
-        renderAnswer(
-          this,
-          context,
-          itemOf({ ...installStdioEntry(client, name, server), potential_writes: potentialWrites.length }),
-        )
+        const { tools, potentialWrites } = await probeStdio(server)
+        const installed = installStdioEntry(client, name, server, given.run ? { run: given.run } : {})
+        if (potentialWrites.length > 0)
+          context.renderer.note(writesNote(app, env, potentialWrites.length, tools.length))
+        renderAnswer(this, context, itemOf({ ...installed, potential_writes: potentialWrites.length }))
       } catch (error) {
         throw new CliError("validation_error", error instanceof Error ? error.message : "MCP setup failed")
       }
