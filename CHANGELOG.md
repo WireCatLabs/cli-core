@@ -5,6 +5,17 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.20.4 — 09.12.2026
+
+### Fixed
+
+- **Fewer "database is locked" waits on a slow disk.** Every store write now commits with SQLite
+  `synchronous = NORMAL`. Before, most writes committed with FULL, which syncs the write-ahead log to disk while the
+  write lock is held. On a slow disk that held the lock for seconds, and other tools sharing the store waited or
+  failed with "database is locked". Now the log is synced at the next checkpoint, outside the lock. The trade-off:
+  after a power cut the last few seconds of writes may be lost, and the store file stays intact. `PRAGMAS` now
+  includes `PRAGMA synchronous = NORMAL`.
+
 ## 3.20.3 — 09.12.2026
 
 ### Fixed
