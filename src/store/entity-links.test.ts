@@ -270,4 +270,52 @@ describe("a calendar's participants", () => {
     await store.calendar.forgetCalendar(team?.id as number, 4)
     expect(seen()).toEqual([])
   })
+
+  it("**name a mailbox once** when its calendar has the same name, so a reader takes its mail once", async () => {
+    const store = await open()
+    const mailbox = await store.accounts.saveAccount({ provider: "email", account: "me@example.test" }, { name: null })
+    const calendarAccount = await store.accounts.saveAccount(
+      { provider: "google-calendar", account: "me@example.test" },
+      { name: null },
+    )
+    await store.mail.saveThread({
+      accountId: mailbox,
+      externalId: "thread-1",
+      now: Date.parse(AT),
+      emails: [
+        {
+          externalId: "<one@example.test>",
+          subject: "Numbers",
+          from: { address: "ada@example.test", name: "Ada" },
+          sentAt: Date.parse(AT),
+          bodyText: "Synthetic numbers",
+        },
+      ],
+    })
+    const [calendar] = await store.calendar.saveCalendars(
+      calendarAccount,
+      [{ externalId: "c", title: "Me", timezone: "UTC", accessRole: "owner", primary: true, syncByDefault: true }],
+      1,
+    )
+    await store.calendar.saveEntries(
+      calendar?.id as number,
+      [
+        {
+          externalId: "e1",
+          kind: "single",
+          status: "confirmed",
+          title: "Synthetic planning",
+          startsAt: Date.parse(AT),
+          endsAt: Date.parse(AT) + 3_600_000,
+          participants: [{ email: "ada@example.test", name: "Ada" }],
+        },
+      ],
+      2,
+    )
+
+    const ada = await store.people.personOf({ provider: "email", id: "ada@example.test" })
+    const identity = ada?.identities.find(({ provider }) => provider === "email")
+    expect(identity?.accounts).toEqual(["me@example.test"])
+    expect(identity?.seenIn.map(({ account }) => account)).toEqual(["me@example.test"])
+  })
 })
