@@ -3425,11 +3425,12 @@ One sqlite-vec `vec0` table per embedding model, `vector_index_<id>`: a row per 
 
 ### `vector_index_redo`
 
-Always empty: a trigger inserts each changed chunk's id here, every model's index re-derives that chunk's row, and the same trigger empties it.
+Always empty: a trigger inserts each changed chunk's id here, the index of each model it names re-derives that chunk's row, and the same trigger empties it.
 
 | Column | Type | Constraints | References | Meaning |
 |---|---|---|---|---|
 | `chunk_id` | integer | not null |  |  |
+| `model` | text |  |  | the one model whose vector changed; empty when the chunk changed, for every model |
 
 ### `conversation_readiness`
 

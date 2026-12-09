@@ -78,10 +78,27 @@ export const ensureVectorIndex = (database: CacheDatabase, model: string, dims: 
   const table = tableOf(id)
   database.exec(`CREATE VIRTUAL TABLE ${table} USING vec0(kind text partition key, account integer partition key,
     chat integer, occurred_at integer, embedding float[${dims}] distance_metric=cosine, +hash text)`)
-  database.exec(`CREATE TRIGGER ${table}_redo AFTER INSERT ON vector_index_redo BEGIN
+  createRedoTrigger(database, table, model, dims)
+}
+
+/**
+ * Re-derives a chunk's row in one model's index. A redo that names another model passes it by: with one trigger per
+ * indexed model, saving one model's vectors rewrote every other model's rows of the same chunks too.
+ */
+export const createRedoTrigger = (database: CacheDatabase, table: string, model: string, dims: number): void =>
+  database.exec(`CREATE TRIGGER ${table}_redo AFTER INSERT ON vector_index_redo
+    WHEN new.model IS NULL OR new.model = ${literal(model)} BEGIN
     DELETE FROM ${table} WHERE rowid = new.chunk_id;
     INSERT INTO ${table} (${COLUMNS}) ${source(model, dims)} WHERE k.id = new.chunk_id;
   END`)
+
+/** Store version 91: every index made before it gets its trigger again, with the model filter. */
+export const filterRedoTriggers = (database: CacheDatabase): void => {
+  for (const row of database.prepare("SELECT id, model, dims FROM vector_indexes").all()) {
+    const table = tableOf(Number(row.id))
+    database.exec(`DROP TRIGGER IF EXISTS ${table}_redo`)
+    createRedoTrigger(database, table, String(row.model), Number(row.dims))
+  }
 }
 
 /** The models with vectors and no index, by a walk of the primary key rather than a scan of every vector. */

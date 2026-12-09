@@ -20,6 +20,7 @@ import {
 } from "./sqlite/rollback-copy.js"
 import { insertSystemEvent } from "./sqlite/system-events.js"
 import { beginImmediate, rollBack } from "./sqlite/transaction.js"
+import { filterRedoTriggers } from "./sqlite/vector-index.js"
 import { seedSequences } from "./sqlite/version-73.js"
 
 /** @experimental */
@@ -47,6 +48,7 @@ export interface Migration {
 /** What a migration does beyond its SQL. Frozen with the migration: later code must not change what it did. */
 const HOOKS: Record<number, Pick<Migration, "before" | "after">> = {
   73: { after: (database, _now, { rebuilt, from }) => seedSequences(database, rebuilt, { margin: from > 0 }) },
+  91: { after: filterRedoTriggers },
 }
 
 /**
