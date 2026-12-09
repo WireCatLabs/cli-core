@@ -15,11 +15,33 @@ export interface MessageToEmbed {
   embedded: boolean
 }
 
+type ToEmbedFilter = { chatKey?: number; model: string; after: number; every?: boolean }
+
+const embeddedSql = (model: string) =>
+  sql`EXISTS (SELECT 1 FROM embeddings v WHERE v.model = ${model} AND v.content_hash = k.content_hash)`
+
+/**
+ * Every live message with text, or with `every` false only those that surely need a vector: no chunk, no vector
+ * of `model`, or text edited after the chunk was written. SQLite picks them, so no other message is read out.
+ */
+const toEmbedFrom = (accountPk: number, { chatKey, model, after, every = true }: ToEmbedFilter) => sql`FROM messages m
+    JOIN chats c ON c.id = m.chat_id
+    LEFT JOIN identities i ON i.id = m.sender_identity_id
+    LEFT JOIN chunks k ON k.chunkable_type = 'message' AND k.chunkable_id = m.id AND k.position = 0
+  WHERE m.account_id = ${accountPk} AND m.deleted_at IS NULL AND trim(m.text) <> '' AND m.id > ${after}
+    ${chatKey === undefined ? sql`` : sql`AND m.chat_id = ${chatKey}`}
+    ${
+      every
+        ? sql``
+        : sql`AND (k.id IS NULL OR NOT ${embeddedSql(model)} OR EXISTS (SELECT 1 FROM message_revisions r
+            WHERE r.message_id = m.id AND r.created_at >= k.updated_at))`
+    }`
+
 /** Live messages with text of the account, by pk after `after`; the caller compares hashes. */
 export const messagesToEmbed = (
   { orm }: StoreContext,
   accountPk: number,
-  { chatKey, model, after, limit }: { chatKey?: number; model: string; after: number; limit: number },
+  { limit, ...filter }: ToEmbedFilter & { limit: number },
 ): MessageToEmbed[] =>
   orm
     .all<{
@@ -32,17 +54,34 @@ export const messagesToEmbed = (
       embedded: number
     }>(
       sql`SELECT m.id AS messagePk, m.text, m.sent_at AS sentAt, c.title AS chatTitle, i.name AS senderName,
-          k.content_hash AS hash,
-          EXISTS (SELECT 1 FROM embeddings v WHERE v.model = ${model} AND v.content_hash = k.content_hash) AS embedded
-        FROM messages m
-          JOIN chats c ON c.id = m.chat_id
-          LEFT JOIN identities i ON i.id = m.sender_identity_id
-          LEFT JOIN chunks k ON k.chunkable_type = 'message' AND k.chunkable_id = m.id AND k.position = 0
-        WHERE m.account_id = ${accountPk} AND m.deleted_at IS NULL AND trim(m.text) <> '' AND m.id > ${after}
-          ${chatKey === undefined ? sql`` : sql`AND m.chat_id = ${chatKey}`}
+          k.content_hash AS hash, ${embeddedSql(filter.model)} AS embedded
+        ${toEmbedFrom(accountPk, filter)}
         ORDER BY m.id LIMIT ${limit}`,
     )
     .map((row) => ({ ...row, embedded: row.embedded === 1 }))
+
+const checkedSetting = (accountPk: number, model: string) => `message-vectors.checked:${accountPk}:${model}`
+
+/** When every message's chunk of `model` was last compared with its text, chat and sender as they are now. */
+export const messagesCheckedAt = ({ database }: StoreContext, accountPk: number, model: string): number | undefined => {
+  const row = database.prepare("SELECT value FROM store_settings WHERE key = ?").get(checkedSetting(accountPk, model))
+  return row ? Number(row.value) : undefined
+}
+
+export const markMessagesChecked = (
+  { database, now }: StoreContext,
+  accountPk: number,
+  model: string,
+  at: number,
+): void => {
+  database
+    .prepare("INSERT OR REPLACE INTO store_settings (key, value, at) VALUES (?, ?, ?)")
+    .run(checkedSetting(accountPk, model), String(at), now())
+}
+
+/** How many messages `messagesToEmbed` would give after `after`, counted without reading them out. */
+export const countMessagesToEmbed = ({ orm }: StoreContext, accountPk: number, filter: ToEmbedFilter): number =>
+  orm.get<{ n: number }>(sql`SELECT count(*) AS n ${toEmbedFrom(accountPk, filter)}`)?.n ?? 0
 
 /** Makes each hash its message's chunk; the vectors are saved apart, by `saveVectors`. */
 export const saveMessageChunks = (

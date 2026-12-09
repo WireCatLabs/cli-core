@@ -380,7 +380,7 @@ describe("search mail over the mail tables", () => {
     const real = performance.now.bind(performance)
     let calls = 0
     // Time leaps past the limit once the search has started: the page took it all, so its total gets none.
-    const clock = vi.spyOn(performance, "now").mockImplementation(() => real() + (calls++ === 0 ? 0 : 2_500))
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => real() + (calls++ === 0 ? 0 : 60_500))
     const late = await search()
     clock.mockRestore()
     expect(late.items.map(({ id }) => id)).toEqual(["<order@example.com>"])

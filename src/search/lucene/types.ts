@@ -9,7 +9,9 @@ export const QUERY_LIMITS = {
   expansions: 10_000,
   candidates: 50_000,
   bodyBytes: 8_388_608,
-  milliseconds: 2000,
+  // Not below a command's deadline, or a busy computer drops a lane the same query finds on an idle one; the deadline
+  // ends a slow run and says so. A statement holds the thread the deadline's timer needs, so this still bounds it.
+  milliseconds: 60_000,
   work: 10_000_000,
 } as const
 export const SEARCH_QUERY: QueryContext = {
@@ -25,12 +27,9 @@ export function searchError(reason: string, span: Span, alternative?: string): n
 }
 /** Time to print a search's own time-limit answer before the run's deadline cuts it. */
 const ANSWER_MS = 1000
-/**
- * A search's time limit: the default keeps agents and MCP to 2 s; a run whose caller set a time limit itself
- * (Desktop's `--timeout 30s`) may use it, less the time to answer.
- */
-export const searchTimeLimit = (deadline: { endsAt: number; explicit?: true } | undefined, now = Date.now()) =>
-  deadline?.explicit ? Math.max(QUERY_LIMITS.milliseconds, deadline.endsAt - now - ANSWER_MS) : undefined
+/** A search's time limit: the run's deadline less the time to answer, so the search says it stopped, not the run. */
+export const searchTimeLimit = (deadline: { endsAt: number } | undefined, now = Date.now()) =>
+  deadline ? Math.max(ANSWER_MS, deadline.endsAt - now - ANSWER_MS) : undefined
 /**
  * The search ran out of time, not the query out of bounds: a valid query over a large store. `timeout`, so a caller
  * does not tell the person to fix what they typed.

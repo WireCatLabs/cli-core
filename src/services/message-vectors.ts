@@ -54,6 +54,13 @@ export const messagePassage = (
 }
 
 /**
+ * How often every message is compared with its vector. A renamed chat or sender, or another time zone, changes the
+ * passages of messages that did not change themselves; between these checks only messages with no vector or with
+ * edited text are read, so a run over a large archive reads what changed, not the archive.
+ */
+export const CHECK_EVERY_MS = 24 * 3_600_000
+
+/**
  * The messages of the account, or of one chat, whose own vector is missing or older than their text: at most
  * `budget` of them in hand, and how many more there are. Gone messages lose their chunks first. When `stop` says so
  * between pages, the scan ends `cut`: the rest of the account is not looked at, so `beyond` undercounts.
@@ -67,23 +74,30 @@ export const messagesWithoutVector = async (
     budget,
     check,
     stop,
-  }: { chatId?: Id; model: string; budget: number; check?: () => void; stop?: () => boolean },
+    now = Date.now(),
+  }: { chatId?: Id; model: string; budget: number; check?: () => void; stop?: () => boolean; now?: number },
 ): Promise<{ items: MessageVector[]; beyond: number; cut?: true }> => {
   if (stop?.()) return { items: [], beyond: 0, cut: true }
   await store.vectors.dropGoneMessages(account)
+  const checkedAt = chatId === undefined ? await store.vectors.messagesCheckedAt(account, model) : undefined
+  const every = chatId !== undefined || checkedAt === undefined || now - checkedAt >= CHECK_EVERY_MS
   const items: MessageVector[] = []
   const zone = timezoneOf()
+  const scope = { ...(chatId === undefined ? {} : { chatId }), model, every }
   let beyond = 0
+  // Messages whose vector says an old passage. The filter of later runs cannot see them, so until a full check finds
+  // none, every run checks all.
+  let stale = 0
   let after = 0
   for (;;) {
     check?.()
     if (stop?.()) return { items, beyond, cut: true }
-    const page = await store.vectors.messagesToEmbed(account, {
-      ...(chatId === undefined ? {} : { chatId }),
-      model,
-      after,
-      limit: MESSAGE_PAGE,
-    })
+    // Once the budget is full, the rest only needs counting, and only messages that surely need a vector are left.
+    if (!every && items.length >= budget) {
+      beyond += await store.vectors.countMessagesToEmbed(account, { ...scope, after })
+      break
+    }
+    const page = await store.vectors.messagesToEmbed(account, { ...scope, after, limit: MESSAGE_PAGE })
     const last = page.at(-1)
     if (!last) break
     after = last.messagePk
@@ -91,11 +105,13 @@ export const messagesWithoutVector = async (
       const passage = messagePassage(one, zone)
       const hash = chunkHash(passage)
       if (hash === one.hash && one.embedded) continue
+      if (one.embedded) stale++
       if (items.length < budget)
         items.push({ messagePk: one.messagePk, text: passage, length: one.text.length, hash, occurredAt: one.sentAt })
       else beyond++
     }
   }
+  if (every && chatId === undefined && stale === 0) await store.vectors.markMessagesChecked(account, model, now)
   return { items, beyond }
 }
 

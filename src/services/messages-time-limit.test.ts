@@ -49,7 +49,7 @@ it("stops a statement that runs past the time limit, as a timeout rather than a 
   vi.spyOn(Date, "now").mockImplementation(() => {
     if (!new Error().stack?.includes("beforeTimeLimit")) return start
     rowChecks += 1
-    return start + 60_000
+    return start + QUERY_LIMITS.milliseconds + 1
   })
   await expect(searchStore(store, account, { text: "in:max", limit: 300 })).rejects.toMatchObject({
     code: "timeout",
@@ -81,10 +81,20 @@ it("gives a search its caller's longer time limit, and names that limit when it 
   })
 })
 
-it("raises the 2 s limit only for a time limit the caller set", () => {
+it("gives a search the run's deadline less a second to answer, set by the caller or not", () => {
   const now = 1_000_000
-  expect(searchTimeLimit({ endsAt: now + 30_000 }, now)).toBeUndefined()
-  expect(searchTimeLimit({ endsAt: now + 30_000, explicit: true }, now)).toBe(29_000)
-  expect(searchTimeLimit({ endsAt: now + 1_500, explicit: true }, now)).toBe(QUERY_LIMITS.milliseconds)
+  expect(searchTimeLimit({ endsAt: now + 30_000 }, now)).toBe(29_000)
+  expect(searchTimeLimit({ endsAt: now + 300_000 }, now)).toBe(299_000)
+  expect(searchTimeLimit({ endsAt: now + 1_500 }, now)).toBe(1_000)
   expect(searchTimeLimit(undefined, now)).toBeUndefined()
+})
+
+it("keeps a lane that a busy computer slows past seconds, with no deadline of the caller's", async () => {
+  const { store, account } = await storeWith(30)
+  const start = Date.now()
+  vi.spyOn(Date, "now").mockImplementation(() =>
+    new Error().stack?.includes("beforeTimeLimit") ? start + 59_000 : start,
+  )
+  const found = await searchStore(store, account, { text: "in:max", limit: 50 })
+  expect(found.items).toHaveLength(30)
 })

@@ -53,11 +53,22 @@ export interface AccountVectors {
     key: AccountKey,
     options: { chatId?: Id; model: string; since?: string; limit: number; query: Float32Array },
   ): Promise<{ chatId: Id; messageId: Id; score: number }[]>
-  /** Live messages with text after pk `after`, with the chunk and vector each has; `chatId` narrows it. */
+  /**
+   * Live messages with text after pk `after`, with the chunk and vector each has; `chatId` narrows it. `every: false`
+   * gives only those with no chunk, no vector of `model`, or text edited since the chunk.
+   */
   messagesToEmbed(
     key: AccountKey,
-    options: { chatId?: Id; model: string; after: number; limit: number },
+    options: { chatId?: Id; model: string; after: number; limit: number; every?: boolean },
   ): Promise<messageChunks.MessageToEmbed[]>
+  /** How many `messagesToEmbed` would give after `after`, without the limit. */
+  countMessagesToEmbed(
+    key: AccountKey,
+    options: { chatId?: Id; model: string; after: number; every?: boolean },
+  ): Promise<number>
+  /** When every message of the account was last checked against its vector of `model`; `at` records a check. */
+  messagesCheckedAt(key: AccountKey, model: string): Promise<number | undefined>
+  markMessagesChecked(key: AccountKey, model: string, at: number): Promise<void>
   /**
    * Keeps each message's vector of `model` and makes its hash the message's chunk, `VECTORS_PER_WRITE` messages per
    * write: a message's vector and chunk always commit together, so a run cut between writes leaves the rest unembedded
@@ -243,17 +254,38 @@ export const accountVectorsOver = (context: StoreContext, mail: () => MailStore)
       })
     },
 
-    messagesToEmbed: async (key, { chatId, model, after, limit }) => {
+    messagesToEmbed: async (key, { chatId, limit, ...filter }) => {
       const accountPk = findAccountPk(key)
       if (accountPk === undefined) return []
       const chatKey = chatId === undefined ? undefined : chatKeyOf(key, chatId)
       if (chatId !== undefined && chatKey === undefined) return []
       return messageChunks.messagesToEmbed(context, accountPk, {
         ...(chatKey === undefined ? {} : { chatKey }),
-        model,
-        after,
+        ...filter,
         limit,
       })
+    },
+
+    countMessagesToEmbed: async (key, { chatId, ...filter }) => {
+      const accountPk = findAccountPk(key)
+      if (accountPk === undefined) return 0
+      const chatKey = chatId === undefined ? undefined : chatKeyOf(key, chatId)
+      if (chatId !== undefined && chatKey === undefined) return 0
+      return messageChunks.countMessagesToEmbed(context, accountPk, {
+        ...(chatKey === undefined ? {} : { chatKey }),
+        ...filter,
+      })
+    },
+
+    messagesCheckedAt: async (key, model) => {
+      const accountPk = findAccountPk(key)
+      return accountPk === undefined ? undefined : messageChunks.messagesCheckedAt(context, accountPk, model)
+    },
+
+    markMessagesChecked: async (key, model, at) => {
+      const accountPk = findAccountPk(key)
+      if (accountPk !== undefined)
+        write(database, () => messageChunks.markMessagesChecked(context, accountPk, model, at), { rebuildable: true })
     },
 
     saveMessageVectors: async (key, model, dims, messages) => {

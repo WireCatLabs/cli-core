@@ -11,6 +11,7 @@ import { openCache } from "../store/open.js"
 import { type MessageStore, openStore } from "../store/store.js"
 import { storedDeps } from "./deps.js"
 import { embeddingsService } from "./embeddings.js"
+import { CHECK_EVERY_MS } from "./message-vectors.js"
 import { messagesService } from "./messages.js"
 import { searchStore } from "./messages-archive-search.js"
 import { MEANING_DEPTH } from "./messages-discovery.js"
@@ -183,7 +184,7 @@ describe("discovery by meaning", () => {
     expect(found.items[0]?.id).toBe("1")
   })
 
-  it("**embeds each message under its chat title and day**, and again when the chat is renamed", async () => {
+  it("**embeds each message under its chat title and day**, and again at the daily check after a rename", async () => {
     download()
     const { store, embeddings } = await setUp()
     opened.passages = []
@@ -194,7 +195,11 @@ describe("discovery by meaning", () => {
     await store.chats.saveChats(account, [
       { id: "9", title: "Pets", kind: "group", unreadCount: 0, lastMessageAt: null, participantsCount: null },
     ])
+    expect((await embeddings.refresh({ threads: 1 })).messages).toEqual({ embedded: 0, left: 0 })
+    const real = Date.now.bind(Date)
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => real() + CHECK_EVERY_MS)
     expect((await embeddings.refresh({ threads: 1 })).messages).toEqual({ embedded: 3, left: 0 })
+    clock.mockRestore()
     expect(opened.passages).toContain("Pets · 2026-10-01\ncat dog")
   })
 

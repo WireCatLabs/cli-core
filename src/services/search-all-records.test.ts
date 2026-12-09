@@ -121,6 +121,24 @@ describe("search all's lanes of the owner's own records", () => {
     expect(kindsOf(found)).toEqual(["tag:harbour"])
   })
 
+  it("keeps every word lane when a busy computer makes each clock reading seconds later", async () => {
+    const store = await seeded()
+    const start = Date.now()
+    let readings = 0
+    vi.spyOn(Date, "now").mockImplementation(() => start + 3_000 * readings++)
+    vi.spyOn(performance, "now").mockImplementation(() => 3_000 * readings++)
+    const found = await searchAll(store, ME, {
+      text: "harbour",
+      limit: 20,
+      only: ["notes", "memories", "people", "tags", "messages"],
+      quick: true,
+      env: {},
+    })
+    expect(found.skipped).toEqual([])
+    expect(found.searched.toSorted()).toEqual(["memories", "messages", "notes", "people", "tags"])
+    expect(readings).toBeGreaterThan(1)
+  })
+
   it("**the memories lane answers exact: and body:**, which the name lanes cannot read", async () => {
     const store = await seeded()
     for (const text of ["exact:harbour", "body:/.*harbour.*/"]) {

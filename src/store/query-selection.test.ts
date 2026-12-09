@@ -194,7 +194,7 @@ describe("a compiled ranking selection", () => {
     let now = 0
     expect(() =>
       withQuerySelection({ ...context, now: () => now }, query(all()), (_selection, check) => {
-        now = 2001
+        now = 60_001
         check()
       }),
     ).toThrow("time")
