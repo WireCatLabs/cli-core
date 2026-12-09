@@ -213,37 +213,33 @@ export const saveRecordVectors = (
   records: (Omit<RecordToEmbed, "text"> & { length: number; vector: Float32Array })[],
 ): void => {
   const { database, now } = context
-  write(
-    database,
-    () => {
-      saveVectors(
-        context,
-        model,
-        dims,
-        records.map(({ hash, vector }) => ({ hash, vector })),
-      )
-      const at = now()
-      const old = database.prepare(
-        "SELECT content_hash AS hash FROM chunks WHERE chunkable_type = ? AND chunkable_id = ? AND position = 0",
-      )
-      const drop = database.prepare("DELETE FROM chunks WHERE chunkable_type = ? AND chunkable_id = ?")
-      const insert = database.prepare(
-        "INSERT INTO chunks (chunkable_type, chunkable_id, position, start_offset, end_offset, content_hash, scope, " +
-          "account_id, occurred_at, created_at, updated_at) VALUES (?, ?, 0, 0, ?, ?, NULL, NULL, ?, ?, ?)",
-      )
-      const released: string[] = []
-      for (const { kind, id, hash, length, occurredAt } of records) {
-        const type = RECORD_CHUNK_TYPES[kind]
-        const held = old.get(type, id)
-        if (held?.hash === hash) continue
-        if (held) released.push(String(held.hash))
-        drop.run(type, id)
-        insert.run(type, id, length, hash, occurredAt, at, at)
-      }
-      dropUnusedVectors(database, released)
-    },
-    { rebuildable: true },
-  )
+  write(database, () => {
+    saveVectors(
+      context,
+      model,
+      dims,
+      records.map(({ hash, vector }) => ({ hash, vector })),
+    )
+    const at = now()
+    const old = database.prepare(
+      "SELECT content_hash AS hash FROM chunks WHERE chunkable_type = ? AND chunkable_id = ? AND position = 0",
+    )
+    const drop = database.prepare("DELETE FROM chunks WHERE chunkable_type = ? AND chunkable_id = ?")
+    const insert = database.prepare(
+      "INSERT INTO chunks (chunkable_type, chunkable_id, position, start_offset, end_offset, content_hash, scope, " +
+        "account_id, occurred_at, created_at, updated_at) VALUES (?, ?, 0, 0, ?, ?, NULL, NULL, ?, ?, ?)",
+    )
+    const released: string[] = []
+    for (const { kind, id, hash, length, occurredAt } of records) {
+      const type = RECORD_CHUNK_TYPES[kind]
+      const held = old.get(type, id)
+      if (held?.hash === hash) continue
+      if (held) released.push(String(held.hash))
+      drop.run(type, id)
+      insert.run(type, id, length, hash, occurredAt, at, at)
+    }
+    dropUnusedVectors(database, released)
+  })
 }
 
 /** Whether any record of these kinds has a vector of `model`. */

@@ -330,14 +330,12 @@ half of it), or when a tracker or CRM sync
 that finds every row gone marks them in one write. The table of every write
 site and whether its work is bounded is in [`STORE-WRITES.md`](STORE-WRITES.md).
 
-**Rebuildable writes commit without syncing the WAL.** With `synchronous = FULL`, a `COMMIT` syncs the WAL to disk
+**Commits do not sync the WAL under the lock.** With `synchronous = FULL`, a `COMMIT` syncs the WAL to disk
 before it releases the write lock; on a nearly full disk one commit of a page of vectors took 7.8 s and other
 processes gave up waiting ([cli-testing](https://github.com/WireCatLabs/cli-testing/tree/main/performance/store/lock-hold/commit-under-lock)).
-`write(…, { rebuildable: true })` commits with `synchronous = NORMAL` instead: the vectors and chunks of an embed, the
-gone-chunk sweeps and the byte-bounded backfills. SQLite syncs them at the next checkpoint, outside the lock. In WAL
-mode that keeps the file consistent; an application crash loses nothing, and a power loss may roll back the last
-unsynced commits ([pragma synchronous](https://www.sqlite.org/pragma.html#pragma_synchronous)), whose rows the next
-embed computes again. Every other write keeps FULL: what the owner or a sync wrote must survive a power loss.
+`PRAGMAS` sets `synchronous = NORMAL` on every connection `openCache` opens, so SQLite syncs the WAL at the next checkpoint, outside the
+lock. In WAL mode that keeps the file consistent; an application crash loses nothing, and a power loss may roll back
+the last unsynced commits ([pragma synchronous](https://www.sqlite.org/pragma.html#pragma_synchronous)).
 
 Opening a store also fills `messages.normalized_text` where it is missing, when at most
 5,000 of them wait (`BACKFILL_ON_OPEN`, about 40 ms); a larger file keeps working and waits for the

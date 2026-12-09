@@ -60,6 +60,11 @@ export type OpenDatabase = (path: string) => CacheDatabase
  *
  * Without `journal_size_limit` the `-wal` file keeps the size of the biggest write it ever held: a 106k-row CRM
  * sync left 2.2 GB behind. With it, SQLite cuts the file back to the limit each time a checkpoint resets it.
+ *
+ * With SQLite's default `synchronous = FULL`, `COMMIT` syncs the WAL to disk while it still holds the write lock: on a
+ * slow disk that held it 2.7 s and another process waited 4.4 s. NORMAL syncs at the checkpoint, outside the lock. In
+ * WAL mode the file stays consistent; a power loss may roll back only the last commits
+ * ([pragma synchronous](https://www.sqlite.org/pragma.html#pragma_synchronous)).
  */
 export const JOURNAL_SIZE_LIMIT = 64 * 1024 * 1024
 
@@ -67,6 +72,7 @@ export const JOURNAL_SIZE_LIMIT = 64 * 1024 * 1024
 export const PRAGMAS = `
   PRAGMA busy_timeout = 5000;
   PRAGMA journal_mode = WAL;
+  PRAGMA synchronous = NORMAL;
   PRAGMA journal_size_limit = ${JOURNAL_SIZE_LIMIT};
   PRAGMA foreign_keys = ON;
 `
