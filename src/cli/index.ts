@@ -408,6 +408,7 @@ export {
   changesSourceAt,
   destroysLocalData,
   destroysNothing,
+  type ElsewhereContext,
   FETCH,
   fetchesOnly,
   fetchesOnlyAt,

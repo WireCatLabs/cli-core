@@ -96,7 +96,7 @@ export const createAppServer = (command: Command, context: BaseContext, options:
   const passed = Object.fromEntries(Object.entries(environment).filter(([key]) => !PER_RUN.has(key)))
   // In lanes, as on the messenger's server: reads run beside each other, writes and fetches one at a time.
   const queue = callQueue({ note: (line) => context.renderer.note(`mcp: ${line}`) })
-  const laneOf = laneAt(root)
+  const laneOf = laneAt(root, () => ({ env: context.env, configured: current().configured }))
   const tools = toolsFromCommands(program.commands, {
     includeUnavailable: true,
     exclude: EXCLUDED,

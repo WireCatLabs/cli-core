@@ -4,12 +4,13 @@ import type { AppIdentity } from "../ports/app.js"
 import { typedCommand } from "../runs/scope.js"
 import { type CloudSpeech, type CloudSpeechDeps, cloudSpeech } from "./cloud.js"
 import type { Pcm } from "./decode.js"
-import { TRANSCRIBE_ENGINES, type TranscribeEngineName } from "./engine-names.js"
+import type { TranscribeEngineName } from "./engine-names.js"
 import { isInstalled, modelsDirectory, vadPath } from "./install.js"
+import { engineNameOf, isSet, sharedSpeechFor } from "./leaves-machine.js"
 import { localSpeechRecognitionModel, recognizeLocalPieces } from "./local.js"
 import { DEFAULT_ORDER, findModel } from "./models.js"
 import type { TimedText } from "./recognize.js"
-import { readSharedSpeech, SPEECH_COMMAND } from "./shared-setting.js"
+import { SPEECH_COMMAND } from "./shared-setting.js"
 
 export interface TranscriptionSpeech {
   findModel: typeof findModel
@@ -76,17 +77,6 @@ export interface TranscriptionEngine {
    * command's words that run this one recording again, such as `meetings transcribe id:12`.
    */
   failure(error: unknown, rerun: string): TranscriptionFailure | undefined
-}
-
-const isEngine = (value: unknown): value is TranscribeEngineName =>
-  TRANSCRIBE_ENGINES.some((engine) => engine === value)
-
-const nameOf = (value: unknown, command: string): TranscribeEngineName => {
-  if (value === undefined || value === null || value === "") return "local"
-  if (isEngine(value)) return value
-  throw new CliError("validation_error", `transcribe_engine is local or openai — \`${command}\``, {
-    reason: "transcription.engine",
-  })
 }
 
 const fixed = (reason: string, message: string, fix: string | null, stopsRun: boolean): TranscriptionFailure => ({
@@ -182,8 +172,6 @@ const cloudFailure = (
   return undefined
 }
 
-const isSet = (value: unknown): boolean => value !== undefined && value !== null && value !== ""
-
 const UNSET = { value: undefined, level: "default" } as const
 
 /**
@@ -206,18 +194,13 @@ export const transcriptionEngine = (deps: TranscriptionEngineDeps): Transcriptio
   }
   const command = (words: string) => typedCommand(deps.app.command, words, deps.profile)
   const own = deps.configured
-  // Read only when the profile leaves a setting to it, so a profile that names all three is not stopped by it.
-  const shared =
-    own.transcribe_engine === "local" ||
-    (isSet(own.transcribe_engine) && isSet(own.transcribe_model) && isSet(own.transcribe_url))
-      ? undefined
-      : readSharedSpeech(deps.env)
+  const shared = sharedSpeechFor(own, deps.env)
   const pick = (mine: unknown, common: unknown): { value: unknown; level: TranscribeLevel } =>
     isSet(mine) ? { value: mine, level: "profile" } : isSet(common) ? { value: common, level: "shared" } : UNSET
   const engine = pick(own.transcribe_engine, shared?.engine)
   const toLocal =
     engine.level === "shared" ? `${SPEECH_COMMAND} set local` : command("config set transcribe_engine local")
-  const name = nameOf(engine.value, command("config set transcribe_engine local"))
+  const name = engineNameOf(engine.value, command("config set transcribe_engine local"))
   const directory = speech.modelsDirectory(deps.env)
   const download = (model = DEFAULT_ORDER[0]) => typedCommand(deps.app.command, `models download ${model}`, "")
   if (name === "local") {

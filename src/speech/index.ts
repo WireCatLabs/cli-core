@@ -35,6 +35,7 @@ export {
   sharedModelsDirectory,
   vadPath,
 } from "./install.js"
+export { speechLeavesMachine } from "./leaves-machine.js"
 export {
   type LocalSpeechBackend,
   type LocalSpeechRecognitionModel,

@@ -50,6 +50,13 @@ export interface Judgement {
   cause?: RefusalCause
 }
 
+/**
+ * The keys beyond its own that a declared CLI's command always checks (`alsoChecks`), as a messenger's command checks
+ * `readKeysForCommand`: `deny` on one stops it. A key with `when` depends on the arguments, so it is never refused here.
+ */
+export const alwaysAlsoChecked = (declared: CommandPermissions, path: readonly string[]): PermissionKey[] =>
+  (declared.alsoChecks?.(path) ?? []).flatMap((one) => (typeof one === "string" ? [one] : []))
+
 /** Discovery and execution use the same permission decision. */
 export const commandAvailability = (...args: Parameters<typeof judgeCommand>): CommandAvailability =>
   judgeCommand(...args).availability
@@ -79,7 +86,7 @@ export const judgeCommand = (
       reason,
       ...judged,
       ...(permission && permission !== judged.permission
-        ? { permission, level: levelFor(levels, permission).level }
+        ? { permission, level: levelFor(levels, permission, declared?.defaults).level }
         : {}),
     },
   })
@@ -97,7 +104,9 @@ export const judgeCommand = (
   if (level === "deny") return blocked("level", `the profile denies ${key}`)
   if (level === "readonly" && writes(info.effects) && fetches?.(info.path) !== true)
     return blocked("level", `${key} is readonly in this profile`)
-  const denied = (declared ? [] : readKeysForCommand(info.path)).find((read) => levelFor(levels, read).level === "deny")
+  const denied = (declared ? alwaysAlsoChecked(declared, info.path) : readKeysForCommand(info.path)).find(
+    (read) => levelFor(levels, read, declared?.defaults).level === "deny",
+  )
   if (denied) return blocked("read", `the profile denies ${denied}`, denied)
   return { availability: { available: true, ...judged, ...(mcp && level === "ask" ? { over_mcp: ASK_OVER_MCP } : {}) } }
 }
@@ -163,7 +172,11 @@ export const availabilityRefusal = (
     return new CliError("permission_error", `${info.path.join(" ")}: ${availability.reason}`, { sent: false })
   if (cause === "authority") return authorityRefusal(context.command, info.path, context.profile)
   if (cause === "bot-api") return botApiRefusal(context.command, info.path, context.profile)
-  const { level, key: named } = levelFor(context.levels, key, cause === "level" ? context.defaults : undefined)
+  const { level, key: named } = levelFor(
+    context.levels,
+    key,
+    cause === "level" || context.declared ? context.defaults : undefined,
+  )
   if (named === CEILING_KEY) return ceilingRefusal(key, context.command, context.permissionSources[CEILING_KEY])
   // A bot keeps its own section of the file: its fix names it.
   const fix =

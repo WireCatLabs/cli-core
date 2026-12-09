@@ -1553,7 +1553,8 @@ The three tools, their arguments and what each permission shows are on the handb
   of 2026-10-27 and 2026-11-14): what changes only the owner's computer runs under any `readonly` level, the
   profile's own or a group key's as well as this one, and an MCP server offers it through the read tool
   (`changesSource`, `readsOverMcp`). That is a sync and `--sync-first`, a download into a folder, an export, a
-  transcription, embeddings or a model's analysis even by a cloud model (`processesElsewhere`), the derived data
+  transcription, embeddings or a model's analysis even by a cloud model (`processesElsewhere`; with `when`, such as
+  `speechLeavesMachine`, only a run whose setting picks the cloud model counts as processed elsewhere), the derived data
   (`attachments extract`, `conversations rebuild|embed|links`, `mentions rebuild`) and local metadata (contact notes,
   aliases and links, tags, tasks, saved searches, chat tracking, `mentions confirm|reject`). Still a change: a write
   on the service, an authority change (`grantsAuthority`; not a chat's moderation rules, `chats rules set|unset` and the
