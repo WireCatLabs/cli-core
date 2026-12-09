@@ -1,8 +1,8 @@
 [
   {
-    "repo": "gcal-cli",
-    "pr": 3883,
+    "repo": "whatsapp-cli",
+    "pr": 3890,
     "until": "2026-12-16",
-    "reason": "On purpose (#3883): deny on a key a command always also checks now refuses it in cli-core, so gcal_write no longer offers api calendar-events-delete under --permission events.delete=deny. gcal-cli's src/api.test.ts 'holds over MCP under mcp serve --permission' still passes isError (line 1052) but expects error.details to be { permission: 'events.delete' } from gcal's own guard (line 1053). Its next cli-core bump updates the expectation to cli-core's refusal."
+    "reason": "On purpose (#3890): an MCP refusal before the run now answers with its own reason, permission.level, and details.permission, as the terminal does. whatsapp-cli's src/message-actions.test.ts 'an agent's messages delete over MCP, by permission level' expects reason access.denied (line 500), the reason the MCP answer used to fall back to. Its next cli-core bump updates the expectation."
   }
 ]
