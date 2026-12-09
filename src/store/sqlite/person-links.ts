@@ -96,7 +96,12 @@ export const recordOf = ({ orm }: StoreContext, personPk: number): PersonRecord 
     .orderBy(identities.provider, identities.externalId)
     .all()
   const seen = orm
-    .select({ identityPk: accountIdentities.identityId, account: accounts.externalId, scope: accounts.scope })
+    .select({
+      identityPk: accountIdentities.identityId,
+      provider: accounts.provider,
+      account: accounts.externalId,
+      scope: accounts.scope,
+    })
     .from(accountIdentities)
     .innerJoin(accounts, eq(accounts.id, accountIdentities.accountId))
     .where(
@@ -107,8 +112,10 @@ export const recordOf = ({ orm }: StoreContext, personPk: number): PersonRecord 
     )
     .all()
   const identitiesOf: LinkedIdentity[] = rows.map(({ pk, isBot, linkedAt, metadata, ...row }) => {
+    // Only the identity's own provider's accounts: a calendar or a meeting account that saw an address can share its
+    // mailbox's name, and readers take a name here for the mailbox.
     const seenIn = seen
-      .filter((one) => one.identityPk === pk)
+      .filter((one) => one.identityPk === pk && one.provider === row.provider)
       .map(({ account, scope }) => ({ account, scope: scope as StoredAccount["scope"] }))
     return {
       ...row,
