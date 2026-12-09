@@ -972,10 +972,6 @@ Download · interface · export interface Download {
 Download · interface · files: RemoteFile[];
 Download · interface · skipped: string[];
 Download · interface · }
-ElsewhereContext · interface · export interface ElsewhereContext {
-ElsewhereContext · interface · env: NodeJS.ProcessEnv;
-ElsewhereContext · interface · configured: Readonly<Record<string, unknown>>;
-ElsewhereContext · interface · }
 EntityFields · type · export type EntityFields = readonly string[] | {
 EntityFields · type · readonly entries: Readonly<Record<string, unknown>>;
 EntityFields · type · };
@@ -4442,7 +4438,7 @@ e164Of · const · export declare const e164Of: (phone: string, region: string |
 entityFields · const · export declare const entityFields: (table: Readonly<Record<string, EntityFields>>) => JsonFieldsResolver;
 environmentOf · const · export declare const environmentOf: <E extends BaseEnvironment = BaseEnvironment>(command: Command) => E;
 failureContext · const · export declare const failureContext: (errors?: AppErrors) => FailureContext;
-fetchesOnly · const · export declare const fetchesOnly: (command: Command, context?: ElsewhereContext) => boolean;
+fetchesOnly · const · export declare const fetchesOnly: (command: Command) => boolean;
 fileOptionOf · const · export declare const fileOptionOf: (command: Command) => string | undefined;
 findRun · const · export declare const findRun: (runsDir: string, id: string) => {
 findRun · const · dir: string;
@@ -4603,9 +4599,7 @@ privateFiles · const · export declare const privateFiles: ({ files, dirs }: {
 privateFiles · const · files: string[];
 privateFiles · const · dirs: string[];
 privateFiles · const · }, platform?: NodeJS.Platform) => PrivateFiles;
-processesElsewhere · const · export declare const processesElsewhere: <T extends Command>(command: T, { when }?: {
-processesElsewhere · const · when?: (context: ElsewhereContext) => boolean;
-processesElsewhere · const · }) => T;
+processesElsewhere · const · export declare const processesElsewhere: <T extends Command>(command: T) => T;
 profileFree · const · export declare const profileFree: <T extends Command>(command: T) => T;
 profilesHere · const · export declare const profilesHere: (app: AppIdentity, configured: readonly string[], env: NodeJS.ProcessEnv) => string[];
 projectsCommand · const · export declare const projectsCommand: (messenger: import("./index.js").Messenger) => import("commander").Command;

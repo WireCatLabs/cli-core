@@ -1,9 +1,9 @@
 ### Added
 
-- **`processesElsewhere(command, { when })` marks a command that leaves the machine only by a setting.** A call
+- **`processesElsewhereWhen(command, when)` marks a command that leaves the machine only by a setting.** A call
   transcription runs a local speech model unless the owner picks a cloud engine. `when` gets the run's environment and
   the profile's settings (`ElsewhereContext`) and is asked per run: false keeps the command a plain fetch (MCP lane
-  `fetch`, `fetchesOnly`, relayed through serve), true makes it processed elsewhere (lane `service`, never relayed).
+  `fetch`, `fetchesOnlyAt`, relayed through serve), true makes it processed elsewhere (lane `service`, never relayed).
   Where no settings are at hand, or `when` throws, it counts as leaving. A `readonly` level and the MCP read tool let it
   run either way. Its description leaves `reaches` out, and a remote write may not take it.
 - **`speechLeavesMachine({ profileSettings })` is the `when` for a command that transcribes with

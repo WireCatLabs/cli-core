@@ -10,9 +10,10 @@ import {
   changesSource,
   FETCH,
   fetchesOnly,
+  fetchesOnlyAt,
   isOtherServiceCall,
   laneAt,
-  processesElsewhere,
+  processesElsewhereWhen,
   REMOTE_WRITE,
   readsOverMcp,
   staysLocalAt,
@@ -33,7 +34,7 @@ const sandbox = (shared?: "local" | "openai") => {
 const program = (when = speechLeavesMachine()) => {
   const root = new Command("ast")
   const meetings = new Command("meetings")
-  const transcribe = processesElsewhere(annotate(new Command("transcribe"), { effects: FETCH }), { when })
+  const transcribe = processesElsewhereWhen(annotate(new Command("transcribe"), { effects: FETCH }), when)
   meetings.addCommand(transcribe)
   root.addCommand(meetings)
   return { root, transcribe }
@@ -63,13 +64,13 @@ describe("speechLeavesMachine", () => {
   })
 })
 
-describe("processesElsewhere with when", () => {
+describe("processesElsewhereWhen", () => {
   it("**a local engine keeps the command a fetch**: fetch lane, fetchesOnly, relayable", () => {
     const { root, transcribe } = program()
     const { env } = sandbox()
     const context = { env, configured: {} }
     expect(laneAt(root, () => context)(["meetings", "transcribe"], {}, false)).toBe("fetch")
-    expect(fetchesOnly(transcribe, context)).toBe(true)
+    expect(fetchesOnlyAt(root, () => context)(["meetings", "transcribe"])).toBe(true)
     expect(isOtherServiceCall(transcribe, context)).toBe(false)
     holdLock(lockPath(app, "office", env), {
       pid: process.pid,
@@ -84,7 +85,7 @@ describe("processesElsewhere with when", () => {
     const { env } = sandbox("openai")
     const context = { env, configured: {} }
     expect(laneAt(root, () => context)(["meetings", "transcribe"], {}, false)).toBe("service")
-    expect(fetchesOnly(transcribe, context)).toBe(false)
+    expect(fetchesOnlyAt(root, () => context)(["meetings", "transcribe"])).toBe(false)
     expect(isOtherServiceCall(transcribe, context)).toBe(true)
     holdLock(lockPath(app, "office", env), {
       pid: process.pid,
@@ -101,14 +102,15 @@ describe("processesElsewhere with when", () => {
     expect(readsOverMcp(transcribe)).toBe(true)
     expect(laneAt(root)(["meetings", "transcribe"], {}, false)).toBe("service")
     expect(isOtherServiceCall(transcribe)).toBe(true)
+    expect(fetchesOnly(transcribe)).toBe(false)
   })
 
   it("**leaves `reaches` out of the description and refuses a remote write**", () => {
     const { transcribe } = program()
     expect(metaOf(transcribe).reaches).toBeUndefined()
     expect(() =>
-      processesElsewhere(annotate(new Command("deliver"), { effects: REMOTE_WRITE }), { when: () => true }),
+      processesElsewhereWhen(annotate(new Command("deliver"), { effects: REMOTE_WRITE }), () => true),
     ).toThrow(/only read its source/)
-    expect(() => processesElsewhere(new Command("unannotated"), { when: () => true })).toThrow(/annotated first/)
+    expect(() => processesElsewhereWhen(new Command("unannotated"), () => true)).toThrow(/annotated first/)
   })
 })

@@ -430,6 +430,7 @@ export {
   PROPOSE_COMMANDS,
   previewFlag,
   processesElsewhere,
+  processesElsewhereWhen,
   proposesOnly,
   REMOTE_READ,
   REMOTE_WRITE,

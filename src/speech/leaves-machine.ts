@@ -28,7 +28,7 @@ export const engineNameOf = (value: unknown, command: string): TranscribeEngineN
 }
 
 /**
- * The `when` of `processesElsewhere` for a command that transcribes with `transcriptionEngine`: whether this run's
+ * The `when` of `processesElsewhereWhen` for a command that transcribes with `transcriptionEngine`: whether this run's
  * engine sends the audio to a service. The profile's `transcribe_engine` wins, else `wcat models speech`, else the
  * local model. `profileSettings: false` is for a CLI with no `transcribe_*` settings of its own, which hands
  * `transcriptionEngine` an empty `configured`. A setting that cannot be read counts as leaving: the run refuses it.
