@@ -60,6 +60,14 @@ export const hit = v.strictObject({
   ),
   sender_is_me: about(v.optional(v.boolean()), "A message's, mail's, call's or event's: whether that is the owner."),
   sender_ref: about(v.optional(v.nullable(reference)), "That person's `person:` reference, where the store has one."),
+  direction: about(
+    v.optional(text),
+    "A message in a private chat: who wrote to whom, `me → <the other side>` or `<the other side> → me`.",
+  ),
+  more_in_chat: about(
+    v.optional(v.strictObject({ count: v.pipe(count, v.minValue(1)), line: text })),
+    "On the last hit shown from a chat whose other hits were folded: how many, and the command that lists them.",
+  ),
   recipients: about(v.optional(text), "A mail the owner sent: whom it went to, names joined by commas."),
   found_by: v.optional(v.array(v.picklist(["title", "words", "meaning"]))),
   found_in: about(

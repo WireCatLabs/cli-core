@@ -19,6 +19,11 @@ export interface RowColumn {
   tag?: string
   /** Printed before a text value, so a bare id says what it is: `proposed 17079`. */
   prefix?: string
+  /**
+   * Printed on every row, never said once in the header nor left out as a repeat: who wrote a line, which an agent
+   * read as the chat's other side when only a `# sender_is_me: me` header said it (stage-2 miss F13).
+   */
+  keep?: boolean
 }
 
 export interface RowShape {
@@ -44,8 +49,8 @@ export interface RowShape {
   oneLine?: boolean
   /**
    * A list in each item drawn under its row, one indented line per entry led by the list's name: a search hit's
-   * `later` records, or a summary's `next_steps` texts. Each line's text is cut to `chars` (default 200), and kept
-   * whole with `--full`. Several lists draw in the order given.
+   * `later` records, or a summary's `next_steps` texts; a single record draws as a list of one. Each line's text is cut
+   * to `chars` (default 200), and kept whole with `--full`. Several lists draw in the order given.
    */
   under?: UnderList | readonly UnderList[]
 }
@@ -68,7 +73,7 @@ export interface CompactOptions {
 export const TEXT_CHARS = 400
 const UNDER_CHARS = 200
 
-const sender: RowColumn = { field: ["sender_is_me", "sender_name"], tag: "me" }
+const sender: RowColumn = { field: ["sender_is_me", "sender_name"], tag: "me", keep: true }
 const messageRow: RowShape = {
   columns: [
     { field: "ref" },
@@ -403,7 +408,8 @@ const sayOnce = (parts: (string | undefined)[], text: string | undefined, column
   const seen = new Set<string>()
   const kept = parts.map((part, index) => {
     // A date or a count means something by its place, as a span's first and last day do.
-    if (index === 0 || part === undefined || (columns[index]?.as ?? "text") !== "text") return part
+    if (index === 0 || part === undefined || (columns[index]?.as ?? "text") !== "text" || columns[index]?.keep)
+      return part
     if (seen.has(part)) return undefined
     seen.add(part)
     return part
@@ -481,7 +487,10 @@ const rowsOfItems = (items: readonly unknown[], shape: RowShape, clock: Clock, g
     item && firstColumn ? (firstSet(item, firstColumn.field) as string | undefined) : undefined,
   )
   const prefix = sharedPrefix(refs.map((ref) => (typeof ref === "string" ? ref : undefined)))
-  const hoisted = rows.length < 2 ? [] : shape.columns.map((_, index) => index > 0 && sameEverywhere(rows, index))
+  const hoisted =
+    rows.length < 2
+      ? []
+      : shape.columns.map((column, index) => index > 0 && !column.keep && sameEverywhere(rows, index))
   const named = hoisted.flatMap((hoist, index) => {
     const column = shape.columns[index]
     const item = rows[0]?.item
@@ -536,7 +545,8 @@ const underOf = (
   prefix: string | undefined,
   dates: string[],
 ): string[] => {
-  const list = at(item, under.field)
+  const found = at(item, under.field)
+  const list = isFields(found) ? [found] : found
   if (!Array.isArray(list)) return []
   const limit = chars === 0 ? 0 : Math.min(chars, under.chars ?? UNDER_CHARS)
   return list.flatMap((entry) => {
