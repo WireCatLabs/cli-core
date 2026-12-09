@@ -158,7 +158,6 @@ export const withOwnSlots = (
     return score !== undefined && score >= best - OWN_MARGIN
   }
   const added = own
-    .slice(0, OWN_HITS)
     .filter((item) => !onPage.has(item.ref) && near(item))
     .filter((item) => {
       const chat = chatKeyOf(item)
@@ -168,6 +167,7 @@ export const withOwnSlots = (
       perChat.set(chat, held + 1)
       return true
     })
+    .slice(0, OWN_HITS)
   return [...page.items, ...added]
 }
 
