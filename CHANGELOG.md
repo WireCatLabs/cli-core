@@ -5,6 +5,14 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.20.2 — 09.12.2026
+
+### Fixed
+
+- **An MCP refusal before the run keeps its reason and key.** A command refused over MCP by its permission level now
+  answers with the reason `permission.level` and `details.permission`, as the terminal does, and the CLI's own reasons
+  and detail keys. It answered `access.denied` with no details, so an agent could not tell which key to name.
+
 ## 3.20.1 — 09.12.2026
 
 ### Fixed
