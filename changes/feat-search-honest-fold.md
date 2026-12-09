@@ -22,7 +22,9 @@
   carries `more_in_chat`: how many more of the chat's hits the search found, and the `search messages` command that
   lists them. The next chat's hit takes the folded one's place; with no other hit to take it, the chat's own hits
   stay, so a search scoped to one chat keeps its whole page. Channels and busy groups took nine of ten lines and
-  left the private chat that answered off the page. No hit is dropped without a count.
+  left the private chat that answered off the page. No hit is dropped without a count. The chat that holds the page's
+  best hit shows up to `TOP_CHAT_HITS` (5): when a busy group is where the thing was discussed, three lines cut the
+  answer off.
 
 ### Fixed
 

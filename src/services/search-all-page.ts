@@ -9,6 +9,12 @@ import type { SearchAllItem, SearchAllRecordItem, SearchAllRequest, SearchedReso
  */
 export const CHAT_HITS = 3
 
+/**
+ * The chat that holds the page's best hit shows up to this many: when one busy group is where the asked thing was
+ * discussed, three of its lines cut the answer off and agents did not run the fold's command (real-data round 3, H20).
+ */
+export const TOP_CHAT_HITS = 5
+
 /** The most hits a page stretches to while they score close to its first ones. */
 export const STRETCH_HITS = 25
 
@@ -52,23 +58,30 @@ export interface Page {
   next: number
   /** Per chat that folded hits: how many of its hits past the page's own, from the whole ordered list. */
   folded: Map<string, number>
+  /** The chat of the page's best hit, which may show `TOP_CHAT_HITS`. */
+  top?: string
 }
 
-/**
- * The page cut from the ordered hits: at most `CHAT_HITS` of one chat, the next chat's hit taking the place of a
- * folded one, then, when asked, more hits while each scores within `STRETCH_MARGIN` of the page's best, falls by less
- * than `STRETCH_DROP` from the hit before and the page's text stays under `STRETCH_CHARS`. A folded hit is never lost:
- * its chat's count says how many, and the line under the chat's last hit lists them.
- */
 const bestOf = (scores: readonly number[]): number | undefined =>
   scores.length ? scores.reduce((best, one) => Math.max(best, one)) : undefined
 
+const capOf = (chat: string, top: string | undefined) => (chat === top ? TOP_CHAT_HITS : CHAT_HITS)
+
+/**
+ * The page cut from the ordered hits: at most `CHAT_HITS` of one chat (`TOP_CHAT_HITS` of the best hit's), the next
+ * chat's hit taking the place of a folded one, then, when asked, more hits while each scores within `STRETCH_MARGIN`
+ * of the page's best, falls by less than `STRETCH_DROP` from the hit before and the page's text stays under
+ * `STRETCH_CHARS`. A folded hit is never lost: its chat's count says how many, and the line under the chat's last
+ * hit lists them.
+ */
 export const pageOf = (ordered: readonly SearchAllItem[], { offset, limit, stretch, scores }: PageOptions): Page => {
   const items: SearchAllItem[] = []
   const shown = new Map<string, number>()
+  const first = ordered[offset]
+  const top = first === undefined ? undefined : chatKeyOf(first)
   const full = (item: SearchAllItem) => {
     const chat = chatKeyOf(item)
-    return chat !== undefined && (shown.get(chat) ?? 0) >= CHAT_HITS
+    return chat !== undefined && (shown.get(chat) ?? 0) >= capOf(chat, top)
   }
   const take = (item: SearchAllItem) => {
     items.push(item)
@@ -115,10 +128,10 @@ export const pageOf = (ordered: readonly SearchAllItem[], { offset, limit, stret
   const folded = new Map<string, number>()
   for (const item of ordered.slice(offset)) {
     const chat = chatKeyOf(item)
-    if (chat === undefined || onPage.has(item.ref) || (shown.get(chat) ?? 0) < CHAT_HITS) continue
+    if (chat === undefined || onPage.has(item.ref) || (shown.get(chat) ?? 0) < capOf(chat, top)) continue
     folded.set(chat, (folded.get(chat) ?? 0) + 1)
   }
-  return { items, next: at, folded }
+  return { items, next: at, folded, ...(top === undefined ? {} : { top }) }
 }
 
 /**
@@ -151,7 +164,7 @@ export const withOwnSlots = (
       const chat = chatKeyOf(item)
       if (chat === undefined) return true
       const held = perChat.get(chat) ?? 0
-      if (held >= CHAT_HITS) return false
+      if (held >= capOf(chat, page.top)) return false
       perChat.set(chat, held + 1)
       return true
     })

@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import type { Chat, Message } from "../domain/models.js"
 import { type AccountKey, type MessageStore, openStore } from "../store/store.js"
 import { type SearchAllItem, searchAll } from "./search-all.js"
-import { CHAT_HITS, pageOf, STRETCH_CHARS, STRETCH_MARGIN, withOwnSlots } from "./search-all-page.js"
+import { CHAT_HITS, pageOf, STRETCH_CHARS, STRETCH_MARGIN, TOP_CHAT_HITS, withOwnSlots } from "./search-all-page.js"
 
 const hit = (ref: string, text = "a short line"): SearchAllItem => ({
   kind: ref.startsWith("msg:") ? "message" : "note",
@@ -22,15 +22,35 @@ const inChat = (chat: string, id: number) => hit(`msg:synthetic/500/${chat}/${id
 
 describe("a page of search all", () => {
   it("shows at most CHAT_HITS of one chat, fills the page from the next chats and counts the rest", () => {
-    const ordered = [...[1, 2, 3, 4, 5, 6].map((id) => inChat("busy", id)), inChat("quiet", 1), hit("note:1")]
+    const ordered = [hit("note:1"), ...[1, 2, 3, 4, 5, 6].map((id) => inChat("busy", id)), inChat("quiet", 1)]
     const page = pageOf(ordered, { offset: 0, limit: 5, scores: new Map() })
     expect(page.items.map(({ ref }) => ref)).toEqual([
+      "note:1",
       ...[1, 2, 3].map((id) => `msg:synthetic/500/busy/${id}`),
       "msg:synthetic/500/quiet/1",
-      "note:1",
     ])
     expect(page.folded).toEqual(new Map([["msg:synthetic/500/busy", 6 - CHAT_HITS]]))
     expect(page.next).toBe(ordered.length)
+  })
+
+  it("lets the chat of the page's best hit show TOP_CHAT_HITS, the other chats CHAT_HITS", () => {
+    const ordered = [
+      ...[1, 2, 3, 4, 5, 6, 7].map((id) => inChat("top", id)),
+      ...[1, 2, 3, 4].map((id) => inChat("next", id)),
+      hit("note:1"),
+    ]
+    const page = pageOf(ordered, { offset: 0, limit: 9, scores: new Map() })
+    expect(page.items.map(({ ref }) => ref)).toEqual([
+      ...[1, 2, 3, 4, 5].map((id) => `msg:synthetic/500/top/${id}`),
+      ...[1, 2, 3].map((id) => `msg:synthetic/500/next/${id}`),
+      "note:1",
+    ])
+    expect(page.folded).toEqual(
+      new Map([
+        ["msg:synthetic/500/top", 7 - TOP_CHAT_HITS],
+        ["msg:synthetic/500/next", 4 - CHAT_HITS],
+      ]),
+    )
   })
 
   it("folds nothing when no other hit could take the place", () => {
@@ -154,7 +174,7 @@ describe("search all's message lines", () => {
     const store = await seeded()
     const found = await searchAll(store, account, {
       text: "boat deposit",
-      limit: 5,
+      limit: 7,
       only: ["messages"],
       later: false,
       own: false,
@@ -163,9 +183,10 @@ describe("search all's message lines", () => {
     expect(byRef.get("msg:synthetic/500/d1/1")).toMatchObject({ direction: "me → Ana Lopez" })
     expect(byRef.get("msg:synthetic/500/d1/2")).toMatchObject({ direction: "Ana Lopez → me" })
     const news = found.items.filter(({ ref }) => ref.includes("/news/"))
-    expect(news).toHaveLength(CHAT_HITS)
+    const cap = found.items[0]?.ref.includes("/news/") ? TOP_CHAT_HITS : CHAT_HITS
+    expect(news).toHaveLength(cap)
     expect(news.at(-1)).toMatchObject({
-      moreInChat: { count: 6 - CHAT_HITS, line: `wcat search messages 'boat deposit chat:"news"' --compact` },
+      moreInChat: { count: 6 - cap, line: `wcat search messages 'boat deposit chat:"news"' --compact` },
     })
     expect(news.slice(0, -1).every((item) => !("moreInChat" in item))).toBe(true)
   })
