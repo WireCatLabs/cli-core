@@ -6,7 +6,7 @@ import type { PeopleLookup } from "../../resolve.js"
 import type { CacheDatabase } from "../driver.js"
 import { fold } from "../normalize.js"
 import type { AccountKey, PersonFacts } from "../types.js"
-import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, or, sql } from "./drizzle/core.js"
+import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, or, type SQL, sql } from "./drizzle/core.js"
 import { folded } from "./folded.js"
 import { holdingText } from "./note-index.js"
 import type { Orm, StoreContext } from "./open.js"
@@ -440,6 +440,18 @@ const startingContacts = (database: CacheDatabase, accountKey: number, typed: st
     .filter((row) => startsAWord(typed, [row.name, row.username, row.alias]))
     .map((row) => Number(row.id))
 
+/**
+ * Their private chat when it records no members, named by their id as `chatsWith` reads it: neither a Telegram sync
+ * nor `tg import` writes a dialog's members, so without this no Telegram contact has a private chat.
+ */
+const unrecordedDialog = (column: SQL, partnerId: SQL = sql`${identities.externalId}`) =>
+  sql`SELECT ${column} FROM chats d WHERE d.account_id = ${accountIdentities.accountId}
+        AND d.external_id = ${partnerId} AND d.kind = 'dialog'
+        AND NOT EXISTS (SELECT 1 FROM chat_members dm WHERE dm.chat_id = d.id)`
+
+// The CROSS JOINs keep chat_members first, and the unary plus keeps aliases on their aliasable index: SQLite led by
+// the account's index otherwise and read every chat or alias of the account for each contact (16.8 s on 22,000
+// contacts and 3,000 chats, 12 ms after).
 const contactsWhere = (
   database: CacheDatabase,
   accountKey: number,
@@ -462,14 +474,15 @@ const contactsWhere = (
   return and(
     eq(accountIdentities.accountId, accountKey),
     ne(identities.externalId, key.account),
-    sql`EXISTS (SELECT 1 FROM ${chatMembers} JOIN ${chats} ON ${chats.id} = ${chatMembers.chatId}
-                WHERE ${chatMembers.identityId} = ${identities.id} AND ${chats.accountId} = ${accountIdentities.accountId}
-                  AND ${chats.kind} = 'dialog')`,
+    sql`(EXISTS (SELECT 1 FROM ${chatMembers} CROSS JOIN ${chats} ON ${chats.id} = ${chatMembers.chatId}
+                 WHERE ${chatMembers.identityId} = ${identities.id} AND ${chats.accountId} = ${accountIdentities.accountId}
+                   AND ${chats.kind} = 'dialog')
+         OR EXISTS (${unrecordedDialog(sql`1`)}))`,
     text === undefined
       ? undefined
       : isShortQuery(text)
         ? sql`${identities.id} IN (SELECT value FROM json_each(${JSON.stringify(startingContacts(database, accountKey, text))}))`
-        : sql`(${identities.id} IN (SELECT rowid FROM identities_fts WHERE identities_fts MATCH ${trigramPart(text)}) OR EXISTS (SELECT 1 FROM aliases ca WHERE ca.aliasable_type='identity' AND ca.display=1 AND ca.account_id=${accountKey} AND ca.aliasable_id=${identities.id} AND instr(ca.name_folded, ${fold(text)}) > 0))`,
+        : sql`(${identities.id} IN (SELECT rowid FROM identities_fts WHERE identities_fts MATCH ${trigramPart(text)}) OR EXISTS (SELECT 1 FROM aliases ca WHERE ca.aliasable_type='identity' AND ca.display=1 AND +ca.account_id=${accountKey} AND ca.aliasable_id=${identities.id} AND instr(ca.name_folded, ${fold(text)}) > 0))`,
     notes === undefined
       ? undefined
       : sql`EXISTS (SELECT 1 FROM notes n WHERE n.notable_type='identity' AND n.notable_id=${identities.id} AND n.deleted_at IS NULL${noted ? sql` AND ${bound(noted)}` : sql``})`,
@@ -486,6 +499,9 @@ export const contacts = (
   key: AccountKey,
   { order, limit, offset = 0, ...filter }: { order: "recent" | "name"; limit: number; offset?: number } & ContactFilter,
 ): Page<Contact> => {
+  // A store `refreshRecency` has not run over since its dialogs came in still orders them by when they last talked.
+  const dialogAt = unrecordedDialog(sql`d.last_message_at`)
+  const lastMessagedAt = sql<number | null>`coalesce(${accountIdentities.lastMessagedAt}, (${dialogAt}))`
   const byName = [
     sql`coalesce(${aliases.name}, ${identities.name}) IS NULL`,
     sql`coalesce(${aliases.name}, ${identities.name})`,
@@ -498,7 +514,7 @@ export const contacts = (
       name: identities.name,
       username: identities.username,
       description: identities.description,
-      lastMessagedAt: accountIdentities.lastMessagedAt,
+      lastMessagedAt,
     })
     .from(accountIdentities)
     .innerJoin(identities, eq(identities.id, accountIdentities.identityId))
@@ -508,11 +524,11 @@ export const contacts = (
         eq(aliases.aliasableId, identities.id),
         eq(aliases.aliasableType, "identity"),
         eq(aliases.display, 1),
-        eq(aliases.accountId, accountKey),
+        sql`+${aliases.accountId} = ${accountKey}`,
       ),
     )
     .where(contactsWhere(database, accountKey, key, filter))
-    .orderBy(...(order === "recent" ? [sql`${accountIdentities.lastMessagedAt} DESC NULLS LAST`] : []), ...byName)
+    .orderBy(...(order === "recent" ? [sql`${lastMessagedAt} DESC NULLS LAST`] : []), ...byName)
     .limit(limit + 1)
     .offset(offset)
     .all()
@@ -547,9 +563,11 @@ export const refreshRecency = ({ orm }: StoreContext, accountKey: number): void 
   orm
     .update(accountIdentities)
     .set({
-      lastMessagedAt: sql`(SELECT max(${chats.lastMessageAt}) FROM ${chatMembers} JOIN ${chats} ON ${chats.id} = ${chatMembers.chatId}
-        WHERE ${chatMembers.identityId} = ${accountIdentities.identityId} AND ${chats.accountId} = ${accountIdentities.accountId}
-          AND ${chats.kind} = 'dialog')`,
+      lastMessagedAt: sql`coalesce(
+        (SELECT max(${chats.lastMessageAt}) FROM ${chatMembers} CROSS JOIN ${chats} ON ${chats.id} = ${chatMembers.chatId}
+          WHERE ${chatMembers.identityId} = ${accountIdentities.identityId} AND ${chats.accountId} = ${accountIdentities.accountId}
+            AND ${chats.kind} = 'dialog'),
+        (${unrecordedDialog(sql`d.last_message_at`, sql`(SELECT external_id FROM identities WHERE id = ${accountIdentities.identityId})`)}))`,
     })
     .where(eq(accountIdentities.accountId, accountKey))
     .run()

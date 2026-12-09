@@ -16,8 +16,10 @@ import {
   type WorkerSetup,
   workerSetup,
 } from "./embed-worker.js"
-import { meaningFolders } from "./engine.js"
+import { locateMeaningEngine, meaningFolders } from "./engine.js"
 import type { TextModel } from "./models.js"
+
+const repository = fileURLToPath(new URL("../..", import.meta.url))
 
 const tiny: TextModel = {
   id: "tiny",
@@ -298,6 +300,44 @@ unix("where the worker may listen", () => {
     const one = workerSetup(tiny, fixtures, 1, folders, {}, 1)?.key
     expect(workerSetup(tiny, fixtures, 2, folders, {}, 1)?.key).not.toBe(one)
     expect(workerSetup({ ...tiny, id: "missing" }, fixtures, 1, folders, {}, 1)).toBeUndefined()
+  })
+
+  it("starts a worker for a GGUF model without locating the ONNX engines, which would install them", async () => {
+    const directory = runtimeDir()
+    const gguf: TextModel = { ...tiny, id: "tiny-gguf", onnx: undefined, gguf: "tiny.gguf" }
+    mkdirSync(join(directory, gguf.id))
+    writeFileSync(join(directory, gguf.id, "tiny.gguf"), "one")
+    let located = 0
+    locateMeaningEngine(async () => {
+      located += 1
+      throw new Error("no engines here")
+    })
+    cleanups.push(() => locateMeaningEngine(async () => ({ onnx: repository, tokenizers: repository })))
+    const started: WorkerSetup[] = []
+    const unit = Float32Array.from([1, 0, 0, 0])
+    const embedder = await viaWorker(
+      embedWorker({ XDG_RUNTIME_DIR: runtimeDir(), WIRECAT_EMBED_WORKER: "1" }) as string,
+      gguf,
+      directory,
+      { threads: 1, idleMs: 60_000 },
+      async () => ({ model: gguf, embed: async (asked) => asked.map(() => unit), close: async () => {} }),
+      { start: (_place, setup) => void started.push(setup) },
+    )
+    expect(await embedder.embed(["cat"], "query")).toEqual([unit])
+    expect(started.map(({ model }) => model.gguf)).toEqual(["tiny.gguf"])
+    expect(located).toBe(0)
+  })
+
+  it("names a GGUF model's worker by its .gguf file, with no tokenizer.json beside it", async () => {
+    const folders = await meaningFolders({})
+    const directory = runtimeDir()
+    const gguf: TextModel = { ...tiny, id: "tiny-gguf", onnx: undefined, gguf: "tiny.gguf" }
+    mkdirSync(join(directory, gguf.id))
+    writeFileSync(join(directory, gguf.id, "tiny.gguf"), "one")
+    const one = workerSetup(gguf, directory, 1, folders, {}, 1)?.key
+    expect(one).toBeDefined()
+    writeFileSync(join(directory, gguf.id, "tiny.gguf"), "other")
+    expect(workerSetup(gguf, directory, 1, folders, {}, 1)?.key).not.toBe(one)
   })
 
   it("reads only unit vectors of the asked count and length", () => {

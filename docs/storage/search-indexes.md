@@ -393,6 +393,10 @@ Opening the ONNX session costs a one-shot `search all` 0.3–1.0 s of its ~3.45 
 worker that keeps the model open (`src/embeddings/embed-worker.ts`, started by path from `worker.ts`), and still
 embeds in-process itself. Later commands ask the worker over a Unix socket and open no session.
 
+The GGUF model (`embeddinggemma-gpu`) goes through the same worker. Loading it on the GPU costs 2.9 s and a query
+12–18 ms (Radeon 890M, 2026-12-09). An idle worker holds about 330 MiB of GPU memory and 820 MiB of RAM, so it still
+exits after 10 minutes without a request. Its key covers the `.gguf` file; it has no `tokenizer.json`.
+
 - **Where.** `$XDG_RUNTIME_DIR/wirecat/embed-<hash>.sock` (folder 0700, socket and lock 0600). The hash covers the
   cli-core version, the model, its folder, its files' sizes and times, the engines, the runtime folder and the thread
   count, so a worker answers only callers that would load the same session; a changed model file names a new one.

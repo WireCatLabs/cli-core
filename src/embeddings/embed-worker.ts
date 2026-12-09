@@ -1,7 +1,9 @@
 /**
- * The warm embedding worker: one process per model that keeps the ONNX session open, so a one-shot command such as
- * `search all` embeds its query over a Unix socket instead of opening the session again (0.3–1.0 s a call, measured
- * 2026-12-05). It holds the model only, never a store, and speaks one request: texts in, vectors out.
+ * The warm embedding worker: one process per model that keeps the ONNX session or the llama.cpp model open, so a
+ * one-shot command such as `search all` embeds its query over a Unix socket instead of opening the model again
+ * (0.3–1.0 s a call for ONNX, measured 2026-12-05; 2.9 s for the GGUF model on a Radeon 890M, 2026-12-09). It holds
+ * the model only, never a store, and speaks one request: texts in, vectors out. An idle GGUF worker holds about
+ * 330 MiB of GPU memory and 820 MiB of RAM until `idleMs` ends it.
  *
  * - The socket and its lock live in `$XDG_RUNTIME_DIR/wirecat/` (0700, the socket 0600), named by a hash of the
  *   cli-core version, the model, its folder, its files' sizes and times, the engines and the thread count: two of
@@ -117,7 +119,8 @@ export const workerSetup = (
   const at = (name: string) => join(directory, model.id, name)
   let files: string[]
   try {
-    files = [model.onnx, model.externalData, "tokenizer.json"]
+    // A GGUF file carries its own tokenizer.
+    files = [model.onnx, model.externalData, model.gguf, model.gguf ? undefined : "tokenizer.json"]
       .filter((name): name is string => name !== undefined)
       .map((name) => `${name}=${stamp(at(name))}`)
   } catch {
@@ -193,8 +196,9 @@ const readLockFile = (path: string): LockFile | undefined => {
 
 const isWorker = (place: WorkerPlace) => (pid: number) => carries(pid, `${MARK}=${place.socket}`)
 
+// GGML_ and VK_ pick llama.cpp's GPU: the worker must load the GGUF model on the one the command would.
 const WORKER_ENV =
-  /^(PATH|HOME|USERPROFILE|APPDATA|LOCALAPPDATA|LANG|LC_\w+|TZ|TMPDIR|XDG_\w+|WIRECAT_\w+|LD_LIBRARY_PATH)$/
+  /^(PATH|HOME|USERPROFILE|APPDATA|LOCALAPPDATA|LANG|LC_\w+|TZ|TMPDIR|XDG_\w+|WIRECAT_\w+|LD_LIBRARY_PATH|GGML_\w+|VK_\w+)$/
 
 /** Starts the worker unless one holds the lock (running, or still loading); never waits for it. */
 export const startWorker = (
@@ -244,7 +248,9 @@ export const viaWorker = async (
   const env = engine?.env ?? process.env
   let setup: WorkerSetup | undefined
   try {
-    setup = workerSetup(model, directory, threads, await meaningFolders(engine), env, idleMs)
+    // llama.cpp needs neither ONNX engine, and asking for their folders installs them.
+    const folders = model.gguf ? { onnx: "", tokenizers: "" } : await meaningFolders(engine)
+    setup = workerSetup(model, directory, threads, folders, env, idleMs)
   } catch {
     setup = undefined
   }
