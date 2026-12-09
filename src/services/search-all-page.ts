@@ -250,7 +250,9 @@ export const withFolds = (
     const chat = chatKeyOf(item)
     const count = chat === undefined ? undefined : folded.get(chat)
     if (chat === undefined || count === undefined || last.get(chat) !== index) return item
-    const words = `${query} chat:"${parseLocator(item.ref).chat.replaceAll('"', '\\"')}"`
+    const { provider, account, chat: id } = parseLocator(item.ref)
+    // The account in the chat's name keeps the command on the hit's own chat, whatever --source the search had.
+    const words = `${query} chat:"${`${provider}/${account}/${id}`.replaceAll('"', '\\"')}"`
     return {
       ...(item as SearchAllRecordItem),
       moreInChat: { count, line: `${command ?? "wcat"} search messages ${shellQuoted(words)} --compact` },

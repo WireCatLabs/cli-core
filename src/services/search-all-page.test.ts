@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import type { Chat, Message } from "../domain/models.js"
 import { type AccountKey, type MessageStore, openStore } from "../store/store.js"
+import { searchLucene } from "./messages-search.js"
 import { type SearchAllItem, searchAll } from "./search-all.js"
 import { CHAT_HITS, pageOf, STRETCH_CHARS, STRETCH_MARGIN, TOP_CHAT_HITS, withOwnSlots } from "./search-all-page.js"
 
@@ -184,9 +185,26 @@ describe("search all's message lines", () => {
     expect(found.items[0]?.ref).toContain("/news/")
     expect(news).toHaveLength(TOP_CHAT_HITS)
     expect(news.at(-1)).toMatchObject({
-      moreInChat: { count: 6 - TOP_CHAT_HITS, line: `wcat search messages 'boat deposit chat:"news"' --compact` },
+      moreInChat: {
+        count: 6 - TOP_CHAT_HITS,
+        line: `wcat search messages 'boat deposit chat:"synthetic/500/news"' --compact`,
+      },
     })
     expect(news.slice(0, -1).every((item) => !("moreInChat" in item))).toBe(true)
+  })
+
+  it("names the folded chat with its account, so its command reads that chat when another account holds the same id", async () => {
+    const store = await seeded()
+    const other: AccountKey = { provider: "synthetic", account: "501" }
+    await store.accounts.saveAccount(other, { name: "synthetic two" })
+    await store.chats.saveChats(other, [chat("news", "channel", "Boat news")])
+    await store.messages.saveMessages(other, "news", [message("news", "9", "boat deposit elsewhere")], {
+      via: "history",
+    })
+    await store.searchIndex.fillSearchIndex({})
+    const query = `boat deposit chat:"synthetic/500/news"`
+    const found = await searchLucene(store, account, { text: query, limit: 20, accounts: [account, other] })
+    expect(found.items.map(({ id }) => id).sort()).toEqual(["1", "2", "3", "4", "5", "6"])
   })
 
   it("gives the owner's own message a slot below a page that other chats filled", async () => {
