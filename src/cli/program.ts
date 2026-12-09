@@ -46,7 +46,6 @@ import {
   admittedUnderLock,
   changesAuthorityAt,
   changesAuthorityNow,
-  fileOptionOf,
   isLogin,
   isStoreChange,
   judgedEffects,
@@ -72,7 +71,7 @@ import { assertDeclaredPaths, buildLazy, buildsWhole, declaredPaths, isUnbuilt, 
 import { explainLong, longBound, parsedLongKind } from "./long.js"
 import { queryAfterDashes, siblingOption } from "./option-hints.js"
 import { tooLargeSteps } from "./output-budget.js"
-import { refuseAgentPaths } from "./path-options.js"
+import { outputsOf, refuseAgentPaths } from "./path-options.js"
 import type { CommandPermissions } from "./permission-keys.js"
 import { PreviewComplete, preview } from "./preview.js"
 import { withPlan } from "./preview-plan.js"
@@ -97,18 +96,9 @@ import { unknownSubcommand } from "./subcommand-hint.js"
 import { isSignIn, unknownProfile } from "./unknown-profile.js"
 import { untrustedMarkOf, withoutRunMarks } from "./untrusted-marks.js"
 
-const OUTPUT_OPTIONS = [
-  ["output", "--output"],
-  ["outputDir", "--output-dir"],
-] as const
-
 /** Every file a read-only command writes stays inside its working folder, whichever command names it. */
 const refuseLockedOutputs = (action: Command, app: AppIdentity, env: NodeJS.ProcessEnv): void => {
-  const values = action.opts()
-  const owned = fileOptionOf(action)
-  const options = owned === undefined ? OUTPUT_OPTIONS : [...OUTPUT_OPTIONS, [owned, `--${owned}`] as const]
-  for (const [key, flag] of options)
-    if (typeof values[key] === "string") refuseLockedOutput(values[key], app, env, flag)
+  for (const { flag, value } of outputsOf(action)) refuseLockedOutput(value, app, env, flag)
 }
 
 export interface ProgramDefinition {

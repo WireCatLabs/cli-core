@@ -28,7 +28,7 @@ import type { AccountKey } from "../store/types.js"
 import { readConfigFile, withoutPath } from "./config-issues.js"
 import { type BaseEnvironment, baseContext, environmentOf } from "./context.js"
 import { honoursDryRun } from "./dry-run-guard.js"
-import { logsInOrOut, REMOTE_WRITE } from "./effects.js"
+import { destroysLocalDataWith, logsInOrOut, REMOTE_WRITE } from "./effects.js"
 import { itemOf, renderAnswer } from "./envelope.js"
 import { accountFileFor, recalledAccount } from "./messenger/accounts.js"
 import { answerOf } from "./messenger/ask.js"
@@ -245,16 +245,19 @@ const accountRemoveCommandDefinition = (
   removal: AccountRemoval,
   options: AccountRemoveOptions = {},
 ): Command =>
-  logsInOrOut(
-    annotate(new Command("remove"), {
-      effects: options.effects ?? REMOTE_WRITE,
-      mcp: false,
-      output: { entity: "account_removal" },
-      examples: [
-        `${app.command} personal account remove --keep-data --dry-run`,
-        `${app.command} personal account remove --delete-data --yes`,
-      ],
-    }),
+  destroysLocalDataWith(
+    logsInOrOut(
+      annotate(new Command("remove"), {
+        effects: options.effects ?? REMOTE_WRITE,
+        mcp: false,
+        output: { entity: "account_removal" },
+        examples: [
+          `${app.command} personal account remove --keep-data --dry-run`,
+          `${app.command} personal account remove --delete-data --yes`,
+        ],
+      }),
+    ),
+    "deleteData",
   )
     .summary("sign this profile out and forget it, keeping or deleting its data")
     .description(

@@ -755,7 +755,8 @@ An agent's call and a typed command get the same decision and the same words:
 - **One refusal** (`availabilityRefusal`): the key, its level, where it came from, and the `config set` line the
   owner runs in a terminal, which an agent shows and does not run; `mcp.authority` and `bot.api` the same. The
   read-only lock is refused by the run itself, in the terminal's words, and under it tools search marks unavailable
-  every store change the run refuses (`storeChangeAt`).
+  every store change the run refuses and, with no run's work folder, every command that writes a file in each run
+  (`lockRefusesAt`: a required or default `--output`/`--output-dir`, an argument marked `writesFileAt`).
 - **MCP names, not flags** (`mcpWording`): descriptions and errors an agent reads call `--output-dir` `"output_dir"`,
   `--offline` `"offline"`, mark an owner-only flag "(the owner's, in a terminal)" and a flag with no field there
   "(in a terminal)", and end an option's description with its `default: …`.

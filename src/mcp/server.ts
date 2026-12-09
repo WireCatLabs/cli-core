@@ -10,14 +10,7 @@ import { McpServer, StdioServerTransport, serveStdio } from "../bundled/mcp-serv
 import { findCommand } from "../cli/command-contract.js"
 import { environmentOf } from "../cli/context.js"
 import { refuseWriteBeforeConnecting } from "../cli/early-refusal.js"
-import {
-  changesAuthorityAt,
-  judgedTargets,
-  laneAt,
-  readsOverMcpAt,
-  staysLocalAt,
-  storeChangeAt,
-} from "../cli/effects.js"
+import { changesAuthorityAt, judgedTargets, laneAt, readsOverMcpAt, staysLocalAt } from "../cli/effects.js"
 import { itemOf } from "../cli/envelope.js"
 import { DEFAULT_OUTPUT_BYTES } from "../cli/execution.js"
 import { longKindAt, mayRunLongAt } from "../cli/long.js"
@@ -27,6 +20,7 @@ import { wholeList } from "../cli/messenger/chat-answers.js"
 import { connectedFor, type Messenger, type MessengerContext } from "../cli/messenger/context.js"
 import { lackedNeed, refuseLacking } from "../cli/messenger/lacks.js"
 import { syncsFirst } from "../cli/messenger/search-sync-options.js"
+import { lockRefusesAt } from "../cli/path-options.js"
 import { stdinFieldOf } from "../cli/stdin-field.js"
 import { rootOf } from "../cli/steps.js"
 import { isUpkeep } from "../cli/upkeep.js"
@@ -263,7 +257,7 @@ export const createServer = (
       return settings.permissions
     },
     readOnly: readOnlyLockOf(app, context.env) !== undefined,
-    storeChange: storeChangeAt(root),
+    storeChange: lockRefusesAt(root, app, context.env),
     keyOf,
     authority,
     fetchOnly: readsOverMcpAt(root),

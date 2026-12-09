@@ -766,6 +766,25 @@ describe("the MCP server", () => {
     }
   })
 
+  it("**lists a file every run writes as unavailable under the read-only lock**, as the call refuses it, unless a run's work folder takes it (MCP-14)", async () => {
+    const locked = await connect(scripted(), { extraEnv: { CHAT_READ_ONLY: "1" } })
+    for (const command of ["messages download", "store backup"])
+      expect((await locked.client.describe(command))?.availability).toMatchObject({ available: false })
+    expect((await locked.call("store backup", { file: "copy.db" })).body.error).toMatchObject({
+      code: "permission_error",
+      message: expect.stringContaining("work folder"),
+    })
+    expect((await locked.client.describe("attachments download"))?.availability?.available).not.toBe(false)
+
+    const work = mkdtempSync(join(tmpdir(), "mcp-work-"))
+    const scheduled = await connect(scripted(), { extraEnv: { CHAT_READ_ONLY: "1", CHAT_WORK_FOLDER: work } })
+    for (const command of ["messages download", "store backup"]) {
+      const found = await scheduled.client.describe(command)
+      expect(found).toBeDefined()
+      expect(found?.availability?.available).not.toBe(false)
+    }
+  })
+
   it("**lists cli-core's own upkeep under service** by what built it, and the messenger's commands a line each", async () => {
     const { raw } = await connect()
     const result = await raw.callTool({ name: "chat_tools_search", arguments: {} })

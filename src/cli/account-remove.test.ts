@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { captureStreams, type KeyringStore } from "@wirecat/cli-base"
+import type { Effects } from "@wirecat/cli-base/standards"
 import { memoryKeyring } from "@wirecat/cli-base/testing"
 import { Command } from "commander"
 import { describe, expect, it } from "vitest"
@@ -94,7 +95,12 @@ const machine = () => {
 
 const call = async (
   argv: string[],
-  { env, keyring, ownerHome }: { env: NodeJS.ProcessEnv; keyring: KeyringStore; ownerHome?: string },
+  {
+    env,
+    keyring,
+    ownerHome,
+    effects,
+  }: { env: NodeJS.ProcessEnv; keyring: KeyringStore; ownerHome?: string; effects?: Effects },
   removal: AccountRemoval,
   system: ServerSystem = machine().system,
 ) => {
@@ -108,6 +114,7 @@ const call = async (
           accountRemoveCommand(app, removal, {
             resolveSettings: settingsFor(app).resolveSettings,
             ...(ownerHome === undefined ? {} : { ownerHome }),
+            ...(effects === undefined ? {} : { effects }),
           }),
         ),
       ],
@@ -229,6 +236,33 @@ describe("account remove", () => {
     expect(result.item.kept).toEqual([])
     expect(existsSync(given.media)).toBe(false)
     expect(await storeState(given.env)).toEqual({ accounts: ["600"], profiles: ["work"] })
+  })
+
+  it("**a readonly profile refuses --delete-data and lets --keep-data run** for a CLI whose removal stays local (MCP-16)", async () => {
+    const given = await setup()
+    writeFileSync(
+      join(given.root, "config", "config.json"),
+      JSON.stringify({ profiles: { personal: { permissions: { account: "readonly" } }, work: {} } }),
+    )
+    const local = { ...given, effects: LOCAL_WRITE }
+
+    const refused = await call(
+      ["personal", "--json", "account", "remove", "--delete-data", "--yes"],
+      local,
+      removalOf(given),
+    )
+    expect(refused.error).toMatchObject({ code: "permission_error", message: expect.stringContaining("readonly") })
+    expect(existsSync(given.media)).toBe(true)
+    expect(await storeState(given.env)).toEqual({ accounts: ["500", "600"], profiles: ["personal", "work"] })
+
+    const kept = await call(
+      ["personal", "--json", "account", "remove", "--keep-data", "--yes"],
+      local,
+      removalOf(given),
+    )
+    expect(kept.code).toBe(0)
+    expect(kept.item).toMatchObject({ data: "kept" })
+    expect(existsSync(given.media)).toBe(true)
   })
 
   it("with --delete-data lists and deletes the account's downloaded CRM files, never anything else (RISK-2)", async () => {
