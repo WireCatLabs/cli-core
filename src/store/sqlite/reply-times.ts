@@ -1,7 +1,7 @@
 import type { SqlValue } from "../driver.js"
 import type { AccountKey } from "../types.js"
-import { PEER_KIND } from "./lucene-fields.js"
 import type { StoreContext } from "./open.js"
+import { PEER_KIND } from "./peer-kind.js"
 import { read } from "./transaction.js"
 
 /** The chats a reply-time or waiting answer reads; every chat and kind listed must hold. */
