@@ -987,7 +987,8 @@ export const searchAll = async (
     if (ownLane(request, offset, searched) && messageAccounts?.length)
       try {
         const inside = { text: `from:me ${request.text}`, accounts: messageAccounts }
-        ownHits = (await messagesOf("messages", inside, ownCosines)).slice(0, OWN_HITS)
+        // Twice the slots: the first ones are often on the page already.
+        ownHits = (await messagesOf("messages", inside, ownCosines)).slice(0, 2 * OWN_HITS)
       } catch (error) {
         if (!(error instanceof CliError)) throw error
       }

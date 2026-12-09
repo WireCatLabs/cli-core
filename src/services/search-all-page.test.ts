@@ -54,13 +54,11 @@ describe("a page of search all", () => {
   })
 
   it("folds nothing when no other hit could take the place", () => {
-    const ordered = [...[1, 2, 3, 4, 5, 6].map((id) => inChat("one", id)), hit("note:1")]
-    const page = pageOf(ordered, { offset: 0, limit: 6, scores: new Map() })
+    const ordered = [hit("note:1"), ...[1, 2, 3, 4, 5, 6, 7, 8].map((id) => inChat("one", id))]
+    const page = pageOf(ordered, { offset: 0, limit: 8, scores: new Map() })
     expect(page.items.map(({ ref }) => ref)).toEqual([
-      ...[1, 2, 3].map((id) => `msg:synthetic/500/one/${id}`),
-      "msg:synthetic/500/one/4",
-      "msg:synthetic/500/one/5",
       "note:1",
+      ...[1, 2, 3, 4, 5, 6, 7].map((id) => `msg:synthetic/500/one/${id}`),
     ])
     expect(page.folded).toEqual(new Map([["msg:synthetic/500/one", 1]]))
   })
@@ -183,10 +181,10 @@ describe("search all's message lines", () => {
     expect(byRef.get("msg:synthetic/500/d1/1")).toMatchObject({ direction: "me → Ana Lopez" })
     expect(byRef.get("msg:synthetic/500/d1/2")).toMatchObject({ direction: "Ana Lopez → me" })
     const news = found.items.filter(({ ref }) => ref.includes("/news/"))
-    const cap = found.items[0]?.ref.includes("/news/") ? TOP_CHAT_HITS : CHAT_HITS
-    expect(news).toHaveLength(cap)
+    expect(found.items[0]?.ref).toContain("/news/")
+    expect(news).toHaveLength(TOP_CHAT_HITS)
     expect(news.at(-1)).toMatchObject({
-      moreInChat: { count: 6 - cap, line: `wcat search messages 'boat deposit chat:"news"' --compact` },
+      moreInChat: { count: 6 - TOP_CHAT_HITS, line: `wcat search messages 'boat deposit chat:"news"' --compact` },
     })
     expect(news.slice(0, -1).every((item) => !("moreInChat" in item))).toBe(true)
   })
