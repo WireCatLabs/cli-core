@@ -148,6 +148,7 @@ export const createAppServer = (command: Command, context: BaseContext, options:
               how.holding?.(holds)
               return runCommandForAgent(program, one.path, input, {
                 profile: settings.profile,
+                errors: app.errors,
                 readOnly: readOnly(),
                 env,
                 levels,

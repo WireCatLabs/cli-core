@@ -112,6 +112,7 @@ export const createBotServer = (options: BotServerOptions) => {
           ? { error: errorObjectOf(new CliError("cancelled", `${path.join(" ")} was cancelled before it started`)) }
           : runCommandForAgent(program, path, path[0] === "config" ? { ...input, bot: true } : input, {
               profile: settings.profile,
+              errors: bot.app.errors,
               readOnly: readOnlyLockOf(bot.app, env) !== undefined,
               env,
               levels,
