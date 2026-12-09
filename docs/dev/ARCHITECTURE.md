@@ -735,7 +735,10 @@ proposes them instead. A no-reply address (`isNoReplyAddress`) is no one's: it n
   `test_data` row in `proposed_actions`, approved for test data and rejected for a real contact, and clears the
   person's stored kind. A tie is a one-to-one chat the owner wrote in, or one with no message from them yet (a
   messenger's chat list, a contact): one where they wrote and the owner never did ties no one, as mail they sent does
-  not (NEED-173 A; version 80 adds the triggers for a dialog's first and last outgoing message), a group of at most
+  not (NEED-173 A; version 80 adds the triggers for a dialog's first and last outgoing message). A one-to-one chat
+  that records no members ties the person whose id names it, as Telegram's are (version 92 adds the triggers for such
+  a chat's arrival and change of kind). A one-to-one chat whose id is not its person's (MAX, Slack) records them as
+  its member from `Chat.partnerId`, never the owner. A group of at most
   `SMALL_GROUP_MEMBERS` (10; a group of unknown size counts as large), as a member or as someone who wrote in it, since
   Telegram and WhatsApp keep no member list (BUG-676), mail the owner wrote to them (NEED-2342 A), a meeting or calendar
   entry, a CRM user, a CRM contact on a deal or lead whose owner is the owner's person, through the owner's CRM user linked to

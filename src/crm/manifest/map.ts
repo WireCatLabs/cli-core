@@ -173,6 +173,7 @@ export const FIELDS: { readonly [K in CrmKind]: Readonly<Record<string, Conversi
     externalId: "id",
     name: "text",
     url: "text",
+    website: "text",
     type: "text",
     own: "bool",
     phones: "texts",

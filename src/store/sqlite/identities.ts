@@ -469,6 +469,15 @@ const contactKind = sql`(SELECT CASE
                (SELECT p.kind FROM identity_links l JOIN persons p ON p.id = l.person_id
                 WHERE l.identity_id = ${identities.id}) AS worked))`
 
+/**
+ * The account's id is not always its own identity's (Slack's `T…:U…` against `U…`), so the owner is also whoever
+ * sends the account's outgoing messages, and any identity on the owner's person.
+ */
+const notTheOwner = sql`NOT EXISTS (SELECT 1 FROM identity_links ol JOIN persons op ON op.id = ol.person_id
+    WHERE ol.identity_id = ${identities.id} AND op.owner = 1)
+  AND NOT EXISTS (SELECT 1 FROM messages om CROSS JOIN chats oc ON oc.id = om.chat_id
+    WHERE om.sender_identity_id = ${identities.id} AND om.outgoing = 1 AND oc.account_id = ${accountIdentities.accountId})`
+
 // The CROSS JOINs keep chat_members first, and the unary plus keeps aliases on their aliasable index: SQLite led by
 // the account's index otherwise and read every chat or alias of the account for each contact (16.8 s on 22,000
 // contacts and 3,000 chats, 12 ms after).
@@ -494,6 +503,7 @@ const contactsWhere = (
   return and(
     eq(accountIdentities.accountId, accountKey),
     ne(identities.externalId, key.account),
+    notTheOwner,
     sql`(EXISTS (SELECT 1 FROM ${chatMembers} CROSS JOIN ${chats} ON ${chats.id} = ${chatMembers.chatId}
                  WHERE ${chatMembers.identityId} = ${identities.id} AND ${chats.accountId} = ${accountIdentities.accountId}
                    AND ${chats.kind} = 'dialog')

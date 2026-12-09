@@ -483,6 +483,7 @@ describe("syncMail with the owner's rules", () => {
       subject: "Unrepeatable bargain",
       text: "Unrepeatable bargain inside",
       listId: "deals.shop.example",
+      cc: [["Bo", "Bo@Example.test"]],
     })
     const { env } = setup([mail(1), deal])
 
@@ -503,6 +504,10 @@ describe("syncMail with the owner's rules", () => {
       },
     })
     expect(recorded?.size).toBeGreaterThan(0)
+    expect(recorded?.recipients.map(({ address, role }) => [role, address])).toEqual([
+      ["to", ME],
+      ["cc", "bo@example.test"],
+    ])
     const opening = await store(env)
     expect(await opening.mail.search("Unrepeatable")).toEqual([])
     expect(

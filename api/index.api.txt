@@ -551,6 +551,7 @@ Chat · interface · searchable?: false;
 Chat · interface · id: Id;
 Chat · interface · title: string | null;
 Chat · interface · kind: ChatKind;
+Chat · interface · partnerId?: Id;
 Chat · interface · unreadCount: number | null;
 Chat · interface · lastMessageAt: string | null;
 Chat · interface · participantsCount: number | null;

@@ -658,7 +658,8 @@ export const contentStoreOver = (context: StoreContext): ContentStore => {
       return database
         .prepare(
           "SELECT u.external_id AS author, p.id AS person, p.name AS name FROM content_authors u " +
-            "JOIN identities i ON i.email IS NOT NULL AND lower(i.email) = lower(u.email) " +
+            // identities.email is stored lower case, so the plain match goes through its index.
+            "JOIN identities i ON i.email = lower(trim(u.email)) " +
             "JOIN identity_links l ON l.identity_id = i.id JOIN persons p ON p.id = l.person_id " +
             `WHERE u.account_id = ? AND u.external_id IN (${authors.map(() => "?").join(", ")}) ` +
             // Two persons behind one address say nothing about which one this author is.

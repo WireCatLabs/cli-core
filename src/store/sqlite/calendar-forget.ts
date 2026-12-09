@@ -1,5 +1,5 @@
 import type { CacheDatabase } from "../driver.js"
-import { dropOrphanPeople, unreferenced } from "./accounts.js"
+import { dropOrphanPeople, OWN, referencesTo, unreferenced } from "./accounts.js"
 import { forgetDanglingEvidence, forgetEvidenceTo } from "./evidence-signature.js"
 import { dropUnusedVectors } from "./vector-index.js"
 
@@ -43,6 +43,15 @@ export const forgetCalendarRows = (
       database.prepare(`DELETE FROM ${table} WHERE ${pointer}_type = ? AND ${pointer}_id ${inList}`).run(type, json)
   }
   const entries = JSON.stringify(entryIds)
+  const seen = distinctIds(
+    database
+      .prepare(
+        "SELECT p.identity_id AS id FROM calendar_entry_participants p JOIN calendar_entries e ON e.id = p.entry_id " +
+          "WHERE e.calendar_id = ? AND p.identity_id IS NOT NULL UNION SELECT organizer_identity_id FROM " +
+          "calendar_entries WHERE calendar_id = ? AND organizer_identity_id IS NOT NULL",
+      )
+      .all(calendarId, calendarId),
+  )
   for (const table of ["calendar_entry_participants", "calendar_entry_revisions"])
     database.prepare(`DELETE FROM ${table} WHERE entry_id IN (SELECT value FROM json_each(?))`).run(entries)
   dropAround("calendar_entry", entryIds)
@@ -74,6 +83,17 @@ export const forgetCalendarRows = (
 
   database.prepare("DELETE FROM sync_cursors WHERE account_id = ? AND key = ?").run(accountId, cursorKey)
   database.prepare("DELETE FROM calendars WHERE id = ?").run(calendarId)
+  // The calendar's sync wrote the account's row for them; it goes only where nothing else, a meeting or another
+  // calendar included, still points at them.
+  const among = "SELECT value FROM json_each(?)"
+  const stillPointed = referencesTo(database, "identities", new Set([...OWN, "account_identities"]), among)
+  const pointedParams = (stillPointed.match(/\?/g) ?? []).map(() => JSON.stringify(seen))
+  database
+    .prepare(
+      `DELETE FROM account_identities WHERE account_id = ? AND address_book IS NOT 1 AND identity_id IN (${among}) ` +
+        `AND identity_id NOT IN (SELECT id FROM (${stillPointed}) WHERE id IS NOT NULL)`,
+    )
+    .run(accountId, JSON.stringify(seen), ...pointedParams)
   dropOrphanPeople(database, unseenBefore)
   forgetDanglingEvidence(database, now)
   dropUnusedVectors(database, hashes)
