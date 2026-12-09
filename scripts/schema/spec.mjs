@@ -1119,15 +1119,22 @@ const NEW = {
     },
     {
       name: "vector_indexes",
-      doc: "One sqlite-vec `vec0` table per embedding model, `vector_index_<id>`: a row per chunk with a vector of that model, rowid `chunks.id`, kept in step by triggers. Searches by meaning rank there before they read the chunks.",
+      doc: "One sqlite-vec `vec0` index per embedding model: a row per chunk with a vector of that model, rowid `chunks.id`, kept in step by triggers. Searches by meaning rank there before they read the chunks. `vector_index_<id>` holds the float vectors; `vector_index_<id>_bit` one sign bit per dimension, whose nearest candidates are scored again by the vectors in `embeddings`. A store from before version 91 keeps searching its float index while the bit one fills, then drops the float rows.",
       cols: [
         id(),
         c("model", "text", { notnull: true, unique: true, note: "the `embeddings.model` it indexes" }),
         c("dims", "integer", { notnull: true }),
-        c("ready", "integer", { notnull: true, note: "1 once it holds every vector; until then searches scan" }),
+        c("ready", "integer", {
+          notnull: true,
+          note: "a float index: 1 once it holds every vector, until then searches scan; 2 for a bit index, which builds before version 91 neither search nor fill",
+        }),
         c("filled_through", "text", {
           notnull: true,
           note: "the last `content_hash` the fill of older vectors reached",
+        }),
+        c("format", "text", { notnull: true, note: "`float` or `bit`: the index searches read" }),
+        c("building", "text", {
+          note: "while the bit index is filled: the last `content_hash` the fill reached; null once it holds every vector",
         }),
       ],
     },

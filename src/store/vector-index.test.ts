@@ -9,8 +9,10 @@ import { openStoreContext } from "./sqlite/open-store.js"
 import { fillVectorIndexes, searchIndex, vectorIndexCounts } from "./sqlite/vector-index.js"
 import { nearestChunks, saveVectors } from "./sqlite/vectors.js"
 
-const MODEL = "local:invented:8"
-const DIMS = 8
+// A width no bit index takes, so these hold the float index to the scan's exact answer; bit-vector-index.test.ts
+// covers the bit one.
+const MODEL = "local:invented:12"
+const DIMS = 12
 
 const opened: StoreContext[] = []
 afterEach(() => {

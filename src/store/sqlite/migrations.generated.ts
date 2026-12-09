@@ -2536,5 +2536,12 @@ export const GENERATED: { name: string; statements: string[] }[] = [
     "statements": [
       "ALTER TABLE `records` ADD `units` text;"
     ]
+  },
+  {
+    "name": "20261209061454_version-91-bit-vector-index",
+    "statements": [
+      "ALTER TABLE `vector_indexes` ADD `format` text DEFAULT 'float' NOT NULL;",
+      "ALTER TABLE `vector_indexes` ADD `building` text;"
+    ]
   }
 ]

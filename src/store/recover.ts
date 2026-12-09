@@ -513,9 +513,12 @@ export const rebuildDerived = (
     .all()
     .map((row) => String(row.name))
   for (const table of vectors) {
+    database.exec(`DROP TRIGGER IF EXISTS "${table}_undo"`)
     database.exec(`DROP TRIGGER IF EXISTS "${table}_redo"`)
     database.exec(`DROP TABLE "${table}"`)
-    database.prepare("DELETE FROM vector_indexes WHERE id = ?").run(Number(table.replace("vector_index_", "")))
+    database
+      .prepare("DELETE FROM vector_indexes WHERE id = ?")
+      .run(Number.parseInt(table.slice("vector_index_".length), 10))
   }
 
   const unfilled: string[] = []

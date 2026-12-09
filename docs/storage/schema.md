@@ -3413,15 +3413,17 @@ Texts written or edited since their mentions were found: triggers enqueue, the s
 
 ### `vector_indexes`
 
-One sqlite-vec `vec0` table per embedding model, `vector_index_<id>`: a row per chunk with a vector of that model, rowid `chunks.id`, kept in step by triggers. Searches by meaning rank there before they read the chunks.
+One sqlite-vec `vec0` index per embedding model: a row per chunk with a vector of that model, rowid `chunks.id`, kept in step by triggers. Searches by meaning rank there before they read the chunks. `vector_index_<id>` holds the float vectors; `vector_index_<id>_bit` one sign bit per dimension, whose nearest candidates are scored again by the vectors in `embeddings`. A store from before version 91 keeps searching its float index while the bit one fills, then drops the float rows.
 
 | Column | Type | Constraints | References | Meaning |
 |---|---|---|---|---|
 | `id` | integer | PK |  |  |
 | `model` | text | not null, unique |  | the `embeddings.model` it indexes |
 | `dims` | integer | not null |  |  |
-| `ready` | integer | not null |  | 1 once it holds every vector; until then searches scan |
+| `ready` | integer | not null |  | a float index: 1 once it holds every vector, until then searches scan; 2 for a bit index, which builds before version 91 neither search nor fill |
 | `filled_through` | text | not null |  | the last `content_hash` the fill of older vectors reached |
+| `format` | text | not null |  | `float` or `bit`: the index searches read |
+| `building` | text |  |  | while the bit index is filled: the last `content_hash` the fill reached; null once it holds every vector |
 
 ### `vector_index_redo`
 
