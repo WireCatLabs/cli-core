@@ -284,6 +284,11 @@ export interface OAuthSessionOptions {
    * the help says which; a preset of the other kind is refused.
    */
   signIn?: "browser" | "device"
+  /**
+   * More fields for `session status` of a saved sign-in, placed after `scopes`, read from the scopes kept on this
+   * computer with no call to the service: what they allow, such as gcal's and drive's `access`.
+   */
+  statusFields?: (command: Command, scopes: readonly string[]) => Readonly<Record<string, unknown>>
 }
 
 const PASTE_PROMPT = "the address the browser shows after you allow access, when it does not come back here"
@@ -515,6 +520,7 @@ export const oauthSessionCommand = upkeepCommand((options: OAuthSessionOptions):
         profile: context.profile,
         state: "saved",
         scopes: saved.tokens.scopes,
+        ...options.statusFields?.(this, saved.tokens.scopes),
         // The access token's end, which a refresh moves on; a sign-in itself ends only at session end or in the service.
         expires_at: expiresAt ? new Date(expiresAt).toISOString() : null,
         // Where the provider says: the sign-in ends then unless a refresh renews it before.

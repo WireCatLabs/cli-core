@@ -687,6 +687,7 @@ CommandPermissions · interface · keyOf: (path: readonly string[]) => Permissio
 CommandPermissions · interface · extra: readonly PermissionKey[];
 CommandPermissions · interface · defaults: Readonly<Record<PermissionKey, Level>>;
 CommandPermissions · interface · alsoChecks?: (path: readonly string[]) => readonly (PermissionKey | ConditionalKey)[];
+CommandPermissions · interface · retired?: Readonly<Record<PermissionKey, string>>;
 CommandPermissions · interface · }
 CommandRunOptions · interface · export interface CommandRunOptions {
 CommandRunOptions · interface · app: AppIdentity;

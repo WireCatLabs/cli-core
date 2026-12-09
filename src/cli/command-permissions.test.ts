@@ -37,6 +37,7 @@ const fixture = (
   saved: Record<string, unknown> = {},
   defaults: Record<string, Level> = {},
   ownerOnly: Parameters<typeof configCommand>[2] = {},
+  retired?: Record<string, string>,
 ) => {
   const root = mkdtempSync(join(tmpdir(), "command-permissions-"))
   const env = { CAL_CONFIG_DIR: root, CAL_STATE_DIR: join(root, "state"), MESSAGING_STORE: join(root, "w.db") }
@@ -44,10 +45,13 @@ const fixture = (
   writeFileSync(file, JSON.stringify({ profiles: { work: { permissions: saved } } }))
   const called = vi.fn()
   const configuration = settingsFor(app, {
-    permissions: commandPermissions({
-      extra: ["api.calendar.calendarList.list", "api.calendar.events.delete"],
-      defaults: { "api.calendar.events.delete": "ask", ...defaults },
-    }),
+    permissions: {
+      ...commandPermissions({
+        extra: ["api.calendar.calendarList.list", "api.calendar.events.delete"],
+        defaults: { "api.calendar.events.delete": "ask", ...defaults },
+      }),
+      ...(retired ? { retired } : {}),
+    },
   })
   const definition: ProgramDefinition = {
     app,
@@ -66,6 +70,7 @@ const fixture = (
     const failure = streams.stderr.join("\n")
     return {
       code,
+      err: failure,
       error: failure.startsWith("{") ? (JSON.parse(failure).error as { code: string; message: string }) : undefined,
     }
   }
@@ -386,6 +391,29 @@ describe("a CLI that declares its own permission keys", () => {
     expect(called).not.toHaveBeenCalled()
     expect((await cal("work", "config", "unset", "permissions.apx")).code).toBe(0)
     expect(permissions()).toBeUndefined()
+  })
+
+  it("**a retired key only warns**, naming its unset; a typo and a new `config set` or `--permission` of it still refuse", async () => {
+    const retired = { "sharing.notify": "sharing moved to calendars people add" }
+    const { cal, called, permissions } = fixture({ "sharing.notify": "deny" }, {}, {}, retired)
+    const listed = await cal("work", "events", "list")
+    expect(listed.code).toBe(0)
+    expect(called).toHaveBeenCalledOnce()
+    expect(listed.err).toContain(
+      "permissions.sharing.notify is ignored: sharing moved to calendars people add. " +
+        "Remove it with `cal work config unset permissions.sharing.notify`",
+    )
+    expect((await cal("work", "events", "list", "--permission", "sharing.notify=deny", "--json")).error).toMatchObject({
+      code: "validation_error",
+    })
+    expect((await cal("work", "config", "unset", "permissions.sharing.notify")).code).toBe(0)
+    expect(permissions()).toBeUndefined()
+    expect((await cal("work", "events", "list")).err).not.toContain("is ignored")
+    expect((await cal("work", "config", "set", "permissions.sharing.notify", "deny")).code).not.toBe(0)
+
+    const typo = fixture({ "sharing.notfy": "deny" }, {}, {}, retired)
+    expect((await typo.cal("work", "events", "list", "--json")).error).toMatchObject({ code: "configuration_error" })
+    expect(typo.called).not.toHaveBeenCalled()
   })
 
   it("**over MCP, the read-only lock makes a write to the service unavailable**, and a read stays", async () => {

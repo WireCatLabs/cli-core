@@ -227,6 +227,21 @@ describe("oauthSessionCommand", () => {
     expect((await cli(["personal", "session", "status", "--json"])).json.item).toMatchObject({ state: "missing" })
   })
 
+  it("adds a CLI's status fields from the saved scopes, with and without --check", async () => {
+    const { cli } = setup(memoryKeyring(), {
+      statusFields: (_command, scopes) => ({ access: scopes.includes("record_permission:read") ? "read" : "none" }),
+    })
+    expect((await cli(["personal", "session", "status", "--json"])).json.item).not.toHaveProperty("access")
+    await cli(["personal", "session", "start", "--json"])
+    const plain = (await cli(["personal", "session", "status", "--json"])).json.item
+    expect(plain).toMatchObject({ state: "saved", access: "read", verified: false })
+    expect(Object.keys(plain).indexOf("access")).toBe(Object.keys(plain).indexOf("scopes") + 1)
+    expect((await cli(["personal", "session", "status", "--check", "--json"])).json.item).toMatchObject({
+      access: "read",
+      verified: true,
+    })
+  })
+
   it("hands verify the granted scopes, so a CLI refuses a sign-in that lacks one before it is kept", async () => {
     const seen: (readonly string[])[] = []
     const { cli } = setup(memoryKeyring(), {

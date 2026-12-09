@@ -32,6 +32,13 @@ export interface CommandPermissions {
    * key with `when` is checked only for some arguments, such as a stage that closes a deal: shown, never refused.
    */
   alsoChecks?: (path: readonly string[]) => readonly (PermissionKey | ConditionalKey)[]
+  /**
+   * Keys a CLI no longer checks, each with what replaced it. A saved one is ignored with a warning instead of
+   * stopping every command, because the CLI's own docs once told owners to save it; `config set` and
+   * `--permission` still refuse it as unknown. Never a known key. `commandPermissions` drops it, since its stable
+   * signature cannot grow in a patch: set it beside what that returns.
+   */
+  retired?: Readonly<Record<PermissionKey, string>>
 }
 
 /** A key a write checks only when its arguments ask for it; `when` says which, in a few words. */
@@ -208,7 +215,16 @@ export const unknownPermissionIssues = (
     keyOf,
     saved.map(({ key }) => key),
   )
-  return permissionIssues(saved, known, { file: settings.configPath, tool }, renamed()).map(publicIssue)
+  return permissionIssues(saved, known, { file: settings.configPath, tool }, renamed()).map((issue) => {
+    const why = retiredWhy(keyOf, issue)
+    return publicIssue(why === undefined ? issue : { ...issue, what: `${issue.key} is ignored: ${why}` })
+  })
+}
+
+const retiredWhy = (keyOf: PermissionKeySource | undefined, issue: ConfigIssue): string | undefined => {
+  const retired = typeof keyOf === "object" ? keyOf.retired : undefined
+  const key = issue.key?.replace(/^permissions\./u, "")
+  return key === undefined || !retired || !Object.hasOwn(retired, key) ? undefined : retired[key]
 }
 
 /**
@@ -221,8 +237,13 @@ export const refuseUnknownPermissionKeys = (
   settings: Pick<Settings, "configPath" | "savedPermissions" | "permissions" | "permissionSources" | "profile">,
   tool: string,
   keyOf?: PermissionKeySource,
+  warn?: (line: string) => void,
 ): void => {
-  const issues = unknownPermissionIssues(command, settings, tool, keyOf)
+  const found = unknownPermissionIssues(command, settings, tool, keyOf)
+  for (const issue of found)
+    if (retiredWhy(keyOf, issue) !== undefined)
+      warn?.(`${issue.what}${issue.fix ? `. Remove it with \`${issue.fix}\`` : ""}`)
+  const issues = found.filter((issue) => retiredWhy(keyOf, issue) === undefined)
   if (issues.length > 0) throw new CliError("configuration_error", issueMessage(issues), { permission: issues[0]?.key })
   const flagged = Object.keys(settings.permissions).filter((key) => settings.permissionSources[key] === "flag")
   const { known, renamed } = permissionKeysFor(command, keyOf, flagged)
