@@ -5,6 +5,56 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.20.0 — 09.12.2026
+
+### Added
+
+- **`processesElsewhereWhen(command, when)` marks a command that leaves the machine only by a setting.** A call
+  transcription runs a local speech model unless the owner picks a cloud engine. `when` gets the run's environment and
+  the profile's settings (`ElsewhereContext`) and is asked per run: false keeps the command a plain fetch (MCP lane
+  `fetch`, `fetchesOnlyAt`, relayed through serve), true makes it processed elsewhere (lane `service`, never relayed).
+  Where no settings are at hand, or `when` throws, it counts as leaving. A `readonly` level and the MCP read tool let it
+  run either way. Its description leaves `reaches` out, and a remote write may not take it.
+- **`speechLeavesMachine({ profileSettings })` is the `when` for a command that transcribes with
+  `transcriptionEngine`.** It follows the same choice: the profile's `transcribe_engine`, else `wcat models speech`,
+  else the local model. `profileSettings: false` is for a CLI without `transcribe_*` settings of its own, such as
+  bitrix24-cli.
+- **`destroysLocalDataWith(command, flag)`** marks a command that destroys local data only in a run given that flag
+  (`account remove --delete-data`), so a `readonly` level refuses only that run. Only a command never offered over
+  MCP takes it, because a catalogue judges a command before any flag is given.
+- **`writesFileAt(command, ...arguments)`** marks an argument that names a file the command writes
+  (`store backup <file>`). The read-only lock keeps that file inside a scheduled run's work folder, as it does for
+  `--output`, and the MCP catalogue lists the command as the call answers.
+
+### Changed — may break callers
+
+- **`mcp add` installs a profile that may write without `--allow-writes`.** WireCat tools read and write
+  by default, with switches that turn writes off (`<cli> config set writes off`, `config set writes.all off`). So
+  `mcp add <client>` no longer refuses a profile whose tools may write. It installs the server and says on stderr how
+  many of its tools may write and how to turn writes off, or that writes are already off. `potential_writes` in the
+  answer is unchanged. A script that counted on the refusal to stop an install checks `potential_writes` instead.
+
+### Deprecated
+
+- **`mcp add --allow-writes` does nothing.** It is still accepted, so existing scripts and setup lines keep working.
+  Leave it out of new ones.
+
+### Fixed
+
+- **A CLI with its own permission names now refuses `deny` on the keys a command always also checks.** Before, only
+  the command's own key counted, so `deny messages` in linkedin-cli left `chats list`, `sync` and two `api` reads
+  listed as available over MCP, and only the CLI's own hook refused them. Now discovery, the MCP call and the terminal
+  run refuse each `alsoChecks` key without `when` that is `deny`, with the owner's fix line, as a messenger already does
+  for the keys a command reads. A key with `when` is still only shown.
+- **A `readonly` profile refuses `account remove --delete-data`.** Since 3.18 a `readonly` level lets local writes run,
+  except one that destroys local data. `account remove` was not marked as one, so on a CLI whose removal stays on this
+  computer (`effects: LOCAL_WRITE`: asterisk, beeline, the CRM CLIs) a `readonly` profile could delete the account's
+  data from the store. `--delete-data` now counts as destroying local data; `--keep-data` runs as before.
+- **Under `<PREFIX>_READ_ONLY` the MCP catalogue no longer offers `messages download` and `store backup` when every
+  call refuses them.** Without a scheduled run's work folder the lock refuses any file a command writes, and these two
+  write one in every run. The catalogue now asks the same outputs the call checks (`--output`, `--output-dir`, and an
+  argument marked `writesFileAt`), so both say the same. With a work folder they stay available.
+
 ## 3.19.2 — 09.12.2026
 
 ### Fixed
