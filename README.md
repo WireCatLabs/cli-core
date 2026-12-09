@@ -159,10 +159,10 @@ describe("the adapter keeps the port's promises", () => {
 ```
 
 **Pin an exact version.** The entry points in `wirecat.stable` (`package.json`) are stable, except the names whose
-doc comment says `@experimental`; a break of them raises the minor, and a major ships only when the owner chooses one.
-Everything else is experimental and may change in a patch, and releases are frequent, sometimes several a day. The
-[changelog](CHANGELOG.md) lists every change that needs one, with what to change. A range such as `^3.2.0` takes a
-minor that may break, so pin an exact version, as every WireCat CLI does.
+doc comment says `@experimental`. A break of a stable entry point raises the minor, and a major ships only when the
+owner chooses one. Everything else is experimental and may change in a patch, and releases are frequent, sometimes
+several a day. The [changelog](CHANGELOG.md) lists every change that needs one, with what to change. A range such as
+`^3.2.0` takes a minor that may break, so pin an exact version, as every WireCat CLI does.
 The full list of entry points and what each holds is in the [API reference](docs/REFERENCE.md).
 
 ⚠ **Errors are recognised by shape, not by class** (`isCliFailure`). A package linked during development brings its
