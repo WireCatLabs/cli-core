@@ -35,7 +35,8 @@ export interface CommandPermissions {
   /**
    * Keys a CLI no longer checks, each with what replaced it. A saved one is ignored with a warning instead of
    * stopping every command, because the CLI's own docs once told owners to save it; `config set` and
-   * `--permission` still refuse it as unknown. Never a known key.
+   * `--permission` still refuse it as unknown. Never a known key. `commandPermissions` drops it, since its stable
+   * signature cannot grow in a patch: set it beside what that returns.
    */
   retired?: Readonly<Record<PermissionKey, string>>
 }
