@@ -97,7 +97,7 @@ Statistics reports also accept report predicates such as `message_kind:posts`, `
 идут после в прежнем порядке. `discovery.reranker_score` — собственная оценка модели. Включается
 сам, когда модель скачана: `tg models download mmarco` (136 MB). Другую модель или `off` задаёт
 настройка профиля `search_reranker` (`bge-reranker-v2-m3`, 588 MB, точнее, но в несколько раз
-медленнее). Загрузка и оценка не входят в 2 с поиска по словам; у оценки свои 15 с, и если она
+медленнее). Загрузка и оценка не входят в предел времени поиска по словам; у оценки свои 15 с, и если она
 не успевает, порядок остаётся прежним, а поиск не падает. Без модели — заметка `not reranked: …`
 и шаг `models.download` в `--json`.
 
@@ -842,7 +842,7 @@ Detector сообщает **кандидата**, а не подтверждён
 | `expansions` | 10000 |
 | `candidates` | 50000 |
 | `bodyBytes` | 8388608 |
-| `milliseconds` | 2000 |
+| `milliseconds` | 60000 |
 | `work` | 10000000 |
 
 <!-- limits: end -->
@@ -850,8 +850,11 @@ Detector сообщает **кандидата**, а не подтверждён
 `query.too-large` — reason внутри `validation_error`, с `budget` и `complete:false`;
 сузьте чат/дату/pattern. Для `term expansions` сужать надо сам pattern — см. выше. Timeout/abort освобождает worker и timer. Предел времени
 (`milliseconds`) — не ошибка запроса: `timeout` с reason `query.time-limit`, `budget: "time"`, `limit_ms` и `complete:false`.
-С явным `--timeout` (или `<PREFIX>_TIMEOUT`) `search messages` получает этот срок минус секунду на ответ, но не меньше 2 с;
-`limit_ms` называет предел, который действовал. Без него, у агентов и в MCP, предел 2 с.
+`search messages` получает срок команды (свой по умолчанию или `--timeout`, `<PREFIX>_TIMEOUT`) минус секунду на ответ;
+`limit_ms` называет предел, который действовал. Полоса `search all` по словам и поиск без срока команды получают
+`milliseconds`, 60 с: не меньше срока команды по умолчанию (30 с, у агента 45 с, у `wcat search` 60 с). Поэтому
+занятый компьютер не выбрасывает полосу молча, а слишком долгий поиск останавливает срок команды, с ошибкой и
+подсказкой. Пока идёт один statement, таймер срока ждёт, так что `milliseconds` остаётся пределом для statement.
 Он проверяется между SQLite calls и bounded batches, а под Node ещё и на каждой строке statement поиска сообщений
 (SQL-функция `wc_time_limit`), так что долгий statement останавливается; под Bun SQL-функций нет, и statement доходит до конца.
 NFA work budget ограничивает один match.

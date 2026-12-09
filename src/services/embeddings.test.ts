@@ -373,7 +373,7 @@ describe("embeddings", () => {
     await embeddings.embed("9", { model: "tiny", threads: 1 })
     const start = Date.now()
     vi.spyOn(Date, "now").mockImplementation(() =>
-      new Error().stack?.includes("beforeTimeLimit") ? start + 60_000 : start,
+      new Error().stack?.includes("beforeTimeLimit") ? start + 60_001 : start,
     )
 
     const found = await embeddings.search("kitten zebra", { model: "tiny", limit: 4 })

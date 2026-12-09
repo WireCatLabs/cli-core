@@ -83,7 +83,7 @@ export interface SearchQuery {
   timezone?: string
   ast?: unknown
   signal?: AbortSignal
-  /** Longer than the 2 s default when the caller set the run's time limit itself (`searchTimeLimit`). */
+  /** The run's deadline less the time to answer (`searchTimeLimit`); `QUERY_LIMITS.milliseconds` without one. */
   timeLimitMs?: number
   /** What the search already spent before this query, out of the same time limit: its total runs on what is left. */
   spentMs?: number
