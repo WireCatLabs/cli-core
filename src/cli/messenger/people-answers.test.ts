@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest"
 import type { Chat, PollVote, Topic } from "../../domain/models.js"
 import { ENTITIES, type EntityName } from "../../entities/index.js"
 import type { MessengerAdapter } from "../../ports/messenger.js"
+import { openStore } from "../../store/store.js"
 import { run } from "../program.js"
 import { settingsFor } from "../settings.js"
 import { rememberAccount } from "./accounts.js"
@@ -63,7 +64,7 @@ const harness = (adapter: Partial<MessengerAdapter> = {}, own: Partial<Messenger
     chatArgument: "a chat",
     ...own,
   }
-  return async (argv: string[], tty = false) => {
+  const call = async (argv: string[], tty = false) => {
     const streams = captureStreams()
     const code = await run(
       argv,
@@ -80,6 +81,7 @@ const harness = (adapter: Partial<MessengerAdapter> = {}, own: Partial<Messenger
     )
     return { code, stdout: streams.stdout.join(""), stderr: streams.stderr.join("\n") }
   }
+  return Object.assign(call, { storePath: env.MESSAGING_STORE })
 }
 
 const valid = (entity: EntityName, list: boolean, stdout: string) => {
@@ -202,7 +204,43 @@ describe("polls voters", () => {
 })
 
 describe("contacts list", () => {
-  it("**filters by name, notes, email and phone only; anything else is a field the store cannot filter**", async () => {
+  it("**finds bots and service accounts by kind:, and -kind:person lists all but people**", async () => {
+    const call = harness()
+    const account = { provider: "chat", account: "500" }
+    const store = await openStore({ path: call.storePath })
+    await store.people.savePeople(account, [
+      { id: "500", name: "Me" },
+      { id: "31", name: "Vera" },
+      { id: "32", name: "Helper", isBot: true },
+      { id: "33", name: "Notices" },
+    ])
+    await store.chats.saveChats(
+      account,
+      ["31", "32", "33"].map((id) => ({
+        id,
+        title: null,
+        kind: "dialog" as const,
+        unreadCount: 0,
+        lastMessageAt: "2026-09-01T00:00:00.000Z",
+        participantsCount: null,
+        ...(id === "33" ? { providerMetadata: { peerKind: "service" } } : {}),
+      })),
+    )
+    await store.close()
+    const ids = async (query: string) =>
+      JSON.parse((await call(["contacts", "list", query, "--order", "name", "--json"])).stdout).items.map(
+        (one: { id: string }) => one.id,
+      )
+
+    expect(await ids("kind:bot")).toEqual(["32"])
+    expect(await ids("kind:service")).toEqual(["33"])
+    expect(await ids("-kind:person")).toEqual(["32", "33"])
+    const unknown = await call(["contacts", "list", "kind:robot", "--json"])
+    expect(unknown.code).toBe(2)
+    expect(JSON.parse(unknown.stderr).error.reason).toBe("query.unknown-value")
+  })
+
+  it("**filters by name, notes, email, phone and kind only; anything else is a field the store cannot filter**", async () => {
     const call = harness()
     const listed = JSON.parse((await call(["contacts", "list", "--json"])).stdout)
     expect(listed.items.map((one: { ref: string }) => one.ref)).toContain("contact:chat/8")
@@ -216,7 +254,7 @@ describe("contacts list", () => {
     expect(refused.code).toBe(2)
     expect(JSON.parse(refused.stderr).error).toMatchObject({
       reason: "query.unsupported-field",
-      details: { supported: ["name", "email", "phone", "notes"] },
+      details: { supported: ["name", "email", "phone", "notes", "kind"] },
     })
   })
 })

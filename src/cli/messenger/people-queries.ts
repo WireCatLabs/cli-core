@@ -1,5 +1,6 @@
 import { CliError } from "@wirecat/cli-base"
 import { type Predicate, type QueryRegistry, queryError, queryFieldsOf } from "@wirecat/cli-base/query"
+import { CONTACT_KINDS } from "../../domain/person-kinds.js"
 import { contact, pollVote, reaction } from "../../entities/index.js"
 import { levelFor } from "../../sends/permissions.js"
 
@@ -14,16 +15,24 @@ const notesText = (node: Predicate) => {
 
 /**
  * The store matches `name:` against the name, the local alias and the @username at once, `notes:` against
- * the owner's private notes about them, `email:` and `phone:` against a part of the address or the number.
+ * the owner's private notes about them, `email:` and `phone:` against a part of the address or the number, `kind:`
+ * against what the contact is.
  */
 export const CONTACTS_QUERY: QueryRegistry = {
   entity: "contact",
   backend: "native",
   fields: queryFieldsOf(contact, {
-    native: ["name", "notes", "email", "phone"],
+    native: ["name", "notes", "email", "phone", "kind"],
+    negatable: ["kind"],
     text: ["name"],
     relations: {
       notes: { type: "txt", example: "notes:valencia", relation: "text in one of your private notes about them" },
+      kind: {
+        type: "enum",
+        values: CONTACT_KINDS,
+        example: "kind:bot",
+        relation: "what the contact is; each has one kind, so -kind:person lists bots, services and organizations",
+      },
     },
     examples: { name: "name:ana*", email: "email:example.com", phone: "phone:600" },
     validate: { notes: notesText },

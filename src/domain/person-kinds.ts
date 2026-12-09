@@ -7,6 +7,15 @@ export const PERSON_KINDS = ["person", "organization", "automated", "stranger", 
 /** @experimental */
 export type PersonKind = (typeof PERSON_KINDS)[number]
 
+/**
+ * What a contact is, for `contacts list kind:` and the person lane of `search all`, which reads only `person`. `bot`
+ * and `service` are the words `kind:` reads of a chat; `organization` is the person kind.
+ * @experimental
+ */
+export const CONTACT_KINDS = ["person", "bot", "service", "organization"] as const
+/** @experimental */
+export type ContactKind = (typeof CONTACT_KINDS)[number]
+
 /** What decided a kind, besides the ties that make someone a `person`. @experimental */
 export type KindSignal =
   | "test-data"

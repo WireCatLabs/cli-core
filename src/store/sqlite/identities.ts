@@ -1,5 +1,6 @@
 import { CliError } from "@wirecat/cli-base"
 import type { Contact, Id, Page, PersonAlias, Provider } from "../../domain/models.js"
+import type { ContactKind } from "../../domain/person-kinds.js"
 import { e164Of } from "../../domain/phones.js"
 import type { IdentityInput } from "../../meetings/index.js"
 import type { PeopleLookup } from "../../resolve.js"
@@ -10,6 +11,7 @@ import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, or, type SQL, sql }
 import { folded } from "./folded.js"
 import { holdingText } from "./note-index.js"
 import type { Orm, StoreContext } from "./open.js"
+import { PEER_KIND } from "./peer-kind.js"
 import { resolvePersonLinks } from "./person-resolution.js"
 import { bound } from "./query-filter.js"
 import {
@@ -424,6 +426,8 @@ export interface ContactFilter {
   email?: string
   /** A part of their phone, digits only compared. */
   phone?: string
+  kind?: ContactKind
+  notKinds?: ContactKind[]
 }
 
 const DIGITS = (column: string) =>
@@ -449,6 +453,22 @@ const unrecordedDialog = (column: SQL, partnerId: SQL = sql`${identities.externa
         AND d.external_id = ${partnerId} AND d.kind = 'dialog'
         AND NOT EXISTS (SELECT 1 FROM chat_members dm WHERE dm.chat_id = d.id)`
 
+/**
+ * One kind per contact, first match wins. The dialog's marks count besides `identities.bot`: an import saves the chat
+ * before any message, so nothing marks a bot's identity then. The people list's `automated` (a bot fact, a name such
+ * as "Notifications") stands for a bot where the chat carries no mark.
+ */
+const contactKind = sql`(SELECT CASE
+    WHEN peer = 'service' THEN 'service'
+    WHEN ${identities.bot} = 1 OR peer = 'bot' OR worked = 'automated' THEN 'bot'
+    WHEN worked = 'organization' THEN 'organization'
+    ELSE 'person' END
+  FROM (SELECT (SELECT ${sql.raw(PEER_KIND)} FROM chats c WHERE c.account_id = ${accountIdentities.accountId}
+                  AND c.external_id = ${identities.externalId} AND c.kind = 'dialog'
+                  AND NOT EXISTS (SELECT 1 FROM chat_members cm WHERE cm.chat_id = c.id)) AS peer,
+               (SELECT p.kind FROM identity_links l JOIN persons p ON p.id = l.person_id
+                WHERE l.identity_id = ${identities.id}) AS worked))`
+
 // The CROSS JOINs keep chat_members first, and the unary plus keeps aliases on their aliasable index: SQLite led by
 // the account's index otherwise and read every chat or alias of the account for each contact (16.8 s on 22,000
 // contacts and 3,000 chats, 12 ms after).
@@ -456,7 +476,7 @@ const contactsWhere = (
   database: CacheDatabase,
   accountKey: number,
   key: AccountKey,
-  { query, notes, email, phone }: ContactFilter,
+  { query, notes, email, phone, kind, notKinds }: ContactFilter,
 ) => {
   const digits = phone?.replace(/\D/gu, "")
   if (phone !== undefined && !digits)
@@ -478,6 +498,10 @@ const contactsWhere = (
                  WHERE ${chatMembers.identityId} = ${identities.id} AND ${chats.accountId} = ${accountIdentities.accountId}
                    AND ${chats.kind} = 'dialog')
          OR EXISTS (${unrecordedDialog(sql`1`)}))`,
+    kind === undefined ? undefined : sql`${contactKind} = ${kind}`,
+    notKinds === undefined || notKinds.length === 0
+      ? undefined
+      : sql`${contactKind} NOT IN (SELECT value FROM json_each(${JSON.stringify(notKinds)}))`,
     text === undefined
       ? undefined
       : isShortQuery(text)
@@ -557,6 +581,17 @@ export const countContacts = (
       .innerJoin(identities, eq(identities.id, accountIdentities.identityId))
       .where(contactsWhere(database, accountKey, key, filter))
       .get()?.n,
+  )
+
+export const contactAliases = ({ orm }: StoreContext, accountKey: number): Map<Id, string> =>
+  new Map(
+    orm
+      .select({ id: identities.externalId, alias: aliases.name })
+      .from(aliases)
+      .innerJoin(identities, eq(identities.id, aliases.aliasableId))
+      .where(and(eq(aliases.aliasableType, "identity"), eq(aliases.display, 1), eq(aliases.accountId, accountKey)))
+      .all()
+      .map(({ id, alias }) => [id, alias] as const),
   )
 
 export const refreshRecency = ({ orm }: StoreContext, accountKey: number): void => {

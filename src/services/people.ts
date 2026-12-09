@@ -2,6 +2,7 @@ import { CliError } from "@wirecat/cli-base"
 import { type Predicate, queryError } from "@wirecat/cli-base/query"
 import { displayName } from "../domain/display-names.js"
 import type { Chat, Contact, Id, Member, Page, PersonCard, PersonProfile, PhoneBookEntry } from "../domain/models.js"
+import { CONTACT_KINDS, type ContactKind } from "../domain/person-kinds.js"
 import { isCliFailure } from "../errors/failures.js"
 import { capability } from "../ports/messenger.js"
 import { pickPerson } from "../resolve.js"
@@ -35,23 +36,38 @@ export interface ContactSync {
 
 /**
  * A contact is somebody this account has a one-to-one chat with — a query over the chat list, never
- * a flag somebody maintains. Where the store holds who is in each one-to-one
- * chat, it answers; otherwise the dialogs themselves do, offline from the stored chats.
+ * a flag somebody maintains. Online: the messenger's dialogs with the stored aliases; a `name:`, `notes:`, `email:`
+ * or `phone:` query asks the store. Offline: the stored contacts, else the stored dialogs.
  */
+export interface ContactQuery {
+  order: "recent" | "name"
+  name?: Predicate
+  notes?: Predicate
+  email?: Predicate
+  phone?: Predicate
+  kind?: Predicate
+  notKinds?: Predicate[]
+}
+
+const contactKindOf = (term: Predicate): ContactKind => {
+  const kind = term.value.toLowerCase()
+  if ((CONTACT_KINDS as readonly string[]).includes(kind)) return kind as ContactKind
+  return queryError(
+    "query.unknown-value",
+    term.span,
+    `kind: is one of ${CONTACT_KINDS.join(", ")}, got "${term.value}"`,
+    { command: "contacts list" },
+    { supported: [...CONTACT_KINDS] },
+  )
+}
+
 export interface PeopleService {
   /**
    * `name` matches the name, the local alias or the @username, as the store searches them; `notes` the owner's
-   * private notes. Both are answered only from the contacts the store keeps: never filtered in memory.
+   * private notes; `kind` what the contact is, `notKinds` what it is not. All are answered only from the contacts the
+   * store keeps: never filtered in memory.
    */
-  list(
-    options: {
-      order: "recent" | "name"
-      name?: Predicate
-      notes?: Predicate
-      email?: Predicate
-      phone?: Predicate
-    } & PageWindow,
-  ): Promise<Page<Contact>>
+  list(options: ContactQuery & PageWindow): Promise<Page<Contact>>
   show(person: string, options?: { notes?: boolean }): Promise<PersonCard>
   /**
    * What the messenger says about them, and their stored activity in each shared chat. `known`: their card, already
@@ -148,21 +164,30 @@ export const peopleService = (deps: ServiceDeps): PeopleService => {
         ? undefined
         : (await capability(await deps.connection(), "chats", "list chats")({ offset: 0 })).items
       const held = stored ? { store: await deps.store(), account: await deps.account() } : await storeIfOpen(deps)
-      if (held && (await held.store.people.countContacts(held.account)) > 0)
+      const terms = [
+        options.name,
+        options.notes,
+        options.email,
+        options.phone,
+        options.kind,
+        ...(options.notKinds ?? []),
+      ].filter((term) => term !== undefined)
+      // Online the store answers only a query: it may hold just the chats read so far, not the messenger's whole list.
+      if (held && (stored || terms.length > 0) && (await held.store.people.countContacts(held.account)) > 0)
         return storedContacts(held.store, held.account, options)
-      for (const term of [options.name, options.notes, options.email, options.phone])
-        if (term)
-          queryError(
-            "query.unsupported-field",
-            term.span,
-            `${term.field}: reads the contacts kept in the local store, and it keeps none yet; \`contacts sync\` fills it`,
-            { command: "contacts list" },
-            { supported: [] },
-          )
+      for (const term of terms)
+        queryError(
+          "query.unsupported-field",
+          term.span,
+          `${term.field}: reads the contacts kept in the local store, and it keeps none yet; \`contacts sync\` fills it`,
+          { command: "contacts list" },
+          { supported: [] },
+        )
       return contactsIn(
         chats ?? (await (await deps.store()).chats.chats(await deps.account(), {})).items,
         options,
         deps.messenger.partnerOf,
+        held && (await held.store.people.contactAliases(held.account)),
       )
     },
 
@@ -410,21 +435,7 @@ export const phoneOf = (typed: string): string => {
 const storedContacts = async (
   store: MessageStore,
   account: AccountKey,
-  {
-    order,
-    name,
-    notes,
-    email,
-    phone,
-    limit,
-    offset,
-  }: {
-    order: "recent" | "name"
-    name?: Predicate
-    notes?: Predicate
-    email?: Predicate
-    phone?: Predicate
-  } & PageWindow,
+  { order, name, notes, email, phone, kind, notKinds, limit, offset }: ContactQuery & PageWindow,
 ): Promise<Page<Contact>> => {
   // Chats saved since the last refresh may have moved someone up; the order is worked out again here.
   if (order === "recent") await store.people.refreshRecency(account)
@@ -434,6 +445,8 @@ const storedContacts = async (
     ...(notes ? { notes: notes.value.replace(/^\*+|\*+$/g, "") } : {}),
     ...(email ? { email: email.value.replace(/^\*+|\*+$/g, "") } : {}),
     ...(phone ? { phone: phone.value.replace(/^\*+|\*+$/g, "") } : {}),
+    ...(kind ? { kind: contactKindOf(kind) } : {}),
+    ...(notKinds?.length ? { notKinds: notKinds.map(contactKindOf) } : {}),
   }
   return store.people.contacts(account, {
     order,
@@ -460,12 +473,15 @@ const contactsIn = (
   chats: readonly Chat[],
   { order, limit, offset }: { order: "recent" | "name" } & PageWindow,
   partnerOf?: (chat: Chat) => Id | undefined,
+  aliases?: ReadonlyMap<Id, string>,
 ): Page<Contact> => {
   const people = chats
     .filter((chat) => chat.kind === "dialog")
     .flatMap((chat) => {
       const id = partnerOf ? partnerOf(chat) : chat.id
-      return id === undefined ? [] : [{ ...toContact(chat), id }]
+      if (id === undefined) return []
+      const alias = aliases?.get(id)
+      return [{ ...toContact(chat), id, ...(alias ? { alias, displayName: alias } : {}) }]
     })
     .sort(order === "name" ? byName : byRecency)
   const end = limit === undefined ? people.length : offset + limit
@@ -481,7 +497,7 @@ const toContact = (chat: Chat): Contact => ({
 })
 
 const byRecency = (a: Contact, b: Contact) => (b.lastMessagedAt ?? "").localeCompare(a.lastMessagedAt ?? "")
-const byName = (a: Contact, b: Contact) => (a.name ?? "").localeCompare(b.name ?? "")
+const byName = (a: Contact, b: Contact) => (a.displayName ?? a.name ?? "").localeCompare(b.displayName ?? b.name ?? "")
 
 /** `--hide-phone`: the answer without the number, for output that will be pasted somewhere. @experimental */
 export const withoutPhone = <T extends { phone?: string | null }>(answer: T): T => {
