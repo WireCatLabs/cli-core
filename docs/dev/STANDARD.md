@@ -1057,7 +1057,7 @@ its meaning, and this table is regenerated from it. **Bold** marks a clash still
 | `--allow-chats` | `<ids>` | replace allowed chat ids, comma-separated; empty clears |  | `replies audience`, `replies edit` |
 | `--allow-dangerous` |  | go ahead without the question an ask level puts before a deletion |  | `bot chats moderate` (planned), `bot messages delete` (planned), `chats clear` (planned), `chats delete` (planned), `chats moderate`, `messages delete`, `messages scheduled cancel`, `schedule agent` (planned), `store clear` |
 | `--allow-people` | `<ids>` | replace allowed sender ids, comma-separated; empty clears |  | `replies audience`, `replies edit` |
-| `--allow-writes` |  | acknowledge that the profile offers writing tools when installing local MCP |  | `mcp add` |
+| `--allow-writes` |  | not needed any more: mcp add installs a profile that may write without it, and says how many tools may write |  | `mcp add` |
 | `--analysis-provider` | `<provider>` | analysis: agent, openai or anthropic |  | `conversations links rebuild` |
 | `--analyze` |  | link conversation batches using the configured analysis provider, with remembered chat/provider consent |  | `conversations links rebuild` |
 | `--anonymous` |  | nobody sees who voted for what |  | `polls create` (max, tg only) |
