@@ -145,6 +145,33 @@ describe("write", () => {
     expect(lines[1]).toMatch(/^lock \d+ ms rollback, waited \d+ ms, \d+\.\d ms after the last commit: /)
   })
 
+  it("times the automatic checkpoint apart from the lock, since SQLite runs it after the lock is released", async () => {
+    const database = await fresh()
+    const printed = vi.spyOn(process.stderr, "write").mockImplementation(() => true)
+    vi.stubEnv("WIRECAT_LOCK_SLOW_MS", "0")
+    database.exec("PRAGMA wal_autocheckpoint = 2")
+
+    write(database, () => saveMessage(database))
+
+    const line = printed.mock.calls.map(([text]) => String(text)).find((text) => text.startsWith("lock "))
+    expect(line).toMatch(/ commit \d+ ms, checkpoint after the lock \d+ ms, waited /)
+    const wal = database.prepare("PRAGMA wal_checkpoint(NOOP)").get()
+    expect(wal?.checkpointed).toBe(wal?.log)
+    expect(database.prepare("PRAGMA wal_autocheckpoint").get()?.wal_autocheckpoint).toBe(2)
+  })
+
+  it("puts the automatic checkpoint back when the commit fails", async () => {
+    const database = await fresh()
+    vi.stubEnv("WIRECAT_LOCK_SLOW_MS", "0")
+    vi.spyOn(process.stderr, "write").mockImplementation(() => true)
+    database.exec(`PRAGMA wal_autocheckpoint = 2; CREATE TABLE parents (id INTEGER PRIMARY KEY);
+      CREATE TABLE children (parent INTEGER REFERENCES parents (id) DEFERRABLE INITIALLY DEFERRED)`)
+
+    expect(() => write(database, () => database.exec("INSERT INTO children VALUES (1)"))).toThrow("FOREIGN KEY")
+
+    expect(database.prepare("PRAGMA wal_autocheckpoint").get()?.wal_autocheckpoint).toBe(2)
+  })
+
   it("prints nothing without `WIRECAT_LOCK_SLOW_MS`, or for a write shorter than it", async () => {
     const database = await fresh()
     const printed = vi.spyOn(process.stderr, "write").mockImplementation(() => true)
