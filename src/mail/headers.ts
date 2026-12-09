@@ -23,6 +23,8 @@ export interface MailHeaders {
   subject?: string
   /** To and Cc addresses, lower case. */
   to: string[]
+  /** The Cc addresses among `to`; absent when there are none or the listing did not tell them apart. */
+  cc?: string[]
   listId?: string
   /** List-Id, List-Unsubscribe or `Precedence: bulk|list|junk`: mail sent to many, not written to one. */
   bulk: boolean
@@ -171,6 +173,7 @@ export const headersOf = (text: string): MailHeaders => {
   const listId = listIdOf(field(unfolded, "List-Id"))
   const [replyTo] = addressesOf(field(unfolded, "Reply-To"))
   const auth = authOf(unfolded)
+  const cc = addressesOf(field(unfolded, "Cc"))
   const bulk =
     Boolean(listId) ||
     field(unfolded, "List-Unsubscribe") !== undefined ||
@@ -179,7 +182,8 @@ export const headersOf = (text: string): MailHeaders => {
     ...(from === undefined ? {} : { from }),
     ...(fromName ? { fromName } : {}),
     ...(subject === undefined ? {} : { subject: decodeWords(subject).trim() }),
-    to: [...addressesOf(field(unfolded, "To")), ...addressesOf(field(unfolded, "Cc"))],
+    to: [...addressesOf(field(unfolded, "To")), ...cc],
+    ...(cc.length ? { cc } : {}),
     ...(listId ? { listId } : {}),
     bulk,
     ...(replyTo === undefined ? {} : { replyTo }),

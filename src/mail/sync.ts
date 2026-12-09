@@ -2,7 +2,7 @@ import { setTimeout } from "node:timers/promises"
 import { CliError } from "@wirecat/cli-base"
 import { importEngine } from "../attachments/extract.js"
 import { syncExpects, syncSaved } from "../runs/sync-progress.js"
-import type { EmailLocationInput, FolderEmail, MessageStore, ThreadSave } from "../store/index.js"
+import type { EmailAddress, EmailLocationInput, FolderEmail, MessageStore, ThreadSave } from "../store/index.js"
 import { isBusy } from "../store/sqlite/transaction.js"
 import { mailAccountKey } from "./account-key.js"
 import { DEFAULT_ATTACHMENT_POLICY, FETCH_CHUNK, MAX_ATTACHMENT_CHARS, readAttachments } from "./attachments.js"
@@ -11,7 +11,7 @@ import { parsedEmail } from "./email-input.js"
 import { factsOf } from "./facts.js"
 import { GMAIL_ALL_MAIL, mailFolders, sentFolder } from "./folders.js"
 import { dropMissing, tooManyGone } from "./gone.js"
-import { mailHeadersOf } from "./headers.js"
+import { type MailHeaders, mailHeadersOf } from "./headers.js"
 import { flagsToRefresh, proveByLocation } from "./locations.js"
 import { mboxRounds } from "./mbox-rounds.js"
 import { saveMeetingNotes } from "./meeting-notes.js"
@@ -69,6 +69,14 @@ const LIST_SLICE = 200
 export const MBOX_ROUND = 200
 const STORE_BUSY_TRIES = 5
 const STORE_BUSY_WAIT_MS = 2_000
+
+/** An envelope's To and Cc from the listing, so "the owner wrote to them" holds for mail kept without its text. */
+const recipientsOf = (headers: MailHeaders | undefined): { to?: EmailAddress[]; cc?: EmailAddress[] } => {
+  if (headers === undefined || headers.to.length === 0) return {}
+  const cc = new Set(headers.cc ?? [])
+  const named = (addresses: Iterable<string>) => [...addresses].map((address) => ({ address, name: null }))
+  return { to: named(headers.to.filter((address) => !cc.has(address))), ...(cc.size ? { cc: named(cc) } : {}) }
+}
 
 export const syncMail = async (
   source: MailSource,
@@ -818,6 +826,7 @@ const syncRound = async (
           // Subject and text stay out of the columns search reads, so recorded mail is never a search hit.
           subject: null,
           from: headers?.from === undefined ? null : { address: headers.from, name: headers.fromName ?? null },
+          ...recipientsOf(headers),
           sentAt: Date.parse(item.receivedAt),
           receivedAt: Date.parse(item.receivedAt),
           bodyText: null,

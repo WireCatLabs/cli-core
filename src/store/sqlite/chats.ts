@@ -252,6 +252,31 @@ export const upsertChat = (context: StoreContext, accountKey: number, chat: Chat
     .run()
   if (chat.kind === "dialog" && metadataObject(metadata).isBot === true)
     markDialogBot(database, accountKey, chat.id, now())
+  if (chat.kind === "dialog" && chat.partnerId) writePartner(context, accountKey, chat.id, chat.partnerId)
+}
+
+const writePartner = (context: StoreContext, accountKey: number, chatId: Id, partnerId: Id): void => {
+  const { database } = context
+  const account = database.prepare("SELECT provider, external_id FROM accounts WHERE id = ?").get(accountKey)
+  // A dialog with oneself names the owner as its partner, under a bare id where the account's is team-scoped (Slack).
+  const own = String(account?.external_id)
+  if (own === partnerId || own.endsWith(`:${partnerId}`)) return
+  const provider = String(account?.provider)
+  const known = database
+    .prepare("SELECT id FROM identities WHERE provider = ? AND external_id = ?")
+    .get(provider, partnerId)
+  const owner =
+    known &&
+    database
+      .prepare(
+        "SELECT 1 FROM identity_links l JOIN persons p ON p.id = l.person_id WHERE l.identity_id = ? AND p.owner = 1 " +
+          "UNION ALL SELECT 1 FROM messages m CROSS JOIN chats c ON c.id = m.chat_id " +
+          "WHERE m.sender_identity_id = ? AND m.outgoing = 1 AND c.account_id = ? LIMIT 1",
+      )
+      .get(Number(known.id), Number(known.id), accountKey)
+  if (owner) return
+  const partner = identityPk(context, accountKey, provider, partnerId, null)
+  replaceMembers(context, chatPkFor(context, accountKey, chatId), [partner], context.now())
 }
 
 /**

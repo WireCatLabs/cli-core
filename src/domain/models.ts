@@ -43,6 +43,12 @@ export interface Chat {
   title: string | null
   kind: ChatKind
   /**
+   * A dialog's other person, where the dialog's id is not theirs (MAX, Slack's `D…` against `U…`). Saving a dialog with
+   * it records that person, and only them, as its member: the owner in a dialog's members is a contact of their own.
+   * Absent keeps the stored members.
+   */
+  partnerId?: Id
+  /**
    * `null` means the provider did not say, which is not the same as zero. A save that does not know it leaves it
    * out.
    */

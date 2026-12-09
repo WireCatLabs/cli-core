@@ -349,6 +349,7 @@ export const MANIFEST: ManifestEntry[] = [
   { name: "20261205020756_version-90-record-units", version: 90, minCompatible: 79 },
   { name: "20261209092756_version-91-vector-redo-model", version: 91, minCompatible: 79 },
   { name: "20261209092759_version-91-vector-redo-model-triggers", version: 91, minCompatible: 79 },
+  { name: "20261209212814_version-92-dialog-partner-kind", version: 92, minCompatible: 79 },
 ]
 
 export const generatedMigrations = (

@@ -142,14 +142,19 @@ export const calendarCursorKey = (calendarId: number) => `calendar:${calendarId}
 
 const addressOf = (email: string) => email.trim().toLowerCase()
 
-/** The `email` contact of an address: the same one mail uses, made when missing; it gets a name only when new. */
-const contactOf = (context: StoreContext, email: string, name: string | null | undefined): number | null => {
+/**
+ * The `email` contact of an address: the same one mail uses, made when missing; it gets a name only when new. The
+ * calendar's account has seen them, as mail's has seen its correspondents, so `from:` and the account's people find them.
+ */
+const contactOf = (context: StoreContext, account: number | null, email: string, name?: string | null) => {
   const address = addressOf(email)
   if (!/^[^\s@]+@[^\s@]+$/u.test(address)) return null
-  const found = context.database
-    .prepare("SELECT id FROM identities WHERE provider = 'email' AND external_id = ?")
-    .get(address)
-  return found ? Number(found.id) : identityOf(context, "email", address, name ?? null)
+  const { database, now } = context
+  const found = database.prepare("SELECT id FROM identities WHERE provider = 'email' AND external_id = ?").get(address)
+  const id = found ? Number(found.id) : identityOf(context, "email", address, name ?? null)
+  const seen = "INSERT INTO account_identities (account_id, identity_id, created_at, updated_at) VALUES (?, ?, ?, ?)"
+  if (account !== null) database.prepare(`${seen} ON CONFLICT DO NOTHING`).run(account, id, now(), now())
+  return id
 }
 
 const logLink = (database: CacheDatabase, { type, id, entity, from, to, method, author, now }: LinkEvent): void => {
@@ -364,7 +369,7 @@ export const calendarWritesOver = (context: StoreContext) => {
         .run(str(preferred.title), str(preferred.recurrence), now, seriesId)
   }
 
-  const saveParticipants = (entryId: number, participants: EntryParticipantInput[], now: number) => {
+  const saveParticipants = (accountId: number, entryId: number, participants: EntryParticipantInput[], now: number) => {
     const kept = new Set<string>()
     const upsert = database.prepare(
       `INSERT INTO calendar_entry_participants (entry_id, identity_id, email, name, response, optional, organizer, self,
@@ -379,7 +384,7 @@ export const calendarWritesOver = (context: StoreContext) => {
       kept.add(email)
       upsert.run(
         entryId,
-        one.resource ? null : contactOf(context, email, one.name),
+        one.resource ? null : contactOf(context, one.self ? null : accountId, email, one.name),
         email,
         one.name ?? null,
         one.response ?? null,
@@ -467,6 +472,8 @@ export const calendarWritesOver = (context: StoreContext) => {
             .get(calendarId, input.seriesExternalId)
         : undefined
     const seriesEntryId = series ? Number(series.id) : null
+    const accountId = Number(calendarRow(calendarId).account_id)
+    const ownOrganizer = input.participants?.some((one) => one.self && one.email === input.organizer?.email)
     const joinUrl = joinUrlWithoutQuery(input.joinUrl)
     const values = {
       kind: input.kind,
@@ -492,7 +499,9 @@ export const calendarWritesOver = (context: StoreContext) => {
       transparency: input.transparency ?? null,
       visibility: input.visibility ?? null,
       own_response: input.ownResponse ?? null,
-      organizer_identity_id: input.organizer ? contactOf(context, input.organizer.email, input.organizer.name) : null,
+      organizer_identity_id: input.organizer
+        ? contactOf(context, ownOrganizer ? null : accountId, input.organizer.email, input.organizer.name)
+        : null,
       join_url: joinUrl,
       join_key: joinUrl ? (joinKeyOf(joinUrl) ?? "") : null,
       conference: input.conference ?? null,
@@ -545,7 +554,7 @@ export const calendarWritesOver = (context: StoreContext) => {
           .get(calendarId, ...(Object.values(values) as (string | number | null)[]), now, now)?.id,
       )
     }
-    if (input.participants) saveParticipants(id, input.participants, now)
+    if (input.participants) saveParticipants(accountId, id, input.participants, now)
     if (input.attachments) saveAttachments(id, input.attachments, now)
     if (input.kind === "series")
       database

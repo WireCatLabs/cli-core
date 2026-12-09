@@ -18,6 +18,7 @@ export interface RollbackDatabase {
 
 // What a migration created that replaying it would create again; a migration that only updates rows needs nothing.
 const UNDO: Record<number, string | ((database: RollbackDatabase) => void)> = {
+  92: "DROP TRIGGER person_kind_dialog_partner_ai; DROP TRIGGER person_kind_dialog_partner_au;",
   91: (database) => withoutVersion91(database),
   83: [
     ...["repository", "revision", "change", "review", "comment", "release"].flatMap((noun) => [

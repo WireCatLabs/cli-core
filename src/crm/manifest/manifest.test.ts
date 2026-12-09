@@ -193,6 +193,7 @@ const MANIFEST: CrmManifest = {
       map: {
         externalId: "id",
         name: { first: ["properties.name", "properties.domain"] },
+        website: "properties.domain",
         phones: { all: ["properties.phone"] },
         assignee: "properties.hubspot_owner_id",
         createdAt: "properties.createdate",
@@ -624,6 +625,7 @@ describe("crmSourceFromManifest", () => {
     })
     const companies = (await all(source, "organization")) as CrmOrganization[]
     expect(companies.map(({ name }) => name)).toEqual(["Acme", "beta.test", "Gamma"])
+    expect(companies.map(({ website }) => website)).toEqual(["acme.test", "beta.test", null])
     expect(companies[0]?.metadata).toEqual({ tier: { label: "Tier", value: "gold" } })
     const [kitchen, office] = (await all(source, "deal")) as CrmItem[]
     expect(kitchen).toMatchObject({

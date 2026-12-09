@@ -34,18 +34,35 @@ const GROUP_SIZE =
  * per identity through `messages_by_sender_identity_id_outgoing_chat_id`, which holds every column the tie reads, so
  * no message row is read; for everyone, one pass over the messages, which is faster.
  */
-const chatPeople = (where: string, few: boolean): string => {
+const chatPeople = (where: string, few: boolean, partner = false): string => {
   const members = `SELECT m.identity_id FROM chats c JOIN chat_members m ON m.chat_id = c.id WHERE ${where}`
   if (few)
     return (
       `(l.identity_id IN (${members}) OR EXISTS (SELECT 1 FROM messages s JOIN chats c ON c.id = s.chat_id ` +
-      `WHERE s.sender_identity_id = l.identity_id AND s.outgoing IS NOT 1 AND ${where}))`
+      `WHERE s.sender_identity_id = l.identity_id AND s.outgoing IS NOT 1 AND ${where})` +
+      (partner
+        ? " OR EXISTS (SELECT 1 FROM identities pi JOIN accounts a ON a.provider = pi.provider JOIN chats c " +
+          `ON c.account_id = a.id AND c.external_id = pi.external_id WHERE pi.id = l.identity_id AND ${where} ` +
+          `AND ${MEMBERLESS})`
+        : "") +
+      ")"
     )
   return (
     `l.identity_id IN (${members} UNION SELECT s.sender_identity_id FROM chats c JOIN messages s ON s.chat_id = c.id ` +
-    `WHERE ${where} AND s.sender_identity_id IS NOT NULL AND s.outgoing IS NOT 1)`
+    `WHERE ${where} AND s.sender_identity_id IS NOT NULL AND s.outgoing IS NOT 1` +
+    (partner
+      ? " UNION SELECT pi.id FROM chats c JOIN accounts a ON a.id = c.account_id JOIN identities pi " +
+        `ON pi.provider = a.provider AND pi.external_id = c.external_id WHERE ${where} AND ${MEMBERLESS}`
+      : "") +
+    ")"
   )
 }
+
+/**
+ * A dialog that records no members is named by its partner's id, as Telegram's are: the partner the owner only wrote
+ * to is in no member list and sent nothing.
+ */
+const MEMBERLESS = "NOT EXISTS (SELECT 1 FROM chat_members dm WHERE dm.chat_id = c.id)"
 
 const among = (identities: string): string => `l.identity_id IN (${identities})`
 
@@ -100,7 +117,7 @@ const crmTie = (crm: string[]): string => {
 const tieIdentities = (few: boolean): Record<PersonTie, string> => {
   const crm = crmProviders()
   return {
-    chat: chatPeople(DIALOG_TIES, few),
+    chat: chatPeople(DIALOG_TIES, few, true),
     "small-group": chatPeople(`c.kind = 'group' AND ${GROUP_SIZE} <= ${SMALL_GROUP_MEMBERS}`, few),
     // NEED-2342 A: the owner wrote to them; mail they sent, a newsletter included, is no tie.
     mail: among(
