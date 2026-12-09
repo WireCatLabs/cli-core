@@ -28,7 +28,7 @@ import type { AccountKey } from "../store/types.js"
 import { readConfigFile, withoutPath } from "./config-issues.js"
 import { type BaseEnvironment, baseContext, environmentOf } from "./context.js"
 import { honoursDryRun } from "./dry-run-guard.js"
-import { destroysLocalData, logsInOrOut, REMOTE_WRITE } from "./effects.js"
+import { destroysLocalDataWith, logsInOrOut, REMOTE_WRITE } from "./effects.js"
 import { itemOf, renderAnswer } from "./envelope.js"
 import { accountFileFor, recalledAccount } from "./messenger/accounts.js"
 import { answerOf } from "./messenger/ask.js"
@@ -245,7 +245,7 @@ const accountRemoveCommandDefinition = (
   removal: AccountRemoval,
   options: AccountRemoveOptions = {},
 ): Command =>
-  destroysLocalData(
+  destroysLocalDataWith(
     logsInOrOut(
       annotate(new Command("remove"), {
         effects: options.effects ?? REMOTE_WRITE,
@@ -257,7 +257,7 @@ const accountRemoveCommandDefinition = (
         ],
       }),
     ),
-    { when: "deleteData" },
+    "deleteData",
   )
     .summary("sign this profile out and forget it, keeping or deleting its data")
     .description(

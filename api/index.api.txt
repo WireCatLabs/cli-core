@@ -4432,9 +4432,8 @@ dateWindow · const · now?: number;
 dateWindow · const · names?: [string, string];
 dateWindow · const · }) => DateWindow;
 defineSetup · const · export declare const defineSetup: (definition: SetupDefinition) => Setup;
-destroysLocalData · const · export declare const destroysLocalData: <T extends Command>(command: T, { when }?: {
-destroysLocalData · const · when?: string;
-destroysLocalData · const · }) => T;
+destroysLocalData · const · export declare const destroysLocalData: <T extends Command>(command: T) => T;
+destroysLocalDataWith · const · export declare const destroysLocalDataWith: <T extends Command>(command: T, flag: string) => T;
 doctorCommand · const · export declare const doctorCommand: (messenger: import("./index.js").Messenger) => import("commander").Command;
 e164Of · const · export declare const e164Of: (phone: string, region: string | undefined) => string | null | undefined;
 entityFields · const · export declare const entityFields: (table: Readonly<Record<string, EntityFields>>) => JsonFieldsResolver;

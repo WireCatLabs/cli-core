@@ -407,6 +407,7 @@ export {
   changesSource,
   changesSourceAt,
   destroysLocalData,
+  destroysLocalDataWith,
   destroysNothing,
   FETCH,
   fetchesOnly,
