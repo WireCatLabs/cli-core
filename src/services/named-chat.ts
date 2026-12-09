@@ -38,6 +38,7 @@ export const namedChat = async (
   messenger: Saved,
   accounts: AccountKey[] | undefined,
   words: string[],
+  timeLimitMs?: number,
 ): Promise<NamedChat | undefined> => {
   for (const word of words) {
     if (word.length < 3 || /^\p{N}+$/u.test(word)) continue
@@ -45,7 +46,7 @@ export const namedChat = async (
       store,
       account,
       // Quoted, a word is its forms without the longer words it begins: a name, not every word starting like it.
-      { text: `"${word}"`, ...(accounts ? { accounts } : {}), limit: SAMPLE },
+      { text: `"${word}"`, ...(accounts ? { accounts } : {}), ...(timeLimitMs ? { timeLimitMs } : {}), limit: SAMPLE },
       messenger,
     )
     const groups = (await store.queries.countQuery(execution, "chat")).sort((a, b) => b.count - a.count)

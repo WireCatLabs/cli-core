@@ -53,6 +53,8 @@ export interface NoteQuery {
   /** The store's stemmer, set when a leaf is stemmed. */
   stemmer?: Stemmer
   signal?: AbortSignal
+  /** Shorter than `QUERY_LIMITS.milliseconds` when the run's deadline is nearer (`laneTimeLimit`). */
+  timeLimitMs?: number
   /** `false`: a word no note holds stays as typed, with no nearest spellings, for `search all --quick`. */
   respell?: boolean
 }
@@ -176,9 +178,14 @@ export interface CorpusRow {
 }
 
 /** What one corpus is searched by; `accountIds` narrows a corpus that has accounts. */
-export type CorpusQuery = Pick<NoteQuery, "root" | "limit" | "offset" | "newest" | "stemmer" | "signal"> & {
+export type CorpusQuery = Pick<
+  NoteQuery,
+  "root" | "limit" | "offset" | "newest" | "stemmer" | "signal" | "timeLimitMs"
+> & {
   accountIds?: string[]
   ids?: number[]
+  /** When the time limit started: one search of several corpora shares it. */
+  startedAt?: number
 }
 
 const matchedRows = (context: StoreContext, query: NoteQuery): CorpusRow[] => {
@@ -189,12 +196,13 @@ const matchedRows = (context: StoreContext, query: NoteQuery): CorpusRow[] => {
   )
   const idsOf = (type: Corpus["type"]) =>
     query.refs?.flatMap((ref) => (ref.startsWith(`${type}:`) ? [Number(ref.slice(type.length + 1))] : []))
+  const startedAt = context.now()
   const lists = chosen.map((corpus) => {
     const ids = idsOf(corpus.type)
     if (ids?.length === 0) return []
     return searchCorpus(
       context,
-      { ...query, ...(query.folderIds ? { accountIds: query.folderIds } : {}), ...(ids ? { ids } : {}) },
+      { ...query, startedAt, ...(query.folderIds ? { accountIds: query.folderIds } : {}), ...(ids ? { ids } : {}) },
       corpus,
     )
   })
@@ -266,13 +274,14 @@ export const searchCorpus = (context: StoreContext, query: CorpusQuery, corpus: 
     exact: true,
     fts: match,
   })
-  const started = context.now()
+  const started = query.startedAt ?? context.now()
+  const limitMs = query.timeLimitMs ?? QUERY_LIMITS.milliseconds
   const budget: MatchBudget = { work: 0 }
   let expansions = 0
   const check = () => {
     if (query.signal?.aborted)
       throw new CliError("validation_error", "search was aborted", { reason: "query.aborted", complete: false })
-    if (context.now() - started > QUERY_LIMITS.milliseconds) outOfTime()
+    if (context.now() - started > limitMs) outOfTime(limitMs)
   }
   const tests = new Map<ResolvedPredicate, (text: string) => boolean>()
   const fragments = new Map<ResolvedPredicate, Fragment>()

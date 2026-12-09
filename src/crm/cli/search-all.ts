@@ -1,7 +1,7 @@
 import { CliError } from "@wirecat/cli-base"
 import { annotate } from "@wirecat/cli-base/commands"
 import { Command } from "commander"
-import { outputFor } from "../../cli/context.js"
+import { environmentOf, outputFor } from "../../cli/context.js"
 import { LOCAL_READ } from "../../cli/effects.js"
 import type { Body } from "../../cli/envelope.js"
 import { historySkipsOf } from "../../cli/messenger/history-gaps.js"
@@ -99,6 +99,7 @@ export const addCrmSearchAll = (
       const offset = offsetOf(opts.page, limit)
       const env = run.env ?? process.env
       const own = await viewerOf(run)
+      const deadline = environmentOf(leaf).deadline?.()
       // A profile limited on its own account reads no other copy; anyone else reads each as its owner's sign-in may.
       const alone = run.locked === true || own !== undefined
       const others = alone
@@ -136,6 +137,7 @@ export const addCrmSearchAll = (
           ...(out.has("crm_activity") ? { crmActivities: false } : {}),
           ...(opts.source === undefined ? {} : { source: opts.source }),
           ...(alone ? { scope: { crm: [run.account] } } : {}),
+          ...(deadline ? { deadline } : {}),
         },
         { app, hintCommand: commandAt(rootOf(leaf), "models download") ? app.command : null },
         undefined,

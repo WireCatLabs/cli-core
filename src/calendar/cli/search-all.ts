@@ -1,7 +1,7 @@
 import { CliError } from "@wirecat/cli-base"
 import { annotate } from "@wirecat/cli-base/commands"
 import { Command } from "commander"
-import { outputFor } from "../../cli/context.js"
+import { environmentOf, outputFor } from "../../cli/context.js"
 import { LOCAL_READ } from "../../cli/effects.js"
 import type { Body } from "../../cli/envelope.js"
 import { historySkipsOf } from "../../cli/messenger/history-gaps.js"
@@ -70,6 +70,7 @@ export const addSearchAll = (searches: Command, { within, app, zone, example }: 
         const limit = opts.limit ?? DEFAULT_LIMIT
         const offset = offsetOf(opts.page, limit)
         const env = run.env ?? process.env
+        const deadline = environmentOf(leaf).deadline?.()
         const found = await searchAll(
           store,
           run.account,
@@ -86,6 +87,7 @@ export const addSearchAll = (searches: Command, { within, app, zone, example }: 
             named: opts.only ?? [],
             ...(opts.source === undefined ? {} : { source: opts.source }),
             ...(run.locked ? { scope: { events: [run.account] } } : {}),
+            ...(deadline ? { deadline } : {}),
           },
           { app, hintCommand: commandAt(rootOf(leaf), "models download") ? app.command : null },
           undefined,

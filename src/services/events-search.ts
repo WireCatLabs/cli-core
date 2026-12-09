@@ -32,6 +32,7 @@ export interface EventsQuery {
   /** For `date:`, which reads an event's start — the zone a bare day is read in. */
   timezone?: string
   signal?: AbortSignal
+  timeLimitMs?: number
   /** How many matching events are read before grouping; for tests. */
   candidates?: number
   env?: NodeJS.ProcessEnv
@@ -203,6 +204,7 @@ export const searchEvents = async (
     newest,
     timezone,
     signal,
+    timeLimitMs,
     candidates,
     env,
     command,
@@ -248,6 +250,7 @@ export const searchEvents = async (
     ...(newest ? { newest: true } : {}),
     ...(stemmer ? { stemmer } : {}),
     ...(signal ? { signal } : {}),
+    ...(timeLimitMs === undefined ? {} : { timeLimitMs }),
     ...(candidates === undefined ? {} : { candidates }),
     ...(quick ? { respell: false } : {}),
   })
