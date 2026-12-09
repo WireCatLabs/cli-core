@@ -45,11 +45,13 @@ const fixture = (
   writeFileSync(file, JSON.stringify({ profiles: { work: { permissions: saved } } }))
   const called = vi.fn()
   const configuration = settingsFor(app, {
-    permissions: commandPermissions({
-      extra: ["api.calendar.calendarList.list", "api.calendar.events.delete"],
-      defaults: { "api.calendar.events.delete": "ask", ...defaults },
+    permissions: {
+      ...commandPermissions({
+        extra: ["api.calendar.calendarList.list", "api.calendar.events.delete"],
+        defaults: { "api.calendar.events.delete": "ask", ...defaults },
+      }),
       ...(retired ? { retired } : {}),
-    }),
+    },
   })
   const definition: ProgramDefinition = {
     app,

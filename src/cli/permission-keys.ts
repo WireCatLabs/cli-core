@@ -74,12 +74,10 @@ export const commandPermissions = ({
   extra = [],
   defaults = {},
   alsoChecks,
-  retired,
 }: Partial<CommandPermissions> = {}): CommandPermissions => ({
   keyOf,
   extra: [AUTHORITY_KEY, ...extra],
   defaults: { ...DEFAULT_PERMISSIONS, ...defaults },
-  ...(retired ? { retired } : {}),
   ...(alsoChecks ? { alsoChecks } : {}),
 })
 

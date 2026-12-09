@@ -4038,7 +4038,7 @@ checkWords · const · export declare const checkWords: <C extends string>(comma
 commandHelpMarkdown · const · export declare const commandHelpMarkdown: (root: Command, path: readonly string[]) => string[];
 commandPath · const · export declare const commandPath: (command: Command) => string;
 commandPathKey · const · export declare const commandPathKey: (path: readonly string[]) => PermissionKey | null;
-commandPermissions · const · export declare const commandPermissions: ({ keyOf, extra, defaults, alsoChecks, retired, }?: Partial<CommandPermissions>) => CommandPermissions;
+commandPermissions · const · export declare const commandPermissions: ({ keyOf, extra, defaults, alsoChecks, }?: Partial<CommandPermissions>) => CommandPermissions;
 commandRuns · const · export declare const commandRuns: (options: CommandRunOptions) => CommandRuns;
 commandWords · const · export declare const commandWords: (program: Command) => Set<string>;
 commandsCommand · const · export declare const commandsCommand: (app: import("./entry.js").AppIdentity) => import("commander").Command;
