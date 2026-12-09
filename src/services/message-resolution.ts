@@ -183,6 +183,12 @@ export const chatAmong = async (
   accounts: AccountKey[],
   reference: string,
 ): Promise<{ account: AccountKey; chatId: Id }> => {
+  // `<provider>/<account>/<chat>`, as a msg: reference holds it, names the chat in one account: a group two of the
+  // owner's accounts joined is otherwise ambiguous, and a search's own commands must not ask which one.
+  const [, provider, account, chat] = /^([^/]+)\/([^/]+)\/(.+)$/u.exec(reference) ?? []
+  const owner = accounts.find((one) => one.provider === provider && one.account === account)
+  if (owner && chat !== undefined)
+    return { account: owner, chatId: await storedChatId(messenger, chat, store, owner, { includeLeft: true }) }
   const [only] = accounts
   if (accounts.length === 1 && only)
     return { account: only, chatId: await storedChatId(messenger, reference, store, only, { includeLeft: true }) }

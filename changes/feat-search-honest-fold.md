@@ -25,6 +25,9 @@
   left the private chat that answered off the page. No hit is dropped without a count. The chat that holds the page's
   best hit shows up to `TOP_CHAT_HITS` (5): when a busy group is where the thing was discussed, three lines cut the
   answer off.
+- **`chat:` takes a chat as `<provider>/<account>/<chat>`,** the way a `msg:` reference holds it, and reads that chat
+  in that account only. A group two of the owner's accounts joined made a bare `chat:<id>` ambiguous, so the fold's
+  command names its chat this way and reads the hit's own chat, whatever `--source` the search had.
 
 ### Fixed
 

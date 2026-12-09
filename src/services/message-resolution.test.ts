@@ -28,4 +28,15 @@ describe("a --chat over several accounts", () => {
     expect(await chatAmong({}, store, [OWNER, OTHER], "Book club")).toEqual({ account: OWNER, chatId: "-2" })
     await store.close()
   })
+
+  it("takes a chat in one account by its reference key when two accounts joined it", async () => {
+    const store = await openStore({ path: join(mkdtempSync(join(tmpdir(), "resolution-")), "m.db") })
+    await store.chats.saveChats(OWNER, [group("-5", "Shared", "member"), group("-6", "Ruby/Rails / RU", "member")])
+    await store.chats.saveChats(OTHER, [group("-5", "Shared", "member")])
+
+    await expect(chatAmong({}, store, [OWNER, OTHER], "-5")).rejects.toMatchObject({ code: "validation_error" })
+    expect(await chatAmong({}, store, [OWNER, OTHER], "max/2/-5")).toEqual({ account: OTHER, chatId: "-5" })
+    expect(await chatAmong({}, store, [OWNER, OTHER], "Ruby/Rails / RU")).toEqual({ account: OWNER, chatId: "-6" })
+    await store.close()
+  })
 })
