@@ -17,7 +17,8 @@ export interface RollbackDatabase {
 }
 
 // What a migration created that replaying it would create again; a migration that only updates rows needs nothing.
-const UNDO: Record<number, string> = {
+const UNDO: Record<number, string | ((database: RollbackDatabase) => void)> = {
+  91: (database) => withoutVersion91(database),
   83: [
     ...["repository", "revision", "change", "review", "comment", "release"].flatMap((noun) => [
       `code_${noun}_words_vocab`,
@@ -372,6 +373,35 @@ const quote = (name: string) => `"${name.replaceAll('"', '""')}"`
  * Version 73 copied every base table to add AUTOINCREMENT and CHECKs. A CHECK makes SQLite refuse a `DROP COLUMN` of a
  * column it names, so the tables go back to their version 72 definitions first; the replay copies them again.
  */
+/** Each index's trigger loses its model filter, which names the column the rollback drops; a trigger without it still works. */
+const withoutVersion91 = (database: RollbackDatabase): void => {
+  const triggers = database
+    .prepare("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'vector_index_redo'")
+    .all()
+  for (const { name, sql } of triggers) {
+    database.exec(`DROP TRIGGER ${name}`)
+    database.exec(String(sql).replace(/\s+WHEN new\.model IS NULL OR new\.model = '(?:[^']|'')*'/, ""))
+  }
+  database.exec(`DROP TRIGGER vector_index_embedding_ai; DROP TRIGGER vector_index_embedding_ad;
+    DROP TRIGGER vector_index_embedding_au;
+    CREATE TRIGGER vector_index_embedding_ai AFTER INSERT ON embeddings
+      WHEN EXISTS (SELECT 1 FROM vector_indexes WHERE model = new.model) BEGIN
+      INSERT INTO vector_index_redo (chunk_id) SELECT id FROM chunks WHERE content_hash = new.content_hash;
+      DELETE FROM vector_index_redo;
+    END;
+    CREATE TRIGGER vector_index_embedding_ad AFTER DELETE ON embeddings
+      WHEN EXISTS (SELECT 1 FROM vector_indexes WHERE model = old.model) BEGIN
+      INSERT INTO vector_index_redo (chunk_id) SELECT id FROM chunks WHERE content_hash = old.content_hash;
+      DELETE FROM vector_index_redo;
+    END;
+    CREATE TRIGGER vector_index_embedding_au AFTER UPDATE OF model, content_hash, vector ON embeddings BEGIN
+      INSERT INTO vector_index_redo (chunk_id)
+        SELECT id FROM chunks WHERE content_hash = old.content_hash OR content_hash = new.content_hash;
+      DELETE FROM vector_index_redo;
+    END;
+    ALTER TABLE vector_index_redo DROP COLUMN model;`)
+}
+
 export const withoutVersion73 = (database: RollbackDatabase, only?: string[]): void => {
   const tables = Object.entries(VERSION_72).filter(([name]) => !only || only.includes(name))
   database.exec("PRAGMA foreign_keys = OFF")
@@ -420,9 +450,11 @@ export const rollBackTo = (database: RollbackDatabase, version: number): void =>
     .reverse()
     .filter(([from]) => Number(from) >= version)
   // Newest first: version 73's copies keep every index, and one on a later column would outlive the column.
-  for (const [from, sql] of undo) if (Number(from) > 73) database.exec(sql)
+  const run = (step: string | ((database: RollbackDatabase) => void)) =>
+    typeof step === "string" ? database.exec(step) : step(database)
+  for (const [from, step] of undo) if (Number(from) > 73) run(step)
   if (version <= 73 && database.prepare("SELECT 1 FROM schema_migrations WHERE version = 73").get())
     withoutVersion73(database)
-  for (const [from, sql] of undo) if (Number(from) <= 73) database.exec(sql)
+  for (const [from, step] of undo) if (Number(from) <= 73) run(step)
   database.prepare("DELETE FROM schema_migrations WHERE version >= ?").run(version)
 }

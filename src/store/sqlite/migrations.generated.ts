@@ -2536,5 +2536,22 @@ export const GENERATED: { name: string; statements: string[] }[] = [
     "statements": [
       "ALTER TABLE `records` ADD `units` text;"
     ]
+  },
+  {
+    "name": "20261209092756_version-91-vector-redo-model",
+    "statements": [
+      "ALTER TABLE `vector_index_redo` ADD `model` text;"
+    ]
+  },
+  {
+    "name": "20261209092759_version-91-vector-redo-model-triggers",
+    "statements": [
+      "-- A changed vector names its model, so only that model's index re-derives the chunk's rows (`vector-index.ts`, whose\n-- version 91 hook gives each index's trigger the filter). Chunk, message, chat and attachment changes name none and\n-- reach every model, as before. An older build's index trigger has no filter and still sees every redo.\nDROP TRIGGER vector_index_embedding_ai;",
+      "CREATE TRIGGER vector_index_embedding_ai AFTER INSERT ON embeddings\n  WHEN EXISTS (SELECT 1 FROM vector_indexes WHERE model = new.model) BEGIN\n  INSERT INTO vector_index_redo (chunk_id, model) SELECT id, new.model FROM chunks WHERE content_hash = new.content_hash;\n  DELETE FROM vector_index_redo;\nEND;",
+      "DROP TRIGGER vector_index_embedding_ad;",
+      "CREATE TRIGGER vector_index_embedding_ad AFTER DELETE ON embeddings\n  WHEN EXISTS (SELECT 1 FROM vector_indexes WHERE model = old.model) BEGIN\n  INSERT INTO vector_index_redo (chunk_id, model) SELECT id, old.model FROM chunks WHERE content_hash = old.content_hash;\n  DELETE FROM vector_index_redo;\nEND;",
+      "DROP TRIGGER vector_index_embedding_au;",
+      "CREATE TRIGGER vector_index_embedding_au AFTER UPDATE OF model, content_hash, vector ON embeddings BEGIN\n  INSERT INTO vector_index_redo (chunk_id, model)\n    SELECT id, CASE WHEN old.model = new.model THEN new.model END FROM chunks\n    WHERE content_hash = old.content_hash OR content_hash = new.content_hash;\n  DELETE FROM vector_index_redo;\nEND;"
+    ]
   }
 ]

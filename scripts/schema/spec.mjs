@@ -1133,8 +1133,13 @@ const NEW = {
     },
     {
       name: "vector_index_redo",
-      doc: "Always empty: a trigger inserts each changed chunk's id here, every model's index re-derives that chunk's row, and the same trigger empties it.",
-      cols: [c("chunk_id", "integer", { notnull: true })],
+      doc: "Always empty: a trigger inserts each changed chunk's id here, the index of each model it names re-derives that chunk's row, and the same trigger empties it.",
+      cols: [
+        c("chunk_id", "integer", { notnull: true }),
+        c("model", "text", {
+          note: "the one model whose vector changed; empty when the chunk changed, for every model",
+        }),
+      ],
     },
   ],
   tags: [

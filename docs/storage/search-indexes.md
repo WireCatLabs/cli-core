@@ -243,7 +243,9 @@ model, rowid `chunks.id`, the chunk's hash beside it. `kind` (the chunk's type) 
 compares every vector in the partition (no approximation). Triggers on every column the index derives a row from —
 `chunks`, `embeddings`, `messages` (chat, send time), `attachments` (which message), `conversations` (which chat) and
 `chats` (which account) — pass each changed chunk through `vector_index_redo`, and each model's trigger re-derives that chunk's row, in the same
-transaction as the write — whoever writes, including the schema's own delete triggers. A store that held vectors
+transaction as the write — whoever writes, including the schema's own delete triggers. A changed vector names its
+model there (store version 91), so only that model's index redoes the row; any other change names none and reaches
+every model's index. A store that held vectors
 before version 34 is filled on its first writable open, in short batches; until a model's index is `ready` its
 searches scan.
 

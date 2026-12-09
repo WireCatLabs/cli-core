@@ -3149,9 +3149,10 @@ export const vectorIndexes = sqliteTable("vector_indexes", {
   filledThrough: text("filled_through").notNull(),
 })
 
-/** Always empty: each changed chunk's id passes through it so that every model's index re-derives its row. */
+/** Always empty: each changed chunk's id passes through it, for `model`'s index or, with none, every model's. */
 export const vectorIndexRedo = sqliteTable("vector_index_redo", {
   chunkId: integer("chunk_id").notNull(),
+  model: text("model"),
 })
 
 /** One built chat's readiness for one model, counted once; triggers drop the row when what it counts changes. */

@@ -1,0 +1,1 @@
+ALTER TABLE `vector_index_redo` ADD `model` text;
