@@ -26,6 +26,7 @@ export type { CommandAvailability } from "../cli/command-availability.js"
 import { lentConnection } from "../cli/messenger/serve-relay.js"
 import type { RunOptions } from "../cli/program.js"
 import type { StdinField } from "../cli/stdin-field.js"
+import { type AppErrors, failureContext } from "../errors/reasons.js"
 import type { AgentViewOptions } from "../output-detail.js"
 import type { MessengerAdapter } from "../ports/messenger.js"
 import { newRunId } from "../runs/run.js"
@@ -43,6 +44,8 @@ export interface AgentProgram {
 /** @experimental */
 export interface AgentContext {
   profile: string
+  /** The CLI's own reasons and detail keys, so an error answers with them as the terminal's does. */
+  errors?: AppErrors
   readOnly?: boolean
   env?: NodeJS.ProcessEnv
   /** The levels in force now, this server's stricter ones included; read on every call. */
@@ -622,7 +625,7 @@ export const runCommandForAgent = async (
       )
     return { result: null }
   } catch (error) {
-    const object = errorObjectOf(error)
+    const object = errorObjectOf(error, failureContext(ctx.errors))
     const info = flatten(program.commands).find((one) => one.path.join(" ") === path.join(" "))
     return { error: info ? reworded(object, info) : object }
   }

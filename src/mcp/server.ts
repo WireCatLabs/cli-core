@@ -370,6 +370,7 @@ export const createServer = (
         new Promise<MessengerAdapter>((lend, refuse) => loan.take((adapter) => lend(watched(adapter, calls)), refuse))
       void runCommandForAgent(program, one.path, input, {
         profile: settings.profile,
+        errors: app.errors,
         readOnly: readOnlyLockOf(app, env) !== undefined,
         env,
         levels: () => {

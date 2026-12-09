@@ -229,6 +229,27 @@ describe("runCommandForAgent", () => {
     expect(open).not.toHaveBeenCalled()
   })
 
+  it("**a refusal before the run keeps its reason and key**, as the terminal's does", async () => {
+    const { program, ctx } = setup()
+
+    const answer = await runCommandForAgent(
+      program,
+      ["messages", "send"],
+      { chat: "Book", text: "x" },
+      { ...ctx, command: "tg", levels: () => ({ "messages.send": "deny" }) },
+    )
+
+    expect(answer).toMatchObject({
+      error: {
+        error: {
+          code: "permission_error",
+          reason: "permission.level",
+          details: { permission: "messages.send", sent: false },
+        },
+      },
+    })
+  })
+
   it("**the server's stricter levels reach the command's own guard**", async () => {
     const { program, ctx, connection } = setup()
 
