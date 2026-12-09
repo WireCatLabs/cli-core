@@ -231,7 +231,7 @@ export const openEmbedder = async (
   directory: string,
   options: EmbedderOptions = {},
 ): Promise<Embedder> => {
-  if (keepsOwnModels || model.gguf) return openLocalEmbedder(model, directory, options)
+  if (keepsOwnModels) return openLocalEmbedder(model, directory, options)
   const { embedWorker, viaWorker } = await import("./embed-worker.js")
   const folder = embedWorker(options.engine?.env ?? process.env)
   if (!folder) return openLocalEmbedder(model, directory, options)

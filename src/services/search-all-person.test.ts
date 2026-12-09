@@ -180,4 +180,40 @@ describe("search all's person chat on top", () => {
     const store = await seeded()
     expect(await peopleNamed(store, [account], "chat:g1 Shen cupping")).toEqual([])
   })
+
+  it("finds the person of a dialog that records no members, as `tg import` and a Telegram sync save it", async () => {
+    const telegram: AccountKey = { provider: "telegram", account: "500" }
+    const store = await openStore({ path: join(mkdtempSync(join(tmpdir(), "search-all-person-")), "store.db") })
+    live.push(store)
+    await store.people.savePeople(telegram, [
+      { id: "500", name: "Feng Haoran" },
+      { id: "800", name: "Shen Xinyi" },
+    ])
+    await store.chats.saveChats(telegram, [chat("800", "dialog", "Shen Xinyi"), chat("-1", "group", "Coffee lovers")])
+    await store.messages.saveMessages(
+      telegram,
+      "800",
+      [{ ...message("800", "1", 8, "Haoran, the Baoshan cupping is on Saturday the 10th"), senderId: "800" }],
+      { via: "import" },
+    )
+    await store.messages.saveMessages(
+      telegram,
+      "-1",
+      [1, 2, 3].map((n) => message("-1", String(n), n, `When is the coffee cupping at the shop, round ${n}?`)),
+      { via: "import" },
+    )
+    await store.searchIndex.fillSearchIndex({})
+
+    expect(await peopleNamed(store, [telegram], "when is the coffee cupping at Boss Shen's shop?")).toEqual([
+      { account: telegram, id: "800", chatId: "800", name: "Shen Xinyi" },
+    ])
+    const { items } = await searchAll(store, telegram, {
+      text: "when is the coffee cupping at Boss Shen's shop?",
+      limit: 5,
+      only: ["messages"],
+      later: false,
+      now: Date.parse("2025-06-01T00:00:00.000Z"),
+    })
+    expect(items[0]?.ref).toBe("msg:telegram/500/800/1")
+  })
 })
