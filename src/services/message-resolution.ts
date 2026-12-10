@@ -1,5 +1,6 @@
 import { CliError, singleLine } from "@wirecat/cli-base"
 import type { Chat, Id, Page, Provider } from "../domain/models.js"
+import { PROVIDERS } from "../domain/providers.js"
 import { chatReferenceOf, ensureAccount, type ProfilesOn } from "../domain/ref-arguments.js"
 import { profilesOn } from "../domain/ref-summaries.js"
 import { storeKeyOf } from "../ports/app.js"
@@ -7,7 +8,7 @@ import type { MessengerTraits } from "../ports/traits.js"
 import { chatsMatching, isId, nearest, peopleMatching, pickChat, pickPerson } from "../resolve.js"
 import { codeOf } from "../sends/guarded.js"
 import type { AccountStore } from "../store/account-store.js"
-import type { AccountKey, MessageStore } from "../store/store.js"
+import { type AccountKey, CHAT_LIST_KEY, type MessageStore } from "../store/store.js"
 import type { StoredChatFilter } from "../store/types.js"
 import { nothingStored, type ServiceDeps } from "./deps.js"
 import { MAIL } from "./search-kind.js"
@@ -176,6 +177,44 @@ const missing = (error: unknown) => {
   throw error
 }
 
+/** A name or a pattern, not an id or a `chat:`/`msg:` reference: its miss may be a chat the store has not seen yet. */
+const byTitle = (reference: string) => !isId(reference) && !/^(?:chat|msg):/iu.test(reference.trim())
+
+const utcMinute = (iso: string) => `${iso.slice(0, 16).replace("T", " ")} UTC`
+
+/**
+ * A chat named by title that no account's stored list holds, with when each list was last read in full: a chat
+ * newer than that is not in the store. Told only "no match", an agent read whole chat lists and 100-message pages by
+ * hand. Near titles are left out on purpose: a similar title is another chat, and an answer from it is wrong.
+ */
+const chatNotStored = async (
+  store: Pick<MessageStore, "sync">,
+  accounts: AccountKey[],
+  reference: string,
+): Promise<CliError> => {
+  const title = singleLine(reference.trim())
+  const messengers = accounts.filter(({ provider }) => provider !== MAIL)
+  if (!messengers.length) return new CliError("not_found", `no stored chat matches "${title}"`)
+  const lists = await Promise.all(
+    messengers.map(async (one) => {
+      const at = (await store.sync.syncState(one, CHAT_LIST_KEY))?.at
+      return `${one.provider}:${one.account} chat list ${at ? `last read in full ${utcMinute(at)}` : "never read in full"}`
+    }),
+  )
+  const quoted = `'${title.replaceAll("'", `'\\''`)}'`
+  const commands = [
+    ...new Set(messengers.map(({ provider }) => PROVIDERS.find(({ name }) => name === provider)?.command)),
+  ].filter(isText)
+  const lookup = commands.length
+    ? commands.map((command) => `\`${command} <profile> chats show ${quoted}\``).join(" or ")
+    : "the messenger's own tool"
+  return new CliError(
+    "not_found",
+    `no chat titled "${title}" in the store (${lists.join("; ")}). A chat newer than that is not in it: ` +
+      `look the title up once with ${lookup}, or sync that chat list, then search again`,
+  )
+}
+
 /** A chat as `--chat` names it, in whichever of the accounts holds it — one of them, or it is an error. */
 export const chatAmong = async (
   messenger: Saved,
@@ -190,8 +229,16 @@ export const chatAmong = async (
   if (owner && chat !== undefined)
     return { account: owner, chatId: await storedChatId(messenger, chat, store, owner, { includeLeft: true }) }
   const [only] = accounts
-  if (accounts.length === 1 && only)
-    return { account: only, chatId: await storedChatId(messenger, reference, store, only, { includeLeft: true }) }
+  if (accounts.length === 1 && only) {
+    const chatId = await storedChatId(messenger, reference, store, only, { includeLeft: true }).catch(
+      async (error: unknown) => {
+        throw codeOf(error) === "not_found" && byTitle(reference)
+          ? await chatNotStored(store, accounts, reference)
+          : error
+      },
+    )
+    return { account: only, chatId }
+  }
   const among = async (includeLeft: boolean) =>
     (
       await Promise.all(
@@ -208,7 +255,10 @@ export const chatAmong = async (
   const found = current.length > 0 ? current : await among(true)
   const [one] = found
   if (found.length === 1 && one) return { account: one.account, chatId: one.chat.id }
-  if (found.length === 0) throw new CliError("not_found", `no stored chat matches "${singleLine(reference)}"`)
+  if (found.length === 0)
+    throw byTitle(reference)
+      ? await chatNotStored(store, accounts, reference)
+      : new CliError("not_found", `no stored chat matches "${singleLine(reference)}"`)
   throw ambiguousAcross(
     reference,
     "chats",
@@ -345,7 +395,13 @@ export const chatsMatchingIn = async (
   const found = held.flatMap(({ account, chats }) =>
     chatsMatching(pattern, chats).map((chat) => ({ account, chatId: chat.id })),
   )
-  if (found.length === 0 || found.length > MOST_NAME_MATCHES) {
+  if (found.length === 0) {
+    const inside = `*${pattern.replace(/^\*+|\*+$/gu, "")}*`
+    if (pattern !== inside && held.some(({ chats }) => chatsMatching(inside, chats).length))
+      patternRefused("chat", pattern, "chat", 0, [])
+    throw await chatNotStored(store, accounts, pattern)
+  }
+  if (found.length > MOST_NAME_MATCHES) {
     const chats = held.flatMap(({ chats }) => chats)
     const near = nearest(pattern, chats, ({ title }) => [title].filter(isText))
     patternRefused(
