@@ -421,7 +421,14 @@ writes the store file directly is not stopped. `self()` must answer a numeric us
 with it fills every deal's and lead's `assignee` (a source contract case checks it). One account's copy belongs to one user: the first sync stores it as
 `crm.<provider>:<account>.self`, a sign-in of another user is refused with the setting named, and
 `settings unset` of it gives the copy to the next sign-in. `config set` of it is refused (SEC-201): only a sync
-records it, since the copy's offline readers take its rule for that user. Out of scope is a deleted mark, as for a row the CRM
+records it, since the copy's offline readers take its rule for that user.
+
+The CRM user a sync signs in as is the owner: after the users are saved, the sync links that user to the owner's
+person (`linkToOwnerByRule`), so the contacts of the owner's deals and leads have the `crm` tie. The user is `self()`,
+or `signedInUser()` for a source that has no `self()` and copies whole (Attio's token's workspace member). A person
+the owner separated from themselves is not linked again, and a re-sync makes no second merge. For a shared or a
+service sign-in the owner sets `crm.<provider>:<account>.owner-link` to `off` (owner-only, like `scope`): no sync links
+then, and a link made before stays until the owner undoes it. Out of scope is a deleted mark, as for a row the CRM
 deleted: `mine` hides those rows from lists and search, but their earlier copy stays in the store file. Deleting a
 copy touches no relationship, so the owner's confirmed links stay and return with the row. An id list that is empty
 never marks rows deleted without `--allow-deletions`, whatever the copy's size, and a pass after the adapter reported

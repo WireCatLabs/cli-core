@@ -124,3 +124,15 @@ export const linkToOwner = (context: StoreContext, ref: IdentityRef): PersonReco
   write(context.database, () => mergePerson(context, Number(found.uid), owner, { method: "manual", by: "owner" }))
   return personOf(context, ref) as PersonRecord
 }
+
+/** `PeopleStore.linkToOwnerByRule`. */
+export const linkToOwnerByRule = (context: StoreContext, ref: IdentityRef): boolean => {
+  const owner = ownerPerson(context.database).id
+  const found = personOf(context, ref)
+  if (!found) return false
+  const person = Number(found.uid)
+  if (person === owner) return true
+  if (separated(context, person, owner)) return false
+  write(context.database, () => mergePerson(context, person, owner, { method: "account", by: "rules" }))
+  return true
+}

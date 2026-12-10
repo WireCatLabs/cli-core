@@ -87,6 +87,7 @@ const CRM_SETTINGS = [
   "self",
   "stage-tasks",
   "activities",
+  "owner-link",
   ...Object.keys(CRM_FILE_LIMITS).map((name) => `files.${name}`),
 ].map((name) => `crm.<provider>:<account>.${name}`)
 
@@ -120,6 +121,8 @@ export const isOwnerOnlyStoreSetting = (setting: string): boolean => {
     name === "unassigned" ||
     name === "stage-tasks" ||
     name === "activities" ||
+    // Who the owner is: an agent must not make a colleague's deals the owner's, or the owner's someone else's.
+    name === "owner-link" ||
     // An agent must not lift the limits on what it may download.
     name?.startsWith("files.") === true
   )
@@ -394,6 +397,10 @@ const crmNote = (name: keyof typeof CRM_DEFAULTS, now: unknown): string => {
       ? "store-wide — the next sync also reads the activities and tasks on the deals and leads it keeps, from the " +
           "last 90 days on its first run; `deals show` lists them"
       : "store-wide — no activity or task is read; those already stored stay"
+  if (name === "owner-link")
+    return now === "on"
+      ? "store-wide — the next sync links the CRM user it signs in as to you, so your deals' contacts are yours"
+      : "store-wide — no sync links the CRM user it signs in as to you; a link made before stays until you unlink it"
   if (name === "stage-tasks")
     return Object.keys(now as object).length === 0
       ? "store-wide — no stage opens a task"

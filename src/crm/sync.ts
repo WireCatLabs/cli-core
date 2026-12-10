@@ -15,6 +15,7 @@ import { DEAL_KINDS, type DealKind } from "../domain/deals.js"
 import { isCliFailure } from "../errors/failures.js"
 import { syncSaved } from "../runs/sync-progress.js"
 import type { CrmContactsRemoved, CrmRelationIssue, CrmSaved, CrmSkipped } from "../store/sqlite/crm.js"
+import { crmIdentityId } from "../store/sqlite/crm-rows.js"
 import { crmSettingKey } from "../store/sqlite/crm-settings.js"
 import type { MessageStore } from "../store/store.js"
 import type { AccountKey } from "../store/types.js"
@@ -258,6 +259,8 @@ interface Run {
   context: CrmCallContext
   unlistedUsers: number
   droppedPending: number
+  /** The CRM user behind the sign-in, linked to the owner once the users are saved. */
+  signedIn: string | undefined
 }
 
 const readPipelines = async (run: Run, kind: DealKind): Promise<BudgetStop | null> => {
@@ -325,6 +328,11 @@ const readUsers = async (run: Run): Promise<BudgetStop | null> => {
   }
   noted(run, "user", await run.store.crm.saveUsers(run.account, users, departments))
   run.report.users = users.length
+  if (run.signedIn !== undefined && (await run.store.crm.ownerLinkOn(run.account)))
+    await run.store.people.linkToOwnerByRule({
+      provider: run.account.provider,
+      id: crmIdentityId(run.account, run.signedIn, "user"),
+    })
   return null
 }
 
@@ -788,6 +796,7 @@ export const syncCrm = async (
     },
     unlistedUsers: 0,
     droppedPending: 0,
+    signedIn: self ?? (await source.signedInUser?.()) ?? undefined,
   }
   const kinds = CRM_KINDS.filter((kind) => source.traits.kinds.includes(kind))
   const cursors = await Promise.all(kinds.map((kind) => store.sync.syncState(account, cursorName(kind))))

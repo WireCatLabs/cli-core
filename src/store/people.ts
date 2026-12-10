@@ -30,7 +30,7 @@ import * as identityProposals from "./sqlite/identity-proposals.js"
 import { type IdentityRekey, type IdentityRekeys, rekeyIdentities } from "./sqlite/identity-rekey.js"
 import * as identitySplits from "./sqlite/identity-split-proposals.js"
 import type { StoreContext } from "./sqlite/open.js"
-import { linkToOwner } from "./sqlite/own-identities.js"
+import { linkToOwner, linkToOwnerByRule } from "./sqlite/own-identities.js"
 import {
   countPeople,
   listPeople,
@@ -233,6 +233,11 @@ export interface PeopleStore extends AccountPeople {
   erase(person: string, by: Decider, options: { apply: boolean }): Promise<PersonErasure>
   /** The identity, and everyone linked with it, is the owner. */
   linkToOwner(identity: IdentityRef): Promise<PersonRecord>
+  /**
+   * A sync's own word that the identity is the owner, such as a CRM's signed-in user: a person the owner separated
+   * from themselves stays apart, and an identity the store lacks is left. Answers whether the owner holds it now.
+   */
+  linkToOwnerByRule(identity: IdentityRef): Promise<boolean>
   /** A person known by name only, with no identity yet: someone to assign a task to before any message names them. */
   add(input: { name: string }): Promise<PersonRecord>
   /**
@@ -447,6 +452,7 @@ export const peopleStoreOver = (context: StoreContext, keyed: AccountPeople): Pe
     markTestData: async (person, by) => write(database, () => markTestData(context, person, by)),
     erase: async (person, by, { apply }) => write(database, () => erasePerson(context, person, by, apply)),
     linkToOwner: async (identity) => linkToOwner(context, identity),
+    linkToOwnerByRule: async (identity) => linkToOwnerByRule(context, identity),
     list: async (options) => listPeople(database, options),
     counts: async (query) => countPeople(database, query),
     similar: async (name, { limit = 8 } = {}) => similarPeople(database, name, limit),
