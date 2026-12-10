@@ -4,8 +4,9 @@ import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import type { Chat, Message } from "../domain/models.js"
 import { type AccountKey, type MessageStore, openStore } from "../store/store.js"
+import type { MeaningLane } from "./messages-discovery.js"
 import { searchLucene } from "./messages-search.js"
-import { type SearchAllItem, searchAll } from "./search-all.js"
+import { type SearchAllItem, type SearchAllRecordItem, searchAll } from "./search-all.js"
 import { CHAT_HITS, pageOf, STRETCH_CHARS, STRETCH_MARGIN, TOP_CHAT_HITS, withOwnSlots } from "./search-all-page.js"
 
 const hit = (ref: string, text = "a short line"): SearchAllItem => ({
@@ -187,10 +188,50 @@ describe("search all's message lines", () => {
     expect(news.at(-1)).toMatchObject({
       moreInChat: {
         count: 6 - TOP_CHAT_HITS,
-        line: `wcat search messages 'boat deposit chat:"synthetic/500/news"' --compact`,
+        line: `wcat search all 'boat deposit chat:"synthetic/500/news"' --only messages --compact`,
       },
     })
     expect(news.slice(0, -1).every((item) => !("moreInChat" in item))).toBe(true)
+  })
+
+  it("folds a count its command lists in full, meaning's hits included, and that command folds nothing", async () => {
+    const store = await seeded()
+    await store.messages.saveMessages(account, "news", [message("news", "7", "the harbour fee is settled")], {
+      via: "history",
+    })
+    await store.searchIndex.fillSearchIndex({})
+    const news = (id: string, score: number) => ({ ...account, chatId: "news", id, score })
+    const meaning: MeaningLane = async () => ({
+      model: "e5-small",
+      // Last: the one hit that only meaning finds is the one a page break leaves behind.
+      ranked: [...[1, 2, 3, 4, 5, 6].map((id) => news(String(id), 0.9 - id / 100)), news("7", 0.8)],
+    })
+    const ask = (text: string, limit: number, offset = 0) =>
+      searchAll(
+        store,
+        account,
+        { text, limit, offset, only: ["messages"], later: false, own: false },
+        {},
+        undefined,
+        meaning,
+      )
+    const found = await ask("boat deposit", 7)
+    const shown = found.items.filter(({ ref }) => ref.includes("/news/"))
+    const fold = (shown.at(-1) as SearchAllRecordItem | undefined)?.moreInChat
+    expect(fold?.count).toBeGreaterThan(0)
+    const scoped = `boat deposit chat:"synthetic/500/news"`
+    expect(fold?.line).toContain(scoped)
+    const listed: SearchAllItem[] = []
+    for (let offset: number | undefined = 0; offset !== undefined; ) {
+      const page = await ask(scoped, TOP_CHAT_HITS + 1, offset)
+      listed.push(...page.items)
+      offset = page.nextOffset
+    }
+    expect(listed.some((item) => "moreInChat" in item)).toBe(false)
+    expect(new Set(listed.map(({ ref }) => ref))).toEqual(
+      new Set([1, 2, 3, 4, 5, 6, 7].map((id) => `msg:synthetic/500/news/${id}`)),
+    )
+    expect(listed.length).toBeGreaterThanOrEqual(shown.length + (fold?.count ?? 0))
   })
 
   it("names the folded chat with its account, so its command reads that chat when another account holds the same id", async () => {
