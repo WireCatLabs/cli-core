@@ -444,12 +444,17 @@ or commit signatures) are people too, from store version 93: each is an identity
 the user's own id, seen by that account, saved through the same path as a messenger's contacts
 (`saveAccountPeople`). A user with an address joins the mail person of that exact address. They take part in what
 they did (`involvements`): an issue's `creator`, `assignee` and `commenter` (subject `tracker_item`, the issue), and a
-change's `author`, `merger`, `reviewer` and `commenter` (subject `code_change`). They get no tie, so they stay
-strangers: off `people list` and the person lane of `search all` until something else ties them. The account's
-`contacts` list them, as it lists any identity the account has seen. A tracker or code sync links the user it signs
-in as to the owner by the same rule as a CRM's (`linkToOwnerByRule`); the mail contact that user's own address made,
-which no account has seen, does not count as another source. A store that held users or actors before version 93
-makes people of them on its first open (`source_people_to_fill`). Not yet: Jira, Notion person fields, WordPress
+change's `author`, `merger`, `reviewer` and `commenter` (subject `code_change`). Linking a user's identity, again
+too, queues its issues through JSON indexes on the creator, assignee and comment author (version 93). They get no
+tie, so they stay strangers, off the default `people list`. The person lane of `search all` reads every kind, so it
+leaves out a stranger whose identities are all tracker users or code actors, or the mail contact the user's own
+address made (`withoutSourceStrangers`); joined to a person mail or a messenger knows, they are found as that person.
+The account's `contacts` list them, as it lists any identity the account has seen. A tracker or code sync links the
+user it signs in as to the owner by the same rule as a CRM's (`linkToOwnerByRule`); the mail contact that user's own
+address made, which no account has seen, does not count as another source. A store that held users or actors before
+version 93 makes people of them on its first open (`source_people_to_fill`), then queues every issue and change of
+those accounts once and recomputes them before the open returns, so an older build writing next finds nothing queued
+(about 6 s for 2,000 users, 100,000 issues and 300,000 comments). Not yet: Jira, Notion person fields, WordPress
 authors, commit signatures, and timeline links for these rows.
 
 `crm.<provider>:<account>.stage-tasks` is the owner's one rule for the copy, not a workflow: a stage the CRM names,

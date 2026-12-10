@@ -2,6 +2,15 @@
 -- change's author, merger, reviewers and commenters take part in it (`involvement-queue.ts`). A comment, review or
 -- change comment queues the issue or change it belongs to. An update queues only when a column the arms read moved:
 -- a sync writes every column of every row it reads.
+CREATE INDEX tracker_items_by_creator ON tracker_items (account_id, json_extract(data, '$.creator'))
+  WHERE kind = 'issue';
+--> statement-breakpoint
+CREATE INDEX tracker_items_by_assignee ON tracker_items (account_id, json_extract(data, '$.assignee'))
+  WHERE kind = 'issue';
+--> statement-breakpoint
+CREATE INDEX tracker_items_by_author ON tracker_items (account_id, json_extract(data, '$.author'))
+  WHERE kind = 'comment';
+--> statement-breakpoint
 CREATE TRIGGER involvement_tracker_item_ai AFTER INSERT ON tracker_items WHEN new.kind IN ('issue', 'comment') BEGIN
   INSERT OR IGNORE INTO involvement_pending (indexable_type, id) SELECT 'tracker_item', new.id WHERE new.kind = 'issue';
   INSERT OR IGNORE INTO involvement_pending (indexable_type, id) SELECT 'tracker_item', id FROM tracker_items
@@ -93,8 +102,8 @@ END;
 --> statement-breakpoint
 DROP TRIGGER involvement_identity_link_ai;
 --> statement-breakpoint
--- A code actor's identity is found through its account's provider, so an identity of a messenger reads no code rows.
--- A tracker row names its users inside its JSON, with no index: the save that makes a user's identity queues them.
+-- A code actor's or tracker user's identity is found through its account's provider, so an identity of a messenger
+-- reads no code or tracker rows; a tracker row's people are found through the indexes above.
 CREATE TRIGGER involvement_identity_link_ai AFTER INSERT ON identity_links BEGIN
   INSERT OR IGNORE INTO involvement_pending (indexable_type, id) SELECT 'message', id FROM messages WHERE sender_identity_id = new.identity_id;
   INSERT OR IGNORE INTO involvement_pending (indexable_type, id) SELECT 'chat', chat_id FROM chat_members WHERE identity_id = new.identity_id;
@@ -116,6 +125,18 @@ CREATE TRIGGER involvement_identity_link_ai AFTER INSERT ON identity_links BEGIN
       JOIN code_identities ci ON ci.account_id = a.id AND ci.external_id = i.external_id
       JOIN code_comments cm ON cm.author_identity_id = ci.id
       WHERE i.id = new.identity_id AND cm.commentable_type = 'code_change' AND cm.commentable_id IS NOT NULL;
+  -- The unary `+` drops the column's affinity: only then does SQLite search the JSON indexes with it.
+  INSERT OR IGNORE INTO involvement_pending (indexable_type, id)
+    SELECT 'tracker_item', t.id FROM identities i JOIN accounts a ON a.provider = i.provider
+      JOIN tracker_items t ON t.account_id = a.id AND t.kind = 'issue' AND json_extract(t.data, '$.creator') = +i.external_id
+      WHERE i.id = new.identity_id
+    UNION SELECT 'tracker_item', t.id FROM identities i JOIN accounts a ON a.provider = i.provider
+      JOIN tracker_items t ON t.account_id = a.id AND t.kind = 'issue' AND json_extract(t.data, '$.assignee') = +i.external_id
+      WHERE i.id = new.identity_id
+    UNION SELECT 'tracker_item', p.id FROM identities i JOIN accounts a ON a.provider = i.provider
+      JOIN tracker_items c ON c.account_id = a.id AND c.kind = 'comment' AND json_extract(c.data, '$.author') = +i.external_id
+      JOIN tracker_items p ON p.account_id = a.id AND p.kind = 'issue' AND p.external_id = c.parent_id
+      WHERE i.id = new.identity_id;
 END;
 --> statement-breakpoint
 INSERT OR IGNORE INTO store_settings (key, value, at)

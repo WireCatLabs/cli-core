@@ -32,6 +32,7 @@ import {
   settleNewsletterBots,
 } from "./sender-bots.js"
 import { LIST_ID, type Reach, type SenderSignal, senderSignalsOf, sentMailOf } from "./sender-signals.js"
+import { SOURCE_STRANGER } from "./source-strangers.js"
 import { mergedAssignees } from "./task-board.js"
 import { hiddenTestPeople } from "./test-people.js"
 import { assertOutsideWrite, letWaitersIn, read, writeBatch } from "./transaction.js"
@@ -55,6 +56,8 @@ export interface PeopleListOptions {
   offset?: number
   /** Stops with a `timeout` once past this, checked between statements, as a search's other lanes stop. */
   timeLimitMs?: number
+  /** Leaves out the untied people known only as a tracker's users or a code source's actors. */
+  withoutSourceStrangers?: boolean
 }
 
 export interface ListedPerson {
@@ -840,7 +843,9 @@ const checked = (database: CacheDatabase, options: PeopleListOptions) => {
     throw new CliError("validation_error", `a person's kind is one of ${PERSON_KINDS.join(", ")} or all, got "${kind}"`)
   if (!PEOPLE_SORTS.includes(sort))
     throw new CliError("validation_error", `people sort by ${PEOPLE_SORTS.join(", ")}, got "${sort}"`)
-  return { kind, sort, filter: matching(database, options.query) }
+  const filter = matching(database, options.query)
+  if (options.withoutSourceStrangers) filter.sql += ` AND NOT ${SOURCE_STRANGER("p")}`
+  return { kind, sort, filter }
 }
 
 /** How many people of each kind match the query, every kind at once. */

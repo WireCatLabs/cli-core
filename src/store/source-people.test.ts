@@ -6,6 +6,7 @@ import type { CodeSource } from "../code/source.js"
 import { syncCode } from "../code/sync.js"
 import { exampleCodeRows, fakeCodeSource } from "../code/testing/index.js"
 import type { CodeRecords, CodeStream } from "../domain/code.js"
+import { searchAll } from "../services/search-all.js"
 import { seedCodeStore } from "../testing/code-store.js"
 import { syncTracker } from "../tracker/sync.js"
 import { exampleTrackerRows, fakeTrackerSource } from "../tracker/testing/index.js"
@@ -185,6 +186,62 @@ it("**a tracker or code sync links the user it signs in as to the owner**; a col
   expect(await personOf("fake-code", "user-ben")).not.toBe(owner)
 })
 
+it("keeps a tracker's or code source's stranger out of the person lane of `search all`, not a mail person", async () => {
+  const { store, personOf } = await storeAt()
+  // An address at a reserved domain marks test data, which every list hides.
+  await store.people.savePeople({ provider: "email", account: "me@zynth.org" }, [
+    { id: "zoe@zynth.org", name: "Zoe Zynthetic", email: "zoe@zynth.org" },
+  ])
+  await store.tracker.save(
+    LINEAR,
+    "user",
+    [
+      { externalId: "u-1", name: "Eve Zynthetic" },
+      { externalId: "u-2", name: "Ida Zynthetic", email: "ida@zynth.org" },
+      { externalId: "u-3", name: "Zoe Zynthetic", email: "zoe@zynth.org" },
+    ],
+    NOW,
+  )
+  await saveCode(store)
+  const people = async (text: string) =>
+    (
+      await searchAll(store, { provider: "notes", account: "internal" }, { text, limit: 20, only: ["people"] })
+    ).items.map((item) => item.ref)
+  const zoe = `person:${await personOf("email", "zoe@zynth.org")}`
+  expect(await people("Zynthetic")).toEqual([zoe])
+  expect(await people("Synthetic ana")).toEqual([])
+  expect((await store.people.list({ kind: "all", query: "Zynthetic", limit: 20 })).items).toHaveLength(3)
+})
+
+it("queues a tracker user's issues again when its identity is linked anew, as a rebuild finds them", async () => {
+  const { store, database, sameAsRebuild, personOf } = await storeAt()
+  await store.tracker.save(LINEAR, "user", [{ externalId: "u-1", name: "Ana Synthetic" }], NOW)
+  await store.tracker.save(
+    LINEAR,
+    "issue",
+    [{ externalId: "issue-1", title: "Synthetic bug", creator: "u-1", createdAt: 100 }],
+    NOW,
+  )
+  await store.tracker.save(
+    LINEAR,
+    "comment",
+    [{ externalId: "c-1", issue: "issue-1", body: "Seen it", author: "u-1", createdAt: 200 }],
+    NOW,
+  )
+  const ana = await personOf("linear", "u-1")
+  const identity = Number(
+    database.prepare("SELECT id FROM identities WHERE provider = 'linear' AND external_id = 'u-1'").get()?.id,
+  )
+  const link = database.prepare("SELECT * FROM identity_links WHERE identity_id = ?").get(identity) ?? {}
+  database.prepare("DELETE FROM identity_links WHERE identity_id = ?").run(identity)
+  expect(store.involvements.forPerson(ana)).toEqual([])
+  const columns = Object.keys(link)
+  database
+    .prepare(`INSERT INTO identity_links (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`)
+    .run(...(Object.values(link) as (string | number | null)[]))
+  expect(sameAsRebuild().map((row) => row.role)).toEqual(["commenter", "creator"])
+})
+
 it("only proposes the sign-in's user to the owner when its address is a correspondent a mailbox has seen", async () => {
   const { store, personOf } = await storeAt()
   const owner = Number((await store.people.owner())?.uid)
@@ -202,16 +259,28 @@ it("only proposes the sign-in's user to the owner when its address is a correspo
   expect(await personOf("linear", "u-9")).toBe(await personOf("email", "cleo@example.test"))
 })
 
-it("rolls version 93 back to the triggers version 92 has", async () => {
-  const triggers = (database: CacheDatabase) =>
-    database.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' ORDER BY name").all()
+it("rolls version 93 back to the triggers, indexes and settings version 92 has", async () => {
+  const schema = (database: CacheDatabase) =>
+    database
+      .prepare("SELECT type, name, sql FROM sqlite_master WHERE type IN ('trigger', 'index') ORDER BY type, name")
+      .all()
+  const settings = (database: CacheDatabase) => database.prepare("SELECT key FROM store_settings ORDER BY key").all()
   const older = await openCache(join(mkdtempSync(join(tmpdir(), "source-people-")), "store.db"))
   const rolled = await openCache(join(mkdtempSync(join(tmpdir(), "source-people-")), "store.db"))
   try {
-    migrate(older, { migrations: MIGRATIONS.filter(({ version }) => version <= 92) })
+    for (const database of [older, rolled]) {
+      migrate(database, { migrations: MIGRATIONS.filter(({ version }) => version <= 92) })
+      database.exec(
+        "INSERT INTO accounts (provider, external_id, created_at, updated_at) VALUES ('linear', 'acme', 0, 0);" +
+          "INSERT INTO tracker_items (account_id, kind, external_id, title, title_folded, normalized_text, data, " +
+          "synced_at) SELECT id, 'user', 'u-1', 'Ana', 'ana', '', '{}', 0 FROM accounts",
+      )
+    }
     migrate(rolled)
+    expect(settings(rolled)).toContainEqual({ key: "source_people_to_fill" })
     rollBackTo(rolled, 93)
-    expect(triggers(rolled)).toEqual(triggers(older))
+    expect(schema(rolled)).toEqual(schema(older))
+    expect(settings(rolled)).toEqual(settings(older))
   } finally {
     older.close()
     rolled.close()

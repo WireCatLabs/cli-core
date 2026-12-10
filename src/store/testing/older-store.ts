@@ -22,6 +22,7 @@ const UNDO: Record<number, string | ((database: RollbackDatabase) => void)> = {
     ["tracker_item", "code_change", "code_review", "code_comment"]
       .flatMap((table) => ["ai", "au", "ad"].map((when) => `DROP TRIGGER involvement_${table}_${when};`))
       .join(" ") +
+    " DROP INDEX tracker_items_by_creator; DROP INDEX tracker_items_by_assignee; DROP INDEX tracker_items_by_author;" +
     ` DROP TRIGGER involvement_account_scope; DROP TRIGGER involvement_identity_link_ai;
 CREATE TRIGGER involvement_account_scope AFTER UPDATE OF scope ON accounts WHEN old.scope IS NOT new.scope BEGIN
   INSERT OR IGNORE INTO involvement_pending (indexable_type, id) SELECT 'chat', id FROM chats WHERE account_id = new.id;

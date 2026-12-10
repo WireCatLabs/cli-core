@@ -2,9 +2,10 @@ import type { TrackerUser } from "../../domain/tracker.js"
 import type { CacheDatabase } from "../driver.js"
 import type { PersonFacts } from "../types.js"
 import { saveAccountPeople } from "./account-people.js"
+import { drainInvolvementQueue } from "./involvement-queue.js"
 import type { StoreContext } from "./open.js"
 import type { TrackerPerson } from "./tracker.js"
-import { letWaitersIn, write } from "./transaction.js"
+import { letWaitersIn, writeBatch } from "./transaction.js"
 
 /** Set by store version 93 and deleted once the tracker users and code actors stored before it are people. */
 export const SOURCE_PEOPLE_TO_FILL = "source_people_to_fill"
@@ -13,40 +14,23 @@ const trackerUserFacts = (user: TrackerUser): PersonFacts => ({
   id: user.externalId,
   name: user.name,
   username: user.handle ?? null,
+  // GitHub names an app's account `<name>[bot]`; a tracker user has no other mark of one.
+  isBot: /\[bot\]$/.test(user.handle ?? user.name),
   email: user.email ?? null,
 })
 
-const ITEMS_OF_USERS =
-  "INSERT OR IGNORE INTO involvement_pending (indexable_type, id) SELECT 'tracker_item', id FROM (" +
-  "SELECT CASE WHEN t.kind = 'issue' THEN t.id ELSE (SELECT p.id FROM tracker_items p WHERE p.account_id = " +
-  "t.account_id AND p.kind = 'issue' AND p.external_id = t.parent_id) END AS id FROM tracker_items t " +
-  "WHERE t.account_id = ? AND t.kind IN ('issue', 'comment') AND (" +
-  ["creator", "assignee", "author"]
-    .map((field) => `json_extract(t.data, '$.${field}') IN (SELECT value FROM json_each(?))`)
-    .join(" OR ") +
-  ")) WHERE id IS NOT NULL"
-
 /**
- * A tracker's users as identities its account has seen. The issues and comments that name a user new to the store are
- * queued, since they were saved when no identity stood for it; with `requeue`, those of every user given.
+ * A tracker's users as identities its account has seen. Linking one queues the issues it took part in (trigger
+ * `involvement_identity_link_ai`). Runs in the caller's write.
  */
 export const ownTrackerUsers = (
   context: StoreContext,
   accountId: number,
   provider: string,
   users: readonly TrackerUser[],
-  { requeue = false }: { requeue?: boolean } = {},
 ): void => {
   const live = users.filter((user) => user.deleted !== true)
-  if (live.length === 0) return
-  const known = context.database.prepare("SELECT 1 FROM identities WHERE provider = ? AND external_id = ?")
-  const fresh = requeue
-    ? live.map((user) => user.externalId)
-    : live.filter((user) => known.get(provider, user.externalId) === undefined).map((user) => user.externalId)
-  saveAccountPeople(context, accountId, provider, live.map(trackerUserFacts))
-  if (fresh.length === 0) return
-  const ids = JSON.stringify(fresh)
-  context.database.prepare(ITEMS_OF_USERS).run(accountId, ids, ids, ids)
+  if (live.length > 0) saveAccountPeople(context, accountId, provider, live.map(trackerUserFacts))
 }
 
 /** An account's code actors with a provider id (users and bots) that no identity stands for yet, past `after`. */
@@ -85,10 +69,14 @@ export const lastCodeIdentity = (database: CacheDatabase): number =>
 
 const BATCH = 100
 
+/** Subjects one write of the fill recomputes: a short hold of the lock while the store opens. */
+const DRAIN = 2_000
+
 /**
- * Makes people of the tracker users and code actors a store held before version 93: a short write per batch, each
- * recomputing what it queued as it commits (a batch's queue past `QUEUE_CAP` waits for the next write). A failure keeps
- * the key for the next open and only warns.
+ * Makes people of the tracker users and code actors a store held before version 93, in short writes, then queues
+ * every issue and change of those accounts once and recomputes them all before the open returns: an older build
+ * that writes next would drop the rows of a subject still queued, and never make them again. A failure keeps the key
+ * for the next open, which starts over, and only warns.
  */
 export const fillSourcePeople = (context: StoreContext, warn: (line: string) => void): number => {
   const { database } = context
@@ -97,25 +85,31 @@ export const fillSourcePeople = (context: StoreContext, warn: (line: string) => 
   try {
     const trackers = database
       .prepare(
-        "SELECT DISTINCT a.id, a.provider FROM accounts a JOIN tracker_items t ON t.account_id = a.id AND t.kind = 'user'",
+        "SELECT a.id, a.provider FROM accounts a WHERE EXISTS (SELECT 1 FROM tracker_items t WHERE t.account_id = a.id)",
       )
       .all()
     const users = database.prepare(
       "SELECT id, data FROM tracker_items WHERE account_id = ? AND kind = 'user' AND deleted_at IS NULL AND id > ? " +
         "ORDER BY id LIMIT ?",
     )
+    const unqueued = <T>(body: () => T) =>
+      writeBatch(database, () => {
+        const result = body()
+        // The queue is filled once below: the link trigger's rows here would only be drained twice.
+        database.exec("DELETE FROM involvement_pending WHERE indexable_type IN ('tracker_item', 'code_change')")
+        return result
+      })
     for (const account of trackers) {
       let after = 0
       for (;;) {
         const page = users.all(Number(account.id), after, BATCH)
         if (page.length === 0) break
-        write(database, () =>
+        unqueued(() =>
           ownTrackerUsers(
             context,
             Number(account.id),
             String(account.provider),
             page.map((row) => JSON.parse(String(row.data)) as TrackerUser),
-            { requeue: true },
           ),
         )
         filled += page.length
@@ -124,22 +118,39 @@ export const fillSourcePeople = (context: StoreContext, warn: (line: string) => 
       }
     }
     const coders = database
-      .prepare("SELECT DISTINCT a.id, a.provider FROM accounts a JOIN code_identities ci ON ci.account_id = a.id")
+      .prepare(
+        "SELECT a.id, a.provider FROM accounts a WHERE EXISTS (SELECT 1 FROM code_identities ci WHERE ci.account_id = a.id)",
+      )
       .all()
     for (const account of coders) {
       let after = 0
       for (;;) {
         const page = unownedActors(database, Number(account.id), String(account.provider), after, BATCH)
         if (page.length === 0) break
-        write(database, () =>
-          saveAccountPeople(context, Number(account.id), String(account.provider), page.map(actorFacts)),
-        )
+        unqueued(() => saveAccountPeople(context, Number(account.id), String(account.provider), page.map(actorFacts)))
         filled += page.length
         after = Number(page.at(-1)?.id)
         letWaitersIn()
       }
     }
-    write(database, () => database.prepare("DELETE FROM store_settings WHERE key = ?").run(SOURCE_PEOPLE_TO_FILL))
+    writeBatch(database, () => {
+      for (const { id } of trackers)
+        database
+          .prepare(
+            "INSERT OR IGNORE INTO involvement_pending (indexable_type, id) SELECT 'tracker_item', id FROM tracker_items " +
+              "WHERE account_id = ? AND kind = 'issue'",
+          )
+          .run(Number(id))
+      for (const { id } of coders)
+        database
+          .prepare(
+            "INSERT OR IGNORE INTO involvement_pending (indexable_type, id) SELECT 'code_change', id FROM code_changes " +
+              "WHERE account_id = ?",
+          )
+          .run(Number(id))
+    })
+    while (writeBatch(database, () => drainInvolvementQueue(database, DRAIN)) > 0) letWaitersIn()
+    writeBatch(database, () => database.prepare("DELETE FROM store_settings WHERE key = ?").run(SOURCE_PEOPLE_TO_FILL))
   } catch (error) {
     warn(
       `could not make people of the stored tracker users and code actors; the next open tries again: ${String(error)}`,
