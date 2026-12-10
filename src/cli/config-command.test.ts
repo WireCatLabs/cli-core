@@ -474,6 +474,7 @@ describe("config", () => {
       ["self", "7"],
       ["unassigned", "15"],
       ["stage-tasks", '{"C1:WON":{"title":"Send the closing papers","due_days":2}}'],
+      ["owner-link", "off"],
     ] as const) {
       const refused = await call({ AI_AGENT: "hermes-agent" }, "set", `${key}.${name}`, value)
       expect(refused.code).toBe(5)
@@ -485,6 +486,7 @@ describe("config", () => {
       else expect(set.code).toBe(0)
     }
     expect((await call({}, "unset", `${key}.self`)).code).toBe(0)
+    expect((await call({}, "unset", `${key}.owner-link`)).code).toBe(0)
     expect((await call({ AI_AGENT: "hermes-agent" }, "set", `${key}.links`, "review")).code).toBe(0)
     expect((await call({}, "set", `${key}.stage-tasks`, '{"WON":{"title":"x"}}')).stderr).toContain("due_days")
     const program = new Command("chat").addCommand(configCommand(tool, own))

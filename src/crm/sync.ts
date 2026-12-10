@@ -259,8 +259,8 @@ interface Run {
   context: CrmCallContext
   unlistedUsers: number
   droppedPending: number
-  /** The CRM user behind the sign-in, linked to the owner once the users are saved. */
-  signedIn: string | undefined
+  /** The source's `self()`, linked to the owner once the users are saved. */
+  self: string | undefined
 }
 
 const readPipelines = async (run: Run, kind: DealKind): Promise<BudgetStop | null> => {
@@ -328,10 +328,23 @@ const readUsers = async (run: Run): Promise<BudgetStop | null> => {
   }
   noted(run, "user", await run.store.crm.saveUsers(run.account, users, departments))
   run.report.users = users.length
-  if (run.signedIn !== undefined && (await run.store.crm.ownerLinkOn(run.account)))
+  if (!(await run.store.crm.ownerLinkOn(run.account))) return null
+  let signedIn = run.self
+  if (signedIn === undefined && source.signedInUser) {
+    const stop = run.budget.take()
+    if (stop) return stop
+    try {
+      const id = await source.signedInUser(run.context)
+      signedIn = id === undefined ? undefined : normalCrmUserId(id)
+    } catch (error) {
+      if (run.signal?.aborted || error instanceof BudgetSpent) throw error
+      gap(refusal("users", "no CRM user is linked to you this run", error, source.provider))
+    }
+  }
+  if (signedIn !== undefined)
     await run.store.people.linkToOwnerByRule({
       provider: run.account.provider,
-      id: crmIdentityId(run.account, run.signedIn, "user"),
+      id: crmIdentityId(run.account, signedIn, "user"),
     })
   return null
 }
@@ -796,7 +809,7 @@ export const syncCrm = async (
     },
     unlistedUsers: 0,
     droppedPending: 0,
-    signedIn: self ?? (await source.signedInUser?.()) ?? undefined,
+    self,
   }
   const kinds = CRM_KINDS.filter((kind) => source.traits.kinds.includes(kind))
   const cursors = await Promise.all(kinds.map((kind) => store.sync.syncState(account, cursorName(kind))))

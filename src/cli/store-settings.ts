@@ -369,6 +369,7 @@ const CRM_DEFAULTS = {
   self: "",
   "stage-tasks": {},
   activities: "off",
+  "owner-link": "on",
   ...Object.fromEntries(Object.entries(CRM_FILE_LIMITS).map(([name, range]) => [`files.${name}`, range.default])),
 } as Record<NonNullable<ReturnType<typeof parseCrmSetting>>["name"], unknown>
 

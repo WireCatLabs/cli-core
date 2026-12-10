@@ -31,7 +31,7 @@ const opened = async (): Promise<{ store: MessageStore; db: CacheDatabase }> => 
   return { store, db }
 }
 
-const portal = (signedIn: { self?: string; signedInUser?: string }): CrmSource => {
+const portal = (signedIn: { self?: string; signedInUser?: string | Error }): CrmSource => {
   const source = fakeCrmSource(signedIn.self === undefined ? {} : { self: signedIn.self })
   source.put("person", { externalId: "p1", name: "Client One" })
   source.put("person", { externalId: "p2", name: "Client Two" })
@@ -40,7 +40,14 @@ const portal = (signedIn: { self?: string; signedInUser?: string }): CrmSource =
   const signedInUser = signedIn.signedInUser
   return Object.assign(source, {
     users: async () => USERS,
-    ...(signedInUser === undefined ? {} : { signedInUser: async () => signedInUser }),
+    ...(signedInUser === undefined
+      ? {}
+      : {
+          signedInUser: async () => {
+            if (signedInUser instanceof Error) throw signedInUser
+            return signedInUser
+          },
+        }),
   })
 }
 
@@ -94,4 +101,34 @@ it("**links once over re-syncs** and never over the owner's undo", async () => {
   await syncCrm(source, store, PORTAL, { rescan: true })
   expect(await ownerHas(store, "7")).toBe(false)
   expect((await kinds(store)).get("Client One")).toBe("stranger")
+})
+
+it("**only proposes a CRM user already on a person under another name**, a colleague whose sign-in this is", async () => {
+  const { store, db } = await opened()
+  const MAIL = { provider: "email", account: "me@example.test" }
+  await store.people.savePeople({ provider: "telegram", account: "1" }, [{ id: "1", name: "Owner Self" }])
+  await store.people.linkToOwner({ provider: "telegram", id: "1" })
+  saveCrmSetting(db, crmSettingKey(PORTAL, "owner-link"), "off", 1)
+  await syncCrm(portal({ self: "8" }), store, PORTAL)
+  await store.people.savePeople(MAIL, [{ id: "dana@example.test", name: "A Colleague" }])
+  await store.people.linkIdentities(
+    { provider: PORTAL.provider, id: "portal/user/8" },
+    { provider: "email", id: "dana@example.test" },
+    { method: "manual", by: "owner" },
+  )
+  saveCrmSetting(db, crmSettingKey(PORTAL, "owner-link"), "on", 2)
+  await syncCrm(portal({ self: "8" }), store, PORTAL, { rescan: true })
+
+  expect(await ownerHas(store, "8")).toBe(false)
+  const proposals = await store.people.linkProposals({ limit: 10, offset: 0 })
+  expect(proposals.items.map(({ signal }) => signal)).toContain("account")
+})
+
+it("**copies on when the CRM will not say who signed in**, and says no user was linked", async () => {
+  const { store } = await opened()
+  const report = await syncCrm(portal({ signedInUser: new Error("who am I failed") }), store, PORTAL)
+
+  expect(report.complete).toBe(true)
+  expect(await ownerHas(store, "7")).toBe(false)
+  expect(report.issues.map(({ message }) => message).join("\n")).toContain("no CRM user is linked to you")
 })

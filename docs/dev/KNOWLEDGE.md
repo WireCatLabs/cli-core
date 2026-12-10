@@ -425,8 +425,11 @@ records it, since the copy's offline readers take its rule for that user.
 
 The CRM user a sync signs in as is the owner: after the users are saved, the sync links that user to the owner's
 person (`linkToOwnerByRule`), so the contacts of the owner's deals and leads have the `crm` tie. The user is `self()`,
-or `signedInUser()` for a source that has no `self()` and copies whole (Attio's token's workspace member). A person
-the owner separated from themselves is not linked again, and a re-sync makes no second merge. For a shared or a
+or `signedInUser()` for a source that has no `self()` and copies whole (Attio's token's workspace member), asked once
+after the users and only while the link is on; its failure is a gap of the run, not a failed sync. A person the owner
+separated from themselves is not linked again, and a re-sync makes no second merge. A CRM user already on a person
+with another source's identities, under a name that is not the owner's, may be the colleague whose sign-in this is:
+the sync only proposes that link (`signal: account`), as for an account's own identity. For a shared or a
 service sign-in the owner sets `crm.<provider>:<account>.owner-link` to `off` (owner-only, like `scope`): no sync links
 then, and a link made before stays until the owner undoes it. Out of scope is a deleted mark, as for a row the CRM
 deleted: `mine` hides those rows from lists and search, but their earlier copy stays in the store file. Deleting a

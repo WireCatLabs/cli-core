@@ -125,7 +125,11 @@ export const linkToOwner = (context: StoreContext, ref: IdentityRef): PersonReco
   return personOf(context, ref) as PersonRecord
 }
 
-/** `PeopleStore.linkToOwnerByRule`. */
+/**
+ * `PeopleStore.linkToOwnerByRule`. As `linkOwnIdentities` does for an account's own identity: a person who holds more
+ * than this provider's identities, under a name not the owner's, may be the colleague whose sign-in this is, and is
+ * only proposed.
+ */
 export const linkToOwnerByRule = (context: StoreContext, ref: IdentityRef): boolean => {
   const owner = ownerPerson(context.database).id
   const found = personOf(context, ref)
@@ -133,6 +137,26 @@ export const linkToOwnerByRule = (context: StoreContext, ref: IdentityRef): bool
   const person = Number(found.uid)
   if (person === owner) return true
   if (separated(context, person, owner)) return false
-  write(context.database, () => mergePerson(context, person, owner, { method: "account", by: "rules" }))
-  return true
+  const row = context.database
+    .prepare("SELECT id, name FROM identities WHERE provider = ? AND external_id = ?")
+    .get(ref.provider, ref.id)
+  const name = typeof row?.name === "string" ? row.name : null
+  const bare = found.identities.every((one) => one.provider === ref.provider)
+  return write(context.database, () => {
+    if (bare || ownersName(name, ownerNames(context, owner), true)) {
+      mergePerson(context, person, owner, { method: "account", by: "rules" })
+      return true
+    }
+    openIdentityLink(context, {
+      identity: Number(row?.id),
+      with: null,
+      from: person,
+      to: owner,
+      joins: "person",
+      signal: "account",
+      by: RULE,
+      reason: ACCOUNT_REASON,
+    })
+    return false
+  })
 }
