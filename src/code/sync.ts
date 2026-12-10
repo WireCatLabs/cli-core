@@ -551,8 +551,32 @@ export const syncCode = async (
         : "null",
     },
   })
+  if (!report.stopped) await linkSelf(source, store, account, budget, report)
   report.repositories = await progressOfRepositories(store, account, now)
   return report
+}
+
+const SELF = "code:self"
+
+/** The sign-in's own user is the owner: asked once within the run's budget, then kept. A refusal only skips it. */
+const linkSelf = async (
+  source: CodeSource,
+  store: MessageStore,
+  account: AccountKey,
+  budget: RunBudget,
+  report: CodeSyncReport,
+) => {
+  let id = (await store.sync.syncState(account, SELF))?.value
+  if (!id && source.self && !budget.take()) {
+    report.progress.requests += 1
+    try {
+      id = await source.self()
+      await store.sync.setSyncState(account, SELF, id)
+    } catch {
+      return
+    }
+  }
+  if (id) await store.people.linkToOwnerByRule({ provider: account.provider, id })
 }
 
 const progressOfRepositories = async (

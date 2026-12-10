@@ -151,6 +151,7 @@ const recordLane = async (
     const found = await store.people.list({
       query: text,
       kind: "all",
+      withoutSourceStrangers: true,
       limit: window,
       timeLimitMs: options.timeLimitMs ?? QUERY_LIMITS.milliseconds,
     })

@@ -17,6 +17,7 @@ import { excerptOf } from "./crm-files.js"
 import { relinkTrackerKeys, writeTrackerItemMentions } from "./mention-drain.js"
 import type { StoreContext } from "./open.js"
 import { respelledWords } from "./respelled-query.js"
+import { ownTrackerUsers, trackerPeople } from "./source-people.js"
 import { writeState } from "./sync.js"
 import { titleTrigramsOver } from "./title-trigrams.js"
 import {
@@ -117,7 +118,7 @@ export interface TrackerNearest {
   score: number
 }
 
-/** A tracker user joined to the one person the store knows by the same e-mail. */
+/** A tracker user joined to the one person the store knows by the user's own identity, else by the same e-mail. */
 export interface TrackerPerson {
   user: string
   person: string
@@ -197,7 +198,10 @@ export interface TrackerStore {
   ): Promise<number>
   /** Live rows of the kind, archived ones included; with `scope`, of that container only. */
   count(key: AccountKey, kind: TrackerKind, scope?: string): Promise<number>
-  /** The tracker users among `users` whose e-mail, in any letter case, an identity linked to one person has. */
+  /**
+   * The tracker users among `users` with one person: the person of the user's own identity, else of an identity with
+   * the user's e-mail in any letter case.
+   */
   people(key: AccountKey, users: readonly string[]): Promise<TrackerPerson[]>
   /**
    * Before embedding: drops the chunks of issues, projects and comments the tracker no longer lists, and cuts those
@@ -347,6 +351,7 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
       const released: string[] = []
       const texts: number[] = []
       const keys: string[] = []
+      const users: TrackerRecords["user"][] = []
       const comments = database.prepare(
         "SELECT id, title, body, coalesce(source_updated_at, synced_at) AS at FROM tracker_items " +
           "WHERE account_id = ? AND kind = 'comment' AND parent_id = ? AND deleted_at IS NULL",
@@ -373,6 +378,7 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
         const title = trackerTitleOf(kind, merged)
         const body = trackerBodyOf(kind, merged) ?? null
         const data = JSON.stringify(merged)
+        if (kind === "user") users.push(merged as TrackerRecords["user"])
         // A comment saved under a deleted issue goes with it: Linear lists it as archived, not deleted.
         const parentGone =
           kind === "comment"
@@ -462,6 +468,7 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
       dropUnusedVectors(database, released)
       writeTrackerItemMentions(database, now, texts)
       relinkTrackerKeys(database, now, keys)
+      ownTrackerUsers(context, accountId, key.provider, users)
       saveStates(accountId, state)
       return changed
     })
@@ -887,23 +894,7 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
     },
     people: async (key, users) => {
       const accountId = findAccountPk(context, key)
-      if (accountId === undefined || users.length === 0) return []
-      return database
-        .prepare(
-          "SELECT u.external_id AS user, p.id AS person, p.name AS name FROM tracker_items u " +
-            // identities.email is stored lower case, so the plain match goes through its index.
-            "JOIN identities i ON i.email = lower(trim(json_extract(u.data, '$.email'))) " +
-            "JOIN identity_links l ON l.identity_id = i.id JOIN persons p ON p.id = l.person_id " +
-            `WHERE u.account_id = ? AND u.kind = 'user' AND u.external_id IN (${users.map(() => "?").join(", ")}) ` +
-            // Two persons behind one address say nothing about which one this user is.
-            "GROUP BY u.external_id HAVING count(DISTINCT p.id) = 1 ORDER BY u.external_id",
-        )
-        .all(accountId, ...users)
-        .map((row) => ({
-          user: String(row.user),
-          person: `person:${String(row.person)}`,
-          name: row.name == null ? null : String(row.name),
-        }))
+      return accountId === undefined ? [] : trackerPeople(database, accountId, users)
     },
     refreshChunks: async ({ until } = {}) => refreshTrackerChunks(database, context.now(), until),
     chunksToEmbed: async (model, options) => trackerChunksToEmbed(database, model, options, context.now()),

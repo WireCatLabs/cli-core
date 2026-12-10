@@ -317,6 +317,10 @@ export const syncTracker = async (
     report.deletions = { checked: new Date(checked).toISOString(), due: new Date(checked + passEvery).toISOString() }
   if (source.self && source.traits.kinds.includes("issue") && report.stopped !== "cancelled")
     report.tasks = await ownTasks(run, source.self.bind(source))
+  // Only the id a sync already keeps: asking the tracker here would spend a request outside the run's budget.
+  const self = await trackerSelfOf(store, account)
+  if (self && report.stopped !== "cancelled")
+    await store.people.linkToOwnerByRule({ provider: account.provider, id: self })
   if (source.traits.kinds.includes("team") && report.stopped !== "cancelled") await store.mentions.readNewTrackerKeys()
   return report
 }

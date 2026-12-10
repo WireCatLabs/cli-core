@@ -138,13 +138,25 @@ export const linkToOwnerByRule = (context: StoreContext, ref: IdentityRef): bool
   if (person === owner) return true
   if (separated(context, person, owner)) return false
   const row = context.database
-    .prepare("SELECT id, name FROM identities WHERE provider = ? AND external_id = ?")
+    .prepare("SELECT id, name, email FROM identities WHERE provider = ? AND external_id = ?")
     .get(ref.provider, ref.id)
   const name = typeof row?.name === "string" ? row.name : null
   // A CRM's contacts share its provider; only the account's users (`<account>/user/<id>`) leave the person bare.
   const at = ref.id.lastIndexOf("/user/")
   const users = at < 0 ? ref.id : ref.id.slice(0, at + "/user/".length)
-  const bare = found.identities.every((one) => one.provider === ref.provider && one.id.startsWith(users))
+  // The mail contact a source's own address made (`joinByAddress`), which no account has seen, says nothing more.
+  const ownAddress = (one: IdentityRef) =>
+    one.provider === "email" &&
+    one.id === row?.email &&
+    !context.database
+      .prepare(
+        "SELECT 1 FROM account_identities ai JOIN identities i ON i.id = ai.identity_id " +
+          "WHERE i.provider = 'email' AND i.external_id = ?",
+      )
+      .get(one.id)
+  const bare = found.identities.every(
+    (one) => (one.provider === ref.provider && one.id.startsWith(users)) || ownAddress(one),
+  )
   const named = nameSkeletons(displayName(name)).length > 0
   return write(context.database, () => {
     if (bare || (named && ownersName(name, ownerNames(context, owner), false))) {

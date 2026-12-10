@@ -18,6 +18,27 @@ export interface RollbackDatabase {
 
 // What a migration created that replaying it would create again; a migration that only updates rows needs nothing.
 const UNDO: Record<number, string | ((database: RollbackDatabase) => void)> = {
+  93:
+    ["tracker_item", "code_change", "code_review", "code_comment"]
+      .flatMap((table) => ["ai", "au", "ad"].map((when) => `DROP TRIGGER involvement_${table}_${when};`))
+      .join(" ") +
+    " DROP INDEX tracker_items_by_creator; DROP INDEX tracker_items_by_assignee; DROP INDEX tracker_items_by_author;" +
+    ` DROP TRIGGER involvement_account_scope; DROP TRIGGER involvement_identity_link_ai;
+CREATE TRIGGER involvement_account_scope AFTER UPDATE OF scope ON accounts WHEN old.scope IS NOT new.scope BEGIN
+  INSERT OR IGNORE INTO involvement_pending (indexable_type, id) SELECT 'chat', id FROM chats WHERE account_id = new.id;
+  INSERT OR IGNORE INTO involvement_pending (indexable_type, id) SELECT 'message', id FROM messages WHERE account_id = new.id;
+  INSERT OR IGNORE INTO involvement_pending (indexable_type, id) SELECT 'meeting', id FROM meetings WHERE account_id = new.id;
+  INSERT OR IGNORE INTO involvement_pending (indexable_type, id) SELECT 'email', id FROM emails WHERE account_id = new.id;
+END;
+CREATE TRIGGER involvement_identity_link_ai AFTER INSERT ON identity_links BEGIN
+  INSERT OR IGNORE INTO involvement_pending (indexable_type, id) SELECT 'message', id FROM messages WHERE sender_identity_id = new.identity_id;
+  INSERT OR IGNORE INTO involvement_pending (indexable_type, id) SELECT 'chat', chat_id FROM chat_members WHERE identity_id = new.identity_id;
+  INSERT OR IGNORE INTO involvement_pending (indexable_type, id) SELECT 'meeting', meeting_id FROM meeting_participants WHERE identity_id = new.identity_id;
+  INSERT OR IGNORE INTO involvement_pending (indexable_type, id) SELECT 'email', id FROM emails WHERE from_identity_id = new.identity_id;
+  INSERT OR IGNORE INTO involvement_pending (indexable_type, id) SELECT 'email', email_id FROM email_recipients WHERE identity_id = new.identity_id;
+  INSERT OR IGNORE INTO involvement_pending (indexable_type, id) SELECT from_type, from_id FROM links WHERE to_type = 'identity' AND to_id = new.identity_id;
+END;
+DELETE FROM store_settings WHERE key = 'source_people_to_fill';`,
   92: "DROP TRIGGER person_kind_dialog_partner_ai; DROP TRIGGER person_kind_dialog_partner_au;",
   91: (database) => withoutVersion91(database),
   83: [
