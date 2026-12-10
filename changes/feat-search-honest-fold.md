@@ -19,12 +19,14 @@
   `# sender_is_me: me` header, and an agent read the lines as the other side's. A row's `under` list takes a
   single record as a list of one.
 - **`search all` shows at most `CHAT_HITS` (3) hits of one chat; the rest fold under the last one shown.** That hit
-  carries `more_in_chat`: how many more of the chat's hits the search found, and the `search messages` command that
-  lists them. The next chat's hit takes the folded one's place; with no other hit to take it, the chat's own hits
-  stay, so a search scoped to one chat keeps its whole page. Channels and busy groups took nine of ten lines and
-  left the private chat that answered off the page. No hit is dropped without a count. The chat that holds the page's
-  best hit shows up to `TOP_CHAT_HITS` (5): when a busy group is where the thing was discussed, three lines cut the
-  answer off.
+  carries `more_in_chat`: how many more of the chat's hits the search found, and the command that lists them,
+  `search all '<the query> chat:"<chat>"' --only messages`. It runs the same lanes, meaning included, in that chat
+  alone, so its pages hold every hit the count names: a `search messages` command found by words only, and an agent
+  told "+71" got about ten and took the rest for lost. A search scoped to one chat folds nothing and pages through
+  every hit, meaning's too. The next chat's hit takes the folded one's place; with no other hit to take it, the
+  chat's own hits stay. Channels and busy groups took nine of ten lines and left the private chat that answered off
+  the page. No hit is dropped without a count. The chat that holds the page's best hit shows up to `TOP_CHAT_HITS`
+  (5): when a busy group is where the thing was discussed, three lines cut the answer off.
 - **`chat:` takes a chat as `<provider>/<account>/<chat>`,** the way a `msg:` reference holds it, and reads that chat
   in that account only. A group two of the owner's accounts joined made a bare `chat:<id>` ambiguous, so the fold's
   command names its chat this way and reads the hit's own chat, whatever `--source` the search had.
@@ -32,3 +34,8 @@
 ### Fixed
 
 - **`search all`'s message lanes read the chats' coverage once per search,** not once per lane.
+- **A `chat:` title the store does not hold says so, with when each chat list was last read in full,** and names the
+  one lookup that would find a newer chat (`tg <profile> chats show '<title>'`) or a sync of that chat list. Told
+  only "no chat matches", an agent
+  read whole chat lists and 100-message pages by hand for an answer of "not found". A `chat:` pattern that fits no
+  chat no longer lists near titles, which led to answers from another chat.
