@@ -67,6 +67,14 @@ describe("a dialog whose id is not its partner's", () => {
     ])
   })
 
+  it("**gives a partner saved before their profile no nameless past name**", async () => {
+    const store = await open()
+    await store.chats.saveChats(MAX, [dialog("222", "2000")])
+    await store.people.savePeople(MAX, [{ id: "2000", name: "Vera Petrova" }])
+
+    expect((await store.people.personNames(MAX, "2000")).map(({ name }) => name)).toEqual(["Vera Petrova"])
+  })
+
   it("**finds Slack's partner** after a sync, and after an import, never the owner", async () => {
     const store = await open()
     await store.people.savePeople(SLACK, [
