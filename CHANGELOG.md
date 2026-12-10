@@ -5,6 +5,32 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.20.12 — 10.12.2026
+
+### Added
+
+- **WordPress authors are people, and their posts are on their timelines.** A post's authors now have involvements
+  (`contacts events`, role `author`). An author with an e-mail address joins the person who already has that address.
+  Like tracker users, they stay strangers off the default `people list` and out of `search all`'s person lane.
+  An author's identity is `<site>/author/<id>`, since each site numbers its own users. `content.people` finds an
+  author's person by the author's own identity first, then by e-mail. Store version 94 (no lockout: an older build
+  reads and writes it, but a post an older build syncs loses its author rows until `store reindex`, so update
+  wordpress-cli with this release). A store that already holds authors makes people of them on its first open.
+
+### Fixed
+
+- **What 3.20.10 and 3.20.11 changed for a CRM sign-in, said plainly.** Since 3.20.10 a CRM sync merges the person
+  behind the API token (Attio, HubSpot, amoCRM) or the Bitrix24 webhook into you, by default and with no step from
+  you. Since 3.20.11 this also happens when a mail contact of that user's own address held it back, as it did for the
+  Bitrix24 webhook user. For a shared or a service sign-in, keep that user apart with
+  `config set crm.<provider>:<account>.owner-link off` (owner-only); a link made before stays until you undo it.
+- **One full name no longer merges a tracker user, a code actor, a WordPress author or a documents account's person
+  into a contact.** The people scan now only proposes such a pair (`people review`), since these sources list
+  people you may never have met. An e-mail address or the source's own account still joins them. Two contacts with
+  one name still merge. Merges 3.20.11 already made stay; `people unmerge` undoes one.
+- `search all` again finds a tracker user you marked (an alias, a note): a nameless user you gave an alias was left
+  out of the person lane.
+
 ## 3.20.11 — 10.12.2026
 
 ### Added
