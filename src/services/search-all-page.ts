@@ -47,9 +47,14 @@ export interface PageOptions {
   offset: number
   limit: number
   /** The most hits the page may stretch to; at `limit` or below it never stretches. */
-  stretch?: number
+  stretch?: number | undefined
   /** Each hit's score where the merge gave it one: a meaning cosine, or the one its source's rank put it under. */
   scores: ReadonlyMap<string, number>
+  /**
+   * False for a search scoped to one chat: it is what a fold's command runs, so its pages list the chat's hits in
+   * order and a fold would only name the same command again.
+   */
+  fold?: boolean
 }
 
 export interface Page {
@@ -74,14 +79,18 @@ const capOf = (chat: string, top: string | undefined) => (chat === top ? TOP_CHA
  * `STRETCH_CHARS`. A folded hit is never lost: its chat's count says how many, and the line under the chat's last
  * hit lists them.
  */
-export const pageOf = (ordered: readonly SearchAllItem[], { offset, limit, stretch, scores }: PageOptions): Page => {
+export const pageOf = (
+  ordered: readonly SearchAllItem[],
+  { offset, limit, stretch, scores, fold }: PageOptions,
+): Page => {
   const items: SearchAllItem[] = []
   const shown = new Map<string, number>()
   const first = ordered[offset]
   const top = first === undefined ? undefined : chatKeyOf(first)
+  const cap = (chat: string) => (fold === false ? Number.POSITIVE_INFINITY : capOf(chat, top))
   const full = (item: SearchAllItem) => {
     const chat = chatKeyOf(item)
-    return chat !== undefined && (shown.get(chat) ?? 0) >= capOf(chat, top)
+    return chat !== undefined && (shown.get(chat) ?? 0) >= cap(chat)
   }
   const take = (item: SearchAllItem) => {
     items.push(item)
@@ -128,7 +137,7 @@ export const pageOf = (ordered: readonly SearchAllItem[], { offset, limit, stret
   const folded = new Map<string, number>()
   for (const item of ordered.slice(offset)) {
     const chat = chatKeyOf(item)
-    if (chat === undefined || onPage.has(item.ref) || (shown.get(chat) ?? 0) < capOf(chat, top)) continue
+    if (chat === undefined || onPage.has(item.ref) || (shown.get(chat) ?? 0) < cap(chat)) continue
     folded.set(chat, (folded.get(chat) ?? 0) + 1)
   }
   return { items, next: at, folded, ...(top === undefined ? {} : { top }) }
@@ -253,9 +262,8 @@ export const withFolds = (
     const { provider, account, chat: id } = parseLocator(item.ref)
     // The account in the chat's name keeps the command on the hit's own chat, whatever --source the search had.
     const words = `${query} chat:"${`${provider}/${account}/${id}`.replaceAll('"', '\\"')}"`
-    return {
-      ...(item as SearchAllRecordItem),
-      moreInChat: { count, line: `${command ?? "wcat"} search messages ${shellQuoted(words)} --compact` },
-    }
+    // `search all` again, not `search messages`: the count holds meaning hits, which only the same lanes find again.
+    const line = `${command ?? "wcat"} search all ${shellQuoted(words)} --only messages --compact`
+    return { ...(item as SearchAllRecordItem), moreInChat: { count, line } }
   })
 }

@@ -1029,15 +1029,12 @@ export const searchAll = async (
     ordered = done.items
     harder = done.harder
   }
-  const cut = pageOf(ordered, {
-    offset,
-    limit: request.limit,
-    ...(request.stretch === undefined ? {} : { stretch: request.stretch }),
-    scores,
-  })
+  const oneChat = coverage?.chat !== undefined
+  const cut = pageOf(ordered, { offset, limit: request.limit, stretch: request.stretch, scores, fold: !oneChat })
   const next = cut.next
   // Meaning ranks every record, so a neighbour past the page is no sign of more: only a hit by words or title is.
-  const matched = (item: SearchAllItem) => item.foundBy?.some((by) => by !== "meaning") ?? true
+  // In one chat meaning's neighbours are few, and a fold counted them, so its command pages through every one.
+  const matched = (item: SearchAllItem) => oneChat || (item.foundBy?.some((by) => by !== "meaning") ?? true)
   const more = ordered.slice(next).some(matched) || (hasMore && ordered.slice(offset, next).every(matched))
   const { backend: _backend, server: _server, harder: _harder, later: _later, ...local } = asked
   const lone = coverage?.chat !== undefined && coverage.accounts.length === 1 ? coverage.accounts[0] : undefined
