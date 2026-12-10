@@ -118,10 +118,31 @@ it("**only proposes a CRM user already on a person under another name**, a colle
   )
   saveCrmSetting(db, crmSettingKey(PORTAL, "owner-link"), "on", 2)
   await syncCrm(portal({ self: "8" }), store, PORTAL, { rescan: true })
+  await syncCrm(portal({ self: "8" }), store, PORTAL, { rescan: true })
 
   expect(await ownerHas(store, "8")).toBe(false)
   const proposals = await store.people.linkProposals({ limit: 10, offset: 0 })
-  expect(proposals.items.map(({ signal }) => signal)).toContain("account")
+  expect(proposals.items.filter(({ signal }) => signal === "account")).toHaveLength(1)
+})
+
+it("**merges a CRM user under the owner's own name**, whatever else its person holds", async () => {
+  const { store, db } = await opened()
+  await store.people.savePeople({ provider: "telegram", account: "1" }, [{ id: "1", name: "Me At Work" }])
+  await store.people.linkToOwner({ provider: "telegram", id: "1" })
+  saveCrmSetting(db, crmSettingKey(PORTAL, "owner-link"), "off", 1)
+  await syncCrm(portal({ self: "7" }), store, PORTAL)
+  await store.people.savePeople({ provider: "email", account: "me@example.test" }, [
+    { id: "work@example.test", name: "Me At Work" },
+  ])
+  await store.people.linkIdentities(
+    { provider: PORTAL.provider, id: "portal/user/7" },
+    { provider: "email", id: "work@example.test" },
+    { method: "manual", by: "owner" },
+  )
+  saveCrmSetting(db, crmSettingKey(PORTAL, "owner-link"), "on", 2)
+  await syncCrm(portal({ self: "7" }), store, PORTAL, { rescan: true })
+
+  expect(await ownerHas(store, "7")).toBe(true)
 })
 
 it("**copies on when the CRM will not say who signed in**, and says no user was linked", async () => {

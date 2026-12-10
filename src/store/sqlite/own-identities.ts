@@ -141,9 +141,13 @@ export const linkToOwnerByRule = (context: StoreContext, ref: IdentityRef): bool
     .prepare("SELECT id, name FROM identities WHERE provider = ? AND external_id = ?")
     .get(ref.provider, ref.id)
   const name = typeof row?.name === "string" ? row.name : null
-  const bare = found.identities.every((one) => one.provider === ref.provider)
+  // A CRM's contacts share its provider; only the account's users (`<account>/user/<id>`) leave the person bare.
+  const at = ref.id.lastIndexOf("/user/")
+  const users = at < 0 ? ref.id : ref.id.slice(0, at + "/user/".length)
+  const bare = found.identities.every((one) => one.provider === ref.provider && one.id.startsWith(users))
+  const named = nameSkeletons(displayName(name)).length > 0
   return write(context.database, () => {
-    if (bare || ownersName(name, ownerNames(context, owner), true)) {
+    if (bare || (named && ownersName(name, ownerNames(context, owner), false))) {
       mergePerson(context, person, owner, { method: "account", by: "rules" })
       return true
     }

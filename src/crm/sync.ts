@@ -330,9 +330,10 @@ const readUsers = async (run: Run): Promise<BudgetStop | null> => {
   run.report.users = users.length
   if (!(await run.store.crm.ownerLinkOn(run.account))) return null
   let signedIn = run.self
-  if (signedIn === undefined && source.signedInUser) {
-    const stop = run.budget.take()
-    if (stop) return stop
+  // An optional lookup: a spent budget skips the link rather than leaving every kind of the run partial.
+  if (signedIn === undefined && source.signedInUser && run.budget.take())
+    gap({ kind: "users", reason: "partial", message: "the request budget ran out: no CRM user is linked to you" })
+  else if (signedIn === undefined && source.signedInUser) {
     try {
       const id = await source.signedInUser(run.context)
       signedIn = id === undefined ? undefined : normalCrmUserId(id)
