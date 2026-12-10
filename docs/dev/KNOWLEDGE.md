@@ -439,6 +439,19 @@ a gap for the kind never marks any. `store status` reads both without a sync: ea
 `scope` gives the setting, the scope its cursor reads new pages under (`all` under a source without `self()`),
 and `held` while the cursor's `narrowing` keeps stored rows outside it.
 
+A tracker's users (Linear, GitHub issues) and a code source's actors with a provider id (users and bots, not teams
+or commit signatures) are people too, from store version 93: each is an identity under the account's provider and
+the user's own id, seen by that account, saved through the same path as a messenger's contacts
+(`saveAccountPeople`). A user with an address joins the mail person of that exact address. They take part in what
+they did (`involvements`): an issue's `creator`, `assignee` and `commenter` (subject `tracker_item`, the issue), and a
+change's `author`, `merger`, `reviewer` and `commenter` (subject `code_change`). They get no tie, so they stay
+strangers: off `people list` and the person lane of `search all` until something else ties them. The account's
+`contacts` list them, as it lists any identity the account has seen. A tracker or code sync links the user it signs
+in as to the owner by the same rule as a CRM's (`linkToOwnerByRule`); the mail contact that user's own address made,
+which no account has seen, does not count as another source. A store that held users or actors before version 93
+makes people of them on its first open (`source_people_to_fill`). Not yet: Jira, Notion person fields, WordPress
+authors, commit signatures, and timeline links for these rows.
+
 `crm.<provider>:<account>.stage-tasks` is the owner's one rule for the copy, not a workflow: a stage the CRM names,
 `{"<stage id>": {"title": "…", "due_days": <0–3650>}}`, opens a local task when a deal enters it; a bare id is a deal's
 stage and `lead:<stage id>` a lead's, since the two may share ids. After each `sync`, `openStageTasks` reads the

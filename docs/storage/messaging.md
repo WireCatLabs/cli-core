@@ -38,6 +38,8 @@ and a message or chat row carries its provider, account, chat and message ids. `
 equal times neither repeat nor skip. `contacts events` rebuilds one person's rows, then reads them in the asked account's scope only, and pages with
 `--cursor` (`before:<ms>:<row id>`, from `page.next`; the filters are repeated).
 The default limit is 100 and the maximum is 1000.
+A tracker issue's creator, assignee and commenters, and a code change's author, merger, reviewers and commenters,
+have rows too (`tracker_item`, `code_change`), once their tracker user or code actor is a person.
 
 Sources include message senders and mentions, current chat members, meeting participants, mail senders and
 recipients, task authors and assignees, and confirmed links naming a person or one of their identities. A subject

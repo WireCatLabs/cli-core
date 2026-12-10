@@ -1010,15 +1010,15 @@ const NEW = {
   embeddings: [
     {
       name: "involvements",
-      doc: 'Who took part in what, and when: one row per person or identity per message, email, meeting, task or document. Derived from senders, recipients, participants, assignees and links, and rebuilt at will; it turns "everything about Alex" into one indexed range.',
+      doc: "Who took part in what, and when: one row per person or identity per message, email, meeting, task, document, tracker issue or code change. Derived from senders, recipients, participants, assignees, an issue's creator, assignee and commenters, a change's author, merger, reviewers and commenters, and links, and rebuilt at will; it turns \"everything about Alex\" into one indexed range.",
       cols: [
         id(),
         fk("person_id", "persons", { note: "null while the identity is linked to nobody" }),
         fk("identity_id", "identities"),
-        ...poly("subject", "`message`, `email`, `meeting`, `task`, `document`, `note`, …"),
+        ...poly("subject", "`message`, `email`, `meeting`, `task`, `document`, `tracker_item`, `code_change`, …"),
         c("role", "text", {
           notnull: true,
-          note: "sender, recipient, participant, assignee, author, mentioned, linked",
+          note: "sender, recipient, participant, assignee, author, creator, commenter, merger, reviewer, mentioned, linked",
         }),
         c("occurred_at", "integer", { notnull: true, note: "when the subject happened" }),
         c("scope", "text", { notnull: true }),
@@ -1030,7 +1030,7 @@ const NEW = {
     },
     {
       ...queue("involvement_pending", ""),
-      doc: "Things whose `involvements` rows are stale: a message, chat, meeting, email, task or anything a link starts from. Triggers enqueue; the drain recomputes that thing's rows.",
+      doc: "Things whose `involvements` rows are stale: a message, chat, meeting, email, task, tracker issue (a comment queues its issue), code change (a review or comment queues its change) or anything a link starts from. Triggers enqueue; the drain recomputes that thing's rows.",
     },
     {
       name: "chunks",
