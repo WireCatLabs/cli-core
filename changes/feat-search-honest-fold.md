@@ -33,6 +33,19 @@
 
 ### Fixed
 
+- **`search all` finds messages for a sentence with no question word.** Plain text of `SENTENCE_WORDS` (4) content
+  words or more is searched as a question is: any of its words, best match first. Before, only text that started
+  with a listed question word or ended with «?» was; the rest needed every word in one message, and on the owner's
+  real store that found nothing for 33 of 65 test questions («почему …», statements, recalled fragments). Quoted,
+  operator, `--exact` and shorter queries still need every word. `questionLookup(text, true)` reads text this way.
+- **A question's words rank by their stems, without its stop words.** Discovery (`search messages --discover` and
+  `search all`) dropped «и», «я», «the» and the like from a question's terms, which had set every hit's coverage, and
+  its any-word lookup ranks by the stems' bm25 alone (`stemsOnly`), not every message that holds one word as typed
+  first. On the same 65 questions the words lane alone has the answer in its first 10 for 26 (was 9) and in its first
+  100 for 40 (was 16).
+- **`search all` gives a message both lanes find both votes.** The words and meaning ranks of a message now add up
+  for a question too, as for any other query; one vote let meaning's next hits bury what the words had first. The
+  messages lane has the answer first for 20 questions (was 18) and in its first 10 for 47 (was 45).
 - **`search all`'s message lanes read the chats' coverage once per search,** not once per lane.
 - **A `chat:` title the store does not hold says so, with when each chat list was last read in full,** and names the
   one lookup that would find a newer chat (`tg <profile> chats show '<title>'`) or a sync of that chat list. Told

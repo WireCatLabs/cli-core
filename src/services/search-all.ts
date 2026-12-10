@@ -538,7 +538,7 @@ export const searchAll = async (
   const by: { messages?: SearchAllFound["messages"]; mail?: SearchAllFound["mail"] } = {}
   let server: ServerSearched | undefined
   // Every word of a sentence is rarely in one record: a question finds what holds some of them, as `--discover` does.
-  const discover = !request.exact && !request.quick && questionLookup(request.text) !== undefined
+  const discover = !request.exact && !request.quick && questionLookup(request.text, true) !== undefined
   /** Each hit found by meaning, by its cosine: one model for every source, so these compare across them. */
   const cosines = new Map<string, number>()
   let coverage: SearchCoverage | undefined
@@ -660,10 +660,12 @@ export const searchAll = async (
       else insideCosines?.set(hit.locator, hit.cosine)
       const held = fused.get(hit.locator)
       if (held) held.item.foundBy = ["words", "meaning"]
-      const vote = 1 / (RRF_K + rank + 1)
-      // As in notes: a question's any-word list holds most of what meaning finds, so a second vote would bury the rest.
-      if (held && discovers) held.score = Math.max(held.score, vote)
-      else fused.set(hit.locator, { item: held?.item ?? itemOf(hit, ["meaning"]), score: (held?.score ?? 0) + vote })
+      // Both votes, a question's too: its any-word list ranked by stems holds the answer by words, and voting once let
+      // meaning's next hits bury it: on real questions one vote put the answer first half as often.
+      fused.set(hit.locator, {
+        item: held?.item ?? itemOf(hit, ["meaning"]),
+        score: (held?.score ?? 0) + 1 / (RRF_K + rank + 1),
+      })
     })
     return [...fused.values()].sort((a, b) => b.score - a.score).map(({ item }) => item)
   }
@@ -949,7 +951,7 @@ export const searchAll = async (
         } else if (resource === "meetings") {
           const found = await meetingLane(store, account, {
             // A question finds passages that hold some of its words, as every other source does.
-            text: (discover ? questionLookup(request.text) : undefined) ?? request.text,
+            text: (discover ? questionLookup(request.text, true) : undefined) ?? request.text,
             ...(discover ? { question: true } : {}),
             meaningWords: meaningWordsOf(discover ? questionText(request.text) : request.text),
             embedders,
