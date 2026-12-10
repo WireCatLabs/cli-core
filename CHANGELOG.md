@@ -5,6 +5,15 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.20.9 — 10.12.2026
+
+### Fixed
+
+- **A person's past names leave out the record with no name.** A chat's member or partner is saved by id before their
+  profile arrives, and that first record has neither a name nor a username. `contacts show` listed it among the past
+  names as an empty one; MAX shows it for every private chat's partner since 3.20.8. Such a record is no longer
+  written, so a tracked chat's member history no longer shows a change from no name to the member's own either.
+
 ## 3.20.8 — 09.12.2026
 
 ### Added
