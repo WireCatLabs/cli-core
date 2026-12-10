@@ -188,7 +188,7 @@ describe("search all's message lines", () => {
     expect(news.at(-1)).toMatchObject({
       moreInChat: {
         count: 6 - TOP_CHAT_HITS,
-        line: `wcat search all 'boat deposit chat:"synthetic/500/news"' --only messages --compact`,
+        line: `wcat search all 'chat:"synthetic/500/news" boat deposit' --only messages --compact`,
       },
     })
     expect(news.slice(0, -1).every((item) => !("moreInChat" in item))).toBe(true)
@@ -219,7 +219,7 @@ describe("search all's message lines", () => {
     const shown = found.items.filter(({ ref }) => ref.includes("/news/"))
     const fold = (shown.at(-1) as SearchAllRecordItem | undefined)?.moreInChat
     expect(fold?.count).toBeGreaterThan(0)
-    const scoped = `boat deposit chat:"synthetic/500/news"`
+    const scoped = `chat:"synthetic/500/news" boat deposit`
     expect(fold?.line).toContain(scoped)
     const listed: SearchAllItem[] = []
     for (let offset: number | undefined = 0; offset !== undefined; ) {
@@ -232,6 +232,39 @@ describe("search all's message lines", () => {
       new Set([1, 2, 3, 4, 5, 6, 7].map((id) => `msg:synthetic/500/news/${id}`)),
     )
     expect(listed.length).toBeGreaterThanOrEqual(shown.length + (fold?.count ?? 0))
+  })
+
+  it("prints a fold command that lists the folded hits when the question holds query syntax", async () => {
+    const store = await seeded()
+    const ask = (text: string, limit: number, offset = 0) =>
+      searchAll(store, account, { text, limit, offset, only: ["messages"], later: false, own: false })
+    for (const question of [
+      "boat deposit / what was it?",
+      'the "boat deposit, what was it?',
+      "boat deposit news) what?",
+    ]) {
+      const shown = (await ask(question, 7)).items.filter(({ ref }) => ref.includes("/news/"))
+      const fold = (shown.at(-1) as SearchAllRecordItem | undefined)?.moreInChat
+      expect(fold?.count ?? 0, question).toBeGreaterThan(0)
+      const quoted = /^wcat search all '(.*)' --only messages --compact$/su.exec(fold?.line ?? "")?.[1]
+      const scoped = (quoted ?? "").replaceAll(`'\\''`, "'")
+      const listed: SearchAllItem[] = []
+      for (let offset: number | undefined = 0; offset !== undefined; ) {
+        const page = await ask(scoped, TOP_CHAT_HITS + 1, offset)
+        expect(page.skipped, question).toEqual([])
+        listed.push(...page.items)
+        offset = page.nextOffset
+      }
+      expect(
+        listed.every(({ ref }) => ref.includes("/news/")),
+        question,
+      ).toBe(true)
+      expect(
+        listed.map(({ ref }) => ref),
+        question,
+      ).toEqual(expect.arrayContaining(shown.map(({ ref }) => ref)))
+      expect(listed.length, question).toBeGreaterThanOrEqual(shown.length + (fold?.count ?? 0))
+    }
   })
 
   it("names the folded chat with its account, so its command reads that chat when another account holds the same id", async () => {

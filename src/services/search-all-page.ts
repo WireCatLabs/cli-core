@@ -243,7 +243,10 @@ export const withDirections = async (store: MessageStore, items: SearchAllItem[]
   return out
 }
 
-/** The folded count and the command that lists a chat's hits, on the last hit the page shows of that chat. */
+/**
+ * The folded count and the command that lists a chat's hits, on the last hit the page shows of that chat. `query` is
+ * the text as the search read it (`plainQuery`'s output), so the command repeats the same reading.
+ */
 export const withFolds = (
   items: SearchAllItem[],
   folded: ReadonlyMap<string, number>,
@@ -261,7 +264,9 @@ export const withFolds = (
     if (chat === undefined || count === undefined || last.get(chat) !== index) return item
     const { provider, account, chat: id } = parseLocator(item.ref)
     // The account in the chat's name keeps the command on the hit's own chat, whatever --source the search had.
-    const words = `${query} chat:"${`${provider}/${account}/${id}`.replaceAll('"', '\\"')}"`
+    // The chat first: after the question, a `/` or `"` the question left open paired with the chat's own and the
+    // command failed (`query.unclosed-literal`) while the page promised its hits.
+    const words = `chat:"${`${provider}/${account}/${id}`.replaceAll('"', '\\"')}" ${query}`
     // `search all` again, not `search messages`: the count holds meaning hits, which only the same lanes find again.
     const line = `${command ?? "wcat"} search all ${shellQuoted(words)} --only messages --compact`
     return { ...(item as SearchAllRecordItem), moreInChat: { count, line } }
