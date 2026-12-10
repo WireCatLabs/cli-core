@@ -1,1 +1,8 @@
-[]
+[
+  {
+    "repo": "bitrix24-cli",
+    "pr": 3924,
+    "until": "2026-12-17",
+    "reason": "On purpose: #3924's owner rule no longer counts the unseen mail contact made from a user's own address, so the CRM user a sync signs in as (BUG-3, owner-link) now merges into the owner. bitrix24-cli's tests pin the webhook user as a separate person named Example Owner (src/calls/calls.test.ts people, src/crm/relations.test.ts x4); with owner-link off they pass. bitrix24-cli adopts it in its cli-core 3.20.11 bump PR (branch chore/cli-core-3.20.11)."
+  }
+]
