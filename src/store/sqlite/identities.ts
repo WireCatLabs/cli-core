@@ -310,7 +310,9 @@ const saveIdentity = (
     if (renamed && resolveLinks) resolvePersonLinks(database, [changed.name, changed.username])
     if (marks === undefined && !renamed) return { pk: found.pk, revised: false }
     const next = marks === undefined ? changed : { name, username: facts.username ?? null, marks }
-    const before = renamed ? { name: found.name, username: found.username, at: found.updatedAt } : undefined
+    // An identity saved by id alone had no name yet, which is no name of theirs: member history and past names skip it.
+    const known = found.name !== null || found.username !== null
+    const before = renamed && known ? { name: found.name, username: found.username, at: found.updatedAt } : undefined
     return { pk: found.pk, revised: revise(orm, found.pk, next, now(), before) }
   }
   const at = now()
@@ -644,6 +646,8 @@ export const namesOf = ({ orm }: StoreContext, accountKey: number, provider: Pro
     .orderBy(asc(identityRevisions.createdAt), asc(identityRevisions.id))
     .all()
   for (const { name, username, at } of revisions) {
+    // A chat's member or partner is saved before their profile, by id alone: that is no name they had.
+    if (name === null && username === null) continue
     const key = JSON.stringify([name, username])
     const seen = toIso(at) as string
     const known = profile.get(key)
