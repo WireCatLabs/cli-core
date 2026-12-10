@@ -213,6 +213,70 @@ it("keeps a tracker's or code source's stranger out of the person lane of `searc
   expect((await store.people.list({ kind: "all", query: "Zynthetic", limit: 20 })).items).toHaveLength(3)
 })
 
+it("**only proposes a source's person and a contact who share a name**; two contacts still merge", async () => {
+  const { store, personOf } = await storeAt()
+  const TG = { provider: "telegram", account: "1" }
+  await store.people.savePeople(TG, [
+    { id: "71", name: "Nora Zynthetic" },
+    { id: "72", name: "Nora Zynthetic" },
+  ])
+  await store.tracker.save(LINEAR, "user", [{ externalId: "u-1", name: "Nora Zynthetic" }], NOW)
+  await store.people.savePeople({ provider: "google-drive", account: "me" }, [{ id: "d-1", name: "Nora Zynthetic" }])
+  await store.content.save(
+    { provider: "wordpress", account: "blog" },
+    "author",
+    [{ externalId: "9", name: "Nora Zynthetic" }],
+    NOW,
+  )
+  const sources = [
+    await personOf("linear", "u-1"),
+    await personOf("google-drive", "d-1"),
+    await personOf("wordpress", "blog/author/9"),
+  ]
+
+  const scan = await store.people.scanMatches({ full: true })
+
+  const contact = await personOf("telegram", "71")
+  expect(await personOf("telegram", "72")).toBe(contact)
+  expect(new Set([...sources, contact]).size).toBe(4)
+  expect([
+    await personOf("linear", "u-1"),
+    await personOf("google-drive", "d-1"),
+    await personOf("wordpress", "blog/author/9"),
+  ]).toEqual(sources)
+  const pairs = scan.proposed.filter(({ signal }) => signal === "name").map(({ persons }) => [...persons].sort())
+  for (const source of sources) expect(pairs).toContainEqual([String(source), String(contact)].sort())
+  expect(pairs).toHaveLength(6)
+})
+
+it("keeps in the person lane of `search all` a tracker user the owner marked, a nameless one too", async () => {
+  const { store, database, personOf } = await storeAt()
+  await store.tracker.save(
+    LINEAR,
+    "user",
+    [
+      { externalId: "u-1", name: "" },
+      { externalId: "u-2", name: "Ola Zynthetic" },
+    ],
+    NOW,
+  )
+  await store.people.setContactAlias(LINEAR, "u-1", "Quill Zynthetic")
+  const people = async (text: string) =>
+    (
+      await searchAll(store, { provider: "notes", account: "internal" }, { text, limit: 20, only: ["people"] })
+    ).items.map((item) => item.ref)
+  expect(await people("Quill")).toEqual([`person:${await personOf("linear", "u-1")}`])
+  expect(await people("Ola")).toEqual([])
+
+  const ola = await personOf("linear", "u-2")
+  database
+    .prepare(
+      "INSERT INTO notes (notable_type, notable_id, body, created_at, updated_at) VALUES ('person', ?, 'met', 0, 0)",
+    )
+    .run(ola)
+  expect(await people("Ola")).toEqual([`person:${ola}`])
+})
+
 it("queues a tracker user's issues again when its identity is linked anew, as a rebuild finds them", async () => {
   const { store, database, sameAsRebuild, personOf } = await storeAt()
   await store.tracker.save(LINEAR, "user", [{ externalId: "u-1", name: "Ana Synthetic" }], NOW)
@@ -340,6 +404,119 @@ it("**a store from before version 93 makes people of its tracker users and code 
   store.involvements.drain()
   const drained = rows()
   expect(drained.some((row) => row.subject_type === "code_change")).toBe(true)
+  store.involvements.rebuild()
+  expect(rows()).toEqual(drained)
+})
+
+const SITE = { provider: "wordpress", account: "blog.example.test" }
+
+it("**a site's authors are people who wrote its posts**; one with a known address joins that person", async () => {
+  const { store, sameAsRebuild, personOf } = await storeAt()
+  await store.people.savePeople({ provider: "email", account: "me@example.test" }, [
+    { id: "rita@example.test", name: "Rita Mail", email: "rita@example.test" },
+  ])
+  const rita = await personOf("email", "rita@example.test")
+  await store.content.save(
+    SITE,
+    "post",
+    [{ externalId: "p-1", title: "Synthetic post", status: "published", authors: ["7", "8"], publishedAt: 300 }],
+    NOW,
+  )
+  await store.content.save(
+    SITE,
+    "author",
+    [
+      { externalId: "7", name: "Rita Writer", email: "RITA@example.test" },
+      { externalId: "8", name: "Sam Synthetic" },
+    ],
+    NOW,
+  )
+  const sam = await personOf("wordpress", "blog.example.test/author/8")
+  expect(await personOf("wordpress", "blog.example.test/author/7")).toBe(rita)
+  for (const person of [rita, sam])
+    expect(store.involvements.forPerson(person)).toMatchObject([
+      { subjectType: "post", role: "author", occurredAt: 300 },
+    ])
+  sameAsRebuild()
+  expect(await store.content.people(SITE, ["7", "8"])).toEqual([
+    { author: "7", person: `person:${rita}`, name: "Rita Mail" },
+    { author: "8", person: `person:${sam}`, name: "Sam Synthetic" },
+  ])
+  expect((await store.people.list({ limit: 50 })).items.map((one) => one.person)).not.toContain(`person:${sam}`)
+
+  await store.content.save(SITE, "post", [{ externalId: "p-1", status: "published", authors: ["8"] }], NOW)
+  expect(sameAsRebuild().filter((row) => row.person_id === rita)).toEqual([])
+})
+
+it("keeps apart the authors two sites number alike", async () => {
+  const { store, sameAsRebuild, personOf } = await storeAt()
+  const OTHER = { provider: "wordpress", account: "other.example.test" }
+  for (const [site, name] of [
+    [SITE, "Ada Synthetic"],
+    [OTHER, "Bob Synthetic"],
+  ] as const) {
+    await store.content.save(site, "author", [{ externalId: "1", name }], NOW)
+    await store.content.save(site, "post", [{ externalId: "p-1", status: "published", authors: ["1"] }], NOW)
+  }
+  const ada = await personOf("wordpress", "blog.example.test/author/1")
+  const bob = await personOf("wordpress", "other.example.test/author/1")
+  expect(ada).not.toBe(bob)
+  expect(store.involvements.forPerson(ada)).toHaveLength(1)
+  expect(store.involvements.forPerson(bob)).toHaveLength(1)
+  expect(await store.content.people(OTHER, ["1"])).toEqual([
+    { author: "1", person: `person:${bob}`, name: "Bob Synthetic" },
+  ])
+  sameAsRebuild()
+})
+
+it("rolls version 94 back to the triggers and settings version 93 has", async () => {
+  const schema = (database: CacheDatabase) =>
+    database
+      .prepare("SELECT type, name, sql FROM sqlite_master WHERE type IN ('trigger', 'index') ORDER BY type, name")
+      .all()
+  const settings = (database: CacheDatabase) => database.prepare("SELECT key FROM store_settings ORDER BY key").all()
+  const older = await openCache(join(mkdtempSync(join(tmpdir(), "source-people-")), "store.db"))
+  const rolled = await openCache(join(mkdtempSync(join(tmpdir(), "source-people-")), "store.db"))
+  try {
+    for (const database of [older, rolled]) {
+      migrate(database, { migrations: MIGRATIONS.filter(({ version }) => version <= 93) })
+      database.exec(
+        "INSERT INTO accounts (provider, external_id, created_at, updated_at) VALUES ('wordpress', 'blog', 0, 0);" +
+          "INSERT INTO content_authors (account_id, external_id, name, data, synced_at) " +
+          `SELECT id, '7', 'Rita', '{"externalId":"7","name":"Rita"}', 0 FROM accounts`,
+      )
+    }
+    migrate(rolled)
+    expect(settings(rolled)).toContainEqual({ key: "content_people_to_fill" })
+    rollBackTo(rolled, 94)
+    expect(schema(rolled)).toEqual(schema(older))
+    expect(settings(rolled)).toEqual(settings(older))
+  } finally {
+    older.close()
+    rolled.close()
+  }
+})
+
+it("**a store from before version 94 makes people of its content authors** on its first open", async () => {
+  const path = join(mkdtempSync(join(tmpdir(), "source-people-")), "store.db")
+  const seeding = await openCache(path)
+  migrate(seeding, { migrations: MIGRATIONS.filter(({ version }) => version <= 93) })
+  seeding.exec(
+    "INSERT INTO accounts (provider, external_id, created_at, updated_at) VALUES ('wordpress', 'blog', 0, 0);" +
+      "INSERT INTO content_authors (account_id, external_id, name, data, synced_at) " +
+      `SELECT id, '7', 'Rita Synthetic', '{"externalId":"7","name":"Rita Synthetic"}', 0 FROM accounts;` +
+      "INSERT INTO content_posts (account_id, external_id, type, title_folded, content_hash, status, " +
+      "published_at, normalized_text, data, synced_at) SELECT id, 'p-1', 'post', 'synthetic', 'h', 'published', 5, " +
+      `'', '{"externalId":"p-1","status":"published","authors":["7"]}', 0 FROM accounts`,
+  )
+  seeding.close()
+
+  const { store, database, rows, personOf } = await storeAt(path)
+  expect(database.prepare("SELECT 1 FROM store_settings WHERE key = 'content_people_to_fill'").get()).toBeUndefined()
+  expect(store.involvements.forPerson(await personOf("wordpress", "blog/author/7"))).toMatchObject([
+    { subjectType: "post", role: "author", occurredAt: 5 },
+  ])
+  const drained = rows()
   store.involvements.rebuild()
   expect(rows()).toEqual(drained)
 })

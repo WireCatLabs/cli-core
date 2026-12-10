@@ -17,9 +17,10 @@ import { pathToFileURL } from "node:url"
  * then 12.019 MB with the CRM record choice and records by-phone, then 12.031 MB with serve's resumable vocabulary
  * scan. 2026-12-09: 12.042 MB with each search lane's share of the deadline, then 12.051 MB with the contacts'
  * `kind:` and the online list from the messenger (#3907). 2026-12-10: 12.061 MB with the CRM sign-in's owner link,
- * then 12.083 MB with the people of trackers and code changes.
+ * then 12.083 MB with the people of trackers and code changes, then 12.094 MB with WordPress authors and store version
+ * 94.
  */
-export const ENTRY_BYTES = { index: 12_090_000, start: 200_000 }
+export const ENTRY_BYTES = { index: 12_100_000, start: 200_000 }
 
 const HOOK = (bundle: string) => `import { registerHooks } from "node:module"
 let bytes = 0

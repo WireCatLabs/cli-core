@@ -153,7 +153,7 @@ const refusalOf = (reason: "identity.same" | "identity.separated" | "identity.re
           { reason },
         )
 
-const firstIdentityOf = ({ database }: StoreContext, person: number): number | null => {
+export const firstIdentityOf = ({ database }: StoreContext, person: number): number | null => {
   const row = database
     .prepare("SELECT identity_id FROM identity_links WHERE person_id = ? ORDER BY identity_id LIMIT 1")
     .get(person)

@@ -82,7 +82,7 @@ const DIALOG_TIES =
  * What the owner set on an identity by hand: an alias, a private note, or "this is a person" (`moveToPerson`, its
  * newest move). A mark keeps someone out of strangers; it does not overrule a bot.
  */
-const MARKED =
+export const MARKED =
   "SELECT aliasable_id FROM aliases WHERE aliasable_type = 'identity' AND display = 1 UNION " +
   "SELECT notable_id FROM notes WHERE notable_type = 'identity' AND deleted_at IS NULL UNION " +
   "SELECT m.identity_id FROM sender_bot_moves m WHERE m.author = 'owner' AND m.to_bot_id IS NULL " +

@@ -1,7 +1,9 @@
+import { type ContentAuthor, contentAuthorIdentity, contentAuthorIdentitySql } from "../../domain/content.js"
 import type { TrackerUser } from "../../domain/tracker.js"
 import type { CacheDatabase } from "../driver.js"
 import type { PersonFacts } from "../types.js"
 import { saveAccountPeople } from "./account-people.js"
+import type { ContentPerson } from "./content.js"
 import { drainInvolvementQueue } from "./involvement-queue.js"
 import type { StoreContext } from "./open.js"
 import type { TrackerPerson } from "./tracker.js"
@@ -31,6 +33,29 @@ export const ownTrackerUsers = (
 ): void => {
   const live = users.filter((user) => user.deleted !== true)
   if (live.length > 0) saveAccountPeople(context, accountId, provider, live.map(trackerUserFacts))
+}
+
+/**
+ * A content site's authors as identities its account has seen. Linking one queues the posts they wrote (trigger
+ * `involvement_identity_link_ai`). Runs in the caller's write.
+ */
+export const ownContentAuthors = (
+  context: StoreContext,
+  key: { id: number; provider: string; account: string },
+  authors: readonly ContentAuthor[],
+): void => {
+  if (authors.length > 0)
+    saveAccountPeople(
+      context,
+      key.id,
+      key.provider,
+      authors.map((author) => ({
+        id: contentAuthorIdentity(key.account, author.externalId),
+        name: author.name,
+        username: author.slug ?? null,
+        email: author.email ?? null,
+      })),
+    )
 }
 
 /** An account's code actors with a provider id (users and bots) that no identity stands for yet, past `after`. */
@@ -159,46 +184,123 @@ export const fillSourcePeople = (context: StoreContext, warn: (line: string) => 
   return filled
 }
 
-const personOfUsers = (database: CacheDatabase, accountId: number, users: readonly string[], join: string) =>
+interface SourceRows {
+  /** The table of the source's people, as `u`, and what else picks them from it. */
+  table: string
+  where: string
+  /** Their e-mail address as SQL over `u`. */
+  email: string
+  /** Their own identity's id as SQL over `u` and its account `a`. */
+  own: string
+}
+
+/** Set by store version 94 and deleted once the content authors stored before it are people. */
+export const CONTENT_PEOPLE_TO_FILL = "content_people_to_fill"
+
+/**
+ * Makes people of the content authors a store held before version 94, then recomputes the posts of their accounts
+ * before the open returns, as `fillSourcePeople` does and for its reason. A site has few authors, so one write each.
+ */
+export const fillContentPeople = (context: StoreContext, warn: (line: string) => void): number => {
+  const { database } = context
+  if (!database.prepare("SELECT 1 AS found FROM store_settings WHERE key = ?").get(CONTENT_PEOPLE_TO_FILL)) return 0
+  let filled = 0
+  try {
+    const sites = database
+      .prepare(
+        "SELECT a.id, a.provider, a.external_id FROM accounts a " +
+          "WHERE EXISTS (SELECT 1 FROM content_authors u WHERE u.account_id = a.id)",
+      )
+      .all()
+    const authors = database.prepare("SELECT data FROM content_authors WHERE account_id = ? AND deleted_at IS NULL")
+    const queue = database.prepare(
+      "INSERT OR IGNORE INTO involvement_pending (indexable_type, id) SELECT 'post', id FROM content_posts " +
+        "WHERE account_id = ?",
+    )
+    for (const site of sites)
+      writeBatch(database, () => {
+        const id = Number(site.id)
+        const page = authors.all(id).map((row) => JSON.parse(String(row.data)) as ContentAuthor)
+        ownContentAuthors(context, { id, provider: String(site.provider), account: String(site.external_id) }, page)
+        queue.run(id)
+        filled += page.length
+      })
+    while (writeBatch(database, () => drainInvolvementQueue(database, DRAIN)) > 0) letWaitersIn()
+    writeBatch(database, () => database.prepare("DELETE FROM store_settings WHERE key = ?").run(CONTENT_PEOPLE_TO_FILL))
+  } catch (error) {
+    warn(`could not make people of the stored content authors; the next open tries again: ${String(error)}`)
+  }
+  return filled
+}
+
+const personOfRows = (
+  database: CacheDatabase,
+  { table, where }: SourceRows,
+  accountId: number,
+  ids: readonly string[],
+  join: string,
+) =>
   database
     .prepare(
-      `SELECT u.external_id AS user, p.id AS person, p.name AS name FROM tracker_items u ${join} ` +
+      `SELECT u.external_id AS id, p.id AS person, p.name AS name FROM ${table} u ${join} ` +
         "JOIN identity_links l ON l.identity_id = i.id JOIN persons p ON p.id = l.person_id " +
-        `WHERE u.account_id = ? AND u.kind = 'user' AND u.external_id IN (${users.map(() => "?").join(", ")}) ` +
+        `WHERE u.account_id = ?${where} AND u.external_id IN (${ids.map(() => "?").join(", ")}) ` +
         // Two persons behind one address say nothing about which one this user is.
         "GROUP BY u.external_id HAVING count(DISTINCT p.id) = 1 ORDER BY u.external_id",
     )
-    .all(accountId, ...users)
+    .all(accountId, ...ids)
     .map((row) => ({
-      user: String(row.user),
+      id: String(row.id),
       person: `person:${String(row.person)}`,
       name: row.name == null ? null : String(row.name),
     }))
 
-/** The persons behind tracker users: the user's own identity first, then one with the user's e-mail. */
-export const trackerPeople = (
-  database: CacheDatabase,
-  accountId: number,
-  users: readonly string[],
-): TrackerPerson[] => {
-  if (users.length === 0) return []
-  const own = personOfUsers(
+/** The persons behind a source's people: the person's own identity first, then one with their e-mail. */
+const sourcePeople = (database: CacheDatabase, rows: SourceRows, accountId: number, ids: readonly string[]) => {
+  if (ids.length === 0) return []
+  const own = personOfRows(
     database,
+    rows,
     accountId,
-    users,
-    "JOIN accounts a ON a.id = u.account_id JOIN identities i ON i.provider = a.provider AND i.external_id = u.external_id",
+    ids,
+    `JOIN accounts a ON a.id = u.account_id JOIN identities i ON i.provider = a.provider AND i.external_id = ${rows.own}`,
   )
-  const found = new Set(own.map((one) => one.user))
-  const rest = users.filter((user) => !found.has(user))
+  const found = new Set(own.map((one) => one.id))
+  const rest = ids.filter((id) => !found.has(id))
   const byMail =
     rest.length === 0
       ? []
-      : personOfUsers(
-          database,
-          accountId,
-          rest,
-          // identities.email is stored lower case, so the plain match goes through its index.
-          "JOIN identities i ON i.email = lower(trim(json_extract(u.data, '$.email')))",
-        )
-  return [...own, ...byMail].sort((a, b) => (a.user < b.user ? -1 : a.user > b.user ? 1 : 0))
+      : // identities.email is stored lower case, so the plain match goes through its index.
+        personOfRows(database, rows, accountId, rest, `JOIN identities i ON i.email = lower(trim(${rows.email}))`)
+  return [...own, ...byMail].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
 }
+
+export const trackerPeople = (database: CacheDatabase, accountId: number, users: readonly string[]): TrackerPerson[] =>
+  sourcePeople(
+    database,
+    {
+      table: "tracker_items",
+      where: " AND u.kind = 'user'",
+      email: "json_extract(u.data, '$.email')",
+      own: "u.external_id",
+    },
+    accountId,
+    users,
+  ).map(({ id, ...rest }) => ({ user: id, ...rest }))
+
+export const contentPeople = (
+  database: CacheDatabase,
+  accountId: number,
+  authors: readonly string[],
+): ContentPerson[] =>
+  sourcePeople(
+    database,
+    {
+      table: "content_authors",
+      where: "",
+      email: "u.email",
+      own: contentAuthorIdentitySql("a.external_id", "u.external_id"),
+    },
+    accountId,
+    authors,
+  ).map(({ id, ...rest }) => ({ author: id, ...rest }))

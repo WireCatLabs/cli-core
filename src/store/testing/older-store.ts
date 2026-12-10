@@ -1,4 +1,5 @@
 import type { SqlValue } from "../driver.js"
+import { GENERATED } from "../sqlite/migrations.generated.js"
 import { readableThrough } from "../sqlite/read-compatibility.js"
 import { TITLE_INDEXES } from "../sqlite/title-trigrams.js"
 import { VERSION_72_TABLES as VERSION_72 } from "./version-72-tables.js"
@@ -16,8 +17,23 @@ export interface RollbackDatabase {
   }
 }
 
+/** A migration's statements that create these triggers, as it wrote them: a rollback puts back the older ones. */
+const triggersOf = (migration: string, names: string[]): string[] =>
+  (GENERATED.find(({ name }) => name.includes(`_${migration}`))?.statements ?? []).filter((statement) =>
+    names.some((name) => statement.includes(`CREATE TRIGGER ${name} `)),
+  )
+
 // What a migration created that replaying it would create again; a migration that only updates rows needs nothing.
 const UNDO: Record<number, string | ((database: RollbackDatabase) => void)> = {
+  94: (database) =>
+    database.exec(
+      [
+        ...["ai", "au", "ad"].map((when) => `DROP TRIGGER involvement_content_post_${when};`),
+        "DROP TRIGGER involvement_account_scope; DROP TRIGGER involvement_identity_link_ai;",
+        ...triggersOf("version-93-", ["involvement_account_scope", "involvement_identity_link_ai"]),
+        "DELETE FROM store_settings WHERE key = 'content_people_to_fill';",
+      ].join("\n"),
+    ),
   93:
     ["tracker_item", "code_change", "code_review", "code_comment"]
       .flatMap((table) => ["ai", "au", "ad"].map((when) => `DROP TRIGGER involvement_${table}_${when};`))

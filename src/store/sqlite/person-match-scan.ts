@@ -6,7 +6,7 @@ import type { CacheDatabase } from "../driver.js"
 import type { IdentityLinkSignal, MatchScan, SharedMailbox } from "../identity-links.js"
 import { fold } from "../normalize.js"
 import { type LinkIndex, linkIndex, linkRows, settleLinks } from "./identity-link-rows.js"
-import { type Opening, openIdentityLink } from "./identity-proposals.js"
+import { firstIdentityOf, type Opening, openIdentityLink } from "./identity-proposals.js"
 import type { Author } from "./memories.js"
 import { peopleByNameKey, type SharedTrace, sharedTraces } from "./name-traces.js"
 import type { StoreContext } from "./open.js"
@@ -16,6 +16,7 @@ import { personsByIdentifiers } from "./person-matcher.js"
 import { resolvePersonLinks } from "./person-resolution.js"
 import { separated } from "./person-separation.js"
 import { storePhoneCountries } from "./phone-countries.js"
+import { SOURCE_ONLY } from "./source-strangers.js"
 import { referenceOfThing } from "./things.js"
 import { write } from "./transaction.js"
 
@@ -41,7 +42,8 @@ const SHARED_SCORE = { alone: 0.1, personLike: 0.05, name: 0.4, trace: 0.3, weak
  * Every rule's proposal on the scale of `SHARED_SCORE`, so the review lists the strongest first. A phone two
  * people alone have but that does not join (a CRM's or a card's), one name with a phone or an address only these two
  * hold, and a pair the owner rejected that meets new evidence of that kind are 0.7; one name with a chat or a company
- * domain in one source, and a meeting guest's typed address, 0.5; a phone or personal address 3–6 people share, 0.4;
+ * domain in one source, and a meeting guest's typed address, 0.5; a phone or personal address 3–6 people share, and one full name
+ * with someone known only from a tracker, code, content or documents source, 0.4;
  * one name alone, written in private chats the owner answers on two messengers, 0.3.
  */
 export const PROPOSAL_SCORE = {
@@ -51,6 +53,7 @@ export const PROPOSAL_SCORE = {
   nameAndPlace: 0.5,
   guestEmail: 0.5,
   group: 0.4,
+  nameOfSource: 0.4,
   nameInChats: 0.3,
 }
 
@@ -636,7 +639,8 @@ const sameNameInChats = (pass: Pass, holders: { identity: number; provider: stri
  * The owner's ruling (2026-12-03): a false merge costs less than a missed one, so one first and last name joins
  * people, in one source or across sources, short forms read as full (`fullFormKey`). Namesakes all join, recorded as
  * `same-name-namesakes` so the owner sees why. A single word, a short form of two names (`Саша`), a bot or a company,
- * the owner, and a pair the owner rejected or separated stay apart. `people unmerge` undoes each merge.
+ * the owner, and a pair the owner rejected or separated stay apart. `people unmerge` undoes each merge. The owner's
+ * ruling for DEBT-3 (2026-12-10): a person known only from a source (`fromSourcesOnly`) is proposed, never merged.
  */
 const sameNameMerge = (pass: Pass, named: number[], key: string) => {
   const { context, index, result } = pass
@@ -658,9 +662,11 @@ const sameNameMerge = (pass: Pass, named: number[], key: string) => {
     }
     return touchesOwner(pass, from, into, method) || touchesBot(pass, from, into, method)
   }
+  const sourced = fromSourcesOnly(context, people)
   // Each person joins the first group it may: one pair the owner undid keeps only that pair apart.
   const groups: number[] = []
   for (const from of people) {
+    if (sourced.has(from)) continue
     const at = groups.findIndex((into) => !apart(from, into))
     if (at === -1) {
       groups.push(from)
@@ -673,6 +679,54 @@ const sameNameMerge = (pass: Pass, named: number[], key: string) => {
     resolveNames(context, kept)
     result.merged.push({ into: String(kept), from: String(gone), signal: method })
     groups[at] = kept
+  }
+  proposeSourceNamesakes(pass, [...sourced], groups)
+}
+
+/**
+ * The people known only from a tracker, code source, content site or documents account (`SOURCE_ONLY`). Such a source
+ * lists people the owner may never have met, so one name with them is a guess the owner confirms.
+ */
+const fromSourcesOnly = ({ database }: StoreContext, people: number[]): Set<number> =>
+  new Set(
+    database
+      .prepare(`SELECT p.id FROM persons p WHERE p.id IN (SELECT value FROM json_each(?)) AND ${SOURCE_ONLY("p.id")}`)
+      .all(JSON.stringify(people))
+      .map((row) => Number(row.id)),
+  )
+
+/**
+ * Each source's namesake is proposed to every other person of the name, unless the name is too common. A pair the
+ * owner turned down on a name is not proposed again on a name: the identities that stand for a person may change.
+ */
+const proposeSourceNamesakes = (pass: Pass, sourced: number[], others: number[]) => {
+  if (sourced.length === 0) return
+  const everyone = [...others, ...sourced].sort((a, b) => a - b)
+  if (everyone.length > MOST_SHARING) {
+    pass.result.skipped.push({ persons: everyone.map(String), signal: "name", reason: "identity.common-name" })
+    return
+  }
+  const name = nameOf(pass.context, sourced[0] as number)
+  for (const from of sourced) {
+    const identity = firstIdentityOf(pass.context, from)
+    if (identity === null) continue
+    for (const to of everyone)
+      if (to !== from && (!sourced.includes(to) || to > from)) {
+        if ([...(pass.index.rejected(from, to) ?? [])].some((key) => key.startsWith("name "))) {
+          pass.result.skipped.push({ persons: [String(from), String(to)], signal: "name", reason: "identity.rejected" })
+          continue
+        }
+        propose(pass, {
+          identity,
+          with: firstIdentityOf(pass.context, to),
+          from,
+          to,
+          joins: "person",
+          signal: "name",
+          score: PROPOSAL_SCORE.nameOfSource,
+          reason: `same name «${name ?? ""}»; one of them is known only from a tracker, code, content or documents`,
+        })
+      }
   }
 }
 
