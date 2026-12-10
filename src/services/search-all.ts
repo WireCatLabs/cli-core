@@ -1072,7 +1072,7 @@ export const searchAll = async (
     }
   const page = await withDirections(
     store,
-    withFolds(withOwnSlots(cut, ownHits, ownCosines, scores), cut.folded, asked.text, command),
+    withFolds(withOwnSlots(cut, ownHits, ownCosines, scores), cut.folded, request.text, command),
   )
   const besidePage =
     !request.quick && offset === 0 && cut.items.length >= request.limit && only.some((one) => one !== "events")

@@ -20,7 +20,7 @@
   single record as a list of one.
 - **`search all` shows at most `CHAT_HITS` (3) hits of one chat; the rest fold under the last one shown.** That hit
   carries `more_in_chat`: how many more of the chat's hits the search found, and the command that lists them,
-  `search all '<the query> chat:"<chat>"' --only messages`. It runs the same lanes, meaning included, in that chat
+  `search all 'chat:"<chat>" <the query as the search read it>' --only messages`. It runs the same lanes, meaning included, in that chat
   alone, so its pages hold every hit the count names: a `search messages` command found by words only, and an agent
   told "+71" got about ten and took the rest for lost. A search scoped to one chat folds nothing and pages through
   every hit, meaning's too. The next chat's hit takes the folded one's place; with no other hit to take it, the
@@ -52,6 +52,9 @@
 - **`search all` gives a message both lanes find both votes.** The words and meaning ranks of a message now add up
   for a question too, as for any other query; one vote let meaning's next hits bury what the words had first. The
   messages lane has the answer first for 20 questions (was 18) and in its first 10 for 47 (was 45).
+- **A folded chat's command runs for any question.** It put `chat:"<chat>"` after the question as typed, so a «/» or
+  an open quote of the question paired with the chat's own and the command failed (`query.unclosed-literal`) while
+  the page promised its hits. The command now names the chat first, then the question as the search read it.
 - **`search all`'s message lanes read the chats' coverage once per search,** not once per lane.
 - **A `chat:` title the store does not hold says so, with when each chat list was last read in full,** and names the
   one lookup that would find a newer chat (`tg <profile> chats show '<title>'`) or a sync of that chat list. Told
