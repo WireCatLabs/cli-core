@@ -74,6 +74,7 @@ import {
 import { type CodeTask, dropQueued, queueTask, repositoryRowOf } from "./code-rows.js"
 import { saveCodeRecords } from "./code-save.js"
 import type { StoreContext } from "./open.js"
+import { lastCodeIdentity, ownCodeActors } from "./source-people.js"
 import { syncStateOf, writeState } from "./sync.js"
 import { read, write } from "./transaction.js"
 
@@ -426,7 +427,13 @@ const changeOf = (row: Row): CodeStored<CodeChange> => ({
 export const codeStoreOver = (context: StoreContext): CodeStore => {
   const { database } = context
   const writing = <T>(key: AccountKey, body: (account: { id: number; provider: string }) => T) =>
-    write(database, () => body({ id: accountPk(context, key), provider: key.provider }))
+    write(database, () => {
+      const id = accountPk(context, key)
+      const before = lastCodeIdentity(database)
+      const result = body({ id, provider: key.provider })
+      ownCodeActors(context, id, key.provider, before)
+      return result
+    })
   /** A read for an account the store never saw answers nothing, and opens no row for it. */
   const reading = <T>(key: AccountKey, body: (accountId: number) => T, none: T) =>
     read(database, () => {

@@ -2,6 +2,14 @@ import { CliError } from "@wirecat/cli-base"
 import { usableLinkSql } from "../../domain/relations.js"
 import type { CacheDatabase } from "../driver.js"
 
+/** A tracker row's time: `synced_at` would move on every sync, while nothing queues the row again. */
+const TRACKER_AT = (row: string) => `coalesce(${row}.source_created_at,${row}.source_updated_at,0)`
+const LIVE_ITEM = (row: string) => `${row}.deleted_at IS NULL AND ${row}.out_of_scope_at IS NULL`
+/** A code actor is the person of the identity with its provider id; a team and a commit signature have none. */
+const CODE_ACTOR = (column: string) => `JOIN code_identities ci ON ci.id=${column} AND ci.kind IN ('user','bot')
+    JOIN accounts a ON a.id=cc.account_id JOIN identities i ON i.provider=a.provider AND i.external_id=ci.external_id
+    JOIN identity_links il ON il.identity_id=i.id`
+
 /** One SELECT per way of taking part: the subject's kind, the column that holds its id, and the query. */
 const ARMS: [string, string, string][] = [
   [
@@ -75,6 +83,57 @@ const ARMS: [string, string, string][] = [
     `
   SELECT t.author_id, NULL, 'task', t.id, 'author', t.created_at, coalesce(p.scope,'personal'), NULL, t.project_id
     FROM tasks t JOIN projects p ON p.id=t.project_id WHERE t.author_type='person' AND t.deleted_at IS NULL
+`,
+  ],
+  ...["creator", "assignee"].map((role): [string, string, string] => [
+    "tracker_item",
+    "t.id",
+    `
+  SELECT il.person_id, i.id, 'tracker_item', t.id, '${role}', ${TRACKER_AT("t")}, a.scope, t.account_id, NULL
+    FROM tracker_items t JOIN accounts a ON a.id=t.account_id
+    JOIN identities i ON i.provider=a.provider AND i.external_id=json_extract(t.data,'$.${role}')
+    JOIN identity_links il ON il.identity_id=i.id WHERE t.kind='issue' AND ${LIVE_ITEM("t")}
+`,
+  ]),
+  [
+    "tracker_item",
+    "t.id",
+    `
+  SELECT il.person_id, i.id, 'tracker_item', t.id, 'commenter', ${TRACKER_AT("c")}, a.scope, t.account_id, NULL
+    FROM tracker_items t JOIN tracker_items c ON c.account_id=t.account_id AND c.kind='comment' AND c.parent_id=t.external_id
+    JOIN accounts a ON a.id=t.account_id JOIN identities i ON i.provider=a.provider AND i.external_id=json_extract(c.data,'$.author')
+    JOIN identity_links il ON il.identity_id=i.id WHERE t.kind='issue' AND ${LIVE_ITEM("t")} AND ${LIVE_ITEM("c")}
+`,
+  ],
+  ...(
+    [
+      ["author", "cc.author_identity_id", "cc.external_created_at"],
+      ["merger", "cc.merged_by_identity_id", "coalesce(cc.merged_at,cc.external_created_at)"],
+    ] as const
+  ).map(([role, column, at]): [string, string, string] => [
+    "code_change",
+    "cc.id",
+    `
+  SELECT il.person_id, i.id, 'code_change', cc.id, '${role}', ${at}, a.scope, cc.account_id, NULL
+    FROM code_changes cc ${CODE_ACTOR(column)} WHERE cc.deleted_at IS NULL
+`,
+  ]),
+  [
+    "code_change",
+    "cc.id",
+    `
+  SELECT il.person_id, i.id, 'code_change', cc.id, 'reviewer', coalesce(r.submitted_at,cc.external_created_at), a.scope,
+    cc.account_id, NULL FROM code_reviews r JOIN code_changes cc ON cc.id=r.change_id ${CODE_ACTOR("r.author_identity_id")}
+    WHERE r.deleted_at IS NULL AND cc.deleted_at IS NULL
+`,
+  ],
+  [
+    "code_change",
+    "cc.id",
+    `
+  SELECT il.person_id, i.id, 'code_change', cc.id, 'commenter', cm.external_created_at, a.scope, cc.account_id, NULL
+    FROM code_comments cm JOIN code_changes cc ON cm.commentable_type='code_change' AND cc.id=cm.commentable_id
+    ${CODE_ACTOR("cm.author_identity_id")} WHERE cm.deleted_at IS NULL AND cc.deleted_at IS NULL
 `,
   ],
 ]

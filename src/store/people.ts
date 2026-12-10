@@ -21,6 +21,7 @@ import type {
   IdentitySplitRow,
 } from "./identity-splits.js"
 import { keysOver } from "./keys.js"
+import { saveAccountPeople } from "./sqlite/account-people.js"
 import { ownerPerson } from "./sqlite/actors.js"
 import { agentLink, agentMergeOf, agentMerges, linkEvidenceOver } from "./sqlite/agent-links.js"
 import { sendsWhere } from "./sqlite/bot-sends.js"
@@ -50,7 +51,7 @@ import {
 } from "./sqlite/person-doubts.js"
 import { erasePerson, type PersonErasure } from "./sqlite/person-erase.js"
 import * as personLinks from "./sqlite/person-links.js"
-import { linkPhones, PROPOSAL_SCORE, RULE, scanMatches } from "./sqlite/person-match-scan.js"
+import { linkPhones, scanMatches } from "./sqlite/person-match-scan.js"
 import type { PersonMerge } from "./sqlite/person-merges.js"
 import * as personMerges from "./sqlite/person-merges.js"
 import { ownerOnly } from "./sqlite/person-merges.js"
@@ -290,38 +291,13 @@ export interface PeopleStore extends AccountPeople {
 
 export const accountPeopleOver = (context: StoreContext): AccountPeople => {
   const { database } = context
-  const { accountPk, findAccountPk, identityPk } = keysOver(context)
+  const { accountPk, findAccountPk } = keysOver(context)
   // A write clears the people kinds it touches, and a contact's `organization` and `automated` come from them.
   const kindsFor = ({ kind, notKinds }: ContactFilter) => {
     if (kind !== undefined || (notKinds?.length ?? 0) > 0) storeKinds(database)
   }
-  const save = (key: AccountKey, people: PersonFacts[]): number[] => {
-    const accountKey = accountPk(key)
-    const saved: number[] = []
-    for (const person of people) {
-      saved.push(identityPk(accountKey, key.provider, person.id, person.name, person))
-      if (person.email) personLinks.noteAddress(context, { provider: key.provider, id: person.id }, person.email)
-    }
-    // Every address of the batch is noted before any joins, so one shared by the whole batch is seen as shared.
-    for (const person of people) {
-      if (!person.email) continue
-      const held = personLinks.joinByAddress(
-        context,
-        { provider: key.provider, id: person.id },
-        person.email,
-        key.provider,
-      )
-      if (held)
-        identityProposals.openIdentityLink(context, {
-          ...held,
-          joins: "person",
-          signal: "email",
-          by: RULE,
-          score: PROPOSAL_SCORE.newEvidence,
-        })
-    }
-    return saved
-  }
+  const save = (key: AccountKey, people: PersonFacts[]): number[] =>
+    saveAccountPeople(context, accountPk(key), key.provider, people)
   return {
     savePeople: async (key, people) => {
       write(database, () => save(key, people))
