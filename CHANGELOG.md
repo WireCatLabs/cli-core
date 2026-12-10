@@ -18,17 +18,25 @@ shape of this file.
   actors makes people of them on its first open, which takes a few seconds once on a large tracker copy.
 - `tracker.people` finds a user's person by the user's own identity first, then by e-mail.
 
+### Fixed
+
+- **The CRM user a sync signs in as now really merges into you**, as 3.20.10 meant. A mail contact made from that
+  user's own address, which no account had seen, held the user apart. Bitrix24's webhook user is the case seen.
+  `owner-link off` keeps the user apart, as before.
+
 ## 3.20.10 — 10.12.2026
 
 ### Added
 
-- **A CRM sync links the user it signs in as to the owner.** The contacts of the owner's own deals and leads now have
-  the `crm` tie and stop being strangers. The user is the source's `self()`, or the new optional `signedInUser()` for a
-  source that copies whole, such as Attio's token's workspace member; if that call fails, the sync copies on and says
-  no user was linked. A person the owner separated from themselves is not linked again, and a re-sync makes no second
-  merge. A CRM user already on a person with other identities, under a name that is not the owner's, is only proposed.
-  For a shared or a service sign-in, `config set crm.<provider>:<account>.owner-link off` (owner-only) turns the link
-  off; a link made before stays until the owner undoes it.
+- **A CRM sync links the user it signs in as to the owner, by default.** The person behind the API token (Attio,
+  HubSpot, amoCRM) or the Bitrix24 webhook is now merged into you automatically, with no step from you. To keep that
+  user apart, as for a shared or a service sign-in, run `config set crm.<provider>:<account>.owner-link off`.
+  The contacts of the owner's own deals and leads now have the `crm` tie and stop being strangers. The user is the
+  source's `self()`, or the new optional `signedInUser()` for a source that copies whole, such as Attio's token's
+  workspace member; if that call fails, the sync copies on and says no user was linked. A person the owner separated
+  from themselves is not linked again, and a re-sync makes no second merge. A CRM user already on a person with other
+  identities, under a name that is not the owner's, is only proposed. Only the owner can set `owner-link`; a link
+  made before it was turned off stays until the owner undoes it.
 
 ## 3.20.9 — 10.12.2026
 
