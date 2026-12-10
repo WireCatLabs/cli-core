@@ -354,7 +354,7 @@ const compileQuery = (context: StoreContext, execution: QueryExecution, boundedA
   const byStems = stemmed ? requiredText(execution.root, "stems") : undefined
   const ranking = byStems ?? (stemmed || elsewhere ? requiredText(execution.root, "fts", true) : undefined)
   const rankIndex = { table: byStems ? corpus.stems : corpus.words, column: byStems ? "stems" : "normalized_text" }
-  const exactTier = stemmed ? requiredText(execution.root) : undefined
+  const exactTier = stemmed && !execution.stemsOnly ? requiredText(execution.root) : undefined
   // Whole words, then the words they begin, then the other forms by their stems.
   const beginsTier = exactTier && requiredText(execution.root, "begins")
   const ranked: { sql: string[]; params: SqlValue[] } = driver
