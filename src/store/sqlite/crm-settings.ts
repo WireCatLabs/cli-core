@@ -19,6 +19,12 @@ export const CRM_SCOPES = ["mine", "all"] as const
 export const CRM_ACTIVITIES = ["on", "off"] as const
 
 /**
+ * `owner-link`: whether a sync links the CRM user behind the sign-in to the owner, so the owner's deals tie their
+ * contacts; on by default, off for a shared or service account.
+ */
+export const CRM_OWNER_LINK = ["on", "off"] as const
+
+/**
  * What `files sync` and `files download` may take: a run's files, a prefetched file's and a run's
  * megabytes, a run's minutes, how many days back a run looks, and the account's folder's megabytes. A value outside
  * its range is refused, never clamped.
@@ -43,6 +49,7 @@ const NAMES = [
   "self",
   "stage-tasks",
   "activities",
+  "owner-link",
   ...FILE_LIMIT_NAMES,
 ] as const
 type CrmSettingName = (typeof NAMES)[number]
@@ -78,6 +85,9 @@ export const crmLinkMode = (database: CacheDatabase, key: AccountKey): CrmLinkMo
 /** Activities and tasks hold what clients wrote and said: read only once the owner turns them on. */
 export const crmActivitiesOn = (database: CacheDatabase, key: AccountKey): boolean =>
   stored(database, crmSettingKey(key, "activities")) === "on"
+
+export const crmOwnerLinkOn = (database: CacheDatabase, key: AccountKey): boolean =>
+  stored(database, crmSettingKey(key, "owner-link")) !== "off"
 
 /** Only the owner's mapping gives a company type a meaning; none by default. */
 export const crmCompanyTypes = (database: CacheDatabase, key: AccountKey): Record<string, CompanyTypeMeaning> => {
@@ -284,6 +294,7 @@ export const parseCrmSettingValue = (name: CrmSettingName, value: string): unkno
   if (name === "links") return picked(name, text, CRM_LINK_MODES)
   if (name === "scope") return picked(name, text, CRM_SCOPES)
   if (name === "activities") return picked(name, text, CRM_ACTIVITIES)
+  if (name === "owner-link") return picked(name, text, CRM_OWNER_LINK)
   // The copy's viewers read their rule by it (SEC-201): a typed id could name the administrator.
   if (name === "self")
     throw new CliError(
@@ -345,6 +356,7 @@ const settingValue = (database: CacheDatabase, key: AccountKey, name: CrmSetting
   if (name === "self") return crmOwnUser(database, key) ?? null
   if (name === "stage-tasks") return stored(database, crmSettingKey(key, name)) ?? {}
   if (name === "activities") return crmActivitiesOn(database, key) ? "on" : "off"
+  if (name === "owner-link") return crmOwnerLinkOn(database, key) ? "on" : "off"
   const limit = fileLimitOf(name)
   if (limit) return crmFileLimits(database, key)[limit]
   return userIds(stored(database, crmSettingKey(key, name)))

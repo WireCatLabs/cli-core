@@ -159,6 +159,12 @@ export interface CrmSource {
    */
   self?(): string | Promise<string>
   /**
+   * The CRM user behind the sign-in, for a source without `self`, such as Attio's token's workspace member: a sync
+   * links that user to the owner (`owner-link`) and copies as before, whatever the scope. Asked once per sync, after
+   * the users, and only while `owner-link` is on; a failure is a gap, not a failed sync.
+   */
+  signedInUser?(context?: CrmCallContext): Promise<string | undefined>
+  /**
    * Which of the `unassigned` users this sign-in may choose, asked at every sync under `mine`; absent, all
    * of them. The engine copies no deal or lead of a user left out, and names them with `message`, the CRM's reason.
    */

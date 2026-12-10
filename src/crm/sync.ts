@@ -15,6 +15,7 @@ import { DEAL_KINDS, type DealKind } from "../domain/deals.js"
 import { isCliFailure } from "../errors/failures.js"
 import { syncSaved } from "../runs/sync-progress.js"
 import type { CrmContactsRemoved, CrmRelationIssue, CrmSaved, CrmSkipped } from "../store/sqlite/crm.js"
+import { crmIdentityId } from "../store/sqlite/crm-rows.js"
 import { crmSettingKey } from "../store/sqlite/crm-settings.js"
 import type { MessageStore } from "../store/store.js"
 import type { AccountKey } from "../store/types.js"
@@ -258,6 +259,8 @@ interface Run {
   context: CrmCallContext
   unlistedUsers: number
   droppedPending: number
+  /** The source's `self()`, linked to the owner once the users are saved. */
+  self: string | undefined
 }
 
 const readPipelines = async (run: Run, kind: DealKind): Promise<BudgetStop | null> => {
@@ -325,6 +328,25 @@ const readUsers = async (run: Run): Promise<BudgetStop | null> => {
   }
   noted(run, "user", await run.store.crm.saveUsers(run.account, users, departments))
   run.report.users = users.length
+  if (!(await run.store.crm.ownerLinkOn(run.account))) return null
+  let signedIn = run.self
+  // An optional lookup: a spent budget skips the link rather than leaving every kind of the run partial.
+  if (signedIn === undefined && source.signedInUser && run.budget.take())
+    gap({ kind: "users", reason: "partial", message: "the request budget ran out: no CRM user is linked to you" })
+  else if (signedIn === undefined && source.signedInUser) {
+    try {
+      const id = await source.signedInUser(run.context)
+      signedIn = id === undefined ? undefined : normalCrmUserId(id)
+    } catch (error) {
+      if (run.signal?.aborted || error instanceof BudgetSpent) throw error
+      gap(refusal("users", "no CRM user is linked to you this run", error, source.provider))
+    }
+  }
+  if (signedIn !== undefined)
+    await run.store.people.linkToOwnerByRule({
+      provider: run.account.provider,
+      id: crmIdentityId(run.account, signedIn, "user"),
+    })
   return null
 }
 
@@ -788,6 +810,7 @@ export const syncCrm = async (
     },
     unlistedUsers: 0,
     droppedPending: 0,
+    self,
   }
   const kinds = CRM_KINDS.filter((kind) => source.traits.kinds.includes(kind))
   const cursors = await Promise.all(kinds.map((kind) => store.sync.syncState(account, cursorName(kind))))

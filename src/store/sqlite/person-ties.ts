@@ -90,8 +90,9 @@ const MARKED =
 
 /**
  * NEED-2500 A: a CRM contact ties a person only when the CRM ties them to the owner, by a deal or lead whose owner is
- * the owner's person, so the owner's CRM user must be linked to the owner. The user a CRM sync signs in as is not the
- * owner: a portal's webhook may belong to a colleague. A CRM's users tie as before.
+ * the owner's person, so the owner's CRM user must be linked to the owner. A sync links the user it signs in as, unless
+ * the account's `owner-link` is `off`, for a webhook or a token that belongs to a colleague or a service. A CRM's users
+ * tie as before.
  */
 // A deal's links name the people its CRM records had then; one merged into another person since still counts.
 const OWNERS_CRM_PEOPLE =

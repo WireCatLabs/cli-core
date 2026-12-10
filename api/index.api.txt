@@ -1915,6 +1915,7 @@ PeopleStore · interface · erase(person: string, by: Decider, options: {
 PeopleStore · interface · apply: boolean;
 PeopleStore · interface · }): Promise<PersonErasure>;
 PeopleStore · interface · linkToOwner(identity: IdentityRef): Promise<PersonRecord>;
+PeopleStore · interface · linkToOwnerByRule(identity: IdentityRef): Promise<boolean>;
 PeopleStore · interface · add(input: {
 PeopleStore · interface · name: string;
 PeopleStore · interface · }): Promise<PersonRecord>;

@@ -42,6 +42,7 @@ import {
   type CrmStageTasks,
   crmActivitiesOn,
   crmCompanyTypes,
+  crmOwnerLinkOn,
   crmOwnUser,
   crmScope,
   crmScopeUsers,
@@ -53,6 +54,7 @@ import {
   saveStageMovesMark,
 } from "./crm-settings.js"
 import { crmStageEntriesOver } from "./crm-stage-entries.js"
+import { relationNotes, type Tally, tallied } from "./crm-tally.js"
 import type { StoreContext } from "./open.js"
 import { companyFields, holdCompanyIdentifiers } from "./organization-domains.js"
 import { markOwnByCrm } from "./organizations.js"
@@ -123,14 +125,6 @@ interface PendingBook {
 
 /** What a CRM row reports, by the CRM's ids; `pend: false` drops one whose end is not stored instead of waiting. */
 type Wanted = Omit<PendingRelation, "owner" | "at"> & { pend?: false }
-
-interface Tally {
-  issues: CrmRelationIssue[]
-  skippedOwnerRejected: number
-  /** Deal owners who are CRM users the source cannot list, so nothing waits for them. */
-  unlistedUsers: number
-  droppedPending: number
-}
 
 const PENDING = "crm:pending-relations"
 const PENDING_DAYS = 30
@@ -213,6 +207,8 @@ export interface CrmCopies extends CrmReads, CrmActivityWrites {
   expireStageEntries(key: AccountKey): Promise<number>
   /** Whether the owner turned on reading activities and tasks (`activities` setting). */
   activitiesOn(key: AccountKey): Promise<boolean>
+  /** Whether a sync links the CRM user behind the sign-in to the owner (`owner-link` setting, on unless turned off). */
+  ownerLinkOn(key: AccountKey): Promise<boolean>
   /** One deal's or lead's activities, open ones first. */
   activitiesOf(key: AccountKey, kind: DealKind, externalId: string, limit: number): Promise<StoredActivity[]>
   /** The activities' pieces searched by meaning, as `embedCrmActivities` and `search all` read them. */
@@ -255,14 +251,6 @@ export type { CrmActivitiesSaved, StoredActivity } from "./crm-activities.js"
 export type { CrmActivityChunks, CrmActivityNearest } from "./crm-activity-chunks.js"
 export type { CrmContactsRemoved } from "./crm-contacts.js"
 export { type CrmSkipped, crmIdentityId, crmRowsOver, type ItemWriter } from "./crm-rows.js"
-
-const tallied = (): Tally => ({ issues: [], skippedOwnerRejected: 0, unlistedUsers: 0, droppedPending: 0 })
-const relationNotes = ({ issues, skippedOwnerRejected, unlistedUsers, droppedPending }: Tally) => ({
-  ...(issues.length ? { issues } : {}),
-  ...(skippedOwnerRejected ? { skippedOwnerRejected } : {}),
-  ...(unlistedUsers ? { unlistedUsers } : {}),
-  ...(droppedPending ? { droppedPending } : {}),
-})
 
 /** The fields of a contact's record that are not its custom values. */
 const PERSON_FIELDS = new Set(["name", "assignee", "created_at", "updated_at", "url"])
@@ -1028,6 +1016,7 @@ export const crmCopiesOver = (context: StoreContext, people: AccountPeople): Crm
     handleStageEntries: async (ids) => stageEntryStore.handled(ids),
     expireStageEntries: async (key) => stageEntryStore.expire(key),
     activitiesOn: async (key) => crmActivitiesOn(database, key),
+    ownerLinkOn: async (key) => crmOwnerLinkOn(database, key),
     ...activityStore.writes,
     activitiesOf: async (key, kind, externalId, limit) => activityStore.of(key, kind, externalId, limit),
     activityChunks: crmActivityChunksOver(context),

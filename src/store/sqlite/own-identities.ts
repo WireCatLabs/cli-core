@@ -124,3 +124,43 @@ export const linkToOwner = (context: StoreContext, ref: IdentityRef): PersonReco
   write(context.database, () => mergePerson(context, Number(found.uid), owner, { method: "manual", by: "owner" }))
   return personOf(context, ref) as PersonRecord
 }
+
+/**
+ * `PeopleStore.linkToOwnerByRule`. As `linkOwnIdentities` does for an account's own identity: a person who holds more
+ * than this provider's identities, under a name not the owner's, may be the colleague whose sign-in this is, and is
+ * only proposed.
+ */
+export const linkToOwnerByRule = (context: StoreContext, ref: IdentityRef): boolean => {
+  const owner = ownerPerson(context.database).id
+  const found = personOf(context, ref)
+  if (!found) return false
+  const person = Number(found.uid)
+  if (person === owner) return true
+  if (separated(context, person, owner)) return false
+  const row = context.database
+    .prepare("SELECT id, name FROM identities WHERE provider = ? AND external_id = ?")
+    .get(ref.provider, ref.id)
+  const name = typeof row?.name === "string" ? row.name : null
+  // A CRM's contacts share its provider; only the account's users (`<account>/user/<id>`) leave the person bare.
+  const at = ref.id.lastIndexOf("/user/")
+  const users = at < 0 ? ref.id : ref.id.slice(0, at + "/user/".length)
+  const bare = found.identities.every((one) => one.provider === ref.provider && one.id.startsWith(users))
+  const named = nameSkeletons(displayName(name)).length > 0
+  return write(context.database, () => {
+    if (bare || (named && ownersName(name, ownerNames(context, owner), false))) {
+      mergePerson(context, person, owner, { method: "account", by: "rules" })
+      return true
+    }
+    openIdentityLink(context, {
+      identity: Number(row?.id),
+      with: null,
+      from: person,
+      to: owner,
+      joins: "person",
+      signal: "account",
+      by: RULE,
+      reason: ACCOUNT_REASON,
+    })
+    return false
+  })
+}
