@@ -14,6 +14,7 @@ import type { MessageStore } from "./message-store.js"
 import { MIGRATIONS, migrate } from "./migrations.js"
 import { openCache } from "./open.js"
 import { openStore } from "./store.js"
+import { rollBackTo } from "./testing/older-store.js"
 
 const LINEAR = { provider: "linear", account: "acme" }
 const GITHUB = { provider: "github", account: "acme" }
@@ -182,6 +183,39 @@ it("**a tracker or code sync links the user it signs in as to the owner**; a col
   await syncCode(source, store, code, { now: NOW })
   expect(await personOf("fake-code", "user-ana")).toBe(owner)
   expect(await personOf("fake-code", "user-ben")).not.toBe(owner)
+})
+
+it("only proposes the sign-in's user to the owner when its address is a correspondent a mailbox has seen", async () => {
+  const { store, personOf } = await storeAt()
+  const owner = Number((await store.people.owner())?.uid)
+  await store.people.savePeople({ provider: "email", account: "me@example.test" }, [
+    { id: "cleo@example.test", name: "Cleo Colleague", email: "cleo@example.test" },
+  ])
+  await store.tracker.save(
+    LINEAR,
+    "user",
+    [{ externalId: "u-9", name: "Cleo Colleague", email: "cleo@example.test" }],
+    NOW,
+  )
+  expect(await store.people.linkToOwnerByRule({ provider: "linear", id: "u-9" })).toBe(false)
+  expect(await personOf("linear", "u-9")).not.toBe(owner)
+  expect(await personOf("linear", "u-9")).toBe(await personOf("email", "cleo@example.test"))
+})
+
+it("rolls version 93 back to the triggers version 92 has", async () => {
+  const triggers = (database: CacheDatabase) =>
+    database.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' ORDER BY name").all()
+  const older = await openCache(join(mkdtempSync(join(tmpdir(), "source-people-")), "store.db"))
+  const rolled = await openCache(join(mkdtempSync(join(tmpdir(), "source-people-")), "store.db"))
+  try {
+    migrate(older, { migrations: MIGRATIONS.filter(({ version }) => version <= 92) })
+    migrate(rolled)
+    rollBackTo(rolled, 93)
+    expect(triggers(rolled)).toEqual(triggers(older))
+  } finally {
+    older.close()
+    rolled.close()
+  }
 })
 
 it("**purging the accounts leaves no person, identity or involvement of theirs behind**", async () => {
