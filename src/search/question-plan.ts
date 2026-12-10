@@ -55,7 +55,15 @@ export const questionTerms = (text: string): string[] | null =>
     ? words(text).filter((word) => !scaffolding.has(word) && !QUESTION_STARTS.has(word) && !QUESTION_FILLER.has(word))
     : null
 
-export function planQuestion(text: string, strict = false) {
+/**
+ * Plain text of this many content words is a sentence, searched as a question is: a message rarely holds every word
+ * of one, so all of them found nothing for 33 of 36 real questions without a question word (2026-12-10).
+ * Three words stay a keyword search that wants them all.
+ */
+export const SENTENCE_WORDS = 4
+
+/** `sentences` reads plain text of `SENTENCE_WORDS` content words as a question too, whatever its first word. */
+export function planQuestion(text: string, strict = false, sentences = false) {
   if (strict)
     return {
       changed: false,
@@ -99,7 +107,9 @@ export function planQuestion(text: string, strict = false) {
       "могут",
     ].includes(prefix[0] ?? "") ||
     (["к", "во"].includes(prefix[0] ?? "") && ["кому", "сколько"].includes(prefix[1] ?? ""))
-  const natural = questionWord.test(body) && (/\?/u.test(body) || questionPrefix)
+  const natural =
+    (questionWord.test(body) && (/\?/u.test(body) || questionPrefix)) ||
+    (sentences && words(body).filter((word) => !isFunctionWord(word)).length >= SENTENCE_WORDS)
   let cleaned = text
   if (natural && !text.includes("\\")) {
     const last = rawTextual.at(-1)
@@ -197,10 +207,10 @@ export const anyOfTerms = (terms: string[], scope: string) => `(${terms.join(" O
  * content words joined by OR, its fields kept. `undefined` when the text is not a question in natural language, so
  * words and query syntax are searched as typed.
  */
-export const questionLookup = (text: string): string | undefined => {
+export const questionLookup = (text: string, sentences = false): string | undefined => {
   let plan: ReturnType<typeof planQuestion>
   try {
-    plan = planQuestion(questionText(text))
+    plan = planQuestion(questionText(text), false, sentences)
   } catch (error) {
     // A query the messages language refuses is not a plain question; the store's own parser answers it.
     if (error instanceof CliError) return undefined

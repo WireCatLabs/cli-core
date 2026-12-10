@@ -110,6 +110,8 @@ export interface SearchQuery {
   quick?: boolean
   /** Only the newest this many messages or mails, by when they were stored: a 1–2 letter quick search. */
   newestRows?: number
+  /** Rank by the stems' bm25 alone, not the hits holding a word as typed first (`QueryExecution.stemsOnly`). */
+  stemsOnly?: boolean
   /** Bare words and quotes match their exact form only: the default field becomes `exact`. */
   exact?: boolean
   /** Messages before and after each hit, from the store. */

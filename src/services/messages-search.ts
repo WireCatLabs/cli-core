@@ -300,6 +300,7 @@ export const prepareLucene = async (
     ...(request.spentMs === undefined ? {} : { spentMs: request.spentMs }),
     newest: request.newest,
     ...(request.newestRows === undefined ? {} : { newestRows: request.newestRows }),
+    ...(request.stemsOnly ? { stemsOnly: true } : {}),
     ...(stemmer ? { stemmer } : {}),
     ...(unstemmed ? { unstemmed: true } : {}),
     ...(request.only ? { only: request.only } : {}),

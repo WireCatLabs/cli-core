@@ -8,7 +8,16 @@ import { fieldsOfQuery, meaningWords } from "../search/lucene/meaning-parts.js"
 import { validateFields } from "../search/lucene/registry.js"
 import { exhausted, MESSAGE_PARSING, outOfTime, QUERY_LIMITS } from "../search/lucene/types.js"
 import { datesNamed } from "../search/question-period.js"
-import { anyOfTerms, joinedHyphens, lookupTerms, planQuestion, questionText, words } from "../search/question-plan.js"
+import {
+  anyOfTerms,
+  isFunctionWord,
+  joinedHyphens,
+  lookupTerms,
+  planQuestion,
+  questionText,
+  words,
+} from "../search/question-plan.js"
+import { STOP_WORDS } from "../search/task-similarity.js"
 import type { AccountKey, MessageStore } from "../store/store.js"
 import type { FoundMessage, SearchFound, SearchQuery } from "./messages.js"
 import { searchCombined } from "./messages-combined.js"
@@ -126,7 +135,7 @@ export const searchDiscovery = async (
   const request = discoveryRequest(asked)
   const original = await prepareLucene(store, account, request, messenger)
   const text = request.text ?? ""
-  const plan = planQuestion(text, request.ast !== undefined || !!request.exact || !!request.newest)
+  const plan = planQuestion(text, request.ast !== undefined || !!request.exact || !!request.newest, true)
   if (request.ast !== undefined || request.exact || request.newest)
     return searchLucene(store, account, request, messenger)
   const implicit = implicitTextTerms(text)
@@ -145,7 +154,10 @@ export const searchDiscovery = async (
     : undefined
   const question = root === undefined ? text : meaningWords(root)
   if (!question) return searchLucene(store, account, request, messenger)
-  const terms = [...new Set([...(root === undefined ? lookupTerms(plan) : words(question)), ...joinedHyphens(text)])]
+  const typed = [...new Set([...(root === undefined ? lookupTerms(plan) : words(question)), ...joinedHyphens(text)])]
+  // «и», «я», «the» are in most messages: as terms they set the coverage of every hit and fill the any-word lookup.
+  const content = typed.filter((term) => !isFunctionWord(term) && !STOP_WORDS.has(term))
+  const terms = content.length ? content : typed
   if (!terms.length) return searchLucene(store, account, request, messenger)
   if (terms.length > 64) exhausted("discovery terms")
   const narrowing = root === undefined ? undefined : fieldsOfQuery(root, EVERY_MESSAGE)
@@ -186,7 +198,15 @@ export const searchDiscovery = async (
   }
   check()
   const relaxed = root === undefined ? anyOfTerms(terms, plan.scope) : text
-  const partialRequest = { ...request, text: relaxed, ast: undefined, limit: 300, context: 0, thread: undefined }
+  const partialRequest = {
+    ...request,
+    text: relaxed,
+    ast: undefined,
+    limit: 300,
+    context: 0,
+    thread: undefined,
+    ...(root === undefined ? { stemsOnly: true } : {}),
+  }
   const partial = await searchLucene(store, account, partialRequest, messenger)
   add(partial.items)
   truncated ||= partial.hasMore || union.size > 300

@@ -52,6 +52,12 @@ export interface QueryExecution {
   newestRows?: number
   /** Rank each chat's hits by how rare the query words they hold are (`wordRarity`); today's order picks the chats. */
   rareWordsFirst?: boolean
+  /**
+   * Rank a stemmed search by its stems' bm25 alone. Otherwise a hit holding any word as typed goes first: right for a
+   * few words, but for any of a sentence's words it put every message with one common word above the rare ones'
+   * other forms (on real questions: the answer in the first 100 for 31 of 65 with it, 40 without).
+   */
+  stemsOnly?: boolean
 }
 /** A leaf that reads the word index: every `text` and `exact` leaf, stemmed or not. */
 export const hasText = (node: QueryNode): boolean =>
