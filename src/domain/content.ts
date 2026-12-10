@@ -41,6 +41,20 @@ export interface ContentChannel {
   handle?: string | null
 }
 
+const idPart = (value: string) => value.replaceAll("%", "%25").replaceAll("/", "%2F")
+const idPartSql = (column: string) => `replace(replace(${column}, '%', '%25'), '/', '%2F')`
+
+/**
+ * An author's identity id, `<account>/author/<id>` with `%` and `/` escaped as a CRM contact's: a site numbers its
+ * own users, so user 1 of two sites are two people.
+ */
+export const contentAuthorIdentity = (account: string, author: string): string =>
+  `${idPart(account)}/author/${idPart(author)}`
+
+/** `contentAuthorIdentity` in SQL, over the account's and the author's id columns. */
+export const contentAuthorIdentitySql = (account: string, author: string): string =>
+  `${idPartSql(account)} || '/author/' || ${idPartSql(author)}`
+
 export interface ContentAuthor extends ContentRecord {
   name: string
   /** How the store joins the author to a person it already knows: by this exact address, when read. */

@@ -3308,14 +3308,14 @@ How far a derived search index is built, one row per index. `watermark` is the h
 
 ### `involvements`
 
-Who took part in what, and when: one row per person or identity per message, email, meeting, task, document, tracker issue or code change. Derived from senders, recipients, participants, assignees, an issue's creator, assignee and commenters, a change's author, merger, reviewers and commenters, and links, and rebuilt at will; it turns "everything about Alex" into one indexed range.
+Who took part in what, and when: one row per person or identity per message, email, meeting, task, document, tracker issue, code change or content post. Derived from senders, recipients, participants, assignees, an issue's creator, assignee and commenters, a change's author, merger, reviewers and commenters, a post's authors, and links, and rebuilt at will; it turns "everything about Alex" into one indexed range.
 
 | Column | Type | Constraints | References | Meaning |
 |---|---|---|---|---|
 | `id` | integer | PK |  |  |
 | `person_id` | integer |  | → `persons.id` | null while the identity is linked to nobody |
 | `identity_id` | integer |  | → `identities.id` | the `identity` it belongs to |
-| `subject_type` | text | not null |  | `message`, `email`, `meeting`, `task`, `document`, `tracker_item`, `code_change`, … |
+| `subject_type` | text | not null |  | `message`, `email`, `meeting`, `task`, `document`, `tracker_item`, `code_change`, `post`, … |
 | `subject_id` | integer | not null |  | the row in the `subject_type` table |
 | `role` | text | not null |  | sender, recipient, participant, assignee, author, creator, commenter, merger, reviewer, mentioned, linked |
 | `occurred_at` | integer | not null |  | when the subject happened |
@@ -3328,7 +3328,7 @@ Who took part in what, and when: one row per person or identity per message, ema
 
 ### `involvement_pending`
 
-Things whose `involvements` rows are stale: a message, chat, meeting, email, task, tracker issue (a comment queues its issue), code change (a review or comment queues its change) or anything a link starts from. Triggers enqueue; the drain recomputes that thing's rows.
+Things whose `involvements` rows are stale: a message, chat, meeting, email, task, tracker issue (a comment queues its issue), code change (a review or comment queues its change), content post or anything a link starts from. Triggers enqueue; the drain recomputes that thing's rows.
 
 | Column | Type | Constraints | References | Meaning |
 |---|---|---|---|---|

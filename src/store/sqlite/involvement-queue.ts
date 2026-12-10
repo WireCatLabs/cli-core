@@ -1,4 +1,5 @@
 import { CliError } from "@wirecat/cli-base"
+import { contentAuthorIdentitySql } from "../../domain/content.js"
 import { usableLinkSql } from "../../domain/relations.js"
 import type { CacheDatabase } from "../driver.js"
 
@@ -134,6 +135,17 @@ const ARMS: [string, string, string][] = [
   SELECT il.person_id, i.id, 'code_change', cc.id, 'commenter', cm.external_created_at, a.scope, cc.account_id, NULL
     FROM code_comments cm JOIN code_changes cc ON cm.commentable_type='code_change' AND cc.id=cm.commentable_id
     ${CODE_ACTOR("cm.author_identity_id")} WHERE cm.deleted_at IS NULL AND cc.deleted_at IS NULL
+`,
+  ],
+  [
+    "post",
+    "cp.id",
+    `
+  SELECT il.person_id, i.id, 'post', cp.id, 'author',
+    coalesce(cp.published_at,cp.source_created_at,cp.source_updated_at,0), a.scope, cp.account_id, NULL
+    FROM content_posts cp JOIN accounts a ON a.id=cp.account_id JOIN json_each(cp.data,'$.authors') au
+    JOIN identities i ON i.provider=a.provider AND i.external_id=${contentAuthorIdentitySql("a.external_id", "au.value")}
+    JOIN identity_links il ON il.identity_id=i.id WHERE cp.deleted_at IS NULL
 `,
   ],
 ]

@@ -454,8 +454,20 @@ user it signs in as to the owner by the same rule as a CRM's (`linkToOwnerByRule
 address made, which no account has seen, does not count as another source. A store that held users or actors before
 version 93 makes people of them on its first open (`source_people_to_fill`), then queues every issue and change of
 those accounts once and recomputes them before the open returns, so an older build writing next finds nothing queued
-(about 6 s for 2,000 users, 100,000 issues and 300,000 comments). Not yet: Jira, Notion person fields, WordPress
-authors, commit signatures, and timeline links for these rows.
+(about 6 s for 2,000 users, 100,000 issues and 300,000 comments).
+
+A content site's authors (WordPress) are people the same way from store version 94, and take part in the posts that
+name them (`author`, subject `post`). Each site numbers its own users, so an author's identity id is
+`<site>/author/<id>` (`contentAuthorIdentity`), escaped as a CRM contact's. A post lists its authors in a JSON array no index holds, so linking an
+author's identity reads only the posts of that author's site. A store that held authors before version 94 makes
+people of them on its first open (`content_people_to_fill`).
+
+One full name alone never merges a person known only from these sources, or from a documents account (a Notion
+page's people, a Drive file's owners), into anyone: the people scan proposes the pair instead (`fromSourcesOnly`,
+score 0.4). An address or the source's own account still joins. The person lane of `search all` leaves such people
+out unless the owner marked one (an alias or a note on an identity or the person, "this is a person"): a nameless
+user the owner named is found. A name pair the owner turned down is not proposed again on a name.
+Not yet: Jira (no CLI yet), WordPress commenters, commit signatures, and timeline links for these rows.
 
 `crm.<provider>:<account>.stage-tasks` is the owner's one rule for the copy, not a workflow: a stage the CRM names,
 `{"<stage id>": {"title": "…", "due_days": <0–3650>}}`, opens a local task when a deal enters it; a bare id is a deal's

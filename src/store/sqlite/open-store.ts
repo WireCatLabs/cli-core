@@ -20,7 +20,7 @@ import { movePaymentFacts } from "./payment-facts.js"
 import { loadProviders } from "./providers.js"
 import { assertReadCompatible, readableThrough, readCompatibility } from "./read-compatibility.js"
 import { pruneRollbackCopies } from "./rollback-copy.js"
-import { fillSourcePeople } from "./source-people.js"
+import { fillContentPeople, fillSourcePeople } from "./source-people.js"
 import { stemsState } from "./stems.js"
 import { fillStems, followDefaultStemmers } from "./stems-fill.js"
 import { moveSuggestedLinks } from "./suggested-links.js"
@@ -165,6 +165,7 @@ export const openStoreContext = async (
       maskStoredBotTokens({ ...opened, now, decisions })
       fillFoundTaskTitles(database, warn)
       fillSourcePeople({ ...opened, now, decisions }, warn)
+      fillContentPeople({ ...opened, now, decisions }, warn)
       const pending = pendingNormalization(database)
       if (pending > 0 && pending <= BACKFILL_ON_OPEN) backfillNormalized(database)
       followDefaultStemmers(database, now)

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { isCliError } from "@wirecat/cli-base"
 import type {
+  ContentAuthor,
   ContentChannel,
   ContentKind,
   ContentMetric,
@@ -28,6 +29,7 @@ import {
 import { excerptOf, matchOf } from "./crm-files.js"
 import type { StoreContext } from "./open.js"
 import { respelledWords } from "./respelled-query.js"
+import { contentPeople, ownContentAuthors } from "./source-people.js"
 import { addTags, ensureTag } from "./tags.js"
 import { write } from "./transaction.js"
 import { dropUnusedVectors } from "./vector-index.js"
@@ -378,6 +380,12 @@ export const contentStoreOver = (context: StoreContext): ContentStore => {
               now,
             )
       }
+      if (kind === "author")
+        ownContentAuthors(
+          context,
+          { id: accountId, provider: key.provider, account: key.account },
+          records as readonly ContentAuthor[],
+        )
       return records.length
     })
 
@@ -654,23 +662,7 @@ export const contentStoreOver = (context: StoreContext): ContentStore => {
     },
     people: async (key, authors) => {
       const accountId = findAccountPk(context, key)
-      if (accountId === undefined || authors.length === 0) return []
-      return database
-        .prepare(
-          "SELECT u.external_id AS author, p.id AS person, p.name AS name FROM content_authors u " +
-            // identities.email is stored lower case, so the plain match goes through its index.
-            "JOIN identities i ON i.email = lower(trim(u.email)) " +
-            "JOIN identity_links l ON l.identity_id = i.id JOIN persons p ON p.id = l.person_id " +
-            `WHERE u.account_id = ? AND u.external_id IN (${authors.map(() => "?").join(", ")}) ` +
-            // Two persons behind one address say nothing about which one this author is.
-            "GROUP BY u.external_id HAVING count(DISTINCT p.id) = 1 ORDER BY u.external_id",
-        )
-        .all(accountId, ...authors)
-        .map((row) => ({
-          author: String(row.author),
-          person: `person:${String(row.person)}`,
-          name: row.name == null ? null : String(row.name),
-        }))
+      return accountId === undefined ? [] : contentPeople(database, accountId, authors)
     },
     refreshChunks: async ({ until } = {}) => refreshContentChunks(database, context.now(), until),
     chunksToEmbed: async (model, options) => contentChunksToEmbed(database, model, options, context.now()),
