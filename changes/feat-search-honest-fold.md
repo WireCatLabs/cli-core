@@ -43,6 +43,12 @@
   its any-word lookup ranks by the stems' bm25 alone (`stemsOnly`), not every message that holds one word as typed
   first. On the same 65 questions the words lane alone has the answer in its first 10 for 26 (was 9) and in its first
   100 for 40 (was 16).
+- **A question's word finds the messages that write it in the other alphabet.** People write a brand or an acronym
+  in Latin or in Cyrillic («zendesk», «зендеск»), so a question in one missed the messages in the other. Discovery
+  now also looks up each term's other-alphabet spellings (respell's `latinSpellings` and `cyrillicSpellings`) that
+  the store holds, at half a vote, and a message that holds only such a spelling counts it as half a word of
+  coverage. On the same 65 questions the words lane alone has the answer first for 11 (was 10) and in its first 10
+  for 28 (was 26); the messages lane in its first 10 for 48 (was 47); the page and the time are unchanged.
 - **`search all` gives a message both lanes find both votes.** The words and meaning ranks of a message now add up
   for a question too, as for any other query; one vote let meaning's next hits bury what the words had first. The
   messages lane has the answer first for 20 questions (was 18) and in its first 10 for 47 (was 45).
