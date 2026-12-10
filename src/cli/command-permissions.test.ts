@@ -416,6 +416,11 @@ describe("a CLI that declares its own permission keys", () => {
     expect(typo.called).not.toHaveBeenCalled()
   })
 
+  it("**refuses retired keys passed to `commandPermissions`** at compile time, which would drop them", () => {
+    // @ts-expect-error retired keys go beside what commandPermissions returns
+    expect(commandPermissions({ retired: { "sharing.notify": "moved" } })).not.toHaveProperty("retired")
+  })
+
   it("**over MCP, the read-only lock makes a write to the service unavailable**, and a read stays", async () => {
     const { definition, configuration, env, called } = fixture({ api: "allow" })
     const commands = describeProgram(createProgram(definition))
