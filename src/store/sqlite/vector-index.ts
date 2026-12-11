@@ -254,8 +254,10 @@ const fillInt8Table = (database: CacheDatabase, start: IndexRow, batch: number, 
   const table = int8Table(start.id)
   const pageOf = "k.content_hash IN (SELECT value FROM json_each(?))"
   // Rows the triggers wrote meanwhile go and come back the same: an insert that reads its own vec0 table goes
-  // through a temporary table, which loses the int8 type.
-  const clear = database.prepare(`DELETE FROM ${table} WHERE rowid IN (SELECT k.id FROM chunks k WHERE ${pageOf})`)
+  // through a temporary table, which loses the int8 type. One row at a time: vec0 answers `rowid IN (…)` by reading
+  // the whole table.
+  const ids = database.prepare(`SELECT k.id FROM chunks k WHERE ${pageOf}`)
+  const clear = database.prepare(`DELETE FROM ${table} WHERE rowid = ?`)
   const insert = database.prepare(`INSERT INTO ${table} (${COLUMNS}) ${source(start.model, start.dims, "int8")}
     WHERE ${pageOf}`)
   const hashes = database.prepare(
@@ -271,23 +273,37 @@ const fillInt8Table = (database: CacheDatabase, start: IndexRow, batch: number, 
       if (row.building > after) after = row.building
       const page = (hashes.all(start.model, after, batch) as { hash: string }[]).map(({ hash }) => hash)
       if (page.length > 0) {
-        clear.run(JSON.stringify(page))
+        for (const { id } of ids.all(JSON.stringify(page))) clear.run(id as number)
         insert.run(JSON.stringify(page))
       }
       after = page.at(-1) ?? after
       const finished = page.length < batch
-      if (finished) {
-        // The float rows are a copy no search reads any more: about four times the int8 table.
-        if (row.format === "float") emptyFloatTable(database, row)
+      if (finished)
         database
           .prepare("UPDATE vector_indexes SET format = 'int8', ready = ?, building = NULL WHERE id = ?")
           .run(INT8_ROW, row.id)
-      } else database.prepare("UPDATE vector_indexes SET building = ? WHERE id = ?").run(after, row.id)
+      else database.prepare("UPDATE vector_indexes SET building = ? WHERE id = ?").run(after, row.id)
       return finished
     })
     if (done) return true
     if (Date.now() >= until) return false
   }
+}
+
+/**
+ * The float rows of a model whose int8 index is full: a copy no search reads any more, about four times the int8
+ * table. Each in a write of its own, the only work that holds the lock while SQLite frees its pages; a run stopped
+ * before it leaves the float table's trigger, and the next run finds it.
+ */
+const dropFloatCopies = (database: CacheDatabase) => {
+  const held = database
+    .prepare(
+      `SELECT i.id, i.dims FROM vector_indexes i JOIN sqlite_master t ON t.type = 'trigger'
+        AND t.name = 'vector_index_' || i.id || '_redo' WHERE i.format = 'int8' AND i.building IS NULL`,
+    )
+    .all()
+  for (const { id, dims } of held)
+    writeBatch(database, () => emptyFloatTable(database, { id: Number(id), dims: Number(dims) }))
 }
 
 /**
@@ -314,6 +330,7 @@ export const fillVectorIndexes = (
     // At least one batch per run, so a store whose opens are all short still gets there.
     if (!fillInt8Table(database, row, batch, until)) break
   }
+  dropFloatCopies(database)
   return pending.map(({ model }) => model)
 }
 
@@ -376,8 +393,8 @@ const knn = (database: CacheDatabase, index: VectorIndex, filter: IndexFilter, q
  * them by the full vectors, and names the chunks behind its best `limit` results.
  *
  * An int8 index ranks by rounded values, so its answer is the best of `RESCORE_DEPTH` candidates (or `limit` × 4),
- * not a proof: a partition smaller than that is read whole and is exact. Only candidates the filters drop, or one
- * text shared by a result and the last candidate, ask for more; it never widens to prove the answer, which ended in a
+ * not a proof: a partition smaller than that is read whole and is exact. Only candidates the filters drop ask for
+ * more, and once a text shared by a result and the last candidate; it never widens to prove the answer, which ended in a
  * scan of every vector (15 s cold).
  *
  * A float index (one from before store version 95, while its int8 twin fills) measures the true cosine, so its answer
@@ -400,7 +417,8 @@ export const searchIndex = <T>(
   const index = vectorIndexOf(database, model)
   if (!index?.ready || index.dims !== query.length) return undefined
   const int8 = index.format === "int8"
-  let k = nearestOnly && !int8 ? MAX_K : Math.min(MAX_K, Math.max(int8 ? RESCORE_DEPTH : 100, limit * 4))
+  const first = nearestOnly && !int8 ? MAX_K : Math.min(MAX_K, Math.max(int8 ? RESCORE_DEPTH : 100, limit * 4))
+  let k = first
   for (;;) {
     const candidates = knn(database, index, filter, query, k)
     const { results, best } = survivors(candidates)
@@ -409,7 +427,8 @@ export const searchIndex = <T>(
       const edge = candidates.at(-1)?.hash
       const hashOf = new Map(candidates.map((candidate) => [candidate.id, candidate.hash]))
       // A text many chunks share has one vector: cut at the last candidate, the scan's order would pick among them.
-      if (best.length >= limit && (k === MAX_K || !best.some((id) => hashOf.get(id) === edge))) return results
+      // One more step at most: an ad posted word for word in hundreds of chats only changes which copies show.
+      if (best.length >= limit && (k > first || !best.some((id) => hashOf.get(id) === edge))) return results
     } else {
       const edge = candidates.at(-1)?.distance ?? null
       const distance = new Map(candidates.map((candidate) => [candidate.id, candidate.distance]))
