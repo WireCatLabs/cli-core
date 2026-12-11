@@ -1,14 +1,6 @@
 import type { CacheDatabase } from "../driver.js"
 import { lanceOf } from "../lance/lance-vectors.js"
-import {
-  type Candidate,
-  firstDepth,
-  type IndexFilter,
-  MAX_K,
-  roundedEnough,
-  searchIndex,
-  vectorIndexOf,
-} from "./vector-index.js"
+import { type Candidate, type IndexFilter, MAX_K, roundedEnough, searchIndex, vectorIndexOf } from "./vector-index.js"
 
 /**
  * `searchIndex` through the LanceDB folder when the owner chose it (`vector_backend`) and it can answer now; the SQLite
@@ -27,7 +19,11 @@ export const searchVectors = async <T>(
   const index = lance ? vectorIndexOf(database, model) : undefined
   if (lance && index?.ready && index.dims === query.length) {
     try {
-      const first = firstDepth(limit)
+      // Lance ranks its candidates by the full vectors already (`refineFactor`), and reads 100 of them per candidate:
+      // the int8 index's 200 read 142 MB cold and made it no faster than int8. On 200,000 vectors four times the limit
+      // kept recall@10 ≥ 0.99 under every filter, twice 0.96 with a big group, ten times 1.000 at twice the time
+      // (cli-testing `performance/search/lancedb-backend`).
+      const first = Math.min(MAX_K, limit * 4)
       for (let k = first; ; k = Math.min(MAX_K, k * 4)) {
         const candidates = await lance.knn({ ...index, model }, filter, query, k)
         if (!candidates) break

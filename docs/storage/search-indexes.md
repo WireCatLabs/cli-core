@@ -280,8 +280,10 @@ or `openai`), then copies every model's vectors into `vectors.lance/` beside the
 trains an IVF_PQ index (cosine, one partition per 8,192 rows) and searches every partition (`nprobes` = the partition
 count) with refine factor 100, so the rounded ranking is checked by the full vectors; below that it compares every
 row. There is no LanceDB build for an Intel Mac (darwin-x64): `config set` refuses it there. Everything here stays
-the same with `lancedb`: `embeddings` is the source of truth, the int8 index stays maintained, and the same
-candidates go through the same SQL and the same rescoring; only the candidate list comes from the copy.
+the same with `lancedb`: `embeddings` is the source of truth, the int8 index stays maintained, and the candidates
+go through the same SQL and the same rescoring; only the candidate list comes from the copy. It asks for four times
+the search's limit, not 200: LanceDB reads 100 full vectors per candidate, and on 200,000 vectors four times kept
+recall@10 at 0.99 or more under every filter.
 
 While `lancedb` is chosen, a trigger on `vector_index_redo` also writes each changed chunk to
 `vector_index_journal` (created on writable opens and dropped when the setting goes back). Each folder's

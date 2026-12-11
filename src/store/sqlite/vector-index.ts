@@ -367,9 +367,6 @@ export const roundedEnough = (candidates: Candidate[], best: number[], limit: nu
   return best.length >= limit && (grown || !best.some((id) => hashOf.get(id) === edge))
 }
 
-/** The first number of candidates an approximate index is asked for. */
-export const firstDepth = (limit: number): number => Math.min(MAX_K, Math.max(RESCORE_DEPTH, limit * 4))
-
 /**
  * How many candidates an int8 index gives `survivors` to score by the full vectors, at the least. On 438,892 real
  * message vectors (EmbeddingGemma, 768 dimensions) 100 kept recall@10 at 1.000 against the exact answer, with and

@@ -28,6 +28,7 @@ const ROWS_PER_PARTITION = 8_192
 export const INDEX_FROM = 20_000
 /** Candidates rescored by the full vectors per result; LanceDB's default (none) found 16–44 % of the answer. */
 const REFINE_FACTOR = 100
+const DISTANCE = "cosine"
 /** Unindexed rows a search scans flat before a catch-up folds them into the index. */
 const UNINDEXED_MAX = 10_000
 /** Old versions stay this long, so a search another process started on one is never left without its files. */
@@ -424,7 +425,7 @@ export const lanceVectorsOver = (database: CacheDatabase, options: LanceOptions)
         const wanted = Math.ceil(rows / ROWS_PER_PARTITION)
         progress(`indexing ${rows} vectors of ${row.model} (IVF_PQ, ${wanted} partitions)`)
         await table.createIndex("vector", {
-          config: lance.lancedb.Index.ivfPq({ distanceType: "cosine", numPartitions: wanted }),
+          config: lance.lancedb.Index.ivfPq({ distanceType: DISTANCE, numPartitions: wanted }),
           replace: true,
         })
         state = { ...state, partitions: wanted, rows }
@@ -459,7 +460,7 @@ export const lanceVectorsOver = (database: CacheDatabase, options: LanceOptions)
       if (!table) return undefined
       let search = table
         .vectorSearch(query)
-        .distanceType("cosine")
+        .distanceType(DISTANCE)
         .where(condition(filter))
         .select(["id", "hash", "_distance"])
         .limit(k)
