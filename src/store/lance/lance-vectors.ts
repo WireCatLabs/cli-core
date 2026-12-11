@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { isCliError } from "@wirecat/cli-base"
 import { engineFolder, engineRequire, isEngineInstalled } from "../../engines/install.js"
@@ -9,7 +9,8 @@ import { acquireLock } from "../../files/lock.js"
 import { type CacheDatabase, isQueryOnly } from "../driver.js"
 import { type Candidate, type IndexFilter, indexRowsSql, type VectorIndex } from "../sqlite/vector-index.js"
 import { entriesAfter, JOURNAL, journalEnd, journalId, nextEntry, pruneJournal } from "../sqlite/vector-journal.js"
-import { LANCE_PIN } from "../vector-backend.js"
+import { LANCE_PIN, lanceRoot } from "../vector-backend.js"
+import { holdLance } from "./registry.js"
 
 /**
  * A LanceDB copy of each model's vector index, one folder per model in `vectors.lance/` beside the store: chunk id,
@@ -101,7 +102,7 @@ export const loadLance = async (env: NodeJS.ProcessEnv = process.env): Promise<L
   return { lancedb, arrow }
 }
 
-export const lanceRoot = (store: string): string => join(dirname(store), "vectors.lance")
+export { lanceRoot }
 
 const folderName = (model: string) =>
   `${model.replace(/[^A-Za-z0-9._-]+/g, "_")}-${createHash("sha256").update(model).digest("hex").slice(0, 8)}`
@@ -251,8 +252,11 @@ export const lanceVectorsOver = (database: CacheDatabase, options: LanceOptions)
   }
   // One write at a time in this process too: a search's catch-up and an upkeep's must not interleave.
   let queue: Promise<unknown> = Promise.resolve()
+  let writing = 0
   const serial = <T>(work: () => Promise<T>): Promise<T> => {
-    const next = queue.then(work, work)
+    writing++
+    const counted = () => work().finally(() => writing--)
+    const next = queue.then(counted, counted)
     queue = next.catch(() => undefined)
     return next
   }
@@ -328,7 +332,6 @@ export const lanceVectorsOver = (database: CacheDatabase, options: LanceOptions)
     writeState(folder, { ...state, rows: await table.countRows(), optimizedAt: Date.now() })
   }
 
-  /** Replays one folder's journal entries; "busy" when another process writes it, "stale" when it must rebuild. */
   /**
    * One chunk id at a time: given a list (`IN`, `json_each` or a range), SQLite walks every embedding of the model
    * first, 157 s for 5,000 ids among 200,000 vectors against 36 ms this way (cli-testing
@@ -339,7 +342,11 @@ export const lanceVectorsOver = (database: CacheDatabase, options: LanceOptions)
     return (ids: number[]) => ids.flatMap((id) => one.all(id))
   }
 
-  const catchUpOne = async (row: IndexRow, journal: string, until: () => boolean) => {
+  /**
+   * Replays one folder's journal entries; "busy" when another process writes it, "stale" when it must rebuild.
+   * Compacting is left to upkeep (`compact`): it can take seconds, and a search has only its catch-up budget.
+   */
+  const catchUpOne = async (row: IndexRow, journal: string, until: () => boolean, compact = true) => {
     const folder = modelFolder(store, row.model)
     const before = currentState(row, folder, journal)
     if (!before || before.building !== null) return "stale" as const
@@ -367,7 +374,7 @@ export const lanceVectorsOver = (database: CacheDatabase, options: LanceOptions)
       if (wrote) {
         state = { ...state, rows: await table.countRows() }
         writeState(folder, state)
-        await optimize(table, folder, state, false)
+        if (compact) await optimize(table, folder, state, false)
       }
       return "done" as const
     })
@@ -376,14 +383,16 @@ export const lanceVectorsOver = (database: CacheDatabase, options: LanceOptions)
   const buildOne = async (row: IndexRow, journal: string, until: () => boolean, progress: (line: string) => void) => {
     const folder = modelFolder(store, row.model)
     const known = currentState(row, folder, journal)
-    if (known && known.building === null && !untrained(known.rows, known.partitions)) return
     const lance = await engineOf()
     if (!lance) return
+    // A state that names a table no longer there or no longer readable would keep every search on SQLite for good.
+    const held = () => openTable(folder).catch(() => undefined)
+    if (known && known.building === null && !untrained(known.rows, known.partitions) && (await held())) return
     await locked(folder, async () => {
       let state = currentState(row, folder, journal)
       const connection = await connect(folder)
       if (!connection) return
-      let table = state ? await openTable(folder) : undefined
+      let table = state ? await held() : undefined
       // A batch written after the state last was: written again below.
       if (state && table && state.building !== null) await table.delete(`id > ${state.building}`)
       if (!state || !table) {
@@ -451,8 +460,10 @@ export const lanceVectorsOver = (database: CacheDatabase, options: LanceOptions)
       if (!state || state.building !== null) return undefined
       if (state.partitions === 0 && state.rows >= INDEX_FROM * 2) return undefined
       if (nextEntry(database, index.model, state.applied) !== undefined) {
+        // Behind a build or a compaction of this process the wait has no bound: the SQLite index answers now.
+        if (writing > 0) return undefined
         const stop = Date.now() + SEARCH_CATCH_UP_MS
-        await serial(() => catchUpOne(row as IndexRow, journal, () => Date.now() >= stop)).catch(() => undefined)
+        await serial(() => catchUpOne(row as IndexRow, journal, () => Date.now() >= stop, false)).catch(() => undefined)
         state = currentState(row as IndexRow, folder, journal)
         if (!state || nextEntry(database, index.model, state.applied) !== undefined) return undefined
       }
@@ -540,18 +551,7 @@ const indexIdOf = (database: CacheDatabase, model: string): number | undefined =
   return row ? Number(row.id) : undefined
 }
 
-const attached = new WeakMap<CacheDatabase, LanceVectors>()
+export const attachLance = (database: CacheDatabase, options: LanceOptions): LanceVectors =>
+  holdLance(database, lanceVectorsOver(database, options))
 
-export const attachLance = (database: CacheDatabase, options: LanceOptions): LanceVectors => {
-  const lance = lanceVectorsOver(database, options)
-  attached.set(database, lance)
-  return lance
-}
-
-export const lanceOf = (database: CacheDatabase): LanceVectors | undefined => attached.get(database)
-
-export const detachLance = async (database: CacheDatabase): Promise<void> => {
-  const lance = attached.get(database)
-  attached.delete(database)
-  await lance?.close()
-}
+export { detachLance, lanceOf } from "./registry.js"

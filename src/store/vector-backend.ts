@@ -1,3 +1,4 @@
+import { dirname, join } from "node:path"
 import { CliError } from "@wirecat/cli-base"
 import { currentTarget, packagesFor, type Target } from "../engines/install.js"
 import { ENGINE_PINS } from "../engines/pins.js"
@@ -16,6 +17,8 @@ export type VectorBackend = (typeof VECTOR_BACKENDS)[number]
 export const DEFAULT_VECTOR_BACKEND: VectorBackend = "sqlite"
 
 export const LANCE_PIN = ENGINE_PINS["@lancedb/lancedb"]
+
+export const lanceRoot = (store: string): string => join(dirname(store), "vectors.lance")
 
 /** LanceDB ships no build for some systems (Intel Macs in 0.42.1): there the setting is refused. */
 export const lanceUnsupported = (target: Target = currentTarget()): string | undefined =>
@@ -36,12 +39,15 @@ const parse = (value: unknown, where: string, code: "configuration_error" | "val
 export const readVectorBackend = (configFile: string): VectorBackend =>
   parse(readSharedSection(configFile, VECTOR_BACKEND_SETTING), ` in ${configFile}`, "configuration_error")
 
-/** As `readVectorBackend`, but a file that cannot be read means the default: a search must never fail on it. */
-export const vectorBackendOrDefault = (configFile: string): VectorBackend => {
+/**
+ * As `readVectorBackend`, but undefined for a file that cannot be read: a search must never fail on it, and a typo
+ * in a hand edit must not drop the change journal a LanceDB copy needs.
+ */
+export const vectorBackendIfReadable = (configFile: string): VectorBackend | undefined => {
   try {
     return readVectorBackend(configFile)
   } catch {
-    return DEFAULT_VECTOR_BACKEND
+    return undefined
   }
 }
 

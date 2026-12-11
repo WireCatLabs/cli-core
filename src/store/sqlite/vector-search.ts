@@ -1,5 +1,5 @@
 import type { CacheDatabase } from "../driver.js"
-import { lanceOf } from "../lance/lance-vectors.js"
+import { lanceOf } from "../lance/registry.js"
 import { type Candidate, type IndexFilter, MAX_K, roundedEnough, searchIndex, vectorIndexOf } from "./vector-index.js"
 
 /**

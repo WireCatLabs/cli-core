@@ -14,7 +14,6 @@ import { typedCommand } from "../runs/scope.js"
 import { ACCOUNT_GROUPS_SETTING, type AccountGroups, groupMembers, groupName } from "../search/account-list.js"
 import { NOT_GROUP_NAMES } from "../search/groups.js"
 import { DEFAULT_STEMMERS, parseStemmers, type Stemmers } from "../search/stem.js"
-import { lanceRoot } from "../store/lance/lance-vectors.js"
 import { openCache } from "../store/open.js"
 import { storePath } from "../store/path.js"
 import {
@@ -52,6 +51,7 @@ import {
 } from "../store/store.js"
 import {
   LANCE_PIN,
+  lanceRoot,
   lanceUnsupported,
   readVectorBackend,
   VECTOR_BACKEND_SETTING,

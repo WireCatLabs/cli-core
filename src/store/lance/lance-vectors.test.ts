@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   addMessages,
@@ -110,6 +110,8 @@ describe("the LanceDB vector backend", () => {
     const folder = modelFolder(path, MODEL)
     renameSync(join(folder, "vectors.lance"), join(folder, "gone"))
     expect(await search()).toEqual(truth)
+    await lanceOf(context.database)?.build()
+    expect(await heldRows(path, MODEL)).toEqual(expectedRows(context, MODEL, DIMS))
     writeFileSync(join(folder, "state.json"), "{")
     expect(await search()).toEqual(truth)
     await close(context)
@@ -137,6 +139,11 @@ describe("the LanceDB vector backend", () => {
     await lanceOf(context.database)?.build()
     const first = journalId(context.database)
     expect(readState(modelFolder(path, MODEL))?.journal).toBe(first)
+    await close(context)
+
+    writeFileSync(join(dirname(path), "config.json"), "{")
+    context = await open(path)
+    expect(journalId(context.database)).toBe(first)
     await close(context)
 
     chooseBackend(path, "sqlite")

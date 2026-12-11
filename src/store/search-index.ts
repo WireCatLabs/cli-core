@@ -1,7 +1,7 @@
 import type { Vocabulary } from "../search/correct.js"
 import type { Stemmers } from "../search/stem.js"
 import { isQueryOnly } from "./driver.js"
-import { lanceOf } from "./lance/lance-vectors.js"
+import { lanceOf } from "./lance/registry.js"
 import { type WordHolders, wordHolders } from "./sqlite/context-words.js"
 import { drainEmailIndex } from "./sqlite/email-index.js"
 import { storeMailTypes } from "./sqlite/email-types.js"

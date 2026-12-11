@@ -19,9 +19,10 @@ import { pathToFileURL } from "node:url"
  * `kind:` and the online list from the messenger (#3907). 2026-12-10: 12.061 MB with the CRM sign-in's owner link,
  * then 12.083 MB with the people of trackers and code changes, then 12.094 MB with WordPress authors and store version
  * 94. 2026-12-11: 12.107 MB with `messages sync --dry-run` over `--all` and a time window, and `chats list` by title,
- * then 12.121 MB with the moved run's own store and `account remove` of a profile only the store knows.
+ * then 12.121 MB with the moved run's own store and `account remove` of a profile only the store knows, then
+ * 12.151 MB with LanceDB's engine pins and the `vector_backend` setting (the LanceDB module loads only when chosen).
  */
-export const ENTRY_BYTES = { index: 12_125_000, start: 200_000 }
+export const ENTRY_BYTES = { index: 12_160_000, start: 200_000 }
 
 const HOOK = (bundle: string) => `import { registerHooks } from "node:module"
 let bytes = 0
