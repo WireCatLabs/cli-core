@@ -19,8 +19,10 @@ import { pathToFileURL } from "node:url"
  * `kind:` and the online list from the messenger (#3907). 2026-12-10: 12.061 MB with the CRM sign-in's owner link,
  * then 12.083 MB with the people of trackers and code changes, then 12.094 MB with WordPress authors and store version
  * 94. 2026-12-11: 12.107 MB with `messages sync --dry-run` over `--all` and a time window, and `chats list` by title.
+ * Then 12.128 MB (main after #3937 with #3918): search all's page of 20 in rank order, the any-word question lane, the
+ * later-message gate, the bot mark and the period read from the question's words.
  */
-export const ENTRY_BYTES = { index: 12_120_000, start: 200_000 }
+export const ENTRY_BYTES = { index: 12_140_000, start: 200_000 }
 
 const HOOK = (bundle: string) => `import { registerHooks } from "node:module"
 let bytes = 0
