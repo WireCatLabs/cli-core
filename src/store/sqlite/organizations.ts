@@ -265,6 +265,9 @@ type Writes =
   | "decideOrganizationMerge"
 
 const organizationsReadsOver = ({ database, now }: StoreContext): Omit<OrganizationsStore, Writes> => ({
+  // The unary plus keeps each organization's member count on the links' to_id index: led by from_type, SQLite read
+  // every person's link for each organization (1 s per `search all` on 5,000 organizations and 66,000 links, 10 ms
+  // after).
   organizationIndex: async (refs) =>
     database
       .prepare(
@@ -275,7 +278,7 @@ const organizationsReadsOver = ({ database, now }: StoreContext): Omit<Organizat
             WHERE oi.organization_id = o.id AND (i.provider IN ('domain', 'org-email')
               OR i.provider LIKE 'tax-id:%' OR i.provider LIKE 'registration:%'
               OR (i.provider = 'email' AND oi.method <> 'domain'))) AS identifiers,
-          (SELECT count(DISTINCT l.from_id) FROM links l WHERE l.kind = 'member-of' AND l.from_type = 'person'
+          (SELECT count(DISTINCT l.from_id) FROM links l WHERE l.kind = 'member-of' AND +l.from_type = 'person'
             AND l.to_type = 'organization' AND l.to_id = o.id AND l.deleted_at IS NULL
             AND (l.ends_at IS NULL OR l.ends_at > ?)) AS people,
           (SELECT count(*) FROM deals d WHERE d.organization_id = o.id AND d.deleted_at IS NULL

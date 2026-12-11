@@ -1,5 +1,5 @@
 import { CHUNK_CHARS, type Chunk, type ChunkLine, chunkHash, cutChunks, splitText } from "../../conversations/chunks.js"
-import { mailCore } from "../../conversations/mail-text.js"
+import { mailCores } from "../../conversations/mail-text.js"
 import type { Stemmer, Stemmers } from "../../search/stem.js"
 import { type CacheDatabase, isQueryOnly } from "../driver.js"
 import { storeMailTypes, typeSavedMail } from "./email-types.js"
@@ -39,12 +39,10 @@ const threadText = (database: CacheDatabase, threadId: number): ThreadText => {
          FROM emails WHERE email_thread_id = ? AND deleted_at IS NULL ORDER BY coalesce(sent_at, received_at), id`,
     )
     .all(threadId)
-  const earlier: string[] = []
+  const cores = mailCores(rows.map((row) => String(row.body)))
   const at = new Map<string, number | null>()
-  const lines = rows.map((row) => {
-    const body = String(row.body)
-    const core = mailCore(body, earlier)
-    earlier.push(body)
+  const lines = rows.map((row, index) => {
+    const core = cores[index] ?? ""
     const subject = titleOf(str(row.subject))
     const said = subject ? `${subject}\n\n${core}` : core
     const sender = str(row.sender)

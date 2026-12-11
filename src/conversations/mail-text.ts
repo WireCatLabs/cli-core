@@ -12,14 +12,26 @@ const CONTENT = /^p\.?\s?s\b|\?|(\S+\s+){8}\S/iu
 
 const unquoted = (line: string) => line.replace(/^(\s*>)+\s?/, "")
 const squash = (text: string) => text.toLowerCase().replace(/\s+/g, " ").trim()
-const flat = (text: string) => squash(text.split("\n").map(unquoted).join("\n"))
+/** Earlier emails flattened, and each of their lines as flattened: a line in the set is in the text, without a scan. */
+interface Held {
+  texts: string[]
+  lines: Set<string>
+}
+
+const holding = (): Held => ({ texts: [], lines: new Set() })
+
+const hold = (held: Held, body: string) => {
+  const lines = body.split("\n").map(unquoted)
+  held.texts.push(squash(lines.join("\n")))
+  for (const line of lines) held.lines.add(squash(line))
+}
 
 /** At least four fifths of the quote's text appears in an earlier email: a re-quote, not new content. */
-const alreadyHeld = (quote: string[], earlier: string[]): boolean => {
+const alreadyHeld = (quote: string[], earlier: Held): boolean => {
   const lines = quote.map((line) => squash(unquoted(line))).filter((line) => line.length > 0)
   const total = lines.reduce((sum, line) => sum + line.length, 0)
   if (total === 0) return true
-  const found = lines.filter((line) => earlier.some((text) => text.includes(line)))
+  const found = lines.filter((line) => earlier.lines.has(line) || earlier.texts.some((text) => text.includes(line)))
   return found.reduce((sum, line) => sum + line.length, 0) >= total * 0.8
 }
 
@@ -89,8 +101,27 @@ const withoutSignOff = (lines: string[]): string[] => {
  * not hold stays, so a forward or a reply to an unsaved email is still found.
  */
 export const mailCore = (body: string, earlier: string[]): string => {
+  const held = holding()
+  for (const text of earlier) hold(held, text)
+  return coreOf(body, held)
+}
+
+/**
+ * `mailCore` of each email of a thread, oldest first, against the ones before it. Each body is flattened once: a
+ * search that maps a hit to its email cuts the whole thread again, and flattening every earlier body for each email
+ * grew with the square of the thread.
+ */
+export const mailCores = (bodies: readonly string[]): string[] => {
+  const held = holding()
+  return bodies.map((body) => {
+    const core = coreOf(body, held)
+    hold(held, body)
+    return core
+  })
+}
+
+const coreOf = (body: string, held: Held): string => {
   const lines = body.replace(/\r\n?/g, "\n").split("\n")
-  const held = earlier.map(flat)
   const drop = new Set<number>()
   for (const { start, end, quoted } of quoteBlocks(lines))
     if (alreadyHeld(quoted, held)) for (let i = start; i < end; i++) drop.add(i)
