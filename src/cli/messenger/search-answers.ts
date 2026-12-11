@@ -544,9 +544,9 @@ export const notIndexedGap = (waiting: SearchAllFound["notIndexed"]) =>
 
 /**
  * What `search all` says of coverage, only when it changes the answer: the query names a period, or nothing was found.
- * Then each messenger and mail account searched gets one entry, so a read across accounts names every one, and the
- * archive's own summary (chats never fetched) joins the first messenger's entry rather than standing beside it. A hit
- * list inside every account's period says nothing: the same warning on every search sent agents searching again. The
+ * Then each account `periods` keeps gets one entry (`meta.accounts` names every one searched), and the archive's own
+ * summary (chats never fetched) joins the first messenger's entry; beside hits it never stands alone. A hit list
+ * inside every account's period says nothing: the same warning on every search sent agents searching again. The
  * sync that fills a period belongs to the account's own tool, so it is in the sentence, not a step this CLI could run.
  * @experimental
  */
@@ -564,7 +564,8 @@ export const periodGaps = (
       ? { field: "coverage", why: `${why}; ${summary}`, ...(step ? { step } : {}) }
       : { field: "coverage", why },
   )
-  if (first < 0 && summary) missing.push({ field: "coverage", why: summary, ...(step ? { step } : {}) })
+  if (first < 0 && summary && !found.items.length)
+    missing.push({ field: "coverage", why: summary, ...(step ? { step } : {}) })
   return { next: archive.next, missing, heldInPart: archive.missing.length > 0 }
 }
 

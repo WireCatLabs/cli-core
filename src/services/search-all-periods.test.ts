@@ -125,7 +125,7 @@ describe("search all, what each account holds", () => {
           earliest: "2019-04-02T10:00:00.000Z",
           latest: "2026-11-25T10:00:00.000Z",
           fullFrom: "2026-06-01T10:00:00.000Z",
-          gap: "before",
+          gap: "part",
           sync: {
             command: "tg <profile> messages sync --all --since-time 2024-03-01",
             profiles: ["home", "phone"],
@@ -147,8 +147,8 @@ describe("search all, what each account holds", () => {
       ],
     })
     expect(periodGaps(found).missing.map(({ why }) => why)).toEqual([
-      "telegram:111 holds messages from 2019-04-02 to 2026-11-25, every chat synced in part from 2026-06-01: the " +
-        "period asked starts before what it holds; `tg <profile> messages sync --all --since-time 2024-03-01` fills " +
+      "telegram:111 holds messages from 2019-04-02 to 2026-11-25, chats synced in part only from 2026-06-01: some " +
+        "of them may miss the start of the period asked; `tg <profile> messages sync --all --since-time 2024-03-01` fills " +
         "it (2 tg profiles are on telegram:111: home, phone; the owner chooses one), a download the owner approves; searched 4 messages in 2 chats",
       "email:owner@example.com holds mail from 2025-01-03 to 2026-11-29: the period asked starts before what it " +
         "holds; `mail personal sync --query 'invoice date:[2024-03-01 TO 2024-04-01}'` fills it, a download the " +
@@ -210,7 +210,58 @@ describe("search all, what each account holds", () => {
     const asked = { zone: "UTC", now: NOW, period: undefined, found: 0, shown: 3 }
     const accounts = [{ resource: "mail", ...MAIL }]
     expect(await heldPeriodsOf(store, { ...asked, text: "zeppelin", accounts })).toBeUndefined()
-    const dated = await heldPeriodsOf(store, { ...asked, text: "zeppelin date:2024-03-01", accounts })
+    const dated = await heldPeriodsOf(store, { ...asked, text: "zeppelin date:2024-03-01", accounts, hitFrom: [MAIL] })
     expect(dated?.sources.map(({ gap }) => gap)).toEqual(["before"])
+  })
+})
+
+describe("search all, only the coverage that can change this answer", () => {
+  it("**says nothing of chats held in part beside hits**: the account reaches back past the period asked", async () => {
+    const store = await seeded()
+    const found = await search(store, "invoice date>=2025-06-01")
+    expect(found.items.length).toBeGreaterThan(0)
+    expect(found.periods).toBeUndefined()
+  })
+
+  it("names the gap of the account the hits come from, not of one that gave none", async () => {
+    const store = await seeded()
+    const asked = { zone: "UTC", now: NOW, period: undefined, found: 2, shown: 2, text: "invoice date>=2024-06-01" }
+    const accounts = [
+      { resource: "messages", ...TG },
+      { resource: "mail", ...MAIL },
+    ]
+    const fromMail = await heldPeriodsOf(store, { ...asked, accounts, hitFrom: [MAIL] })
+    expect(fromMail?.sources.map(({ provider, gap }) => [provider, gap])).toEqual([["email", "before"]])
+    expect(await heldPeriodsOf(store, { ...asked, accounts, hitFrom: [TG] })).toBeUndefined()
+  })
+
+  it("keeps every gap of the accounts --source named, chats held in part too", async () => {
+    const store = await seeded()
+    const found = await search(store, "invoice date>=2024-06-01", { source: "telegram" })
+    expect(found.items.length).toBeGreaterThan(0)
+    expect(found.periods?.sources.map(({ provider, gap }) => [provider, gap])).toEqual([["telegram", "part"]])
+  })
+
+  it("**still names what is held when nothing is found**, but not an account that was never synced", async () => {
+    const store = await seeded()
+    const EMPTY: AccountKey = { provider: "slack", account: "T1:U1" }
+    await store.accounts.saveAccount(EMPTY, { name: null })
+    const asked = { zone: "UTC", now: NOW, period: undefined, found: 0, shown: 0, text: "zeppelin date>=2025-06-01" }
+    const accounts = [
+      { resource: "messages", ...TG },
+      { resource: "messages", ...EMPTY },
+    ]
+    const empty = await heldPeriodsOf(store, { ...asked, accounts })
+    expect(empty?.sources.map(({ provider, gap }) => [provider, gap])).toEqual([["telegram", "part"]])
+    const neighbours = await heldPeriodsOf(store, { ...asked, shown: 3, accounts, hitFrom: [TG] })
+    expect(neighbours?.sources.map(({ provider, gap }) => [provider, gap])).toEqual([["telegram", "part"]])
+    expect(periodGaps({ periods: empty, items: [] }).missing[0]?.why).toMatch(
+      /^telegram:111 holds messages from 2019-04-02 to 2026-11-25, chats synced in part only from 2026-06-01: /u,
+    )
+    const named = await heldPeriodsOf(store, { ...asked, accounts, targeted: true })
+    expect(named?.sources.map(({ provider, gap }) => [provider, gap])).toEqual([
+      ["telegram", "part"],
+      ["slack", "empty"],
+    ])
   })
 })

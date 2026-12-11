@@ -18,8 +18,11 @@ export interface HeldSource {
   latest: string | null
   /** A messenger's: every chat a sync fetched only in part is held from here on, so an older period may be missing. */
   fullFrom: string | null
-  /** How the held period misses the asked one: it starts before what is held, after it, or nothing is held. */
-  gap?: "before" | "after" | "empty"
+  /**
+   * How the held period misses the asked one: it starts before what is held, after it, nothing is held, or the account
+   * reaches back far enough but some chats a sync fetched only in part do not (`part`).
+   */
+  gap?: "before" | "after" | "empty" | "part"
   /**
    * The sync that fills the gap, in the tool that syncs the account. `<profile>` stays in it unless exactly one profile
    * ran on the account; `profiles` are the choices and `why` says why none was picked.
@@ -33,7 +36,10 @@ export interface HeldPeriods {
   because: "period" | "nothing-found"
   /** The period asked, ISO 8601 UTC; an open side is `null`. */
   asked?: { from: string | null; to: string | null }
-  /** Every messenger and mail account searched, each one. */
+  /**
+   * The accounts whose period can change this answer: on an empty answer every one that holds something, beside hits
+   * only one the hits come from or `--source` named, with a gap. `meta.accounts` still names every account searched.
+   */
   sources: HeldSource[]
 }
 
@@ -90,9 +96,10 @@ const gapOf = (held: Pick<HeldSource, "earliest" | "latest" | "fullFrom">, asked
   if (held.earliest === null || held.latest === null) return "empty" as const
   if (asked === undefined) return undefined
   const earliest = Date.parse(held.earliest)
-  const fullFrom = Date.parse(held.fullFrom ?? held.earliest)
-  if (asked.from !== undefined ? asked.from < fullFrom : asked.to !== undefined && asked.to <= earliest)
+  if (asked.from !== undefined ? asked.from < earliest : asked.to !== undefined && asked.to <= earliest)
     return "before" as const
+  // `fullFrom` is the latest start of any chat held in part: one chat added last week says nothing of the account.
+  if (asked.from !== undefined && asked.from < Date.parse(held.fullFrom ?? held.earliest)) return "part" as const
   // Words name when a thing happens, and people write about a flight or a meeting before it: only `date:` is the time
   // the records were written, so only it says the store is behind.
   if (asked.inQuery && asked.from !== undefined && asked.from > Date.parse(held.latest)) return "after" as const
@@ -108,7 +115,7 @@ const syncWords = (
   const start =
     source.gap === "after" && source.latest !== null
       ? Date.parse(source.latest)
-      : source.gap === "before" || source.gap === "empty"
+      : source.gap === "before" || source.gap === "part" || source.gap === "empty"
         ? asked?.from
         : undefined
   const since = start === undefined ? undefined : `--since-time ${dayIn(start, zone)}`
@@ -139,6 +146,8 @@ export const heldPeriodsOf = async (
     found,
     shown,
     chat,
+    hitFrom = [],
+    targeted = false,
   }: {
     text: string
     zone: string
@@ -152,6 +161,10 @@ export const heldPeriodsOf = async (
     shown: number
     /** The one chat the messages were searched in, as `search messages` resolved it. */
     chat?: { provider: string; account: string; chatId: string }
+    /** The accounts the page's hits come from. */
+    hitFrom?: readonly { provider: string; account: string }[]
+    /** `--source` chose the accounts: each one searched is asked about, an empty one too. */
+    targeted?: boolean
   },
 ): Promise<HeldPeriods | undefined> => {
   const dates = datesAsked(text, zone, now)
@@ -191,12 +204,21 @@ export const heldPeriodsOf = async (
     }
     sources.push(source)
   }
-  // Hits inside what every account holds need no word on it.
-  if (shown > 0 && !sources.some(({ gap }) => gap)) return undefined
+  const hits = new Set(hitFrom.map(({ provider, account }) => `${provider}\u0000${account}`))
+  const asks = targeted || chat !== undefined
+  // Beside hits, only a gap that can hide one counts: a chat held in part or an account never synced is on every query.
+  // Meaning's neighbours alone are no hit: the words were found nowhere, so what each account holds is the answer.
+  const kept = sources.filter(({ gap, provider, account }) =>
+    found === 0
+      ? gap !== "empty" || asks
+      : gap !== undefined &&
+        (asks || ((gap === "before" || gap === "after") && hits.has(`${provider}\u0000${account}`))),
+  )
+  if (!kept.length) return undefined
   return {
     because: asked === undefined ? "nothing-found" : "period",
     ...(asked === undefined ? {} : { asked: { from: isoOf(asked.from), to: isoOf(asked.to) } }),
-    sources,
+    sources: kept,
   }
 }
 
@@ -206,6 +228,7 @@ const GAPS = {
   before: "the period asked starts before what it holds",
   after: "the period asked starts after the newest it holds",
   empty: "it holds nothing yet",
+  part: "some of them may miss the start of the period asked",
 } as const
 
 /**
@@ -220,8 +243,10 @@ export const heldPeriodLines = (periods: HeldPeriods | undefined): string[] =>
       source.earliest === null
         ? `${name} holds no ${what}`
         : `${name} holds ${what} from ${day(source.earliest)} to ${day(source.latest)}` +
-          (source.fullFrom !== null && source.fullFrom !== source.earliest
-            ? `, every chat synced in part from ${day(source.fullFrom)}`
+          ((source.gap === undefined || source.gap === "part") &&
+          source.fullFrom !== null &&
+          source.fullFrom !== source.earliest
+            ? `, chats synced in part only from ${day(source.fullFrom)}`
             : "")
     if (!source.gap) return held
     const fill = source.sync
