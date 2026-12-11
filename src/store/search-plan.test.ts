@@ -226,7 +226,13 @@ const ownerBlockOf = (context: Awaited<ReturnType<typeof opened>>) => {
       },
     },
   }
-  nearestChunks(recording as never, 1, { model: "e5-small", limit: 5, query: new Float32Array(4), fromOwner: true })
+  // Without an index to ask, it reads before its first await: the statements are all recorded when this returns.
+  void nearestChunks(recording as never, 1, {
+    model: "e5-small",
+    limit: 5,
+    query: new Float32Array(4),
+    fromOwner: true,
+  })
   const found = statements.find(({ sql }) => /SELECT DISTINCT k\.id FROM/.test(sql))
   if (!found) throw new Error("no owner block query")
   return found

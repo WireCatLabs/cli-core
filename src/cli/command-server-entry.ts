@@ -53,7 +53,7 @@ const indexWhileIdle = async (entry: CliEntry, env: NodeJS.ProcessEnv, busy: () 
     for (;;) {
       if (busy()) return
       const stop = Date.now() + IDLE_SLICE_MS
-      const built = await store.searchIndex.upkeep({ until: () => busy() || Date.now() >= stop })
+      const built = await store.searchIndex.upkeep({ until: () => busy() || Date.now() >= stop, vectors: true })
       if (built.done) return
       await new Promise((resolve) => setImmediate(resolve))
     }

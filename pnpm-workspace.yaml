@@ -25,3 +25,6 @@ overrides:
   node-llama-cpp>@node-llama-cpp/linux-x64-cuda-ext: "-"
   node-llama-cpp>@node-llama-cpp/win-x64-cuda: "-"
   node-llama-cpp>@node-llama-cpp/win-x64-cuda-ext: "-"
+  # LanceDB's own embedding functions (about 700 MB with onnxruntime): cli-core passes it vectors it already has.
+  "@lancedb/lancedb>@huggingface/transformers": "-"
+  "@lancedb/lancedb>openai": "-"

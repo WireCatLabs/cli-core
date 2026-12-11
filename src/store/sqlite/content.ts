@@ -675,15 +675,13 @@ export const contentStoreOver = (context: StoreContext): ContentStore => {
       ),
     nearest: async (model, query, { limit, accounts }) => {
       const post = database.prepare("SELECT * FROM content_posts WHERE id = ?")
-      return accountIdsOf(accounts)
-        .flatMap(({ id, key }) =>
-          nearestContentPosts(database, model, query, { accountId: id, limit }).flatMap(({ owner, score }) => {
-            const row = post.get(owner)
-            return row ? [{ account: key, item: itemOf("post", row), score }] : []
-          }),
-        )
-        .sort((a, b) => b.score - a.score)
-        .slice(0, limit)
+      const found = []
+      for (const { id, key } of accountIdsOf(accounts))
+        for (const { owner, score } of await nearestContentPosts(database, model, query, { accountId: id, limit })) {
+          const row = post.get(owner)
+          if (row) found.push({ account: key, item: itemOf("post", row), score })
+        }
+      return found.sort((a, b) => b.score - a.score).slice(0, limit)
     },
   }
 }

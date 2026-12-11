@@ -9,6 +9,7 @@ import { MIGRATIONS, type Migration, migrate } from "../migrations.js"
 import { storeCapable } from "../open.js"
 import { refuseOwnerStoreInTests, storePath } from "../path.js"
 import { sharedConfigPath } from "../shared-config.js"
+import { lanceUnsupported, vectorBackendIfReadable } from "../vector-backend.js"
 import { backfillNormalized, pendingNormalization } from "./backfill.js"
 import { maskStoredBotTokens } from "./bot-tokens.js"
 import { fillFiles } from "./files.js"
@@ -28,6 +29,7 @@ import { ensureStoreId } from "./system-events.js"
 import { fillFoundTaskTitles } from "./task-titles.js"
 import { purgeTestAccounts } from "./test-accounts.js"
 import { fillVectorIndexes } from "./vector-index.js"
+import { keepJournal } from "./vector-journal.js"
 
 export interface StoreOptions {
   /**
@@ -191,6 +193,11 @@ export const openStoreContext = async (
           ),
       })
     }
+    const chosen = vectorBackendIfReadable(sharedConfigPath(file, env ?? process.env))
+    const lance = chosen === "lancedb" && !lanceUnsupported()
+    if (!readOnly && chosen !== undefined) keepJournal(database, lance, now())
+    if (lance)
+      (await import("../lance/lance-vectors.js")).attachLance(database, { store: file, ...(env ? { env } : {}), warn })
     loadProviders(database)
     return {
       ...opened,

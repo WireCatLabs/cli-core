@@ -5,6 +5,8 @@ import { type ChatsStore, chatsStoreOver } from "./chats.js"
 import { type ConversationsStore, conversationsStoreOver } from "./conversations.js"
 import { type AccountCounters, accountCountersOver, countersStoreOver } from "./counters.js"
 import { DEFAULT_DECISION_POLICY } from "./decisions.js"
+import type { LanceStatus } from "./lance/lance-vectors.js"
+import { detachLance, lanceOf } from "./lance/registry.js"
 import { type AccountMentions, accountMentionsOver, mentionsStoreOver } from "./mentions.js"
 import type { MessageStore } from "./message-store.js"
 import { type AccountMessages, accountMessagesOver, messagesStoreOver } from "./messages.js"
@@ -115,6 +117,26 @@ export const openStore = async (options: StoreOptions = {}): Promise<MessageStor
   } catch (error) {
     context.database.close()
     throw error
+  }
+}
+
+/**
+ * Opens the store writable, which starts or stops the journal the LanceDB backend follows as the shared config says,
+ * and with that backend builds its folders now, with progress; their state after.
+ */
+export const buildVectorCopies = async (
+  options: StoreOptions & { progress?: (line: string) => void } = {},
+): Promise<LanceStatus[]> => {
+  const { progress = () => {}, ...open } = options
+  const context = await openStoreContext({ ...open, warn: progress })
+  try {
+    const lance = lanceOf(context.database)
+    if (!lance) return []
+    await lance.build({ progress })
+    return await lance.status()
+  } finally {
+    await detachLance(context.database)
+    context.database.close()
   }
 }
 
@@ -427,6 +449,7 @@ const storeOver = (context: StoreContext): MessageStore => {
       }),
     close: async () => {
       await indexBeforeClose(searchIndex())
+      await detachLance(database)
       database.close()
     },
   }

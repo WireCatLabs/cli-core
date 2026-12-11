@@ -8,6 +8,7 @@ import {
   unlistedNote,
   withTaskCategory,
 } from "../domain/task-categories.js"
+import { engineMissingError, ensureEngine } from "../engines/install.js"
 import type { AppIdentity } from "../ports/app.js"
 import { typedCommand } from "../runs/scope.js"
 import { ACCOUNT_GROUPS_SETTING, type AccountGroups, groupMembers, groupName } from "../search/account-list.js"
@@ -25,6 +26,7 @@ import {
 } from "../store/shared-config.js"
 import {
   accountGroupsOf,
+  buildVectorCopies,
   CRM_FILE_LIMITS,
   crmSettingsOf,
   DEFAULT_AGENT_CLOSE,
@@ -47,6 +49,14 @@ import {
   saveStorePhoneCountries,
   stemmersOrigin,
 } from "../store/store.js"
+import {
+  LANCE_PIN,
+  lanceRoot,
+  lanceUnsupported,
+  readVectorBackend,
+  VECTOR_BACKEND_SETTING,
+  writeVectorBackend,
+} from "../store/vector-backend.js"
 import { LONG_TIMEOUT_SECTION, longTimeoutPath, readLongTimeout, writeLongTimeout } from "./long-timeout.js"
 
 const SCRIPTS: Record<string, keyof Stemmers> = {
@@ -97,14 +107,15 @@ const CRM_SETTINGS = [
  */
 export const storeSettingsOf = (app: Pick<AppIdentity, "messenger">): string[] =>
   app.messenger === false
-    ? [...Object.keys(SCRIPTS), OWNER_LANGUAGES, LONG_TIMEOUT_SECTION, ...CRM_SETTINGS]
-    : [...STORE_SETTINGS, LONG_TIMEOUT_SECTION, `${GROUP_PREFIX}<name>`, ...CRM_SETTINGS]
+    ? [...Object.keys(SCRIPTS), OWNER_LANGUAGES, LONG_TIMEOUT_SECTION, VECTOR_BACKEND_SETTING, ...CRM_SETTINGS]
+    : [...STORE_SETTINGS, LONG_TIMEOUT_SECTION, VECTOR_BACKEND_SETTING, `${GROUP_PREFIX}<name>`, ...CRM_SETTINGS]
 
 export const offersStoreSetting = (app: Pick<AppIdentity, "messenger">, setting: string): boolean =>
   app.messenger !== false ||
   setting in SCRIPTS ||
   setting === OWNER_LANGUAGES ||
   setting === LONG_TIMEOUT_SECTION ||
+  setting === VECTOR_BACKEND_SETTING ||
   parseCrmSetting(setting) !== undefined
 
 /**
@@ -114,6 +125,8 @@ export const offersStoreSetting = (app: Pick<AppIdentity, "messenger">, setting:
 export const isOwnerOnlyStoreSetting = (setting: string): boolean => {
   // An agent would lift the bound its own long runs get.
   if (setting === LONG_TIMEOUT_SECTION) return true
+  // A 90–140 MB download and a second copy of every vector on disk.
+  if (setting === VECTOR_BACKEND_SETTING) return true
   const name = parseCrmSetting(setting)?.name
   return (
     name === "scope" ||
@@ -139,6 +152,7 @@ export const isStoreSetting = (setting: string): boolean =>
   setting === AGENT_CLOSE_MIN ||
   setting === FIRST_PASS ||
   setting === LONG_TIMEOUT_SECTION ||
+  setting === VECTOR_BACKEND_SETTING ||
   setting.startsWith(GROUP_PREFIX) ||
   parseCrmSetting(setting) !== undefined
 
@@ -148,7 +162,9 @@ export const changeStoreSetting = async (
   env: NodeJS.ProcessEnv,
   setting: string,
   value: string | undefined,
+  progress: (line: string) => void = () => {},
 ) => {
+  if (setting === VECTOR_BACKEND_SETTING) return changeVectorBackend(app, env, value, progress)
   if (setting.startsWith(GROUP_PREFIX)) return changeGroup(app, env, setting, value)
   if (parseCrmSetting(setting)) return changeCrm(env, setting, value)
   if (setting === OWNER_LANGUAGES) return changeOwnerLanguages(env, value)
@@ -179,6 +195,49 @@ export const changeStoreSetting = async (
     }
   } finally {
     await store.close()
+  }
+}
+
+/**
+ * `lancedb` installs LanceDB into the WireCat data folder and builds its copy of every vector now, with progress;
+ * `sqlite` (or unset) stops keeping the copy in step. Either way searches work throughout: the SQLite index answers
+ * whenever the copy cannot.
+ */
+const changeVectorBackend = async (
+  app: AppIdentity,
+  env: NodeJS.ProcessEnv,
+  value: string | undefined,
+  progress: (line: string) => void,
+) => {
+  const file = sharedConfigPath(storePath(env), env)
+  const wanted = value?.trim()
+  if (wanted === "lancedb") {
+    const unsupported = lanceUnsupported()
+    if (unsupported) throw new CliError("validation_error", unsupported, { reason: "vectors.backend-unsupported" })
+    const state = await ensureEngine(LANCE_PIN, {
+      retry: typedCommand(app.command, `config set ${VECTOR_BACKEND_SETTING} lancedb`),
+      env,
+      progress,
+    })
+    if (state.status !== "ready") throw engineMissingError(state)
+  }
+  const backend = writeVectorBackend(file, wanted)
+  const models = await buildVectorCopies({ env, command: app.command, progress })
+  return {
+    result: {
+      file,
+      scope: "shared",
+      setting: VECTOR_BACKEND_SETTING,
+      value: backend,
+      folder: lanceRoot(storePath(env)),
+      models,
+    },
+    note:
+      backend === "lancedb"
+        ? "every CLI on this computer — search by meaning reads the LanceDB copy beside the store, and the SQLite " +
+          "index whenever the copy is behind, missing or broken"
+        : `every CLI on this computer — search by meaning reads the SQLite index; ${lanceRoot(storePath(env))} is ` +
+          "no longer kept in step, and may be deleted",
   }
 }
 
@@ -452,6 +511,21 @@ const categoryRows = (saved: readonly TaskCategory[] | undefined, file: string) 
   }))
 }
 
+const vectorBackendRow = (env: NodeJS.ProcessEnv) => {
+  const file = sharedConfigPath(storePath(env), env)
+  try {
+    const saved = readSharedSection(file, VECTOR_BACKEND_SETTING)
+    return {
+      setting: VECTOR_BACKEND_SETTING,
+      value: readVectorBackend(file),
+      from: saved === undefined ? "default" : "shared config",
+      scope: "shared",
+    }
+  } catch {
+    return { setting: VECTOR_BACKEND_SETTING, value: null, from: "shared config unreadable", scope: "shared" }
+  }
+}
+
 const longTimeoutRow = (env: NodeJS.ProcessEnv) => {
   try {
     const saved = readLongTimeout(env)
@@ -558,6 +632,7 @@ export const storeSettings = async (env: NodeJS.ProcessEnv) => {
           },
         ]),
     longTimeoutRow(env),
+    vectorBackendRow(env),
     ...crm.map(({ setting, value }) => ({ setting, value: crmValueText(value), from: "store", scope: "store" })),
     ...Object.entries(groups).map(([name, members]) => ({
       setting: `${GROUP_PREFIX}${name}`,

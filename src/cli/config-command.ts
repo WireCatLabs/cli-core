@@ -192,7 +192,13 @@ export const configCommand = upkeepCommand(
               `this process is locked to profile ${settings.profile} (${lock}) — ${setting} changes every profile, tg and MAX`,
             )
           }
-          const changed = await changeStoreSetting(app, env, setting, action === "set" ? String(given) : undefined)
+          const changed = await changeStoreSetting(
+            app,
+            env,
+            setting,
+            action === "set" ? String(given) : undefined,
+            (line) => renderer.note(line),
+          )
           renderAnswer(
             this,
             context,

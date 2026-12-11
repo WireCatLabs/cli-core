@@ -26,6 +26,9 @@ interface Lockfile {
   snapshots: Record<string, { dependencies?: Record<string, string>; optionalDependencies?: Record<string, string> }>
 }
 
+/** Peers an engine cannot load without, installed beside it: nothing else in its folder would bring them. */
+export const ENGINE_PEERS: Record<string, readonly string[]> = { "@lancedb/lancedb": ["apache-arrow"] }
+
 const plain = (version: string) => version.replace(/\(.*$/, "")
 
 /**
@@ -36,10 +39,14 @@ const plain = (version: string) => version.replace(/\(.*$/, "")
 export const lockedClosure = (lockText: string, root: string): LockedPackage[] => {
   const lock = parse(lockText) as Lockfile
   const own = lock.importers["."] ?? {}
-  const direct = (["dependencies", "devDependencies", "optionalDependencies"] as const)
-    .map((group) => own[group]?.[root]?.version)
-    .find((version) => version !== undefined)
-  if (!direct) throw new Error(`${root} is not a dependency of cli-core in pnpm-lock.yaml`)
+  const directOf = (name: string) => {
+    const version = (["dependencies", "devDependencies", "optionalDependencies"] as const)
+      .map((group) => own[group]?.[name]?.version)
+      .find((found) => found !== undefined)
+    if (!version) throw new Error(`${name} is not a dependency of cli-core in pnpm-lock.yaml`)
+    return version
+  }
+  const direct = directOf(root)
   const placed = new Map<string, LockedPackage>()
   /** The folders Node looks in for a dependency of the package at `path`, nearest first. */
   const lookups = (path: string | undefined, name: string) => {
@@ -77,5 +84,6 @@ export const lockedClosure = (lockText: string, root: string): LockedPackage[] =
       if (!entry.peerDependencies?.[dependency]) visit(dependency, at, path)
   }
   visit(root, direct, undefined)
+  for (const peer of ENGINE_PEERS[root] ?? []) visit(peer, directOf(peer), undefined)
   return [...placed.values()]
 }

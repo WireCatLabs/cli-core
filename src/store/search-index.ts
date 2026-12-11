@@ -1,6 +1,7 @@
 import type { Vocabulary } from "../search/correct.js"
 import type { Stemmers } from "../search/stem.js"
 import { isQueryOnly } from "./driver.js"
+import { lanceOf } from "./lance/registry.js"
 import { type WordHolders, wordHolders } from "./sqlite/context-words.js"
 import { drainEmailIndex } from "./sqlite/email-index.js"
 import { storeMailTypes } from "./sqlite/email-types.js"
@@ -114,8 +115,15 @@ export interface SearchIndexStore {
    * events, mail, memories, tasks and the typo vocabulary of every source — until done or `until` says stop. Searches
    * never do this: `serve`, `commands --serve` when idle, a sync and `store migrate` do. Nothing on a read-only open.
    * `people` also works out the people's kinds the triggers cleared, so a read-only people search finds them stored.
+   * With the LanceDB backend it catches its folders up; `vectors` also rebuilds a missing one and trains its vector
+   * index, a step that runs to its end once started (16 s for 455,000 vectors).
    */
-  upkeep(options?: { until?: () => boolean; terms?: boolean; people?: boolean }): Promise<SearchUpkeep>
+  upkeep(options?: {
+    until?: () => boolean
+    terms?: boolean
+    people?: boolean
+    vectors?: boolean
+  }): Promise<SearchUpkeep>
   /** Rows written since the last upkeep, which a search does not find by their words yet; cheap, every search asks. */
   notIndexed(): Promise<NotIndexed>
   /** What `search all --later` reads: a hit's record, how rare its words are, and the records written after it. */
@@ -149,7 +157,7 @@ export const searchIndexStoreOver = (context: StoreContext): SearchIndexStore =>
     },
     stemmers: async () => stems.savedStemmers(database),
     saveStemmers: async (stemmers) => write(database, () => stems.saveStoreStemmers(database, stemmers, context.now())),
-    upkeep: async ({ until = () => false, terms = true, people = true } = {}) => {
+    upkeep: async ({ until = () => false, terms = true, people = true, vectors = false } = {}) => {
       const built: SearchUpkeep = {
         messages: 0,
         stems: 0,
@@ -194,6 +202,8 @@ export const searchIndexStoreOver = (context: StoreContext): SearchIndexStore =>
         built.terms = words.fillSourceTerms(database, { until, cursor: scan.cursor })
         if (scan.cursor.finished) Object.assign(scan, { current: true, cursor: words.sourceTermsCursor() })
       }
+      const lance = lanceOf(database)
+      if (lance && !until()) await (vectors ? lance.build({ until }) : lance.catchUp(until)).catch(() => undefined)
       built.done = kinds && !until() && Object.keys(notIndexedOf(database)).length === 0
       return built
     },

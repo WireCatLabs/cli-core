@@ -43,7 +43,7 @@ export const stemFills = ({
   const fillOnce = () =>
     withStore(async (store) => {
       const stop = Date.now() + sliceMs
-      const built = await store.searchIndex.upkeep({ until: () => stopped || Date.now() >= stop })
+      const built = await store.searchIndex.upkeep({ until: () => stopped || Date.now() >= stop, vectors: true })
       stemmed += built.stems
       indexed +=
         built.messages + built.notes + built.events + built.mail + built.memories + built.tasks + built.meetings

@@ -814,17 +814,15 @@ export const trackerStoreOver = (context: StoreContext): TrackerStore => {
       return id === undefined ? [] : [{ id, key: { provider: one.provider, account: one.account } }]
     })
 
-  const nearest = (model: string, query: Float32Array, limit: number, accounts: readonly AccountKey[]) => {
+  const nearest = async (model: string, query: Float32Array, limit: number, accounts: readonly AccountKey[]) => {
     const item = database.prepare(`SELECT ${COLUMNS} FROM tracker_items t WHERE t.id = ?`)
-    return accountIdsOf(accounts)
-      .flatMap(({ id, key }) =>
-        nearestTrackerItems(database, model, query, { accountId: id, limit }).flatMap(({ owner, score }) => {
-          const row = item.get(owner)
-          return row ? [{ account: key, item: itemOf(row), score }] : []
-        }),
-      )
-      .sort((a, b) => b.score - a.score)
-      .slice(0, limit)
+    const found = []
+    for (const { id, key } of accountIdsOf(accounts))
+      for (const { owner, score } of await nearestTrackerItems(database, model, query, { accountId: id, limit })) {
+        const row = item.get(owner)
+        if (row) found.push({ account: key, item: itemOf(row), score })
+      }
+    return found.sort((a, b) => b.score - a.score).slice(0, limit)
   }
 
   return {
