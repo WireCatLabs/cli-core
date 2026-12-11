@@ -3,32 +3,15 @@ import type { MessageStore } from "../store/store.js"
 import { contentStems, stemsIn } from "./excerpt.js"
 import type { SearchAllItem, SearchAllRecordItem, SearchAllRequest, SearchedResource } from "./search-all.js"
 
-/**
- * How many hits of one chat a page shows; the rest of that chat fold into one line under the last one shown. Channels
- * and busy groups took 9 of 10 lines and left the private chat that answered off the page (stage-2 misses, 2026-12-09).
- */
-export const CHAT_HITS = 3
-
-/**
- * The chat that holds the page's best hit shows up to this many: when one busy group is where the asked thing was
- * discussed, three of its lines cut the answer off and agents did not run the fold's command (real-data round 3, H20).
- */
-export const TOP_CHAT_HITS = 5
-
-/** The most hits a page stretches to while they score close to its first ones. */
+/** What wcat passes as `stretch` when `--limit` is not given: the default page, which holds `DEFAULT_PAGE_HITS`. */
 export const STRETCH_HITS = 25
 
 /**
- * How far under the page's best score a hit past the asked limit may be and still join the page. On the synthetic
- * benchmark store the first 30 hits of a question spread over 0.03 to 0.2 of cosine; 0.03 keeps only a tight head.
+ * The hits a page at the default limit holds, in rank order, whatever chat they come from. A cap per chat with a fold
+ * line hid the answer on 10 of 65 real-data questions, and in 7 agent sessions no agent ran the fold's command; 20
+ * lines with no cap showed the answer on 53 of the 65, against 50 with the cap and 46 with 10 lines (2026-12-11).
  */
-export const STRETCH_MARGIN = 0.03
-
-/** A fall this large between two hits in a row ends the stretch: what follows is about something else. */
-export const STRETCH_DROP = 0.015
-
-/** The text a stretched page may hold in all, so a long page costs at most about twice a usual one. */
-export const STRETCH_CHARS = 8_000
+export const DEFAULT_PAGE_HITS = 20
 
 /**
  * The owner's own messages that get slots of their own under a first page. A question about what the owner said, did
@@ -39,113 +22,32 @@ export const OWN_HITS = 2
 /** How far under the page's best score an owner's message may be and still take its slot. */
 export const OWN_MARGIN = 0.1
 
-/** A messenger message's chat: `msg:<provider>/<account>/<chat>/<id>` without its id. Mail threads fold by template. */
+/** A messenger message's chat: `msg:<provider>/<account>/<chat>/<id>` without its id. */
 export const chatKeyOf = (item: SearchAllItem): string | undefined =>
   item.kind === "message" && item.ref.startsWith("msg:") ? item.ref.slice(0, item.ref.lastIndexOf("/")) : undefined
 
 export interface PageOptions {
   offset: number
   limit: number
-  /** The most hits the page may stretch to; at `limit` or below it never stretches. */
+  /** Set when the caller's limit is the default: the page holds at least `DEFAULT_PAGE_HITS`. */
   stretch?: number | undefined
-  /** Each hit's score where the merge gave it one: a meaning cosine, or the one its source's rank put it under. */
-  scores: ReadonlyMap<string, number>
-  /**
-   * False for a search scoped to one chat: it is what a fold's command runs, so its pages list the chat's hits in
-   * order and a fold would only name the same command again.
-   */
-  fold?: boolean
 }
 
 export interface Page {
   items: SearchAllItem[]
   /** Where the next page starts in the ordered list. */
   next: number
-  /** Per chat that folded hits: how many of its hits past the page's own, from the whole ordered list. */
-  folded: Map<string, number>
-  /** The chat of the page's best hit, which may show `TOP_CHAT_HITS`. */
-  top?: string
 }
 
-const bestOf = (scores: readonly number[]): number | undefined =>
-  scores.length ? scores.reduce((best, one) => Math.max(best, one)) : undefined
-
-const capOf = (chat: string, top: string | undefined) => (chat === top ? TOP_CHAT_HITS : CHAT_HITS)
-
-/**
- * The page cut from the ordered hits: at most `CHAT_HITS` of one chat (`TOP_CHAT_HITS` of the best hit's), the next
- * chat's hit taking the place of a folded one, then, when asked, more hits while each scores within `STRETCH_MARGIN`
- * of the page's best, falls by less than `STRETCH_DROP` from the hit before and the page's text stays under
- * `STRETCH_CHARS`. A folded hit is never lost: its chat's count says how many, and the line under the chat's last
- * hit lists them.
- */
-export const pageOf = (
-  ordered: readonly SearchAllItem[],
-  { offset, limit, stretch, scores, fold }: PageOptions,
-): Page => {
-  const items: SearchAllItem[] = []
-  const shown = new Map<string, number>()
-  const first = ordered[offset]
-  const top = first === undefined ? undefined : chatKeyOf(first)
-  const cap = (chat: string) => (fold === false ? Number.POSITIVE_INFINITY : capOf(chat, top))
-  const full = (item: SearchAllItem) => {
-    const chat = chatKeyOf(item)
-    return chat !== undefined && (shown.get(chat) ?? 0) >= cap(chat)
-  }
-  const take = (item: SearchAllItem) => {
-    items.push(item)
-    const chat = chatKeyOf(item)
-    if (chat !== undefined) shown.set(chat, (shown.get(chat) ?? 0) + 1)
-  }
-  let at = offset
-  for (; at < ordered.length && items.length < limit; at++) {
-    const item = ordered[at] as SearchAllItem
-    if (!full(item)) take(item)
-  }
-  if (items.length < limit) {
-    // No other hits to take a folded one's place: a search scoped to one chat keeps its page whole.
-    const onPage = new Set(items)
-    const back = ordered.slice(offset, at).filter((item) => !onPage.has(item))
-    for (const item of back.slice(0, limit - items.length)) take(item)
-    const rank = new Map(ordered.map((item, index) => [item, index]))
-    items.sort((a, b) => (rank.get(a) ?? 0) - (rank.get(b) ?? 0))
-  }
-  if (stretch !== undefined && stretch > limit && items.length === limit) {
-    // A hit with no score (a person's chat, a lane with no model) neither sets the bar nor ends the page.
-    const scored = items.map(({ ref }) => scores.get(ref)).filter((one): one is number => Number.isFinite(one))
-    const best = bestOf(scored)
-    let last = scored.at(-1)
-    let chars = items.reduce((sum, item) => sum + item.text.length, 0)
-    for (; best !== undefined && last !== undefined && at < ordered.length && items.length < stretch; at++) {
-      const item = ordered[at] as SearchAllItem
-      if (full(item)) continue
-      const score = scores.get(item.ref)
-      if (
-        score === undefined ||
-        !Number.isFinite(score) ||
-        score < best - STRETCH_MARGIN ||
-        last - score > STRETCH_DROP ||
-        chars + item.text.length > STRETCH_CHARS
-      )
-        break
-      take(item)
-      last = score
-      chars += item.text.length
-    }
-  }
-  const onPage = new Set(items.map(({ ref }) => ref))
-  const folded = new Map<string, number>()
-  for (const item of ordered.slice(offset)) {
-    const chat = chatKeyOf(item)
-    if (chat === undefined || onPage.has(item.ref) || (shown.get(chat) ?? 0) < cap(chat)) continue
-    folded.set(chat, (folded.get(chat) ?? 0) + 1)
-  }
-  return { items, next: at, folded, ...(top === undefined ? {} : { top }) }
+/** The page cut from the ordered hits, in their order; a default page holds `DEFAULT_PAGE_HITS`. */
+export const pageOf = (ordered: readonly SearchAllItem[], { offset, limit, stretch }: PageOptions): Page => {
+  const items = ordered.slice(offset, offset + (stretch === undefined ? limit : Math.max(limit, DEFAULT_PAGE_HITS)))
+  return { items, next: offset + items.length }
 }
 
 /**
  * The owner's own messages not on the page yet, after it: each scored within `OWN_MARGIN` of the page's best by the
- * same model, or, on a page no model scored, found by words. A chat already at `CHAT_HITS` lines takes none.
+ * same model, or, on a page no model scored, found by words.
  */
 export const withOwnSlots = (
   page: Page,
@@ -154,30 +56,14 @@ export const withOwnSlots = (
   scores: ReadonlyMap<string, number>,
 ): SearchAllItem[] => {
   const onPage = new Set(page.items.map(({ ref }) => ref))
-  const perChat = new Map<string, number>()
-  for (const item of page.items) {
-    const chat = chatKeyOf(item)
-    if (chat !== undefined) perChat.set(chat, (perChat.get(chat) ?? 0) + 1)
-  }
   const scored = page.items.map(({ ref }) => scores.get(ref)).filter((one): one is number => Number.isFinite(one))
-  const best = bestOf(scored)
+  const best = scored.length ? scored.reduce((top, one) => Math.max(top, one)) : undefined
   const near = (item: SearchAllItem) => {
     const score = ownScores.get(item.ref)
     if (best === undefined) return item.foundBy.includes("words")
     return score !== undefined && score >= best - OWN_MARGIN
   }
-  const added = own
-    .filter((item) => !onPage.has(item.ref) && near(item))
-    .filter((item) => {
-      const chat = chatKeyOf(item)
-      if (chat === undefined) return true
-      const held = perChat.get(chat) ?? 0
-      if (held >= capOf(chat, page.top)) return false
-      perChat.set(chat, held + 1)
-      return true
-    })
-    .slice(0, OWN_HITS)
-  return [...page.items, ...added]
+  return [...page.items, ...own.filter((item) => !onPage.has(item.ref) && near(item)).slice(0, OWN_HITS)]
 }
 
 /** A query that names a sender already says whose messages it wants; `--exact`, `--quick` and the server read as asked. */
@@ -214,8 +100,6 @@ export const eventBelow = (
   )
 }
 
-const shellQuoted = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`
-
 /**
  * A private chat's message says who wrote to whom: its title is the other side's name, so a line of the owner's under
  * it read as theirs (stage-2 misses H12, F13). One lookup per chat on the page.
@@ -241,34 +125,4 @@ export const withDirections = async (store: MessageStore, items: SearchAllItem[]
     )
   }
   return out
-}
-
-/**
- * The folded count and the command that lists a chat's hits, on the last hit the page shows of that chat. `query` is
- * the text as the search read it (`plainQuery`'s output), so the command repeats the same reading.
- */
-export const withFolds = (
-  items: SearchAllItem[],
-  folded: ReadonlyMap<string, number>,
-  query: string,
-  command: string | undefined,
-): SearchAllItem[] => {
-  const last = new Map<string, number>()
-  items.forEach((item, index) => {
-    const chat = chatKeyOf(item)
-    if (chat !== undefined && folded.has(chat)) last.set(chat, index)
-  })
-  return items.map((item, index) => {
-    const chat = chatKeyOf(item)
-    const count = chat === undefined ? undefined : folded.get(chat)
-    if (chat === undefined || count === undefined || last.get(chat) !== index) return item
-    const { provider, account, chat: id } = parseLocator(item.ref)
-    // The account in the chat's name keeps the command on the hit's own chat, whatever --source the search had.
-    // The chat first: after the question, a `/` or `"` the question left open paired with the chat's own and the
-    // command failed (`query.unclosed-literal`) while the page promised its hits.
-    const words = `chat:"${`${provider}/${account}/${id}`.replaceAll('"', '\\"')}" ${query}`
-    // `search all` again, not `search messages`: the count holds meaning hits, which only the same lanes find again.
-    const line = `${command ?? "wcat"} search all ${shellQuoted(words)} --only messages --compact`
-    return { ...(item as SearchAllRecordItem), moreInChat: { count, line } }
-  })
 }
