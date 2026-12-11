@@ -4,7 +4,7 @@ import { crmViewerOf } from "../crm/index.js"
 import { type HitFile, hitFiles } from "../domain/attachments.js"
 import type { DealKind } from "../domain/deals.js"
 import { parseLocator } from "../domain/locator.js"
-import { type MailFields, senderIsMe } from "../domain/models.js"
+import { type MailFields, senderIsBot, senderIsMe } from "../domain/models.js"
 import { holdsKind, INTERNAL_NOTES, isDocumentAccountProvider } from "../domain/providers.js"
 import { runEmbedders } from "../embeddings/embed.js"
 import { skipsMeaning } from "../embeddings/engine.js"
@@ -44,7 +44,7 @@ import {
 } from "./search-all-meetings.js"
 import { newerFirst } from "./search-all-newer.js"
 import { eventBelow, OWN_HITS, ownLane, pageOf, withDirections, withOwnSlots } from "./search-all-page.js"
-import { type HeldPeriods, heldPeriodsOf } from "./search-all-periods.js"
+import { type HeldPeriods, heldPeriodsOf, type PeriodRead, periodRead } from "./search-all-periods.js"
 import {
   type Named,
   PERSON_HITS,
@@ -144,6 +144,7 @@ export interface SearchAllRecordItem {
   from?: { name: string | null; ref: string | null }
   /** A message's, mail's, call's or event's: whether that person is the owner. */
   senderIsMe?: boolean
+  senderIsBot?: true
   /** A message in a private chat: `me → <the other side>` or `<the other side> → me`. */
   direction?: string
   /** A mail's people, labels and thread, as `search mail` gives them. */
@@ -249,6 +250,7 @@ export interface SearchAllFound {
    * was found; a gap names the sync that fills it. Never under `quick`.
    */
   periods?: HeldPeriods
+  period?: PeriodRead
   /** On a full first page: the first event whose title holds the query's words but ranked below the page. */
   also?: SearchAllRecordItem
 }
@@ -613,6 +615,7 @@ export const searchAll = async (
           ? { name: hit.email.from.name ?? hit.email.from.address, ref: hit.email.from.ref }
           : { name: hit.senderName, ref: null },
         senderIsMe: senderIsMe(hit, at.account),
+        ...(!hit.email && senderIsBot(hit, at.account) ? { senderIsBot: true as const } : {}),
         ...(hit.email ? { email: hit.email } : {}),
         attachments: hitFiles(hit.attachments),
         foundBy,
@@ -1097,6 +1100,7 @@ export const searchAll = async (
     ...(harder === undefined ? {} : { harder }),
     ...(notIndexed === undefined ? {} : { notIndexed }),
     ...(periods === undefined ? {} : { periods }),
+    ...periodRead(period, request.text, timezoneOf(request.timezone)),
     ...(also === undefined ? {} : { also }),
   }
 }

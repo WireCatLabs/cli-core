@@ -59,6 +59,11 @@ export const hit = v.strictObject({
       "or creator, a comment's author.",
   ),
   sender_is_me: about(v.optional(v.boolean()), "A message's, mail's, call's or event's: whether that is the owner."),
+  sender_is_bot: about(
+    v.optional(v.literal(true)),
+    "A message a bot sent: the store's flag, or a name or username ending in bot. A bot's text that names a person " +
+      "is not that person's message.",
+  ),
   sender_ref: about(v.optional(v.nullable(reference)), "That person's `person:` reference, where the store has one."),
   direction: about(
     v.optional(text),
