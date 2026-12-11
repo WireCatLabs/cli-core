@@ -49,8 +49,8 @@ export interface RowShape {
   oneLine?: boolean
   /**
    * A list in each item drawn under its row, one indented line per entry led by the list's name: a search hit's
-   * `later` records, or a summary's `next_steps` texts; a single record draws as a list of one. Each line's text is cut
-   * to `chars` (default 200), and kept whole with `--full`. Several lists draw in the order given.
+   * `later` records, or a summary's `next_steps` texts. Each line's text is cut to `chars` (default 200), and kept
+   * whole with `--full`. Several lists draw in the order given.
    */
   under?: UnderList | readonly UnderList[]
 }
@@ -545,8 +545,7 @@ const underOf = (
   prefix: string | undefined,
   dates: string[],
 ): string[] => {
-  const found = at(item, under.field)
-  const list = isFields(found) ? [found] : found
+  const list = at(item, under.field)
   if (!Array.isArray(list)) return []
   const limit = chars === 0 ? 0 : Math.min(chars, under.chars ?? UNDER_CHARS)
   return list.flatMap((entry) => {
