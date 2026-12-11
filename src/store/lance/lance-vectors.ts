@@ -328,6 +328,16 @@ export const lanceVectorsOver = (database: CacheDatabase, options: LanceOptions)
   }
 
   /** Replays one folder's journal entries; "busy" when another process writes it, "stale" when it must rebuild. */
+  /**
+   * One chunk id at a time: given a list (`IN`, `json_each` or a range), SQLite walks every embedding of the model
+   * first, 157 s for 5,000 ids among 200,000 vectors against 36 ms this way (cli-testing
+   * `performance/search/lancedb-backend`).
+   */
+  const deriver = (row: IndexRow) => {
+    const one = database.prepare(indexRowsSql(row.model, row.dims, "WHERE k.id = ?"))
+    return (ids: number[]) => ids.flatMap((id) => one.all(id))
+  }
+
   const catchUpOne = async (row: IndexRow, journal: string, until: () => boolean) => {
     const folder = modelFolder(store, row.model)
     const before = currentState(row, folder, journal)
@@ -340,15 +350,13 @@ export const lanceVectorsOver = (database: CacheDatabase, options: LanceOptions)
       if (!state || state.building !== null) return "stale" as const
       const table = await openTable(folder)
       if (!table) return "stale" as const
-      const derive = database.prepare(
-        indexRowsSql(row.model, row.dims, "WHERE k.id IN (SELECT value FROM json_each(?))"),
-      )
+      const derive = deriver(row)
       let wrote = false
       for (;;) {
         const entries = entriesAfter(database, row.model, state.applied, CATCH_UP_BATCH)
         if (!entries) break
         await table.delete(`id IN (${entries.chunks.join(",")})`)
-        const rows = derive.all(JSON.stringify(entries.chunks))
+        const rows = derive(entries.chunks)
         if (rows.length > 0) await table.add(batchOf(lance.arrow, row.dims, rows))
         state = { ...state, applied: entries.through }
         writeState(folder, state)
@@ -394,13 +402,14 @@ export const lanceVectorsOver = (database: CacheDatabase, options: LanceOptions)
         progress(`copying the vectors of ${row.model} into ${folder}`)
       }
       if (state.building !== null) {
-        const page = database.prepare(indexRowsSql(row.model, row.dims, "WHERE k.id > ? ORDER BY k.id LIMIT ?"))
+        const page = database.prepare("SELECT id FROM chunks WHERE id > ? ORDER BY id LIMIT ?")
+        const derive = deriver(row)
         for (;;) {
-          const rows = page.all(state.building, BUILD_BATCH)
+          const ids: number[] = page.all(state.building, BUILD_BATCH).map(({ id }) => Number(id))
+          const rows = derive(ids)
           if (rows.length > 0) await table.add(batchOf(lance.arrow, row.dims, rows))
-          const last = rows.at(-1)
-          state = { ...state, building: last ? Number(last.id) : state.building }
-          if (rows.length < BUILD_BATCH) break
+          state = { ...state, building: ids.at(-1) ?? state.building }
+          if (ids.length < BUILD_BATCH) break
           writeState(folder, state)
           if (until()) return
         }

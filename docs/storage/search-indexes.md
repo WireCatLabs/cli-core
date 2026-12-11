@@ -271,6 +271,29 @@ alike, and no value is past the `unit` scale's ±1. A float index (only while it
 cosine in float32, so there a result counts as settled only when it is nearer than the last candidate by more than
 1e-5.
 
+**The LanceDB copy** (optional, `src/store/lance/lance-vectors.ts`). The shared setting `vector_backend` in
+`config.json` (`~/.config/WireCat/config.json`, or beside a moved store) is `sqlite` (the default) or `lancedb`.
+Only the owner sets it: `config set vector_backend lancedb` downloads the pinned `@lancedb/lancedb` engine and
+`apache-arrow` once (90–143 MB compressed for the platform, into the engines folder; no `transformers`, `onnxruntime`
+or `openai`), then copies every model's vectors into `vectors.lance/` beside the store, one folder per model (columns
+`id`, `kind`, `account`, `chat`, `occurred_at`, `vector`; B-tree indexes on the four filters). From 20,000 rows it
+trains an IVF_PQ index (cosine, one partition per 8,192 rows) and searches every partition (`nprobes` = the partition
+count) with refine factor 100, so the rounded ranking is checked by the full vectors; below that it compares every
+row. There is no LanceDB build for an Intel Mac (darwin-x64): `config set` refuses it there. Everything here stays
+the same with `lancedb`: `embeddings` is the source of truth, the int8 index stays maintained, and the same
+candidates go through the same SQL and the same rescoring; only the candidate list comes from the copy.
+
+While `lancedb` is chosen, a trigger on `vector_index_redo` also writes each changed chunk to
+`vector_index_journal` (created on writable opens and dropped when the setting goes back). Each folder's
+`state.json` holds the last journal entry it applied, the journal's id and the index id. A search first replays what
+its folder has not seen, for at most 1.5 s; the upkeep of the MCP server, `serve` and `store migrate` replays the rest,
+compacts a folder once 10,000 rows are unindexed or an hour has passed, and removes versions older than 10 minutes.
+One process writes a folder at a time: a lock beside it (`<folder>.lock`, cleared when its process is gone), and a
+process that finds it taken leaves the work to the holder. A search uses the int8 index instead when the copy is
+missing, damaged, being built, behind after its 1.5 s, still untrained at twice the threshold, or when LanceDB cannot
+load (it says so once on stderr); a copy whose journal or index id no longer matches is built again by the next upkeep.
+Measured in cli-testing `performance/search/lancedb-backend`.
+
 Every store connection loads the extension (`src/store/vector-extension.ts`); without it the store does not open.
 
 A chat embedded only with another model cannot be searched by meaning with this one: the search names
