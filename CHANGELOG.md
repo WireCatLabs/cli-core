@@ -5,6 +5,42 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.21.2 — 11.12.2026
+
+### Fixed
+
+- **`account remove` removes a profile that only the store knows.** A run with the tool's folders moved but not the
+  shared store's could write a profile's account and messages into the real store and leave no settings or account
+  file behind; `account remove` then answered `not_found` and the data could not be removed. Now a profile the store
+  maps to an account (`store.accounts.profiles()`) is removed too: `--delete-data` purges that account and forgets the
+  profile, `--keep-data` only forgets which account the profile was, and both remove the profile's schedules and
+  cli-core's own files of it. Nothing is signed out and no keyring entry is touched, since the profile was never
+  signed in here. `--dry-run` and the answer show what the store holds of the account in a new `holds` field
+  (chats, messages, emails, documents, meetings). The `not_found` message names the profiles on this computer and,
+  apart, those only in the store.
+- **The failing-schedule notice names the schedule's own profile.** `tg bench chats list` said
+  `tg: scheduled full-sync failing … — tg bench schedule list` for a full-sync of `personal`, so the failure looked
+  like `bench`'s. The hint now reads `tg personal schedule list`, and keeps the command's own profile only for a
+  schedule that names none. `scheduledRuns(state, app)` answers each schedule's `profile`, and `failingNotice` takes
+  the status line as a function of it (a string still works).
+- **A run with the tool's folders moved keeps off the owner's real store.** A run that set `<PREFIX>_STATE_DIR`,
+  `_CACHE_DIR` or `_CONFIG_DIR` but not `WIRECAT_STATE_DIR` or `MESSAGING_STORE` still opened the shared store in the
+  owner's home: cli-testing's brief-list.ts wrote 50 invented messages there on 2026-12-11. Now `run()` and `startCli`
+  give such a run its own store in `<moved state folder>/wirecat-store` (the cache or config folder when the state one
+  did not move), with one stderr line that names `WIRECAT_STATE_DIR` to choose another. `WIRECAT_STATE_DIR` and
+  `MESSAGING_STORE` always win, a run with nothing moved is unchanged, and a moved `HOME` or XDG folder already moved
+  the store with it. The same notion of a moved run as the keyring's
+  ([WC-SECR-24](https://github.com/WireCatLabs/cli-base/blob/main/docs/standards/security.md#wc-secr-24--a-run-with-moved-folders-shares-the-owners-keyring-entry-and-never-deletes-it)),
+  limited to the tool's own folder variables: a permanent custom `XDG_CONFIG_HOME` must not hide the owner's store.
+- **`search all` reads less from disk for a question with words and a filter.** Three statements did far more work
+  than their answers needed. On the owner's store, measured statement by statement with the same inputs and the same
+  rows returned: (1) a word's sender and chat check read whole message rows; it now reads the scope index. Together
+  with (2), the messages words statement went from 2.3 s to 0.4–0.5 s cold and from 0.6 s to 0.09 s warm. (2) The
+  attachment branches walked every message attachment's index entry; they now start from the attachments the word
+  index matched. (3) The links of each note found read the whole links table, a hundred times per search: from 0.5 s
+  to 0.03 s cold. Ranking the notes of a filter by meaning checks each note once instead of once per chunk:
+  from 1.0 s to 0.3 s warm.
+
 ## 3.21.1 — 11.12.2026
 
 ### Fixed
