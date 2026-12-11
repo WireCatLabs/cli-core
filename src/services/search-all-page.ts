@@ -3,9 +3,6 @@ import type { MessageStore } from "../store/store.js"
 import { contentStems, stemsIn } from "./excerpt.js"
 import type { SearchAllItem, SearchAllRecordItem, SearchAllRequest, SearchedResource } from "./search-all.js"
 
-/** What wcat passes as `stretch` when `--limit` is not given: the default page, which holds `DEFAULT_PAGE_HITS`. */
-export const STRETCH_HITS = 25
-
 /**
  * The hits a page at the default limit holds, in rank order, whatever chat they come from. A cap per chat with a fold
  * line hid the answer on 10 of 65 real-data questions, and in 7 agent sessions no agent ran the fold's command; 20
@@ -30,7 +27,7 @@ export interface PageOptions {
   offset: number
   limit: number
   /** Set when the caller's limit is the default: the page holds at least `DEFAULT_PAGE_HITS`. */
-  stretch?: number | undefined
+  defaultPage?: boolean | undefined
 }
 
 export interface Page {
@@ -40,8 +37,8 @@ export interface Page {
 }
 
 /** The page cut from the ordered hits, in their order; a default page holds `DEFAULT_PAGE_HITS`. */
-export const pageOf = (ordered: readonly SearchAllItem[], { offset, limit, stretch }: PageOptions): Page => {
-  const items = ordered.slice(offset, offset + (stretch === undefined ? limit : Math.max(limit, DEFAULT_PAGE_HITS)))
+export const pageOf = (ordered: readonly SearchAllItem[], { offset, limit, defaultPage }: PageOptions): Page => {
+  const items = ordered.slice(offset, offset + (defaultPage ? Math.max(limit, DEFAULT_PAGE_HITS) : limit))
   return { items, next: offset + items.length }
 }
 

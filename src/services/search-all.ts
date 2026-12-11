@@ -320,7 +320,7 @@ export interface SearchAllRequest {
    */
   later?: boolean
   /** Set when the caller's limit is the default: the page holds at least `DEFAULT_PAGE_HITS`, in rank order. */
-  stretch?: number
+  defaultPage?: boolean
   /** False leaves out the owner's own messages that a first page gets slots for. */
   own?: false
 }
@@ -1027,7 +1027,7 @@ export const searchAll = async (
     harder = done.harder
   }
   const oneChat = coverage?.chat !== undefined
-  const cut = pageOf(ordered, { offset, limit: request.limit, stretch: request.stretch })
+  const cut = pageOf(ordered, { offset, limit: request.limit, defaultPage: request.defaultPage })
   const next = cut.next
   // Meaning ranks every record, so a neighbour past the page is no sign of more: only a hit by words or title is.
   // In one chat meaning's neighbours are few, so the next page lists every one.

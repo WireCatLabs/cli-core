@@ -92,24 +92,6 @@ describe("compactText", () => {
     ])
   })
 
-  it("draws a single record under its row as a list of one", () => {
-    const hit: RowShape = {
-      columns: [{ field: "ref" }],
-      text: ["excerpt"],
-      under: {
-        field: "more_in_chat",
-        row: { columns: [{ field: "count", as: "count", tag: "more hits from this chat" }, { field: "line" }] },
-      },
-    }
-    const body = list([
-      { ref: "msg:max/500/7/1", excerpt: "Бронь", more_in_chat: { count: 4, line: "wcat search messages 'x'" } },
-    ])
-    expect(compactText(body, hit, zone).split("\n")).toEqual([
-      "msg:max/500/7/1 · Бронь",
-      "  more_in_chat: 4 more hits from this chat · wcat search messages 'x'",
-    ])
-  })
-
   it("draws an under list as short indented lines below its row, whole with --full", () => {
     const hit: RowShape = {
       columns: [{ field: "ref" }, { field: "timestamp", as: "time" }],

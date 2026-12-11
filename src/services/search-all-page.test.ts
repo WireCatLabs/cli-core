@@ -6,7 +6,7 @@ import type { Chat, Message } from "../domain/models.js"
 import { type AccountKey, type MessageStore, openStore } from "../store/store.js"
 import { searchLucene } from "./messages-search.js"
 import { type SearchAllItem, searchAll } from "./search-all.js"
-import { DEFAULT_PAGE_HITS, pageOf, STRETCH_HITS, withOwnSlots } from "./search-all-page.js"
+import { DEFAULT_PAGE_HITS, pageOf, withOwnSlots } from "./search-all-page.js"
 
 const hit = (ref: string, text = "a short line"): SearchAllItem => ({
   kind: ref.startsWith("msg:") ? "message" : "note",
@@ -32,9 +32,9 @@ describe("a page of search all", () => {
 
   it("holds DEFAULT_PAGE_HITS on a page at the default limit, and the asked limit otherwise", () => {
     const ordered = Array.from({ length: 30 }, (_, id) => inChat("busy", id))
-    expect(pageOf(ordered, { offset: 0, limit: 10, stretch: STRETCH_HITS }).items).toHaveLength(DEFAULT_PAGE_HITS)
+    expect(pageOf(ordered, { offset: 0, limit: 10, defaultPage: true }).items).toHaveLength(DEFAULT_PAGE_HITS)
     expect(pageOf(ordered, { offset: 0, limit: 10 }).items).toHaveLength(10)
-    expect(pageOf(ordered, { offset: 0, limit: 25, stretch: STRETCH_HITS }).items).toHaveLength(25)
+    expect(pageOf(ordered, { offset: 0, limit: 25, defaultPage: true }).items).toHaveLength(25)
   })
 
   it("gives the owner's own messages their slots when they score near the page", () => {

@@ -3,12 +3,11 @@
 - **`search all` gives the owner's own messages two slots under the first page.** A question about what the owner
   said, did or paid is answered by his own messages, which groups and channels outnumber: in the owner's real-data
   benchmark four misses had the answer in his messages and none on the page. The same question is asked again with
-  `from:me`, after every other lane, and up to `OWN_HITS` (2) of those hits join the page when the same model scores
-  them within `OWN_MARGIN` (0.1) of the page's best. `own: false` turns it off; a query that names `from:` or `to:`
-  already says whose messages it wants.
-- **A `search all` page at the default limit holds `DEFAULT_PAGE_HITS` (20) hits, in rank order.** A caller marks
-  such a page with `stretch` (wcat passes `STRETCH_HITS` when `--limit` is not given); a limit the caller set is the
-  page. No chat's hits are capped or folded: on the owner's real-data set (65 questions) a cap of three per chat with
+  `from:me`, after every other lane, and up to two of those hits join the page when the same model scores them within
+  0.1 of the page's best. `own: false` turns it off; a query that names `from:` or `to:` already says whose messages
+  it wants.
+- **A `search all` page at the default limit holds 20 hits, in rank order.** A caller marks such a page with
+  `defaultPage: true` (wcat does when `--limit` is not given); a limit the caller set is the page. No chat's hits are capped or folded: on the owner's real-data set (65 questions) a cap of three per chat with
   a "+N more" line hid the answer on 10, and in 7 agent sessions no agent ran the line's command. Twenty lines in
   rank order showed the answer on 53 of the 65, against 50 with the cap and 46 with ten lines; with the agent, 5 of 7
   answers were right by both judges, against 2 with the cap. `nextOffset` follows the page.
@@ -17,8 +16,7 @@
   theirs (two benchmark misses).
 - **`RowColumn.keep`** prints a column on every row, never once in the header nor dropped as a repeat. The shared
   message rows keep their sender so: a list where every line is the owner's said `me` only in a
-  `# sender_is_me: me` header, and an agent read the lines as the other side's. A row's `under` list takes a
-  single record as a list of one.
+  `# sender_is_me: me` header, and an agent read the lines as the other side's.
 - **`chat:` takes a chat as `<provider>/<account>/<chat>`,** the way a `msg:` reference holds it, and reads that chat
   in that account only. A group two of the owner's accounts joined made a bare `chat:<id>` ambiguous. A `search all`
   scoped to one chat pages through every hit, meaning's too.
