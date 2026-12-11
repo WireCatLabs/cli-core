@@ -69,6 +69,7 @@ import { MAX_BUFFERED_INPUT, provideInputPolicy } from "./input-policy.js"
 import { checkJson, liftJson } from "./json-fields.js"
 import { assertDeclaredPaths, buildLazy, buildsWhole, declaredPaths, isUnbuilt, namesGroup } from "./lazy-command.js"
 import { explainLong, longBound, parsedLongKind } from "./long.js"
+import { withOwnStore } from "./moved-run-store.js"
 import { queryAfterDashes, siblingOption } from "./option-hints.js"
 import { tooLargeSteps } from "./output-budget.js"
 import { outputsOf, refuseAgentPaths } from "./path-options.js"
@@ -291,7 +292,10 @@ const RELAY_MARGIN_MS = 10_000
  * Runs the program and **returns an exit code instead of throwing**. A stack trace is not an error
  * message: it tells a script nothing it can branch on, and exits 1 for every kind of failure alike.
  */
-export const run = async (argv: string[], definition: ProgramDefinition, options: RunOptions = {}): Promise<number> => {
+export const run = async (argv: string[], definition: ProgramDefinition, options: RunOptions = {}): Promise<number> =>
+  runInOwnStore(argv, definition, withOwnStore(definition.app, options))
+
+const runInOwnStore = async (argv: string[], definition: ProgramDefinition, options: RunOptions): Promise<number> => {
   const outer = processRun()
   const notice = definition.update?.updateNotice(argv, {
     ...(options.tty === undefined ? {} : { tty: options.tty }),
