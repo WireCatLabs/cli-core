@@ -5,6 +5,47 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.21.0 — 11.12.2026
+
+### Added
+
+- **`messages sync --dry-run` prices `--all`, `--since-time` and `--last`.** It sums every stored chat `--all` would
+  read, lists the ten biggest, and names what the run leaves out: groups above `history_group_members_max`, chats
+  read only to the history window's start, muted chats, and chats with nothing stored to price by. Still from the
+  store alone, no request: what is not held is priced at the chat's recent pace, and each chat's `basis` says how
+  (`held`, `quiet`, `rate`, `unpriced`).
+
+### Changed — may break callers
+
+- **`search all` names only the coverage that can change its answer.** Beside hits, a `missing` coverage entry is
+  given only for an account the hits come from, or one `--source` named, whose held period misses the period asked.
+  An account that was never synced is named only when `--source` asks for it, and the archive summary no longer stands
+  alone beside hits. On an empty answer every account that holds something is still named, so empty hits never read
+  as proof. On the owner's store this took about 13 lines off every dated query. `HeldPeriods.sources` lists only the
+  accounts kept; `meta.accounts` still names every account searched.
+- **A chat synced in part no longer reads as the whole account starting late.** An account whose oldest message is
+  before the period asked, but with some chats held only from later, gets the new gap `part` ("chats synced in part
+  only from …: some of them may miss the start of the period asked"), not `before`. The old line said the period asked
+  starts before what the account holds while it held years before it.
+- **`commandPermissions` no longer accepts `retired`.** It used to compile and then drop the retired keys without a
+  word, so an owner's saved old key stopped every command instead of only warning. Passing `retired` is now a type
+  error. Set `retired` beside what `commandPermissions` returns:
+  `settingsFor(app, { permissions: { ...commandPermissions({ … }), retired } })`.
+
+### Fixed
+
+- **`chats list <word>` finds a chat by its title in one call.** A bare word means `title:`, and a query online is
+  answered from the local store instead of refused with `query.unsupported-field`: the messenger filters nothing, so
+  `--offline` is no longer needed. The answer says how old the stored chat list is in `meta.as_of` and `meta.stale`, and
+  on stderr names `chats list --all` to refresh it ([query language](docs/search/query-language.md)).
+- **`search all` no longer spends a second counting each organization's members.** The organizations lane read every
+  person's link for each organization; on a store of 5,000 organizations and 66,000 links that took about 1 s of every
+  `search all`, now about 10 ms. The count reads only the links of that organization.
+- **Mail found by meaning maps a hit to its email without re-reading the whole thread for each email.** Cutting a
+  thread flattened every earlier email again for each reply, so a long reply chain cost time that grew with the square
+  of its length. The 200 longest threads of a real mailbox now cut in 0.7 s instead of 6.1 s, with the same pieces.
+  Embedding new mail gets the same saving.
+
 ## 3.20.12 — 10.12.2026
 
 ### Added
