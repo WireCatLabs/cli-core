@@ -62,6 +62,63 @@ describe("atDetail", () => {
     expect(atDetail({ items: [found] })).toEqual({ items: [found] })
   })
 
+  it("cuts a listed message to its text, people, reply and what it carries, with brief only", () => {
+    const listed = {
+      ref: "msg:telegram/1/7/12",
+      id: "12",
+      provider: "telegram",
+      account: "1",
+      chat_id: "7",
+      sender_id: "42",
+      sender_name: "Alice Example",
+      sender_username: "alice_example",
+      sender_is_me: false,
+      timestamp: "2026-01-01T10:00:00.000Z",
+      edited_at: "2026-01-01T10:05:00.000Z",
+      text: "Looking for a designer, portfolio please",
+      outgoing: false,
+      attachments: [
+        { kind: "file", name: "brief.pdf", mime: "application/pdf", size: 52_000, url: "https://e.test/b" },
+      ],
+      reply_to: {
+        id: "11",
+        sender_id: "43",
+        sender_name: "Bob Example",
+        timestamp: "2026-01-01T09:00:00.000Z",
+        text: "Who needs a logo?",
+        attachments: [],
+        outgoing: false,
+      },
+      reply_to_id: "11",
+      forwarded_from: null,
+      reactions: [{ emoji: "👍", count: 3 }],
+      provider_metadata: { views: 120, link: "https://t.me/example/12", graph: { version: 1, reply: null } },
+    }
+    expect(atDetail({ items: [listed], hasMore: true }, "brief")).toEqual({
+      items: [
+        {
+          ref: listed.ref,
+          id: "12",
+          timestamp: listed.timestamp,
+          sender_id: "42",
+          sender_name: "Alice Example",
+          sender_username: "alice_example",
+          text: listed.text,
+          attachments: [{ kind: "file", name: "brief.pdf", url: "https://e.test/b" }],
+          reply_to: { id: "11", sender_id: "43", sender_name: "Bob Example", text: "Who needs a logo?" },
+          reply_to_id: "11",
+          provider_metadata: { link: "https://t.me/example/12" },
+        },
+      ],
+      hasMore: true,
+    })
+    expect(atDetail({ items: [listed] })).toEqual({ items: [listed] })
+    expect(atDetail([{ ...listed, sender_is_me: true, attachments: [] }], "brief")).toEqual([
+      expect.objectContaining({ sender_is_me: true }),
+    ])
+    expect(atDetail([{ ...listed, attachments: [] }], "brief")[0]).not.toHaveProperty("attachments")
+  })
+
   it("leaves a result with no found messages, and full, unchanged", () => {
     const chats = { items: [{ id: "7", title: "Book club" }] }
     expect(atDetail(chats, "brief")).toEqual(chats)
