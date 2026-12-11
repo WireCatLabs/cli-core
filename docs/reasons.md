@@ -757,6 +757,7 @@ headings.
 | `upload.replace-interrupted` | `conflict` | another file took the path during a replace; the new content is kept |  |
 | `usage.unknown-command` | `validation_error` | no command by this name; the CLI's help lists them |  |
 | `usage.unknown-option` | `validation_error` | the command takes no option by this name; its help lists them |  |
+| `vectors.backend-unsupported` | `validation_error` | LanceDB has no build for this computer (an Intel Mac); search by meaning stays on the SQLite index |  |
 | `verify.no-id` | `provider_error` | the answer to the sign-in check holds no account id where auth.verify says |  |
 | `vocabulary.alias-conflict` | `configuration_error` | two vocabulary entries claim one alias |  |
 | `vocabulary.consolidation-over-budget` | `validation_error` | the selected tag dependencies exceed the preview budget | `table` |
