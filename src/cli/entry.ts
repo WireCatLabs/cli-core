@@ -6,6 +6,7 @@ import { type AppIdentity, envName, readOnlyLockOf } from "../ports/app.js"
 import { ensureSqlite } from "../sqlite-runtime.js"
 import { logVersion } from "./argv-log.js"
 import { isCommandServer } from "./command-server-argv.js"
+import { keepOffOwnersStore } from "./moved-run-store.js"
 
 export type { AppIdentity }
 
@@ -100,6 +101,7 @@ export const startCli = async (entry: CliEntry): Promise<void> => {
   const io = { ...processIo(), ...entry.io }
   const args = io.argv.slice(2)
   if (args.length === 1 && (args[0] === "--version" || args[0] === "-V")) return printVersion(entry.app, io)
+  io.env = keepOffOwnersStore(entry.app, io.env, (line) => io.stderr.write(`${line}\n`))
   if (isCommandServer(args)) {
     const { serveEntry } = await import("./command-server-entry.js")
     return serveEntry(entry, io, { firstRunAt, commanderExit })

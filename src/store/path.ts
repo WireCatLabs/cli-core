@@ -36,6 +36,25 @@ export const inOwnerFolder = (file: string, home: string | undefined = accountHo
   return within(resolve(file), owner) || within(settled(resolve(file)), settled(owner))
 }
 
+/**
+ * Where a run with the tool's own folders moved (`<PREFIX>_STATE_DIR`, `_CACHE_DIR`, `_CONFIG_DIR`) keeps the shared
+ * store when nothing moved that: a `wirecat-store` folder in its moved state folder, else the cache or config one.
+ * `undefined` when the run keeps the store it would open: `WIRECAT_STATE_DIR` or `MESSAGING_STORE` chose it, no tool
+ * folder moved, or that store is not the owner's real one. cli-testing's brief-list.ts moved only tg's folders and
+ * wrote 50 invented messages into the owner's store (2026-12-11).
+ */
+export const movedRunStore = (
+  app: { envPrefix: string },
+  env: NodeJS.ProcessEnv,
+  home: string | undefined = accountHome(),
+): string | undefined => {
+  if (app.envPrefix === "WIRECAT" || env.WIRECAT_STATE_DIR !== undefined || env.MESSAGING_STORE !== undefined)
+    return undefined
+  const moved = ["STATE", "CACHE", "CONFIG"].map((kind) => env[`${app.envPrefix}_${kind}_DIR`]).find(Boolean)
+  if (moved === undefined || !inOwnerFolder(storePath(env), home)) return undefined
+  return join(resolve(moved), "wirecat-store")
+}
+
 /** The path with every link in its existing part followed, so a link into the owner's folder is seen as one. */
 export const settled = (path: string): string => {
   try {

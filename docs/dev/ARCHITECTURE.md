@@ -133,6 +133,10 @@ Where the runtime's SQLite can be swapped, ours from `@wirecat/cli-core-sqlite` 
 `openStore` (`src/store/store.ts`) is the **one file for every messenger and account** — tg's
 profiles and max-cli's bots write the same database, keyed by provider and account. Its path comes
 from `storePath` (`src/store/path.ts`), the only place that turns `MESSAGING_STORE` into a path. Without it the file is `wirecat.db` in the WireCat folder (`~/.local/share/WireCat/`, `%LOCALAPPDATA%\WireCat\Data\`; `WIRECAT_STATE_DIR` moves the folder, the models live in its `models/`).
+A run that moves the tool's own folders (`<PREFIX>_STATE_DIR`, `_CACHE_DIR` or `_CONFIG_DIR`) but names neither
+variable would open the owner's real store; `run()` and `startCli` give it `WIRECAT_STATE_DIR=<moved state folder>/wirecat-store`
+instead (the cache or config folder when the state one did not move) and say so on stderr (`movedRunStore`,
+`src/cli/moved-run-store.ts`). A moved `HOME` or XDG folder already moves the store with it; wcat's own folders are the store's.
 `mcp config` copies the variable into the entry it prints, so the server it starts opens the same file.
 
 Every `MessageStore` method is async and is **one whole operation**: inside the SQLite store each
