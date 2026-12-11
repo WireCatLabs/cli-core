@@ -252,6 +252,12 @@ describe("people named in notes, over rows written directly", () => {
       ["@Bob Sample", null],
       ["Rin Example", "person:11"],
     ])
+    expect((await store.notes.links({ from: note.ref, unresolved: true })).map((link) => link.targetText)).toEqual([
+      "@Bob Sample",
+    ])
+    expect((await store.notes.links({ to: "person:11", kind: "links-to" })).map((link) => link.from)).toEqual([
+      note.ref,
+    ])
   })
 })
 

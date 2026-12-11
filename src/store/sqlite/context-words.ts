@@ -87,6 +87,7 @@ export const placesOf = (
   corpus: Corpus,
   mail: boolean,
   node: ResolvedPredicate,
+  indexed = "",
 ): { sql: string; params: SqlValue[] }[] => {
   const context = node.resolution?.context
   const own = context && ownWords(execution, corpus)
@@ -117,7 +118,7 @@ export const placesOf = (
   if (!parts.length) return []
   return [
     {
-      sql: `SELECT r.id FROM ${corpus.rows} r WHERE r.id IN (${own.sql}) AND (${parts.map(({ sql }) => sql).join(" OR ")})`,
+      sql: `SELECT r.id FROM ${corpus.rows} r${indexed} WHERE r.id IN (${own.sql}) AND (${parts.map(({ sql }) => sql).join(" OR ")})`,
       params: [...own.params, ...parts.flatMap(({ params }) => params)],
     },
   ]

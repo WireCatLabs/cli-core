@@ -9,6 +9,7 @@ import type { Embedder } from "../embeddings/embed.js"
 import { type TextModel, vectorModelKey } from "../embeddings/models.js"
 import { meaningWords } from "../search/lucene/meaning-parts.js"
 import { SEARCH_QUERY } from "../search/lucene/types.js"
+import { openCache } from "../store/open.js"
 import { type MessageStore, openStore } from "../store/store.js"
 import { envelopeOf, take, upsert } from "../testing/records.js"
 import { LONG_PASSAGE_CHARS } from "./excerpt.js"
@@ -55,12 +56,9 @@ afterEach(async () => {
 
 type Seed = { title: string; text: string; tags?: string[]; day?: number }
 
-const seeded = async (notes: Seed[]) => {
+const seeded = async (notes: Seed[], path = join(mkdtempSync(join(tmpdir(), "meaning-filters-")), "store.db")) => {
   let now = START
-  const store = await openStore({
-    path: join(mkdtempSync(join(tmpdir(), "meaning-filters-")), "store.db"),
-    now: () => now,
-  })
+  const store = await openStore({ path, now: () => now })
   opened.push(store)
   const folder = await store.notes.addFolder({ name: "notes" })
   for (const [index, { title, text, tags, day = 0 }] of notes.entries()) {
@@ -197,6 +195,23 @@ describe("meaning inside a narrow filter", () => {
       new CliError("validation_error", "too large", { reason: "query.too-large" }),
     )
     expect((await search(store, "beacon tag:work")).titles).toEqual([])
+  })
+
+  it("scores only the live notes among those it is given", async () => {
+    const path = join(mkdtempSync(join(tmpdir(), "meaning-filters-")), "store.db")
+    const store = await seeded(NOTES, path)
+    await vectors(store)
+    const database = await openCache(path)
+    const refs = database
+      .prepare("SELECT id FROM documents WHERE kind <> 'folder' ORDER BY id")
+      .all()
+      .map(({ id }) => `document:${id}`)
+    database.prepare("UPDATE documents SET deleted_at = 1 WHERE title = 'Kitchen'").run()
+    const kitchen = database.prepare("SELECT id FROM documents WHERE title = 'Kitchen'").get()?.id
+    database.close()
+    const scored = await store.notes.scoreNotes(vectorModelKey(tiny), NEAR, refs)
+    expect(scored.map(({ ref }) => ref).sort()).toEqual(refs.filter((ref) => ref !== `document:${kitchen}`).sort())
+    expect(refs).toHaveLength(4)
   })
 
   it("a total past the nearest notes it read is a lower bound", async () => {

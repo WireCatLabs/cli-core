@@ -6,7 +6,7 @@ import type { QueryExecution, ResolvedNode, ResolvedPredicate } from "../../sear
 import { isStemmed } from "../../search/lucene/resolved.js"
 import { exhausted, outOfTime, QUERY_LIMITS, searchError, sqliteLimit, tooWideTerm } from "../../search/lucene/types.js"
 import { type SqlValue, TIME_LIMIT_FUNCTION, TimeLimitReached } from "../driver.js"
-import { noMessagesOf, pageFromCut, scoped } from "./candidate-cut.js"
+import { noMessagesOf, pageFromCut, scoped, scopedMessages } from "./candidate-cut.js"
 import { placesOf } from "./context-words.js"
 import { typeCondition, typesCurrent } from "./email-types.js"
 import { emailHitsByPk } from "./emails.js"
@@ -31,7 +31,7 @@ import { GROUPS, type QueryGroup, type QueryGrouping } from "./lucene-groups.js"
 import type { StoreContext } from "./open.js"
 import { hitsByPk } from "./search.js"
 import { read } from "./transaction.js"
-import { type TranscriptPart, transcriptItems, transcriptTerms } from "./transcript-query.js"
+import { attachmentsOf, type TranscriptPart, transcriptItems, transcriptTerms } from "./transcript-query.js"
 import { RARITY_ORDER, withRarity } from "./word-rarity.js"
 import type { ScoredHit } from "./words.js"
 
@@ -115,9 +115,9 @@ const compileQuery = (context: StoreContext, execution: QueryExecution, boundedA
     return automaton
   }
   const fragments = new Map<ResolvedPredicate, Leaf>()
-  const namedSql = `SELECT att.attachable_id FROM attachments att WHERE att.attachable_type='${corpus.item}' AND att.id IN (SELECT rowid FROM attachment_name_words WHERE attachment_name_words MATCH ?)`
+  const namedSql = `SELECT att.attachable_id FROM attachments att WHERE ${attachmentsOf(corpus.item)} AND att.id IN (SELECT rowid FROM attachment_name_words WHERE attachment_name_words MATCH ?)`
   const attachmentWords = (match: string, which: "file" | "transcript" | "any") => ({
-    sql: `SELECT att.attachable_id FROM attachments att WHERE att.attachable_type='${corpus.item}'${which === "any" ? "" : ` AND ${which === "file" ? "NOT " : ""}${SPEECH}`} AND att.id IN (SELECT rowid FROM attachment_words WHERE attachment_words MATCH ?)`,
+    sql: `SELECT att.attachable_id FROM attachments att WHERE ${attachmentsOf(corpus.item)}${which === "any" ? "" : ` AND ${which === "file" ? "NOT " : ""}${SPEECH}`} AND att.id IN (SELECT rowid FROM attachment_words WHERE attachment_words MATCH ?)`,
     params: [match] as SqlValue[],
   })
   const transcripts = transcriptTerms(database, execution.root, corpus.item)
@@ -134,7 +134,7 @@ const compileQuery = (context: StoreContext, execution: QueryExecution, boundedA
     const files = attachmentWords(match, start === undefined ? "file" : "any")
     const spoken = forms ? said(node) : undefined
     const named = [files, ...(spoken ? [spoken] : []), { sql: namedSql, params: [match] }]
-    const sets = named.concat(placesOf(execution, corpus, mail, node))
+    const sets = named.concat(placesOf(execution, corpus, mail, node, scopedMessages(database, corpus)))
     const elsewhere = { sql: sets.map(({ sql }) => sql).join(" UNION "), params: sets.flatMap(({ params }) => params) }
     return {
       ...fragment,
@@ -381,7 +381,7 @@ const compileQuery = (context: StoreContext, execution: QueryExecution, boundedA
       })
     const parts = [...spoken("forms", 2), ...spoken("widened", 5)]
     ranked.sql.push(
-      `s(id, tier) AS MATERIALIZED (SELECT att.attachable_id, min(CASE WHEN ${SPEECH} THEN 1 ELSE 4 END) FROM attachments att WHERE att.attachable_type='${corpus.item}' AND att.id IN (SELECT rowid FROM attachment_words WHERE attachment_words MATCH ?) GROUP BY att.attachable_id UNION ALL SELECT attachable_id, 3 FROM (${namedSql})${parts.map(({ sql }) => ` UNION ALL ${sql}`).join("")})`,
+      `s(id, tier) AS MATERIALIZED (SELECT att.attachable_id, min(CASE WHEN ${SPEECH} THEN 1 ELSE 4 END) FROM attachments att WHERE ${attachmentsOf(corpus.item)} AND att.id IN (SELECT rowid FROM attachment_words WHERE attachment_words MATCH ?) GROUP BY att.attachable_id UNION ALL SELECT attachable_id, 3 FROM (${namedSql})${parts.map(({ sql }) => ` UNION ALL ${sql}`).join("")})`,
     )
     ranked.params.push(places.join(" OR "), places.join(" OR "), ...parts.flatMap(({ params }) => params))
   }

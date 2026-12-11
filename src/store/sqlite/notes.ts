@@ -15,7 +15,7 @@ import { isRelationKind, type RelationshipColumns } from "../../domain/relations
 import { normalizeTag } from "../../domain/tags.js"
 import type { Section } from "../../readers/types.js"
 import { assertMayWithdraw, type Decider } from "../decisions.js"
-import type { CacheDatabase, CacheStatement } from "../driver.js"
+import type { CacheDatabase, CacheStatement, SqlValue } from "../driver.js"
 import { fold } from "../normalize.js"
 import { ulid } from "../ulid.js"
 import { ownerPerson } from "./actors.js"
@@ -957,29 +957,26 @@ export const notesStoreOver = (context: StoreContext): Omit<NotesStore, keyof No
       const from = pair(options.from)
       const to = pair(options.to)
       if (!from.known || !to.known) return []
-      const filters = [
-        ...(options.id === undefined ? [] : [{ sql: "CAST(id AS TEXT) = ?", value: options.id }]),
-        ...(options.kind === undefined ? [] : [{ sql: "kind = ?", value: options.kind }]),
-        ...(options.role === undefined ? [] : [{ sql: "role = ?", value: options.role }]),
-        ...(options.origin === undefined ? [] : [{ sql: "source = ?", value: options.origin }]),
-        ...(options.confirmed === undefined ? [] : [{ sql: "confirmed = ?", value: options.confirmed ? 1 : 0 }]),
+      // Only the sides asked for: `? IS NULL OR …` hides the from and to indexes, and each call read every link.
+      const side = (column: "from" | "to", { type, id }: { type: string | null; id: string | null }) =>
+        type === null
+          ? []
+          : [{ sql: `${column}_type = ? AND ${column}_id IN (SELECT value FROM json_each(?))`, values: [type, id] }]
+      const filters: { sql: string; values: SqlValue[] }[] = [
+        ...side("from", from),
+        ...side("to", to),
+        ...(options.unresolved ? [{ sql: "to_id IS NULL", values: [] }] : []),
+        ...(options.id === undefined ? [] : [{ sql: "CAST(id AS TEXT) = ?", values: [options.id] }]),
+        ...(options.kind === undefined ? [] : [{ sql: "kind = ?", values: [options.kind] }]),
+        ...(options.role === undefined ? [] : [{ sql: "role = ?", values: [options.role] }]),
+        ...(options.origin === undefined ? [] : [{ sql: "source = ?", values: [options.origin] }]),
+        ...(options.confirmed === undefined ? [] : [{ sql: "confirmed = ?", values: [options.confirmed ? 1 : 0] }]),
       ]
       return database
         .prepare(
-          "SELECT * FROM links WHERE (? IS NULL OR (from_type = ? AND from_id IN (SELECT value FROM json_each(?)))) " +
-            "AND (? IS NULL OR (to_type = ? AND to_id IN (SELECT value FROM json_each(?)))) " +
-            `AND (? = 0 OR to_id IS NULL)${filters.map(({ sql }) => ` AND (${sql})`).join("")} ORDER BY created_at, id LIMIT 5000`,
+          `SELECT * FROM links WHERE 1${filters.map(({ sql }) => ` AND (${sql})`).join("")} ORDER BY created_at, id LIMIT 5000`,
         )
-        .all(
-          from.type,
-          from.type,
-          from.id,
-          to.type,
-          to.type,
-          to.id,
-          options.unresolved ? 1 : 0,
-          ...filters.map(({ value }) => value),
-        )
+        .all(...filters.flatMap(({ values }) => values))
         .map((row) => linkOf(database, row))
     },
     removeLink: async (id, by) =>
