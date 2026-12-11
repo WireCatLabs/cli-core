@@ -508,14 +508,16 @@ export const rebuildDerived = (
   }
   const vectors = database
     .prepare(
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND name GLOB 'vector_index_[0-9]*' AND sql LIKE 'CREATE VIRTUAL%'",
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND sql LIKE 'CREATE VIRTUAL%' " +
+        "AND (name GLOB 'vector_index_[0-9]*' OR name GLOB 'vector_index_int8_[0-9]*')",
     )
     .all()
     .map((row) => String(row.name))
   for (const table of vectors) {
+    database.exec(`DROP TRIGGER IF EXISTS "${table}_undo"`)
     database.exec(`DROP TRIGGER IF EXISTS "${table}_redo"`)
     database.exec(`DROP TABLE "${table}"`)
-    database.prepare("DELETE FROM vector_indexes WHERE id = ?").run(Number(table.replace("vector_index_", "")))
+    database.prepare("DELETE FROM vector_indexes WHERE id = ?").run(Number(table.replace(/^vector_index_(int8_)?/, "")))
   }
 
   const unfilled: string[] = []

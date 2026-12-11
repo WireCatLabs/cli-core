@@ -25,6 +25,14 @@ const triggersOf = (migration: string, names: string[]): string[] =>
 
 // What a migration created that replaying it would create again; a migration that only updates rows needs nothing.
 const UNDO: Record<number, string | ((database: RollbackDatabase) => void)> = {
+  // The int8 tables stay, with no trigger, as a build before 95 leaves them; their extension may not be loaded here.
+  95: (database) => {
+    for (const { name } of database
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name GLOB 'vector_index_int8_*'")
+      .all())
+      database.exec(`DROP TRIGGER "${String(name)}"`)
+    database.exec("ALTER TABLE vector_indexes DROP COLUMN building; ALTER TABLE vector_indexes DROP COLUMN format;")
+  },
   94: (database) =>
     database.exec(
       [
