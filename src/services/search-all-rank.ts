@@ -131,7 +131,7 @@ export const oneList = (
   cosines: Map<string, number>,
   everyWord = false,
   query?: string,
-  /** Filled with each hit's score in the merge, by ref: what a page compares to stretch past its limit. */
+  /** Filled with each hit's score in the merge, by ref: what the owner's own slots compare with the page's best. */
   scores?: Map<string, number>,
 ): SearchAllItem[] => {
   const place = new Map<string, Placed>()

@@ -43,7 +43,7 @@ import {
   withMeetingDocuments,
 } from "./search-all-meetings.js"
 import { newerFirst } from "./search-all-newer.js"
-import { eventBelow, OWN_HITS, ownLane, pageOf, withDirections, withFolds, withOwnSlots } from "./search-all-page.js"
+import { eventBelow, OWN_HITS, ownLane, pageOf, withDirections, withOwnSlots } from "./search-all-page.js"
 import { type HeldPeriods, heldPeriodsOf } from "./search-all-periods.js"
 import {
   type Named,
@@ -146,8 +146,6 @@ export interface SearchAllRecordItem {
   senderIsMe?: boolean
   /** A message in a private chat: `me → <the other side>` or `<the other side> → me`. */
   direction?: string
-  /** On the last hit shown from a chat whose other hits were folded: how many, and the command that lists them. */
-  moreInChat?: { count: number; line: string }
   /** A mail's people, labels and thread, as `search mail` gives them. */
   email?: MailFields
   /** A message's or a mail's files, as `search messages` names them. */
@@ -321,10 +319,7 @@ export interface SearchAllRequest {
    * unless false; never under `quick`.
    */
   later?: boolean
-  /**
-   * The most hits a page grows to past `limit` while they score close to its first ones; absent, a page is `limit`
-   * long. A page never holds more than `CHAT_HITS` of one chat either way: the rest are counted under its last one.
-   */
+  /** Set when the caller's limit is the default: the page holds at least `DEFAULT_PAGE_HITS`, in rank order. */
   stretch?: number
   /** False leaves out the owner's own messages that a first page gets slots for. */
   own?: false
@@ -1032,10 +1027,10 @@ export const searchAll = async (
     harder = done.harder
   }
   const oneChat = coverage?.chat !== undefined
-  const cut = pageOf(ordered, { offset, limit: request.limit, stretch: request.stretch, scores, fold: !oneChat })
+  const cut = pageOf(ordered, { offset, limit: request.limit, stretch: request.stretch })
   const next = cut.next
   // Meaning ranks every record, so a neighbour past the page is no sign of more: only a hit by words or title is.
-  // In one chat meaning's neighbours are few, and a fold counted them, so its command pages through every one.
+  // In one chat meaning's neighbours are few, so the next page lists every one.
   const matched = (item: SearchAllItem) => oneChat || (item.foundBy?.some((by) => by !== "meaning") ?? true)
   const more = ordered.slice(next).some(matched) || (hasMore && ordered.slice(offset, next).every(matched))
   const { backend: _backend, server: _server, harder: _harder, later: _later, ...local } = asked
@@ -1070,10 +1065,7 @@ export const searchAll = async (
       })
       if (!alone.items.length && !timedOut(alone.skipped)) unmatched.push(word)
     }
-  const page = await withDirections(
-    store,
-    withFolds(withOwnSlots(cut, ownHits, ownCosines, scores), cut.folded, request.text, command),
-  )
+  const page = await withDirections(store, withOwnSlots(cut, ownHits, ownCosines, scores))
   const besidePage =
     !request.quick && offset === 0 && cut.items.length >= request.limit && only.some((one) => one !== "events")
   const also = besidePage ? eventBelow(eventHits, page, request.text) : undefined

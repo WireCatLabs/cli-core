@@ -463,7 +463,6 @@ export const allHitItem = (item: SearchAllItem): HitItem =>
         sender_is_me: item.senderIsMe,
         sender_ref: item.from?.ref,
         direction: item.direction,
-        more_in_chat: item.moreInChat,
         recipients: item.senderIsMe ? recipientsOf(item) : undefined,
         found_by: item.foundBy,
         found_in: item.kind === "message" || item.kind === "mail" ? item.source : undefined,
