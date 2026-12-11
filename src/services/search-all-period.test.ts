@@ -77,6 +77,20 @@ describe("search all, a question that names a period", () => {
     expect(await subjects(store, "what about the court booking at Raketka last week?", 1)).toEqual([best])
   })
 
+  // "май 2023" ranked only, and nothing on the page said so: the agent never tried the window (benchmark miss 13).
+  it("**says how it read the period**, and nothing when the query gives its own `date:`", async () => {
+    const store = await seeded(DEPOSITS)
+    const asked = (text: string) =>
+      searchAll(store, MAIL, { text, limit: 3, only: ["mail"], now: NOW, timezone: "UTC" }).then(({ period }) => period)
+    expect(await asked("what about the deposit in March?")).toEqual({
+      named: ["March"],
+      from: "2026-03-01",
+      to: "2026-03-31",
+    })
+    expect(await asked("deposit date:[2026-03-01 TO 2026-03-31]")).toBeUndefined()
+    expect(await asked("what about the deposit?")).toBeUndefined()
+  })
+
   it("**reads the period on the request's clock**: last week is the week before `now`", async () => {
     const sent = ["2026-10-20T09:00:00Z", "2026-10-21T09:00:00Z", "2026-11-04T09:00:00Z"]
     const store = await seeded(DEPOSITS.map((mail, n) => ({ ...mail, sent: sent[n] ?? mail.sent })))

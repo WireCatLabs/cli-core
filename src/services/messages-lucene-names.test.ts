@@ -112,6 +112,25 @@ describe("name patterns in from: and chat:", () => {
     expect(broad?.message).toContain("more than 50")
   })
 
+  it("says a chat title the store does not hold is not in it, with when the chat list was read, and no near title", async () => {
+    const store = await seeded()
+    const never = await failure(store, 'note chat:"Отчёты Q3"')
+    expect(never?.code).toBe("not_found")
+    expect(never?.message).toContain(
+      `no chat titled "Отчёты Q3" in the store (telegram:100 chat list never read in full)`,
+    )
+    expect(never?.message).toContain("`tg <profile> chats show 'Отчёты Q3'`")
+    expect(never?.message).not.toMatch(/Q1|Q2/u)
+    await store.chats.markChatsLeft(account, ["1", "2", "3"])
+    const read = await failure(store, "note chat:Q3*")
+    expect(read?.message).toMatch(
+      /^no chat titled "Q3\*" in the store \(telegram:100 chat list last read in full \d{4}-\d\d-\d\d \d\d:\d\d UTC\)/u,
+    )
+    const part = await failure(store, "note chat:Q1*")
+    expect(part?.message).toContain("write chat:*Q1* for a part of it")
+    expect(part?.message).not.toContain("near:")
+  })
+
   it("lets topic: lean on a pattern that fits one chat only", async () => {
     const store = await seeded()
     expect(await ids(store, "chat:Сем* AND topic:42")).toEqual([])

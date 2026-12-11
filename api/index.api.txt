@@ -2366,6 +2366,7 @@ RowColumn · interface · field: string | readonly string[];
 RowColumn · interface · as?: RowValue;
 RowColumn · interface · tag?: string;
 RowColumn · interface · prefix?: string;
+RowColumn · interface · keep?: boolean;
 RowColumn · interface · }
 RowShape · interface · export interface RowShape {
 RowShape · interface · columns: readonly RowColumn[];

@@ -4,11 +4,22 @@ import { parseLocator } from "../domain/locator.js"
 import type { Id } from "../domain/models.js"
 import type { WarmEmbedders } from "../embeddings/embed.js"
 import type { MessengerTraits } from "../ports/traits.js"
+import type { Vocabulary } from "../search/correct.js"
 import { fieldsOfQuery, meaningWords } from "../search/lucene/meaning-parts.js"
 import { validateFields } from "../search/lucene/registry.js"
 import { exhausted, MESSAGE_PARSING, outOfTime, QUERY_LIMITS } from "../search/lucene/types.js"
 import { datesNamed } from "../search/question-period.js"
-import { anyOfTerms, joinedHyphens, lookupTerms, planQuestion, questionText, words } from "../search/question-plan.js"
+import {
+  anyOfTerms,
+  isFunctionWord,
+  joinedHyphens,
+  lookupTerms,
+  planQuestion,
+  questionText,
+  words,
+} from "../search/question-plan.js"
+import { cyrillicSpellings, latinSpellings } from "../search/respell.js"
+import { STOP_WORDS } from "../search/task-similarity.js"
 import type { AccountKey, MessageStore } from "../store/store.js"
 import type { FoundMessage, SearchFound, SearchQuery } from "./messages.js"
 import { searchCombined } from "./messages-combined.js"
@@ -94,6 +105,29 @@ export type MeaningLane = (
  */
 export const RANK_WITHIN_MESSAGES = 100_000
 
+/**
+ * A word found only in the other alphabet's spelling counts this much of one, in the lookup's vote and in coverage:
+ * a guessed spelling is sometimes another word.
+ */
+const SPELLING_VOTE = 0.5
+
+/**
+ * Each term's spellings in the other alphabet that the store holds: «зендеск» for zendesk, «nbb» for нбб. People
+ * write a brand or an acronym in either, so a question in one missed the messages in the other.
+ */
+const otherSpellings = async (vocabulary: Vocabulary, terms: string[]): Promise<Map<string, string[]>> => {
+  const found = new Map<string, string[]>()
+  for (const term of terms) {
+    const forms = [...new Set([...latinSpellings(term), ...cyrillicSpellings(term)])].filter(
+      (form) => form !== term && form.length >= 2,
+    )
+    if (term.length < 2 || !forms.length) continue
+    const held = await vocabulary.knownTerms(forms)
+    if (held.size) found.set(term, [...held])
+  }
+  return found
+}
+
 /** Every message matches it: a wanted word's stand-in, and what a search with no text runs. */
 const EVERY_MESSAGE = {
   kind: "predicate",
@@ -126,7 +160,7 @@ export const searchDiscovery = async (
   const request = discoveryRequest(asked)
   const original = await prepareLucene(store, account, request, messenger)
   const text = request.text ?? ""
-  const plan = planQuestion(text, request.ast !== undefined || !!request.exact || !!request.newest)
+  const plan = planQuestion(text, request.ast !== undefined || !!request.exact || !!request.newest, true)
   if (request.ast !== undefined || request.exact || request.newest)
     return searchLucene(store, account, request, messenger)
   const implicit = implicitTextTerms(text)
@@ -145,7 +179,10 @@ export const searchDiscovery = async (
     : undefined
   const question = root === undefined ? text : meaningWords(root)
   if (!question) return searchLucene(store, account, request, messenger)
-  const terms = [...new Set([...(root === undefined ? lookupTerms(plan) : words(question)), ...joinedHyphens(text)])]
+  const typed = [...new Set([...(root === undefined ? lookupTerms(plan) : words(question)), ...joinedHyphens(text)])]
+  // «и», «я», «the» are in most messages: as terms they set the coverage of every hit and fill the any-word lookup.
+  const content = typed.filter((term) => !isFunctionWord(term) && !STOP_WORDS.has(term))
+  const terms = content.length ? content : typed
   if (!terms.length) return searchLucene(store, account, request, messenger)
   if (terms.length > 64) exhausted("discovery terms")
   const narrowing = root === undefined ? undefined : fieldsOfQuery(root, EVERY_MESSAGE)
@@ -166,10 +203,10 @@ export const searchDiscovery = async (
   const union = new Map<string, FoundMessage & { fused: number }>()
   let truncated = false
   const corrections = new Map<string, SearchFound["corrections"][number]>()
-  const add = (items: FoundMessage[]) =>
+  const add = (items: FoundMessage[], weight = 1) =>
     items.forEach((m, rank) => {
       const previous = union.get(m.locator)
-      union.set(m.locator, { ...previous, ...m, fused: (previous?.fused ?? 0) + 1 / (60 + rank + 1) })
+      union.set(m.locator, { ...previous, ...m, fused: (previous?.fused ?? 0) + weight / (60 + rank + 1) })
     })
   // Natural questions use one ranked partial lookup; repeated all-word lookups cannot rescue their wording gaps.
   for (const query of plan.changed || root !== undefined ? [] : plan.queries) {
@@ -186,10 +223,32 @@ export const searchDiscovery = async (
   }
   check()
   const relaxed = root === undefined ? anyOfTerms(terms, plan.scope) : text
-  const partialRequest = { ...request, text: relaxed, ast: undefined, limit: 300, context: 0, thread: undefined }
+  const partialRequest = {
+    ...request,
+    text: relaxed,
+    ast: undefined,
+    limit: 300,
+    context: 0,
+    thread: undefined,
+    ...(root === undefined ? { stemsOnly: true } : {}),
+  }
   const partial = await searchLucene(store, account, partialRequest, messenger)
   add(partial.items)
-  truncated ||= partial.hasMore || union.size > 300
+  truncated ||= partial.hasMore
+  const spelled = root === undefined ? await otherSpellings(store.searchIndex, terms) : new Map<string, string[]>()
+  if (spelled.size) {
+    check()
+    const forms = [...new Set([...spelled.values()].flat())]
+    const other = await searchLucene(
+      store,
+      account,
+      { ...partialRequest, text: anyOfTerms(forms, plan.scope) },
+      messenger,
+    )
+    add(other.items, SPELLING_VOTE)
+    truncated ||= other.hasMore
+  }
+  truncated ||= union.size > 300
   let candidates = [...union.values()].sort((a, b) => b.fused - a.fused).slice(0, 300)
   const originals = new Set(candidates.map((m) => m.locator))
   const parentByLocator = new Map<string, FoundMessage>()
@@ -260,6 +319,7 @@ export const searchDiscovery = async (
   replyCount = candidates.filter((m) => !originals.has(m.locator)).length
   const stem = (w: string) => original.execution.stemmer?.stemToken(w) ?? w
   const stems = terms.map(stem)
+  const spelledStems = terms.map((term) => (spelled.get(term) ?? []).map(stem))
   const now = Date.now()
   const dates = terms.map((term) => datesNamed(term, now, original.timezone))
   let bytes = 0
@@ -270,16 +330,19 @@ export const searchDiscovery = async (
     bytes += Buffer.byteLength(body)
     if (bytes > QUERY_LIMITS.bodyBytes) exhausted("bodyBytes")
     const tokens = new Set(words(body).map(stem))
-    const matchedTerms = terms.filter((_, i) => tokens.has(stems[i] ?? ""))
-    const missingTerms = terms.filter((_, i) => !tokens.has(stems[i] ?? ""))
-    const coverage = matchedTerms.length / terms.length
+    const asSpelled = (i: number) => (spelledStems[i] ?? []).some((one) => tokens.has(one))
+    const held = (i: number) => tokens.has(stems[i] ?? "") || asSpelled(i)
+    const matchedTerms = terms.filter((_, i) => held(i))
+    const missingTerms = terms.filter((_, i) => !held(i))
+    const otherwiseSpelled = terms.filter((_, i) => !tokens.has(stems[i] ?? "") && asSpelled(i)).length
+    const coverage = (matchedTerms.length - otherwiseSpelled * (1 - SPELLING_VOTE)) / terms.length
     // The chat, the sender and the day count for less than the message's own words, and only beside one of them.
     const around = new Set(words(`${m.chatTitle ?? ""} ${m.senderName ?? ""}`).map(stem))
     const sent = Date.parse(m.timestamp)
     const placed = matchedTerms.length
       ? terms.filter(
           (_, i) =>
-            !tokens.has(stems[i] ?? "") &&
+            !held(i) &&
             (around.has(stems[i] ?? "") || (dates[i] ?? []).some(([from, to]) => sent >= from && sent < to)),
         ).length
       : 0

@@ -461,7 +461,9 @@ export const allHitItem = (item: SearchAllItem): HitItem =>
         excerpt: item.text,
         sender_name: item.from?.name,
         sender_is_me: item.senderIsMe,
+        sender_is_bot: item.senderIsBot,
         sender_ref: item.from?.ref,
+        direction: item.direction,
         recipients: item.senderIsMe ? recipientsOf(item) : undefined,
         found_by: item.foundBy,
         found_in: item.kind === "message" || item.kind === "mail" ? item.source : undefined,
@@ -479,9 +481,15 @@ export const allHitItem = (item: SearchAllItem): HitItem =>
         attachments: item.attachments === undefined ? undefined : nonEmpty(item.attachments),
         meeting: item.meeting,
         later: item.later,
-        untrusted: item.later
-          ? [...(ALL_HIT_UNTRUSTED[item.kind] ?? []), "later.excerpt"]
-          : ALL_HIT_UNTRUSTED[item.kind],
+        // The other side's name in `direction` is the chat's title, which they chose.
+        untrusted:
+          item.later || item.direction
+            ? [
+                ...(ALL_HIT_UNTRUSTED[item.kind] ?? []),
+                ...(item.later ? ["later.excerpt"] : []),
+                ...(item.direction ? ["direction"] : []),
+              ]
+            : ALL_HIT_UNTRUSTED[item.kind],
       })
 
 /** Meaning was not searched because the model is not downloaded; `--exact` leaving it out is no gap. */

@@ -15,6 +15,21 @@ export interface LaterRow {
   thread?: number
   /** A document's title, so a newer copy under the same title can be found. */
   title?: string
+  /** A message's place in its conversation, so the next message of a busy group can be told from an answer. */
+  said?: Said
+}
+
+export interface Said {
+  /** The message's own id in its chat, which a reply names. */
+  message: string
+  /** The person, or the chat posting as itself, who sent it. */
+  sender?: string
+  replyTo?: string
+  own: boolean
+  /** `private`: a dialog or the owner's saved messages; `other`: a channel or a chat of unknown kind. */
+  chat: "private" | "group" | "other"
+  /** The chat's member count, when the store has one. */
+  members?: number
 }
 
 /** Each method is one SQL statement. @experimental */
@@ -27,6 +42,8 @@ export interface LaterIndex {
   newer(asked: { terms: readonly string[]; after: number; until: number; limit: number }): Promise<LaterRow[]>
   /** The messages of `chat` after `after` up to `until`, oldest first. */
   nextInChat(asked: { chat: number; after: number; until: number; limit: number }): Promise<LaterRow[]>
+  /** How many people sent the last `limit` messages of `chat` up to `until`. */
+  senders(asked: { chat: number; until: number; limit: number }): Promise<number>
   /**
    * The newest record after `after` up to `until` that is the same thing as the anchor: a mail of its thread, or a
    * document under its title (`title`, compared without case).
@@ -39,17 +56,22 @@ const DOCUMENT_AT = "coalesce(d.external_updated_at, d.updated_at)"
 const MAIL_AT = "coalesce(e.sent_at, e.received_at)"
 const MESSAGES =
   "SELECT 'message' AS kind, m.id, m.sent_at AS at, m.text, m.chat_id AS chat, m.external_id AS message, " +
-  "c.external_id AS chat_ref, a.provider, a.external_id AS account, NULL AS thread, NULL AS title FROM messages m " +
-  "JOIN chats c ON c.id = m.chat_id JOIN accounts a ON a.id = m.account_id"
+  "c.external_id AS chat_ref, a.provider, a.external_id AS account, NULL AS thread, NULL AS title, " +
+  "m.reply_to_external_id AS reply_to, " +
+  "coalesce(CAST(m.sender_identity_id AS TEXT), 'chat:' || m.sender_chat_external_id) AS sender, m.outgoing AS own, " +
+  "c.kind AS chat_kind, c.participants_count AS members " +
+  "FROM messages m JOIN chats c ON c.id = m.chat_id JOIN accounts a ON a.id = m.account_id"
+const NOT_SAID = "NULL AS reply_to, NULL AS sender, NULL AS own, NULL AS chat_kind, NULL AS members"
 const MAILS =
   `SELECT 'mail' AS kind, e.id, ${MAIL_AT} AS at, ` +
   "coalesce(e.subject, '') || char(10) || coalesce(e.body_text, e.snippet, '') AS text, NULL AS chat, " +
   "e.external_id AS message, t.external_id AS chat_ref, a.provider, a.external_id AS account, " +
-  "e.email_thread_id AS thread, NULL AS title FROM emails e " +
+  `e.email_thread_id AS thread, NULL AS title, ${NOT_SAID} FROM emails e ` +
   "JOIN email_threads t ON t.id = e.email_thread_id JOIN accounts a ON a.id = e.account_id"
 const DOCUMENTS =
   `SELECT 'document' AS kind, d.id, ${DOCUMENT_AT} AS at, d.body AS text, NULL AS chat, NULL AS message, ` +
-  "NULL AS chat_ref, NULL AS provider, NULL AS account, NULL AS thread, d.title AS title FROM documents d"
+  `NULL AS chat_ref, NULL AS provider, NULL AS account, NULL AS thread, d.title AS title, ${NOT_SAID} ` +
+  "FROM documents d"
 
 /** A document search shows: not deleted, not a folder, not a catalog entry switched off. */
 const LIVE_DOCUMENT =
@@ -59,6 +81,8 @@ const titleWords = (title: string) => (normalize(title).match(/[\p{L}\p{N}]+/gu)
 
 const phraseOf = (term: string) => `"${term.replaceAll('"', '""')}"`
 const marks = (n: number) => Array.from({ length: n }, () => "?").join(", ")
+
+const CHAT_OF_KIND: Readonly<Record<string, Said["chat"]>> = { dialog: "private", saved: "private", group: "group" }
 
 const rowOf = (row: Record<string, unknown>): LaterRow => {
   if (row.kind === "document")
@@ -75,9 +99,23 @@ const rowOf = (row: Record<string, unknown>): LaterRow => {
     chat: String(row.chat_ref),
     message: String(row.message),
   })
-  return row.kind === "mail"
-    ? { ref, kind: "mail", at: Number(row.at), text: String(row.text ?? ""), thread: Number(row.thread) }
-    : { ref, kind: "message", at: Number(row.at), text: String(row.text ?? ""), chat: Number(row.chat) }
+  if (row.kind === "mail")
+    return { ref, kind: "mail", at: Number(row.at), text: String(row.text ?? ""), thread: Number(row.thread) }
+  return {
+    ref,
+    kind: "message",
+    at: Number(row.at),
+    text: String(row.text ?? ""),
+    chat: Number(row.chat),
+    said: {
+      message: String(row.message),
+      ...(row.sender == null ? {} : { sender: String(row.sender) }),
+      ...(row.reply_to == null ? {} : { replyTo: String(row.reply_to) }),
+      own: Boolean(row.own),
+      chat: CHAT_OF_KIND[String(row.chat_kind)] ?? "other",
+      ...(row.members == null ? {} : { members: Number(row.members) }),
+    },
+  }
 }
 
 export const laterIndexOver = (database: CacheDatabase): LaterIndex => ({
@@ -169,4 +207,14 @@ export const laterIndexOver = (database: CacheDatabase): LaterIndex => ({
       )
       .all(chat, after, until, limit)
       .map(rowOf),
+  senders: async ({ chat, until, limit }) =>
+    Number(
+      database
+        .prepare(
+          "SELECT count(DISTINCT sender) AS n FROM (SELECT coalesce(CAST(sender_identity_id AS TEXT), 'chat:' || " +
+            "sender_chat_external_id) AS sender FROM messages WHERE chat_id = ? AND sent_at <= ? AND deleted_at IS NULL " +
+            "ORDER BY sent_at DESC LIMIT ?)",
+        )
+        .get(chat, until, limit)?.n ?? 0,
+    ),
 })

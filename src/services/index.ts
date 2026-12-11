@@ -668,7 +668,8 @@ export {
   type MeetingSearchItem,
   MOST_HITS_PER_MEETING,
 } from "./search-all-meetings.js"
-export { type HeldPeriods, type HeldSource, heldPeriodLines } from "./search-all-periods.js"
+export { DEFAULT_PAGE_HITS } from "./search-all-page.js"
+export { type HeldPeriods, type HeldSource, heldPeriodLines, type PeriodRead } from "./search-all-periods.js"
 export {
   CATCH_UP_BOUNDS,
   type CatchUpOptions,

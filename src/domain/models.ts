@@ -451,6 +451,19 @@ export interface Message {
 export const senderIsMe = (message: Pick<Message, "outgoing" | "senderId">, account: string): boolean =>
   message.outgoing === true || (message.senderId !== null && String(message.senderId) === account)
 
+/**
+ * Not the owner, and a bot: the store says so, or the name ends in the word "bot" (an exported history keeps no bot
+ * flag), or the username does, as every Telegram bot's must. @experimental
+ */
+export const senderIsBot = (
+  message: Pick<Message, "outgoing" | "senderId" | "senderName" | "senderUsername" | "senderIsBot">,
+  account: string,
+): boolean =>
+  !senderIsMe(message, account) &&
+  (message.senderIsBot === true ||
+    /(?:^|[^\p{L}\p{N}])(?:bot|бот)$/iu.test(message.senderName?.trim() ?? "") ||
+    /bot$/iu.test(message.senderUsername ?? ""))
+
 /** `delivered` reached the other person's phone; `read` they opened it (a voice note or view-once file played counts). */
 export type Delivery = "delivered" | "read"
 

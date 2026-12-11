@@ -7,6 +7,7 @@ import {
   type Message,
   type MessageHit,
   type QuotedMessage,
+  senderIsBot,
   senderIsMe,
 } from "../../domain/models.js"
 import type { message as messageSchema } from "../../entities/message.js"
@@ -86,6 +87,7 @@ export const messageItem = (message: ReadMessage, reader: AccountKey): MessageIt
     sender_username: message.senderUsername,
     sender_is_chat: message.senderIsChat,
     sender_is_me: senderIsMe(message, account),
+    sender_is_bot: senderIsBot(message, account) ? true : undefined,
     mentions: message.mentions,
     timestamp: message.timestamp,
     edited_at: message.editedAt,

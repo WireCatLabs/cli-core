@@ -300,6 +300,7 @@ export const prepareLucene = async (
     ...(request.spentMs === undefined ? {} : { spentMs: request.spentMs }),
     newest: request.newest,
     ...(request.newestRows === undefined ? {} : { newestRows: request.newestRows }),
+    ...(request.stemsOnly ? { stemsOnly: true } : {}),
     ...(stemmer ? { stemmer } : {}),
     ...(unstemmed ? { unstemmed: true } : {}),
     ...(request.only ? { only: request.only } : {}),
@@ -497,7 +498,7 @@ export const coverageOf = async (
       gaps: chat.gaps,
       behind: behind(chat),
     }))
-  const neverFetched = own.filter(({ state }) => state === "unknown").length
+  const neverFetched = own.filter(({ state, imported }) => state === "unknown" && !imported).length
   const behindCount = own.filter(behind).length
   // A chat held back to a window stays partial for good, so only what a fetch would change is advised.
   const command = messenger.app?.command
@@ -599,8 +600,15 @@ export const searchLucene = async (
       : await execute(prepared.execution)
   const found = await withSubjectPieces(store, request, mailAccounts, byWords)
   // Coverage counts messenger chats fetched from a server; mail is imported whole, so for mail it says nothing.
+  // `search all`'s lanes over the same chats share it: it lists every chat.
   const { completeness, coverage } =
-    request.kind === "mail" ? { completeness: [], coverage: undefined } : await coverageOf(store, prepared, messenger)
+    request.kind === "mail"
+      ? { completeness: [], coverage: undefined }
+      : await readOnce(
+          request.reads,
+          `coverage:${JSON.stringify([prepared.scopeAccounts, prepared.selectedChat ?? null])}`,
+          () => coverageOf(store, prepared, messenger),
+        )
   const items = await Promise.all(
     found.items.map(async (item) => {
       // A garbled spelling is not among the typed words, so the excerpt looks for it too.

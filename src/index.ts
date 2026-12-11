@@ -119,6 +119,7 @@ export { type Markup, parseMarkdown } from "./domain/markdown.js"
 export { parseMarkdownSpans } from "./domain/markdown-spans.js"
 export type { MessageLink, MessagePermalink } from "./domain/message-link.js"
 export type * from "./domain/models.js"
+export { senderIsBot } from "./domain/models.js"
 export {
   CURRENCY_SCALES,
   currencyOf,

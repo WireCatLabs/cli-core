@@ -26,6 +26,11 @@ export const message = v.strictObject({
   sender_username: v.optional(text),
   sender_is_chat: v.optional(v.boolean()),
   sender_is_me: about(v.boolean(), "The owner sent it: `outgoing`, or the sender is the owner's own id."),
+  sender_is_bot: about(
+    v.optional(v.literal(true)),
+    "A bot sent it: the store's flag, or a name or username ending in bot. A bot's text that names a person is not " +
+      "that person's message.",
+  ),
   mentions: v.optional(v.array(id)),
   timestamp: about(time, "When it was sent."),
   edited_at: v.nullable(time),

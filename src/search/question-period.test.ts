@@ -25,6 +25,11 @@ describe("questionPeriod", () => {
     expect(days(text)).toEqual([`${from}T00:00:00.000Z`, `${to}T00:00:00.000Z`])
   })
 
+  it("names the words it read the period from, so an answer can show how it read them", () => {
+    expect(questionPeriod("что советовали в мае 2023 про обмен", NOW, "UTC")?.named).toEqual(["мае 2023"])
+    expect(questionPeriod("between March 1 and March 15", NOW, "UTC")?.named).toEqual(["March 1", "March 15"])
+  })
+
   it.each(["May I ask what my pay is?", "what is my current pay?"])("%s names no period", (text) => {
     expect(days(text)).toBeUndefined()
   })
