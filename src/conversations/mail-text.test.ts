@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { mailCore, mailOwnText } from "./mail-text.js"
+import { mailCore, mailCores, mailOwnText } from "./mail-text.js"
 
 const first =
   "Hi Bob,\n\nThe invoice for March is attached. Please pay by Friday.\n\nBest regards,\nAlice Example\nACME Ltd"
@@ -60,6 +60,19 @@ describe("mailCore", () => {
   it("keeps a postscript, a question or a sentence after the sign-off", () => {
     expect(mailCore("See you there.\n\nThanks,\nAlice\nP.S. the room is now B12", [])).toContain("P.S. the room")
     expect(mailCore("See you there.\n\nCheers,\nAlice\nCan you bring the cables?", [])).toContain("bring the cables")
+  })
+})
+
+describe("mailCores", () => {
+  it("gives each email of a thread what mailCore gives it against the emails before it", () => {
+    const reply = `Paid today, thanks.\n\nAlice Example wrote:\n${first
+      .split("\n")
+      .map((line) => `> ${line}`)
+      .join("\n")}`
+    const third = `Receipt attached.\n\nBob wrote:\n> Paid today, thanks.\n> Carol wrote:\n> > The venue moved to Hall B.`
+    const thread = [first, reply, third]
+    expect(mailCores(thread)).toEqual(thread.map((body, index) => mailCore(body, thread.slice(0, index))))
+    expect(mailCores(thread)[1]).toBe("Paid today, thanks.")
   })
 })
 

@@ -4,6 +4,8 @@ import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import { proposalRegistry } from "../services/proposals/registry.js"
 import { openCache } from "./open.js"
+import type { StoreContext } from "./sqlite/open.js"
+import { organizationsStoreOver } from "./sqlite/organizations.js"
 import { type MessageStore, openStore } from "./store.js"
 
 const stores: MessageStore[] = []
@@ -287,5 +289,30 @@ describe("organizations across sources (NEED-2964)", () => {
     expect(await store.knowledge.organizationIndex([String(acme?.ref)])).toEqual([
       expect.objectContaining({ name: "Acme", sources: ["example-crm:portal-a", "other-crm:portal-b"] }),
     ])
+  })
+
+  it("counts an organization's members through the links of that organization alone", async () => {
+    const path = join(mkdtempSync(join(tmpdir(), "organization-index-plan-")), "store.db")
+    stores.push(await openStore({ path }))
+    const database = await openCache(path)
+    const asked: string[] = []
+    const spy = new Proxy(database, {
+      get: (target, key) =>
+        key === "prepare"
+          ? (sql: string) => {
+              asked.push(sql)
+              return target.prepare(sql)
+            }
+          : Reflect.get(target, key),
+    })
+    await organizationsStoreOver({ database: spy, now: () => 0 } as unknown as StoreContext).organizationIndex()
+    const sql = asked.find((one) => one.includes("FROM organizations o")) as string
+    const params = Array.from({ length: (sql.match(/\?/gu) ?? []).length }, () => null)
+    const plan = database
+      .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+      .all(...params)
+      .map((row) => String(row.detail))
+    database.close()
+    expect(plan.join(" | ")).toMatch(/SEARCH l USING INDEX links_by_to_type_to_id \(to_type=\? AND to_id=\?\)/u)
   })
 })
