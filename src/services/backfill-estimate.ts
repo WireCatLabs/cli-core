@@ -78,8 +78,23 @@ export const estimateWindow = (
 ): WindowEstimate => {
   const { newest, lastMessageAt, perMs, ranges } = facts
   const held = floor === undefined ? facts.heldTop : facts.heldSince
+  const top = newest && ranges.find((range) => range.from <= newest.id && newest.id <= range.to)
+  const covered = top !== undefined && facts.beforeFloor !== undefined && top.from <= facts.beforeFloor.id
+  // As `messages sync --all` skips a chat without asking: its last message is held, in a stretch reaching the floor.
+  const current =
+    floor !== undefined &&
+    top !== undefined &&
+    lastMessageAt !== undefined &&
+    newest !== undefined &&
+    newest.at >= lastMessageAt &&
+    (newest.at < floor || covered)
+  // A chat the run does not skip costs its newest page even when nothing in it is new.
+  const checked = (missing: number | null, steps: number) => {
+    const cost = costOf(missing, steps, pacing)
+    return missing === 0 && !current ? costOf(1, 0, { ...pacing, page: 1 }) : cost
+  }
   const quiet = floor !== undefined && lastMessageAt !== undefined && lastMessageAt < floor
-  if (quiet) return { held, missing: 0, ...costOf(0, 0, pacing), basis: "quiet" }
+  if (quiet) return { held, missing: 0, ...checked(0, 0), basis: "quiet" }
   if (!newest) return { held, missing: null, ...costOf(null, 0, pacing), basis: "unpriced" }
   const headFrom = Math.max(newest.at, floor ?? newest.at)
   const unheldHead = lastMessageAt !== undefined && lastMessageAt > headFrom
@@ -91,13 +106,11 @@ export const estimateWindow = (
   if (floor === undefined) {
     const wanted = last ?? 0
     const missing = head === null ? null : Math.min(wanted, head + Math.max(0, wanted - head - facts.heldTop))
-    return { held, missing, ...costOf(missing, 1, pacing), basis: missing === 0 ? "held" : "rate" }
+    return { held, missing, ...checked(missing, 1), basis: missing === 0 ? "held" : "rate" }
   }
   // Nothing stored since the floor and no list time: the chat may be quiet or not, and nothing tells its pace since.
   if (newest.at < floor && lastMessageAt === undefined)
     return { held, missing: null, ...costOf(null, 0, pacing), basis: "unpriced" }
-  const top = ranges.find((range) => range.from <= newest.id && newest.id <= range.to)
-  const covered = top !== undefined && facts.beforeFloor !== undefined && top.from <= facts.beforeFloor.id
   const body =
     newest.at < floor || covered
       ? 0
@@ -107,7 +120,7 @@ export const estimateWindow = (
   const missing = head === null || body === null ? null : head + body
   const steps = ranges.filter((range) => range.to >= (facts.beforeFloor?.id ?? 0)).length
   const basis: Basis = missing === null ? "unpriced" : missing === 0 ? "held" : "rate"
-  return { held, missing, ...costOf(missing, steps, pacing), basis }
+  return { held, missing, ...checked(missing, steps), basis }
 }
 
 /**

@@ -91,7 +91,8 @@ const priceNotes = (price: WindowPrice, all: boolean, refresh: string): string[]
   const minutes = Math.ceil(price.seconds / 60)
   const lines = [
     `an estimate from the local store, nothing asked: about ${price.missing} messages in ${price.requests} requests, ` +
-      `about ${minutes} min over ${price.chats} chat(s); provider waits (FloodWait) come on top`,
+      `about ${minutes} min over ${price.chats} chat(s), each chat not held to its newest message at one request ` +
+      "or more; provider waits (FloodWait) come on top",
   ]
   if (all && price.items.length > 0)
     lines.push(`biggest: ${price.items.map((one) => `${titled(one)} ~${one.missing}`).join(", ")}`)

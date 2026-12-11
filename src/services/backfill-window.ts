@@ -156,15 +156,11 @@ export const priceWindow = async (
       floor = window.keepFrom
       olderThanWindow += 1
     }
-    const lastAt = chat.lastMessageAt ? Date.parse(chat.lastMessageAt) : Number.NaN
-    const estimate =
-      floor !== undefined && lastAt < floor
-        ? estimateWindow({ ranges: [], heldSince: 0, heldTop: 0, lastMessageAt: lastAt }, { floor, ...pacing })
-        : estimateWindow(await factsOf(store, account, chat, floor), {
-            ...(floor === undefined ? {} : { floor }),
-            ...(options.last === undefined ? {} : { last: options.last }),
-            ...pacing,
-          })
+    const estimate = estimateWindow(await factsOf(store, account, chat, floor), {
+      ...(floor === undefined ? {} : { floor }),
+      ...(options.last === undefined ? {} : { last: options.last }),
+      ...pacing,
+    })
     priced.push({ chat: chat.id, title: chat.title, ...estimate })
   }
   const count = (basis: WindowEstimate["basis"]) => priced.filter((one) => one.basis === basis).length

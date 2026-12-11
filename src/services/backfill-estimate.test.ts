@@ -7,11 +7,14 @@ const held = { ranges: [{ from: 101, to: 200 }], heldSince: 0, heldTop: 100, per
 
 describe("estimateWindow", () => {
   it("prices nothing for a chat the list shows quiet since the floor", () => {
-    expect(estimateWindow({ ...held, lastMessageAt: 0 }, { floor: MINUTE, ...pacing })).toMatchObject({
+    const kept = { ...held, newest: { id: 200, at: 0 }, lastMessageAt: 0 }
+    expect(estimateWindow(kept, { floor: MINUTE, ...pacing })).toMatchObject({
       missing: 0,
       requests: 0,
       basis: "quiet",
     })
+    const unread = { ...held, lastMessageAt: 0 }
+    expect(estimateWindow(unread, { floor: MINUTE, ...pacing })).toMatchObject({ missing: 0, requests: 1 })
   })
 
   it("leaves unpriced a chat with nothing stored, or nothing since the floor and no list time", () => {

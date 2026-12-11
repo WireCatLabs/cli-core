@@ -75,11 +75,15 @@ const call = async (
   env: NodeJS.ProcessEnv,
   { fetching, ...extra }: { spawnJob?: SpawnJob; signal?: AbortSignal; fetching?: Fetching; tty?: boolean } = {},
 ) => {
+  let connects = 0
   const messenger: Messenger = {
     app,
     provider: "chat",
     resolveSettings: settingsFor(app).resolveSettings,
-    connect: async () => connection,
+    connect: async () => {
+      connects += 1
+      return connection
+    },
     chatArgument: "a chat",
     ...(fetching ? { fetching } : {}),
   }
@@ -123,6 +127,7 @@ const call = async (
     answer: body?.item ?? body,
     stdout: streams.stdout,
     stderr: streams.stderr.join("\n"),
+    connects,
   }
 }
 
@@ -1098,18 +1103,19 @@ describe("store fetch --dry-run", () => {
 
   it("**--all --since-time sums every stored chat** from the store: the biggest, the skipped, the unpriced", async () => {
     const env = await stocked()
-    const { code, answer, stderr } = await call(
+    const { code, answer, stderr, connects } = await call(
       ["messages", "sync", "--all", "--since-time", minute(200), "--dry-run", "--pause", "1s", "--json"],
       sealed,
       env,
     )
     expect(code).toBe(0)
+    expect(connects).toBe(0)
     expect(answer).toEqual({
       estimated: true,
       chats: 3,
       missing: 100,
-      requests: 4,
-      seconds: 6,
+      requests: 5,
+      seconds: 7,
       runs: 1,
       list_requests: 1,
       unpriced: 1,
@@ -1129,8 +1135,11 @@ describe("store fetch --dry-run", () => {
 
   it("**--since-time and --last narrow one chat's estimate**, and a window held whole costs only the new head", async () => {
     const env = await stocked()
-    const narrowed = async (...flags: string[]) =>
-      (await call(["messages", "sync", "7", ...flags, "--dry-run", "--json"], sealed, env)).answer.items[0]
+    const narrowed = async (...flags: string[]) => {
+      const { answer, connects } = await call(["messages", "sync", "7", ...flags, "--dry-run", "--json"], sealed, env)
+      expect(connects).toBe(0)
+      return answer.items[0]
+    }
     expect(await narrowed("--since-time", minute(200))).toMatchObject({ held: 51, missing: 100, basis: "rate" })
     expect(await narrowed("--last", "50")).toMatchObject({ held: 100, missing: 50, basis: "rate" })
     expect(await narrowed("--since-time", "2025-01-01")).toMatchObject({ missing: expect.any(Number), basis: "rate" })
