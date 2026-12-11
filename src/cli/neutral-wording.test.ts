@@ -88,7 +88,9 @@ describe("shared wording", () => {
     const program = createProgram(sharedProgram)
 
     expect(program.description()).toContain("`chat personal chats list`")
-    expect(option(program, "--brief")).toBe("found messages as reference, title, time, sender and excerpt only")
+    expect(option(program, "--brief")).toBe(
+      "found messages as reference, title, time, sender and excerpt only; listed messages without provider fields",
+    )
     expect(option(program, "--record")).toBe(
       "keep this run even where the config says record false; record_input false leaves the typed words out",
     )

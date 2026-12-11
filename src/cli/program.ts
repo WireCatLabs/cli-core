@@ -190,7 +190,11 @@ export const programFor = (
     .option("--no-input", "never prompt or open interactive login; piped input remains available")
     .option("--max-input-bytes <bytes>", "maximum buffered input bytes (default: 16777216)")
     .option("--max-output-bytes <bytes>", "maximum machine output bytes (default: 4194304; 0 disables)")
-    .option("--brief", `${found} as reference, title, time, ${messenger ? "sender" : "author"} and excerpt only`)
+    .option(
+      "--brief",
+      `${found} as reference, title, time, ${messenger ? "sender" : "author"} and excerpt only` +
+        (messenger ? "; listed messages without provider fields" : ""),
+    )
     .option("--full", `${found} with their whole text and every provider field`)
     .option(
       COMPACT_FLAG,

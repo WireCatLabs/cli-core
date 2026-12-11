@@ -155,7 +155,7 @@
       "meaning": "also read these bots' copies, comma separated — each allowed by read_other_bots"
     },
     "--brief": {
-      "meaning": "found messages as reference, title, time, sender and excerpt only"
+      "meaning": "found messages as reference, title, time, sender and excerpt only; listed messages without provider fields"
     },
     "--button": {
       "value": "<text=data>",
