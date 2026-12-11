@@ -7,13 +7,13 @@ import { LOCAL_READ, REMOTE_READ } from "../effects.js"
 import { itemOf, renderAnswer, snakeKeys } from "../envelope.js"
 import { withQuery } from "../list-query.js"
 import { withPaging } from "../paging.js"
-import { commandAt } from "../steps.js"
+import { commandAt, lineOf } from "../steps.js"
 import { CHAT_UNTRUSTED, marksUntrusted } from "../untrusted-marks.js"
 import { groupCommands } from "./admin-commands.js"
 import { foldersCommand } from "./admin-folders-command.js"
 import { moderateCommand, rulesCommand } from "./admin-moderation-command.js"
 import { chatShown, lines, wholeList } from "./chat-answers.js"
-import { chatEvents, chatsList } from "./chat-lists.js"
+import { chatEvents, chatsList, storedListNote } from "./chat-lists.js"
 import { CHATS_QUERY, EVENTS_QUERY } from "./chat-queries.js"
 import { botChatCommands } from "./chats-bots-command.js"
 import { documentsCommand } from "./chats-documents-command.js"
@@ -41,8 +41,9 @@ export const chatsCommand = (messenger: Messenger): Command => {
           marksUntrusted(annotate(new Command("list"), { effects: storedRead(messenger) }), CHAT_UNTRUSTED)
             .summary("chats, newest first, archived ones included")
             .description(
-              "chats, newest first, archived ones included; the query is answered from the local store, " +
-                "so online, where the messenger filters nothing, it needs --offline",
+              "chats, newest first, archived ones included; a bare word finds a chat by its title, as title: does. " +
+                "The messenger filters nothing, so a query is answered from the local store, online too, " +
+                "and meta.as_of says when the store last saved the whole chat list",
             ),
         ),
         {
@@ -53,6 +54,8 @@ export const chatsCommand = (messenger: Messenger): Command => {
     ).action(async function (this: Command, words: string[]) {
       const context = messengerContext(this, messenger)
       const body = await context.withServices((services) => chatsList(services, words, context.settings))
+      const stored = storedListNote(body.meta, lineOf(this, "chats list --all"))
+      if (stored) context.renderer.note(stored)
       renderAnswer(
         this,
         context,

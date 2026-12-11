@@ -6023,7 +6023,7 @@ describe("the guard, account and mcp config commands", () => {
     expect(table.stderr.join("\n")).toContain("more exist: chat chats list --page 2 --limit 1")
   })
 
-  it("**chats list refuses a field the messenger cannot filter**, rather than reading every chat", async () => {
+  it("**chats list answers a field the messenger cannot filter from the store**, rather than reading every chat", async () => {
     const env = sandbox()
     const asked: unknown[] = []
     const busy: MessengerAdapter = {
@@ -6035,12 +6035,12 @@ describe("the guard, account and mcp config commands", () => {
     }
     const online = async () => busy
 
+    expect((await call(["chats", "list", "--limit", "5", "--json"], online, env)).code).toBe(0)
     const found = await call(["chats", "list", "kind:dialog", "unread_count>0", "--json"], online, env)
 
-    expect(found.code).toBe(2)
-    expect(found.stdout).toEqual([])
-    expect(JSON.parse(found.stderr[0] ?? "").error).toMatchObject({ reason: "query.unsupported-field" })
-    expect(asked).toEqual([])
+    expect(found.code).toBe(0)
+    expect(json(found.stdout)).toMatchObject({ items: [], meta: { stale: true } })
+    expect(asked).toHaveLength(1)
   })
 
   it("**read forward with messages list --after**, from a message id or a moment", async () => {

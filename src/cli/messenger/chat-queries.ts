@@ -19,8 +19,8 @@ const titleWords = (node: Predicate) => {
 }
 
 /**
- * The store's chat columns. Online the messenger filters nothing, so `chatsService.list` refuses every field
- * there; `--offline`, or a messenger whose history is the store, answers them.
+ * The store's chat columns. The messenger filters nothing, so `chatsService.list` answers any query from the store,
+ * online too; a bare word is `title:`.
  */
 export const CHATS_QUERY: QueryRegistry = {
   entity: "chat",

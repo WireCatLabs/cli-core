@@ -10,6 +10,7 @@ import { isCliFailure } from "../../errors/failures.js"
 import { envName } from "../../ports/app.js"
 import { syncProgress } from "../../runs/sync-progress.js"
 import { FETCHING, type Fetched, type FetchedAll } from "../../services/archive.js"
+import type { WindowPrice } from "../../services/backfill-window.js"
 import { JOBS_QUERY, jobItems } from "../../services/job-query.js"
 import { dateWindow } from "../../services/moment.js"
 import { validateCatchUpBounds } from "../../services/search-catchup.js"
@@ -83,6 +84,38 @@ const limitedLines = (result: Fetched | FetchedAll, status: string): string[] =>
   return []
 }
 
+const titled = (one: { chat: string; title: string | null }) => one.title ?? one.chat
+
+/** The estimate in words: what it counts, the biggest chats, and what it leaves out. */
+const priceNotes = (price: WindowPrice, all: boolean, refresh: string): string[] => {
+  const minutes = Math.ceil(price.seconds / 60)
+  const lines = [
+    `an estimate from the local store, nothing asked: about ${price.missing} messages in ${price.requests} requests, ` +
+      `about ${minutes} min over ${price.chats} chat(s); provider waits (FloodWait) come on top`,
+  ]
+  if (all && price.items.length > 0)
+    lines.push(`biggest: ${price.items.map((one) => `${titled(one)} ~${one.missing}`).join(", ")}`)
+  const { olderThanWindow, muted } = price.limited
+  const groups = price.tooLarge
+  if (groups.length > 0)
+    lines.push(
+      `${groups.length} group(s) above history_group_members_max not read: ` +
+        `${groups
+          .slice(0, 5)
+          .map((one) => `${titled(one)} (${one.members})`)
+          .join(", ")}${groups.length > 5 ? ", …" : ""} — --full-history on one chat reads it`,
+    )
+  if (olderThanWindow > 0)
+    lines.push(
+      `${olderThanWindow} chat(s) read only to the history window's start (history_group_days / history_dialog_days)`,
+    )
+  if (muted > 0) lines.push(`${muted} muted chat(s) not read — --with-muted reads them`)
+  if (price.unpriced > 0)
+    lines.push(`${price.unpriced} chat(s) have nothing stored to price by: counted at one request each`)
+  if (all) lines.push(`chats the store has never listed are not counted — \`${refresh}\` refreshes the list`)
+  return lines
+}
+
 export const syncCommand = (messenger: Messenger): Command => {
   const fetching = messenger.fetching ?? FETCHING
   const command = annotate(new Command("sync"), {
@@ -134,7 +167,8 @@ export const syncCommand = (messenger: Messenger): Command => {
     .option("--background", "run as a job that outlives this command; `store jobs show` follows it")
     .option(
       "--dry-run",
-      "only estimate how many messages, requests and minutes a full fetch would still take — from the store, no request",
+      "only estimate how many messages, requests and minutes this fetch would still take — from the store, no request; " +
+        "--since-time and --last narrow it, --all sums every stored chat",
     )
     .action(async function (this: Command, chat: string | undefined) {
       const {
@@ -197,7 +231,6 @@ export const syncCommand = (messenger: Messenger): Command => {
             ? "name a chat, --all for every chat, or --query for a search's finds"
             : "name a chat, or --all for every chat",
         )
-      if (all && estimate) throw new CliError("validation_error", "--dry-run prices one chat; not with --all")
       if (include && chat === undefined)
         throw new CliError("validation_error", "--full-history keeps one chat: name it")
       if (withMuted && all !== true)
@@ -234,13 +267,24 @@ export const syncCommand = (messenger: Messenger): Command => {
       }
       if (!prepare && (catchUpChunks !== undefined || catchUpMessages !== undefined || catchUpTime !== undefined))
         throw new CliError("validation_error", "catch-up budgets need --catch-up or search_catch_up true")
+      if (estimate && (sinceMs !== undefined || last !== undefined)) {
+        const price = await context.withServices((services) =>
+          services.archive.estimateWindow(chat, {
+            limit,
+            pageSize,
+            pauseMs,
+            ...(sinceMs === undefined ? {} : { sinceMs }),
+            ...(last === undefined ? {} : { last }),
+            ...(include ? { fullHistory: true } : {}),
+            ...(withMuted ? { withMuted } : {}),
+          }),
+        )
+        renderAnswer(this, context, itemOf(snakeKeys({ estimated: true, ...price }), { meta: window.meta }))
+        for (const line of priceNotes(price, all === true, lineOf(this, "chats list --all")))
+          context.renderer.note(line)
+        return
+      }
       if (estimate) {
-        if (since !== undefined || last !== undefined) {
-          throw new CliError(
-            "validation_error",
-            "--dry-run prices a full fetch; --since-time and --last do not narrow it",
-          )
-        }
         const named = chat as string
         const answer = await context.withServices((services) =>
           services.archive.estimate(named, { limit, pageSize, pauseMs }),

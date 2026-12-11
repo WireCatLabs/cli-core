@@ -1121,12 +1121,14 @@ describe("the MCP server", () => {
     ])
   })
 
-  it("refuses a chat_chats_list query field the messenger cannot filter", async () => {
+  it("answers a chat_chats_list query the messenger cannot filter from the store, a bare word as title:", async () => {
     const { call } = await connect(scripted())
 
-    const { body } = await call("chats list", { query: "kind:channel" })
-
-    expect(body.error).toMatchObject({ reason: "query.unsupported-field" })
+    expect((await call("chats list", { limit: 5 })).body.error).toBeUndefined()
+    expect((await call("chats list", { query: "kind:channel" })).body).toMatchObject({ meta: { stale: true } })
+    const { body } = await call("chats list", { query: "fixture" })
+    expect(body.error).toBeUndefined()
+    expect(body.meta).toMatchObject({ stale: expect.any(Boolean) })
   })
 
   it("answers listings in the command's envelope, and connects once for several calls", async () => {

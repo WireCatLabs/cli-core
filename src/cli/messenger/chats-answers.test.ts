@@ -175,15 +175,37 @@ describe("chats list", () => {
     expect(first.next[0]).toMatchObject({ step: "page.next", command: "chats list", args: { page: 2, limit: 2 } })
   })
 
-  it("**refuses a filter the source cannot answer, before connecting**", async () => {
+  it("**answers a query online from the stored chats, a bare word as title:**, and says how old the list is", async () => {
+    let listed = 0
     const call = harness({
-      chats: async () => {
-        throw new Error("never asked")
+      chats: async (window: { limit?: number; offset: number }) => {
+        listed += 1
+        return (fake.chats as NonNullable<MessengerAdapter["chats"]>)(window)
       },
     })
-    const refused = await call(["chats", "list", "kind:group", "--json"])
-    expect(refused.code).toBe(2)
-    const { error } = JSON.parse(refused.stderr)
-    expect(error).toMatchObject({ reason: "query.unsupported-field", details: { supported: [] } })
+    const unlisted = await call(["chats", "list", "synthetic", "--json"])
+    expect(unlisted.code).toBe(0)
+    expect(JSON.parse(unlisted.stdout)).toMatchObject({ items: [], meta: { stale: true } })
+    expect(JSON.parse(unlisted.stdout).meta.as_of).toBeUndefined()
+    expect(unlisted.stderr).toContain("never saved a whole list")
+    expect(unlisted.stderr).toContain("`chat default chats list --all` refreshes it")
+
+    expect((await call(["chats", "list", "--all", "--json"])).code).toBe(0)
+    expect(listed).toBe(1)
+    const ids = async (query: string) => {
+      const found = await call(["chats", "list", query, "--json"])
+      expect(found.code).toBe(0)
+      expect(valid("chat", true, found.stdout)).toBeUndefined()
+      return JSON.parse(found.stdout)
+    }
+    const bare = await ids("synthetic")
+    expect(bare.items.map((one: { id: string }) => one.id)).toEqual(["7", "8", "9"])
+    expect(bare.meta).toMatchObject({ as_of: expect.any(String), stale: false })
+    expect((await ids("kind:group")).items.map((one: { id: string }) => one.id)).toEqual(["7"])
+    expect((await ids('"Synthetic 8"')).items.map((one: { id: string }) => one.id)).toEqual(["8"])
+    expect(listed).toBe(1)
+
+    const short = await call(["chats", "list", "sy", "--json"])
+    expect(JSON.parse(short.stderr).error).toMatchObject({ reason: "query.short-text" })
   })
 })
