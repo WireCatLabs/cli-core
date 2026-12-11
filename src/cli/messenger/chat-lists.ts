@@ -37,16 +37,37 @@ export interface Paging {
 
 const typed = (query: QueryWords) => typedQuery(query).trim() || undefined
 
-export const chatsList = async (services: Services, query: QueryWords, paging: Paging) => {
-  const ast = listQuery(typedQuery(query), CHATS_QUERY, "chats list")
+/** A chat list saved longer ago than this may miss a chat joined or renamed since. */
+const LIST_STALE_MS = 86_400_000
+
+export const chatsList = async (services: Services, query: QueryWords, paging: Paging, now = Date.now()) => {
+  const ast = listQuery(typedQuery(query), CHATS_QUERY, "chats list", { defaultField: "title" })
   const { limit, page, all } = paging
   const found = await services.chats.list(all ? { offset: 0 } : { limit, offset: (page - 1) * limit }, ast)
   const account = await services.chats.account()
+  const listedAt = found.stored?.listedAt
   return listOf("chats list", {
     items: found.items.map((one) => chatAnswer(account, one)),
     ...pageOf(paging, found),
     args: { query: typed(query) },
+    ...(found.stored
+      ? {
+          meta: {
+            ...(listedAt ? { as_of: listedAt } : {}),
+            stale: !listedAt || now - Date.parse(listedAt) > LIST_STALE_MS,
+          },
+        }
+      : {}),
   })
+}
+
+/** What a query answered online from the store says about its age, for the terminal. */
+export const storedListNote = (meta: { as_of?: string; stale?: boolean } | undefined, refresh: string) => {
+  if (meta?.stale === undefined) return undefined
+  const saved = meta.as_of
+    ? `the chat list saved ${meta.as_of}`
+    : "chats the store has seen; it never saved a whole list"
+  return `answered from the local store (${saved}) — a chat joined or renamed since is missing; \`${refresh}\` refreshes it`
 }
 
 export const chatEvents = async (services: Services, chat: string, query: QueryWords) => {

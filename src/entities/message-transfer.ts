@@ -41,6 +41,36 @@ export const messageSyncEstimate = v.strictObject({
   runs: v.nullable(count),
   seconds: v.nullable(count),
 })
+/**
+ * `--dry-run` with `--since-time`, `--last` or `--all`: every number an estimate from the store, none asked. `basis`
+ * says how a chat's count was reached; `unpriced` chats count at one request each.
+ */
+export const messageSyncWindowEstimate = v.strictObject({
+  estimated: v.literal(true),
+  chats: count,
+  missing: count,
+  requests: count,
+  seconds: count,
+  runs: count,
+  list_requests: count,
+  unpriced: count,
+  quiet: count,
+  held: count,
+  items: v.array(
+    v.strictObject({
+      chat: id,
+      title: v.nullable(text),
+      held: count,
+      missing: v.nullable(count),
+      requests: v.nullable(count),
+      runs: v.nullable(count),
+      seconds: v.nullable(count),
+      basis: v.picklist(["held", "quiet", "rate", "unpriced"]),
+    }),
+  ),
+  limited: v.strictObject({ group_too_large: count, older_than_window: count, muted: count }),
+  too_large: v.array(v.strictObject({ chat: id, title: v.nullable(text), members: count })),
+})
 const tasks = v.optional(
   v.strictObject({
     added: count,
@@ -132,6 +162,7 @@ export const messageSyncQuery = v.strictObject({
 })
 export const messageSync = v.union([
   messageSyncEstimate,
+  messageSyncWindowEstimate,
   messageSyncChat,
   messageSyncAll,
   messageSyncStarted,

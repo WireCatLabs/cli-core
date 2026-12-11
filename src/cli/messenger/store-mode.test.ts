@@ -269,6 +269,7 @@ describe("a messenger whose history is read from the store", () => {
     expect(await ids("kind:group")).toEqual(["7"])
     expect(await ids("-kind:group")).toEqual(["20"])
     expect(await ids("title:book", "participants_count>=3")).toEqual(["7"])
+    expect(await ids("book")).toEqual(["7"])
     expect(await ids("unread_count>0")).toEqual([])
     const paged = await call(["chats", "list", "-kind:channel", "--limit", "1", "--json"], env, connect, "store")
     expect(JSON.parse(paged.stdout).next[0]).toMatchObject({ args: { query: "-kind:channel", page: 2 } })

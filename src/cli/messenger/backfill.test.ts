@@ -6,7 +6,7 @@ import { CliError, captureStreams, NOT_ALLOWED } from "@wirecat/cli-base"
 import { listEnvelopeSchema, logRecordSchema } from "@wirecat/cli-base/standards"
 import * as v from "valibot"
 import { describe, expect, it, onTestFinished, vi } from "vitest"
-import type { Message } from "../../domain/models.js"
+import type { Chat, Message } from "../../domain/models.js"
 import { ENTITIES } from "../../entities/index.js"
 import { job as jobEntity } from "../../entities/job.js"
 import { withLocalTimes } from "../../entities/local-times.js"
@@ -18,6 +18,7 @@ import { run } from "../program.js"
 import { settingsFor } from "../settings.js"
 import { storeCommand } from "./archive-commands.js"
 import { jobsDir, listJobs, readJob, type SpawnJob, saveJob, updateJob } from "./backfill-jobs.js"
+import { chatsCommand } from "./chats-command.js"
 import type { Messenger } from "./context.js"
 import { conversationsCommand } from "./conversations-command.js"
 import { mentionsCommand } from "./mentions-command.js"
@@ -74,11 +75,15 @@ const call = async (
   env: NodeJS.ProcessEnv,
   { fetching, ...extra }: { spawnJob?: SpawnJob; signal?: AbortSignal; fetching?: Fetching; tty?: boolean } = {},
 ) => {
+  let connects = 0
   const messenger: Messenger = {
     app,
     provider: "chat",
     resolveSettings: settingsFor(app).resolveSettings,
-    connect: async () => connection,
+    connect: async () => {
+      connects += 1
+      return connection
+    },
     chatArgument: "a chat",
     ...(fetching ? { fetching } : {}),
   }
@@ -89,6 +94,7 @@ const call = async (
       app,
       commands: () => [
         storeCommand(messenger),
+        chatsCommand(messenger),
         messagesCommand(messenger),
         conversationsCommand(messenger),
         mentionsCommand(messenger),
@@ -121,6 +127,7 @@ const call = async (
     answer: body?.item ?? body,
     stdout: streams.stdout,
     stderr: streams.stderr.join("\n"),
+    connects,
   }
 }
 
@@ -446,9 +453,6 @@ describe("messages sync", () => {
     })
     expect(state.asked).toEqual([undefined])
     expect((await call(["messages", "sync", "7", "--since-time", "7"], chatOf(state), setup())).code).not.toBe(0)
-    expect(
-      (await call(["messages", "sync", "7", "--since-time", since, "--dry-run"], chatOf(state), setup())).code,
-    ).not.toBe(0)
   })
 
   it("**holds an unanswered question of the first sync for the owner**, once: the next sync starts where this one stopped", async () => {
@@ -1035,6 +1039,110 @@ describe("store fetch --dry-run", () => {
       missing: 0,
       requests: 0,
     })
+  })
+
+  const minute = (id: number) => message(id).timestamp
+  const later = (id: number, minutes: number) => new Date(Date.parse(minute(id)) + minutes * 60_000).toISOString()
+  const listed: Chat[] = [
+    {
+      id: "7",
+      title: "Fixture dialog",
+      kind: "dialog",
+      unreadCount: 0,
+      lastMessageAt: later(250, 100),
+      participantsCount: 2,
+    },
+    {
+      id: "8",
+      title: "Fixture crowd",
+      kind: "group",
+      unreadCount: 0,
+      lastMessageAt: later(250, 5),
+      participantsCount: 80,
+    },
+    {
+      id: "9",
+      title: "Fixture quiet",
+      kind: "dialog",
+      unreadCount: 0,
+      lastMessageAt: "2025-06-01T00:00:00.000Z",
+      participantsCount: 2,
+    },
+    {
+      id: "10",
+      title: "Fixture muted",
+      kind: "dialog",
+      unreadCount: 0,
+      lastMessageAt: later(250, 5),
+      participantsCount: 2,
+      muted: true,
+    },
+    {
+      id: "11",
+      title: "Fixture unknown",
+      kind: "dialog",
+      unreadCount: 0,
+      lastMessageAt: later(250, 5),
+      participantsCount: 2,
+    },
+  ]
+  /** Chat 7 holds messages 151–250, one a minute, and the list says 100 more were sent since; four other chats. */
+  const stocked = async () => {
+    const env = setup()
+    await call(["messages", "sync", "7", "--limit", "100", "--pause", "1ms"], chatOf({ newest: 250, asked: [] }), env)
+    const lister = { ...untouchable, chats: async () => ({ items: listed, hasMore: false }) } as MessengerAdapter
+    expect((await call(["chats", "list", "--all", "--json"], lister, env)).code).toBe(0)
+    return env
+  }
+  const sealed = {
+    ...untouchable,
+    chats: async () => {
+      throw new Error("an estimate listed the chats")
+    },
+  } as unknown as MessengerAdapter
+
+  it("**--all --since-time sums every stored chat** from the store: the biggest, the skipped, the unpriced", async () => {
+    const env = await stocked()
+    const { code, answer, stderr, connects } = await call(
+      ["messages", "sync", "--all", "--since-time", minute(200), "--dry-run", "--pause", "1s", "--json"],
+      sealed,
+      env,
+    )
+    expect(code).toBe(0)
+    expect(connects).toBe(0)
+    expect(answer).toEqual({
+      estimated: true,
+      chats: 3,
+      missing: 100,
+      requests: 5,
+      seconds: 7,
+      runs: 1,
+      list_requests: 1,
+      unpriced: 1,
+      quiet: 1,
+      held: 0,
+      items: [
+        { chat: "7", title: "Fixture dialog", held: 51, missing: 100, requests: 2, runs: 1, seconds: 3, basis: "rate" },
+      ],
+      limited: { group_too_large: 1, older_than_window: 0, muted: 1 },
+      too_large: [{ chat: "8", title: "Fixture crowd", members: 80 }],
+    })
+    expect(stderr).toContain("an estimate from the local store, nothing asked: about 100 messages")
+    expect(stderr).toContain("Fixture crowd (80)")
+    expect(stderr).toContain("1 muted chat(s) not read")
+    expect(stderr).toContain("1 chat(s) have nothing stored to price by")
+  })
+
+  it("**--since-time and --last narrow one chat's estimate**, and a window held whole costs only the new head", async () => {
+    const env = await stocked()
+    const narrowed = async (...flags: string[]) => {
+      const { answer, connects } = await call(["messages", "sync", "7", ...flags, "--dry-run", "--json"], sealed, env)
+      expect(connects).toBe(0)
+      return answer.items[0]
+    }
+    expect(await narrowed("--since-time", minute(200))).toMatchObject({ held: 51, missing: 100, basis: "rate" })
+    expect(await narrowed("--last", "50")).toMatchObject({ held: 100, missing: 50, basis: "rate" })
+    expect(await narrowed("--since-time", "2025-01-01")).toMatchObject({ missing: expect.any(Number), basis: "rate" })
   })
 
   it("with nothing held it says so rather than guess", async () => {

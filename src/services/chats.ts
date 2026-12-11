@@ -1,5 +1,5 @@
 import { CliError } from "@wirecat/cli-base"
-import { type QueryAst, queryError, timezoneOf, walkQuery } from "@wirecat/cli-base/query"
+import { type QueryAst, timezoneOf } from "@wirecat/cli-base/query"
 import type { RegistryOptions } from "../botcheck/registries.js"
 import { botCheckService } from "../botcheck/service.js"
 import type {
@@ -25,6 +25,7 @@ import type { AccountStore } from "../store/account-store.js"
 import {
   type AccountKey,
   CHAT_COLUMNS,
+  CHAT_LIST_KEY,
   type MemberCount,
   queryFilter,
   type RosterChange,
@@ -81,8 +82,11 @@ export interface MarkedRead {
 }
 
 export interface ChatsService {
-  /** Newest first. The store answers a query; the messenger filters nothing, so online a query is refused. */
-  list(window: PageWindow, query?: QueryAst): Promise<Page<Chat>>
+  /**
+   * Newest first. The store answers a query; the messenger filters nothing, so online a query reads the store as
+   * well, and `stored.listedAt` says when the store last saved the whole chat list (`null`: never).
+   */
+  list(window: PageWindow, query?: QueryAst): Promise<Page<Chat> & { stored?: { listedAt: string | null } }>
   /** The account these chats belong to, which names each one in a `chat:` reference. */
   account(): Promise<AccountKey>
   show(chat: string): Promise<ChatCard>
@@ -171,20 +175,14 @@ const deepChecks = async (
 
 export const chatsService = (deps: ServiceDeps): ChatsService => ({
   list: async (window, query) => {
-    if (fromStore(deps)) {
-      const where = query ? queryFilter(query, CHAT_COLUMNS, { command: "chats list", zone: timezoneOf() }) : undefined
-      return (await accountStore(deps)).chats.chats({ ...window, ...(where ? { where } : {}) })
-    }
-    const [term] = query ? walkQuery(query.root) : []
-    if (term)
-      queryError(
-        "query.unsupported-field",
-        term.span,
-        "the messenger cannot filter its chat list; the fields answer from the local store, with --offline",
-        { command: "chats list" },
-        { supported: [] },
-      )
-    return capability(await deps.connection(), "chats", "list chats")(window)
+    if (!fromStore(deps) && !query) return capability(await deps.connection(), "chats", "list chats")(window)
+    const where = query ? queryFilter(query, CHAT_COLUMNS, { command: "chats list", zone: timezoneOf() }) : undefined
+    const store = await accountStore(deps)
+    const found = await store.chats.chats({ ...window, ...(where ? { where } : {}) })
+    if (fromStore(deps)) return found
+    // The messenger filters nothing, so a query online reads the store too, and says how old its chat list is.
+    const listedAt = (await store.sync.syncState(CHAT_LIST_KEY))?.at ?? null
+    return { ...found, stored: { listedAt } }
   },
 
   account: () => deps.account(),

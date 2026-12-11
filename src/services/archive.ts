@@ -16,6 +16,7 @@ import {
   type Range,
 } from "../store/store.js"
 import { type Estimate, estimateBackfill } from "./backfill-estimate.js"
+import { mutedSkips, priceWindow, type WindowOptions, type WindowPrice } from "./backfill-window.js"
 import { actionable, batchProgress } from "./batch.js"
 import type { ServiceDeps } from "./deps.js"
 import { type ChatShape, historyWindow } from "./history-limits.js"
@@ -30,6 +31,16 @@ const pushed = (deps: ServiceDeps, what: string) => {
       "validation_error",
       `${what} asks for older history, and this messenger pushes its history instead — keep ` +
         `\`${typedCommand(deps.messenger.app.command, "serve")}\` running`,
+    )
+  }
+}
+
+const priceable = (deps: ServiceDeps) => {
+  pushed(deps, "--dry-run")
+  if ((deps.messenger.fetching ?? FETCHING).orderBy === "time") {
+    throw new CliError(
+      "validation_error",
+      "--dry-run counts the message ids missing between what is held; this messenger's ids do not count messages",
     )
   }
 }
@@ -149,6 +160,8 @@ export interface ArchiveService {
     chat: string,
     options: { limit: number; pageSize: number; pauseMs: number },
   ): Promise<Estimate & { chat: Id }>
+  /** What a fetch narrowed by `sinceMs` or `last` would still cost, one chat or every stored one; from the store alone. */
+  estimateWindow(chat: string | undefined, options: WindowOptions): Promise<WindowPrice>
   /**
    * A chat's history into the store, newest to oldest, **resumable**: after every page the stretch
    * it covered is recorded, so a stop loses nothing and the next run jumps over what is held. Keyed
@@ -223,15 +236,21 @@ export const archiveService = (deps: ServiceDeps): ArchiveService => {
       return { messages: items, deleted: [], mark }
     },
 
-    estimate: async (chat, { limit, pageSize, pauseMs }) => {
-      pushed(deps, "--dry-run")
-      const fetching = deps.messenger.fetching ?? FETCHING
-      if (fetching.orderBy === "time") {
-        throw new CliError(
-          "validation_error",
-          "--dry-run counts the message ids missing between what is held; this messenger's ids do not count messages",
-        )
+    estimateWindow: async (chat, options) => {
+      priceable(deps)
+      if (chat === undefined) {
+        const stored = (await (await deps.store()).chats.chats(await deps.account(), {})).items
+        stored.sort((one, other) => (other.lastMessageAt ?? "").localeCompare(one.lastMessageAt ?? ""))
+        return priceWindow(deps, stored, { ...options, all: true })
       }
+      const { store, account, chatId } = await found(chat)
+      const one = (await store.chats.chats(account, { includeLeft: true })).items.find((each) => each.id === chatId)
+      if (!one) throw new CliError("not_found", `no stored chat ${chatId}`)
+      return priceWindow(deps, [one], { ...options, all: false })
+    },
+
+    estimate: async (chat, { limit, pageSize, pauseMs }) => {
+      priceable(deps)
       const { store, account, chatId } = await found(chat)
       const newest = Number((await store.messages.messages(account, chatId, { limit: 1 })).items[0]?.id)
       return {
@@ -385,19 +404,6 @@ export const archiveService = (deps: ServiceDeps): ArchiveService => {
       return answer
     },
   }
-}
-
-const mutedNow = (chat: Chat, now: number) =>
-  chat.muted === true && (chat.mutedUntil == null || Date.parse(chat.mutedUntil) > now)
-
-/** The muted chats `--all` leaves out unless asked to read them; a chat kept in full (`--full-history`) is read. */
-const mutedSkips = async (deps: ServiceDeps, chats: Chat[], readMuted: boolean): Promise<Set<Id>> => {
-  if (readMuted) return new Set()
-  const now = Date.now()
-  const muted = chats.filter((chat) => mutedNow(chat, now)).map((chat) => chat.id)
-  if (muted.length === 0) return new Set()
-  const shapes = await (await deps.store()).chats.historyShapes(await deps.account(), muted)
-  return new Set(muted.filter((id) => shapes.get(id)?.included !== true))
 }
 
 /**
