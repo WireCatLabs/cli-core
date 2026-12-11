@@ -43,6 +43,23 @@ export interface HeldPeriods {
   sources: HeldSource[]
 }
 
+/**
+ * The period the question's own words name ("май 2023", "last week"), its first and last local day. It only moves hits
+ * inside it up, so an answer can offer the `date:` window that keeps to it. @experimental
+ */
+export interface PeriodRead {
+  named: string[]
+  from: string
+  to: string
+}
+
+/** The period read from the words; none when the query gives its own `date:`, which already keeps to one. */
+export const periodRead = (period: Period | undefined, text: string, zone: string): { period?: PeriodRead } => {
+  if (!period?.named?.length || /(?:^|[\s(])date:/iu.test(text)) return {}
+  const day = new Intl.DateTimeFormat("en-CA", { timeZone: zone })
+  return { period: { named: period.named, from: day.format(period.from), to: day.format(period.to - 1) } }
+}
+
 interface Asked {
   from?: number
   to?: number

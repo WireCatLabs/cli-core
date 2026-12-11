@@ -486,6 +486,27 @@ describe("what a search says about the archive", () => {
     expect(one.coverage?.next).toBe("chat messages sync 8")
     expect(fetched.coverage).toMatchObject({ messages: 5, attention: [], next: null })
   })
+
+  // A store built from an export said "searched 954,242 messages in 376 chats — 376 never fetched" on every empty search.
+  it("does not count a chat an import filled as never fetched", async () => {
+    const neverFetched = async (via: string) => {
+      const store = await emptyStore()
+      await store.chats.saveChats(account, [{ ...chat, id: "9", title: "Exported" }])
+      await store.messages.saveMessages(
+        account,
+        "9",
+        [1, 2].map((at) => ({ ...messageAt(at), chatId: "9" })),
+        { via },
+      )
+      await store.searchIndex.fillSearchIndex()
+      await store.searchIndex.fillStems()
+      const deps = storedDeps({ ...messenger, app: { command: "chat" } } as Messenger, store, account, guard)
+      const found = await servicesFor(deps).messages.search({ text: "chapter", limit: 20 })
+      return found.coverage?.chats.neverFetched
+    }
+
+    expect(await neverFetched("import")).toBe(((await neverFetched("context")) ?? 0) - 1)
+  })
 })
 
 describe("the inbox service", () => {

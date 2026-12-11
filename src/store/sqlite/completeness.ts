@@ -20,6 +20,11 @@ export interface ChatCompleteness {
   reachesStart: boolean
   /** When a `messages sync` last read the chat's newest page; `null` when none has. */
   fetchedAt: string | null
+  /**
+   * Its oldest message held came from an import (`via: "import"`, an exported history): such a chat holds its history
+   * up to the export, though no sync ever fetched it.
+   */
+  imported?: boolean
 }
 
 /**
@@ -37,13 +42,20 @@ export const chatCompleteness = ({ database }: StoreContext, accountKey: number,
            AND NOT EXISTS (SELECT 1 FROM sync_ranges r WHERE r.chat_id = c.id AND r.from_key < CAST(s.value AS INTEGER)))
            AS start,
          (SELECT s.updated_at FROM sync_cursors s WHERE s.account_id = c.account_id AND s.key = 'fetched:' || c.external_id)
-           AS fetched
+           AS fetched,
+         (SELECT m.source FROM messages m WHERE m.chat_id = c.id AND m.deleted_at IS NULL ORDER BY m.sent_at ASC LIMIT 1)
+           AS first_via
        FROM chats c WHERE c.account_id = ? AND c.external_id IN (SELECT value FROM json_each(?))`,
     )
     .all(accountKey, JSON.stringify(chatIds))
     .map((row): ChatCompleteness => {
       const facts = factsOf(row)
-      return { chatId: String(row.chat), ...facts, fetchedAt: toIso(row.fetched) }
+      return {
+        chatId: String(row.chat),
+        ...facts,
+        fetchedAt: toIso(row.fetched),
+        ...(row.first_via === "import" ? { imported: true } : {}),
+      }
     })
 }
 

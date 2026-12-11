@@ -443,7 +443,8 @@ const DECLARED = {
   pipeline,
   stage,
   ...MEETING_RESULT_ENTITIES,
-  message,
+  // Typed loosely, as message_sync is (TS7056).
+  message: message as v.GenericSchema,
   message_context: messageContext,
   message_download: messageDownload,
   // Typed loosely, as message.summary is (TS7056).

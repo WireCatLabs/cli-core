@@ -70,6 +70,22 @@ describe("a message as commands answer it", () => {
     expect(sentBy({ senderId: null, outgoing: null })).toBe(false)
   })
 
+  // A bot's digest that named a person was read as that person's own message (benchmark miss U9, 2026-12-11).
+  it("marks a bot sender, by the store's flag or by a bot's name or username", () => {
+    const bot = (patch: Partial<ReadMessage>) =>
+      messageItem({ ...full, outgoing: false, senderUsername: undefined, ...patch }, reader).sender_is_bot
+    expect(bot({ senderIsBot: true, senderName: "Helper" })).toBe(true)
+    expect(bot({ senderName: "Synthetic Personal Bot" })).toBe(true)
+    expect(bot({ senderName: "Синтетический бот" })).toBe(true)
+    expect(bot({ senderName: "Helper", senderUsername: "synthetic_helper_bot" })).toBe(true)
+    expect(bot({ senderName: "Abbot Synthetic" })).toBeUndefined()
+    expect(bot({ senderName: "Robot Lover" })).toBeUndefined()
+    expect(bot({ senderName: "Synthetic Personal Bot", outgoing: true })).toBeUndefined()
+    expect(
+      v.safeParse(ENTITIES.message, messageItem({ ...full, outgoing: false, senderIsBot: true }, reader)).success,
+    ).toBe(true)
+  })
+
   it("keeps an email's own locator and account, not the reader's", () => {
     const locator = "msg:email/owner%40example.test/thread-9/%3Ca%40example.test%3E"
     const person = { name: null, address: "a@example.test", ref: null }

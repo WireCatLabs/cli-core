@@ -498,7 +498,7 @@ export const coverageOf = async (
       gaps: chat.gaps,
       behind: behind(chat),
     }))
-  const neverFetched = own.filter(({ state }) => state === "unknown").length
+  const neverFetched = own.filter(({ state, imported }) => state === "unknown" && !imported).length
   const behindCount = own.filter(behind).length
   // A chat held back to a window stays partial for good, so only what a fetch would change is advised.
   const command = messenger.app?.command

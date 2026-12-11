@@ -2,6 +2,7 @@ import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
+import { allHitItem } from "../cli/messenger/search-answers.js"
 import type { Chat, Message } from "../domain/models.js"
 import { type AccountKey, type MessageStore, openStore } from "../store/store.js"
 import { searchLucene } from "./messages-search.js"
@@ -122,6 +123,23 @@ describe("search all's message lines", () => {
     expect(byRef.get("msg:synthetic/500/d1/1")).toMatchObject({ direction: "me → Ana Lopez" })
     expect(byRef.get("msg:synthetic/500/d1/2")).toMatchObject({ direction: "Ana Lopez → me" })
     expect(found.items.filter(({ ref }) => ref.includes("/news/"))).toHaveLength(6)
+  })
+
+  // A bot's digest that named a person was read as that person's own message (benchmark miss U9, 2026-12-11).
+  it("marks a hit a bot sent, and no other", async () => {
+    const store = await seeded()
+    await store.chats.saveChats(account, [chat("b1", "dialog", "Digest Bot")])
+    await store.messages.saveMessages(
+      account,
+      "b1",
+      [{ ...message("b1", "1", "boat deposit: Ana Lopez sent the report"), senderId: "901", senderName: "Digest Bot" }],
+      { via: "history" },
+    )
+    await store.searchIndex.fillSearchIndex({})
+    const found = await searchAll(store, account, { text: "boat deposit", limit: 20, only: ["messages"], own: false })
+    const items = found.items.map(allHitItem)
+    expect(items.filter((item) => "sender_is_bot" in item).map(({ ref }) => ref)).toEqual(["msg:synthetic/500/b1/1"])
+    expect(items.find(({ ref }) => ref === "msg:synthetic/500/b1/1")).toMatchObject({ sender_is_bot: true })
   })
 
   it("reads a chat named with its account in that account only, when another account holds the same id", async () => {

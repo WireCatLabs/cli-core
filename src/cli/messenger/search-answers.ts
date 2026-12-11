@@ -461,6 +461,7 @@ export const allHitItem = (item: SearchAllItem): HitItem =>
         excerpt: item.text,
         sender_name: item.from?.name,
         sender_is_me: item.senderIsMe,
+        sender_is_bot: item.senderIsBot,
         sender_ref: item.from?.ref,
         direction: item.direction,
         recipients: item.senderIsMe ? recipientsOf(item) : undefined,
