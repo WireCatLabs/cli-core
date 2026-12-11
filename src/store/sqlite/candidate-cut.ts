@@ -64,6 +64,15 @@ export const scoped = (database: CacheDatabase, corpus: Corpus, statement: strin
   return statement.replace(joined, `CROSS JOIN ${rows}`)
 }
 
+/**
+ * `INDEXED BY` the scope index for a query that reads only its columns of a message, else nothing. A message row
+ * holds its text: read by key, the sender and chat check of every word match cost 39 MB cold on the owner's store.
+ */
+export const scopedMessages = (database: CacheDatabase, corpus: Corpus): string => {
+  const scope = SCOPES.messages
+  return scope && corpus.rows === "messages" && hasIndex(database, scope.index) ? ` INDEXED BY ${scope.index}` : ""
+}
+
 /** An `ORDER BY` list's expressions, without their directions. */
 const keyExpressions = (keys: string): string[] => {
   const parts: string[] = []

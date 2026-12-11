@@ -827,16 +827,20 @@ export const noteSearchOver = (context: StoreContext): NoteSearch => {
     },
     scoreNotes: async (model, query, refs) => {
       const scope = live(undefined, undefined, true)
+      // Liveness once per note, not per chunk: a document's deleted_at sits after its body, so each check walks the
+      // body's overflow pages, 1.2M page reads for 23,642 chunks on the owner's store.
       const owned = database.prepare(
         `SELECT k.chunkable_type AS type, k.chunkable_id AS owner, v.vector
            FROM chunks k JOIN embeddings v ON v.model = ? AND v.content_hash = k.content_hash
-          WHERE k.chunkable_type = ? AND k.chunkable_id IN (SELECT value FROM json_each(?))${scope.sql}`,
+          WHERE k.chunkable_type = ? AND k.chunkable_id IN (
+            SELECT k.chunkable_id FROM (SELECT ? AS chunkable_type, value AS chunkable_id FROM json_each(?)) k
+             WHERE 1${scope.sql})`,
       )
       const best = new Map<string, number>()
       for (const type of ["document", "note"]) {
         const ids = refs.flatMap((ref) => (ref.startsWith(`${type}:`) ? [Number(ref.slice(type.length + 1))] : []))
         if (!ids.length) continue
-        for (const row of owned.all(model, type, JSON.stringify(ids), ...scope.params)) {
+        for (const row of owned.all(model, type, type, JSON.stringify(ids), ...scope.params)) {
           const key = `${row.type}:${row.owner}`
           const score = dot(query, row.vector as Uint8Array)
           if (score > (best.get(key) ?? Number.NEGATIVE_INFINITY)) best.set(key, score)

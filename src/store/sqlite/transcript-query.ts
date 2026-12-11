@@ -108,11 +108,17 @@ export const transcriptCondition = (
     : { sql: "0", params: [] }
 }
 
+/**
+ * The attachments of `item` among those a word index matched. The unary `+` keeps SQLite off the type's index: led by
+ * it, every search walked the index entries of all message attachments; the matched row keys are far fewer.
+ */
+export const attachmentsOf = (item: string) => `+att.attachable_type='${item}'`
+
 /** The items whose transcripts a leaf matches. */
 export const transcriptItems = (item: string, terms: TranscriptTerms, part?: TranscriptPart) => {
   const condition = transcriptCondition(terms, part)
   return {
-    sql: `SELECT att.attachable_id FROM attachments att WHERE att.attachable_type='${item}' AND ${SPEECH} AND ${condition.sql}`,
+    sql: `SELECT att.attachable_id FROM attachments att WHERE ${attachmentsOf(item)} AND ${SPEECH} AND ${condition.sql}`,
     params: condition.params,
   }
 }
