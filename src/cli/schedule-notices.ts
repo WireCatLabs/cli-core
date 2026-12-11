@@ -4,10 +4,13 @@ import { failingNotice, scheduledRuns, schedulesDir } from "../background/schedu
 import type { ServerSystem } from "../background/system.js"
 import type { AppIdentity } from "../ports/app.js"
 
-const failingNoticeFor = (app: AppIdentity, env: NodeJS.ProcessEnv, statusCommand: string) => {
+type StatusCommand = (profile: string | undefined) => string
+
+// The schedule's own profile, not the one this command named: `tg bench …` pointed at personal's failing full-sync.
+const failingNoticeFor = (app: AppIdentity, env: NodeJS.ProcessEnv, statusCommand: StatusCommand) => {
   try {
     const state = resolvePaths({ appName: app.appName, prefix: app.envPrefix, env }).state
-    return failingNotice(app.command, scheduledRuns(state), statusCommand)
+    return failingNotice(app.command, scheduledRuns(state, app), statusCommand)
   } catch {
     return undefined
   }
@@ -33,7 +36,7 @@ export const scheduleNotices = async (
   app: AppIdentity,
   env: NodeJS.ProcessEnv,
   path: string[],
-  statusCommand: string,
+  statusCommand: StatusCommand,
   system: ServerSystem | undefined,
 ): Promise<string | undefined> => {
   const moved = path.join(" ") === "schedule exec" ? undefined : await followInstall(app, env, system)

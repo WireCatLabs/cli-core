@@ -338,15 +338,16 @@ const shortTime = (iso: string) => {
  */
 export const failingNotice = (
   command: string,
-  runs: readonly { job: string; last: LastRun | undefined }[],
-  statusCommand: string,
+  runs: readonly { job: string; last: LastRun | undefined; profile?: string | undefined }[],
+  statusCommand: string | ((profile: string | undefined) => string),
 ): string | undefined => {
-  const lines = runs.flatMap(({ job, last }) =>
+  const lines = runs.flatMap(({ job, last, profile }) =>
     last && last.exitCode !== 0
       ? [
           `${command}: scheduled ${job} failing since ${shortTime(last.failingSince ?? last.at)} ` +
             `(${last.failures ?? 1} run${(last.failures ?? 1) === 1 ? "" : "s"})` +
-            `${last.reason ? `: ${last.reason}` : ""} — ${statusCommand}`,
+            `${last.reason ? `: ${last.reason}` : ""} — ` +
+            (typeof statusCommand === "string" ? statusCommand : statusCommand(profile)),
         ]
       : [],
   )
@@ -381,11 +382,15 @@ export const scheduleProfile = (app: AppIdentity, schedule: Pick<Schedule, "envi
 export const lastRun = (file: string): LastRun | undefined => readRun(join(file, "..", "last.json"))
 
 /** The CLI's own schedules with their last runs, for `failingNotice`; a broken file is skipped, not thrown. */
-export const scheduledRuns = (state: string): { job: string; last: LastRun | undefined }[] => {
+export const scheduledRuns = (
+  state: string,
+  app?: AppIdentity,
+): { job: string; last: LastRun | undefined; profile?: string | undefined }[] => {
   try {
     return listSchedules(state).map((schedule) => ({
       job: schedule.name,
       last: lastRun(scheduleFile(state, schedule.name)),
+      ...(app ? { profile: scheduleProfile(app, schedule) } : {}),
     }))
   } catch {
     return []

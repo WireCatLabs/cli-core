@@ -9,6 +9,8 @@ import { describe, expect, it } from "vitest"
 import { lockPath } from "../background/lock.js"
 import type { ServerSystem } from "../background/system.js"
 import { unitScope } from "../background/units.js"
+import { fakeAdapter } from "../kit/fake.js"
+import { contractSeed } from "../kit/seed.js"
 import { credentialStorage, oauthAccount, standardCodec, tokenKeeper } from "../oauth/index.js"
 import { openStore } from "../store/store.js"
 import { messenger } from "../testing/shared-program.js"
@@ -16,6 +18,7 @@ import { type AccountRemoval, type AccountRemovalContext, accountRemoveCommand, 
 import { LOCAL_WRITE } from "./effects.js"
 import { accountCommand } from "./messenger/account-command.js"
 import { accountFileFor, rememberAccount } from "./messenger/accounts.js"
+import { messagesCommand } from "./messenger/messages-command.js"
 import { run } from "./program.js"
 import { settingsFor } from "./settings.js"
 import { assertSharedContracts, hasSharedContract } from "./shared-contracts.js"
@@ -675,6 +678,135 @@ describe("account remove and what cli-core keeps for the profile", () => {
       expect(result.error).toMatchObject({ code: "configuration_error", reason: "account-remove.folder-outside" })
     }
     expect(existsSync(given.session)).toBe(true)
+  })
+})
+
+describe("account remove of a profile only the store knows", () => {
+  const seed = contractSeed()
+  const leakedAccount = seed.account?.id as string
+
+  // As cli-testing's brief-list.ts did on 2026-12-11: the tool's folders moved, the shared store not.
+  const leak = async (given: Setup) => {
+    const elsewhere = mkdtempSync(join(tmpdir(), "account-remove-leak-"))
+    const streams = captureStreams()
+    const code = await run(
+      ["bench", "--json", "messages", "list", seed.chats[0]?.id as string, "--limit", "50"],
+      {
+        app,
+        commands: () => [
+          messagesCommand({
+            app,
+            provider: "telegram",
+            resolveSettings: settingsFor(app).resolveSettings,
+            chatArgument: "a chat",
+            connect: async () => fakeAdapter(seed),
+          }),
+        ],
+      },
+      {
+        streams,
+        tty: false,
+        env: { ...given.env, CHAT_STATE_DIR: join(elsewhere, "state"), CHAT_CONFIG_DIR: join(elsewhere, "config") },
+      },
+    )
+    expect(code).toBe(0)
+    expect((await storeState(given.env)).profiles).toContain("bench")
+  }
+
+  it("**lists the leaked account, its chats and messages under --dry-run**, with nothing to sign out", async () => {
+    const given = await setup()
+    await leak(given)
+    const calls: AccountRemovalContext[] = []
+
+    const result = await call(
+      ["bench", "--json", "account", "remove", "--delete-data", "--dry-run"],
+      given,
+      removalOf(given, calls),
+    )
+
+    expect(result.code).toBe(0)
+    expect(result.item).toMatchObject({
+      profile: "bench",
+      data: "deleted",
+      dry_run: true,
+      account: { provider: "telegram", account: leakedAccount },
+    })
+    expect(result.item.holds).toMatchObject({ chats: expect.any(Number), messages: expect.any(Number) })
+    expect(result.item.holds.messages).toBeGreaterThan(0)
+    expect(result.item.removed).toContainEqual({ kind: "store", target: `telegram:${leakedAccount}` })
+    const kinds = (result.item.removed as { kind: string }[]).map((one) => one.kind)
+    expect(kinds).not.toContain("sign_in")
+    expect(kinds).not.toContain("keyring")
+    expect(calls).toEqual([])
+    expect((await storeState(given.env)).accounts).toContain(leakedAccount)
+  })
+
+  it("**with --delete-data purges the leaked account and forgets the profile**, and touches no other profile", async () => {
+    const given = await setup()
+    await leak(given)
+    const calls: AccountRemovalContext[] = []
+
+    const result = await call(
+      ["bench", "--json", "account", "remove", "--delete-data", "--yes"],
+      given,
+      removalOf(given, calls),
+    )
+
+    expect(result.code).toBe(0)
+    expect(calls).toEqual([])
+    const state = await storeState(given.env)
+    expect(state.accounts).not.toContain(leakedAccount)
+    expect(state.accounts).toEqual(expect.arrayContaining(["500", "600"]))
+    expect(state.profiles.sort()).toEqual(["personal", "work"])
+    expect(given.keyring.get(SERVICE, "app-keys:personal")).toBe("synthetic-secret")
+    expect(given.keyring.get(SERVICE, "app-keys:work")).toBe("synthetic-secret")
+    expect(config(given.root).profiles).toEqual({ personal: { record: false }, work: { record: true } })
+  })
+
+  it("with --keep-data forgets only which account the profile was, and its schedules", async () => {
+    const given = await setup()
+    await leak(given)
+    mkdirSync(join(given.root, "state", "schedules", "bench-sync"), { recursive: true })
+    writeFileSync(
+      join(given.root, "state", "schedules", "bench-sync", "schedule.json"),
+      JSON.stringify({
+        name: "bench-sync",
+        kind: "command",
+        argv: ["sync"],
+        when: { every: 60 },
+        environment: { CHAT_PROFILE: "bench" },
+        createdAt: "2026-12-11T00:00:00Z",
+      }),
+    )
+
+    const result = await call(["bench", "--json", "account", "remove", "--keep-data", "--yes"], given, removalOf(given))
+
+    expect(result.code).toBe(0)
+    expect(result.item.removed).toEqual(
+      expect.arrayContaining([
+        { kind: "store", target: "profile chat:bench" },
+        { kind: "schedule", target: "bench-sync" },
+      ]),
+    )
+    const state = await storeState(given.env)
+    expect(state.accounts).toContain(leakedAccount)
+    expect(state.profiles).not.toContain("bench")
+    expect(existsSync(join(given.root, "state", "schedules", "bench-sync", "schedule.json"))).toBe(false)
+  })
+
+  it("answers not_found for a profile in neither place, naming the profiles here and those only in the store", async () => {
+    const given = await setup()
+    await leak(given)
+
+    const result = await call(
+      ["other", "--json", "account", "remove", "--delete-data", "--yes"],
+      given,
+      removalOf(given),
+    )
+
+    expect(result.error).toMatchObject({ code: "not_found", reason: "account-remove.unknown-profile" })
+    expect(result.error.message).toContain("personal, work")
+    expect(result.error.message).toContain("only in the store: bench")
   })
 })
 

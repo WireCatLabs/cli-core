@@ -23,7 +23,7 @@ import { httpLockFile } from "../mcp/http/state.js"
 import { type AppIdentity, storeKeyOf } from "../ports/app.js"
 import { sendsPathFor } from "../sends/journal.js"
 import { accountHome, inOwnerFolder, settled, storePath } from "../store/path.js"
-import { openStore } from "../store/store.js"
+import { openSqlite, openStore, storeContents } from "../store/store.js"
 import type { AccountKey } from "../store/types.js"
 import { readConfigFile, withoutPath } from "./config-issues.js"
 import { type BaseEnvironment, baseContext, environmentOf } from "./context.js"
@@ -235,6 +235,39 @@ const removeSections = (path: string, sections: string[][]): void => {
   )
 }
 
+/** The profiles of this tool the store knows, with their accounts; none when the store does not exist yet. */
+const storedProfiles = async (app: AppIdentity, env: NodeJS.ProcessEnv): Promise<Record<string, AccountKey>> => {
+  if (!existsSync(storePath(env))) return {}
+  const store = await openStore({ env, command: app.command })
+  try {
+    return (await store.accounts.profiles())[storeKeyOf(app)] ?? {}
+  } finally {
+    await store.close()
+  }
+}
+
+/** What the store holds of one account, so the owner sees what `--delete-data` deletes before it does. */
+const holdingsOf = async (app: AppIdentity, env: NodeJS.ProcessEnv, key: AccountKey) => {
+  const store = await openStore({ env, command: app.command })
+  let id: number
+  try {
+    id = (await store.accounts.storedAccount(key)).id
+  } catch {
+    return undefined
+  } finally {
+    await store.close()
+  }
+  const { database } = await openSqlite(storePath(env), { readOnly: true })
+  try {
+    const counts = storeContents(database)?.byAccount.find((one) => one.accountId === id)
+    if (!counts) return undefined
+    const { chats, messages, emails, documents, meetings } = counts
+    return { chats, messages, emails, documents, meetings }
+  } finally {
+    database.close()
+  }
+}
+
 /**
  * `<tool> <profile> account remove --keep-data|--delete-data`: signs the profile out the tool's way, forgets it on
  * this computer, and keeps or deletes what the store holds of its account. Asks first, or `--yes`; `--dry-run` lists
@@ -277,12 +310,21 @@ const accountRemoveCommandDefinition = (
       const { env, settings } = context
       const profile = settings.profile
       const accountFile = accountFileFor(app, profile, env)
-      if (!settings.profilesHere.includes(profile) && !existsSync(accountFile))
+      const here = settings.profilesHere.includes(profile) || existsSync(accountFile)
+      // A run with moved folders can write a profile's account into the shared store and leave nothing else here.
+      const inStore = here ? {} : await storedProfiles(app, env)
+      const storeOnly = here ? undefined : inStore[profile]
+      if (!here && !storeOnly) {
+        const onlyStored = Object.keys(inStore)
+          .filter((name) => !settings.profilesHere.includes(name))
+          .sort()
         throw new CliError(
           "not_found",
-          `no profile ${profile} on this computer — ${settings.profilesHere.join(", ") || "there is none"}`,
-          { reason: "account-remove.unknown-profile", profiles: settings.profilesHere },
+          `no profile ${profile} on this computer or in the store — ${settings.profilesHere.join(", ") || "there is none"}` +
+            (onlyStored.length > 0 ? `; only in the store: ${onlyStored.join(", ")}` : ""),
+          { reason: "account-remove.unknown-profile", profiles: settings.profilesHere, store_profiles: onlyStored },
         )
+      }
 
       const moved = !mayRevoke(app, env, context.keyring)
       const hooks: AccountRemovalContext = {
@@ -332,9 +374,11 @@ const accountRemoveCommandDefinition = (
       ])
       const dataFiles = theRun(removal.dataFiles?.(profile, hooks) ?? [])
       const account =
+        storeOnly ??
         removal.account?.(profile, hooks) ??
         (options.provider === undefined ? undefined : recalledAccount(app, options.provider, profile, env))
-      const secrets = (removal.secrets?.(profile, hooks) ?? []).map(({ credentials, accounts }) => ({
+      // Never signed in here: the keyring entries a tool names may be shared with its other profiles.
+      const secrets = (storeOnly ? [] : (removal.secrets?.(profile, hooks) ?? [])).map(({ credentials, accounts }) => ({
         store: new Credentials({
           ...credentials,
           ...(context.keyring && !credentials.keyring ? { keyring: context.keyring } : {}),
@@ -344,6 +388,7 @@ const accountRemoveCommandDefinition = (
         accounts,
       }))
       const ownersConfig = inOwners(settings.configPath)
+      const forgetsConfig = removal.forgetConfig !== undefined && !ownersConfig && !storeOnly
       const sections = removal.forgetConfig || ownersConfig ? [] : configSections(settings.configPath, profile)
       if (ownersConfig) ownersKept.push({ kind: "config", target: settings.configPath, reason: ownersReason })
       const ownersStore = movedFolders && inOwnerFolder(storePath(env), ownerHome)
@@ -359,7 +404,7 @@ const accountRemoveCommandDefinition = (
 
       const signIn: Entry = { kind: "sign_in", target: `${app.command} sign-in of ${profile}` }
       // The tool's own sign-out deletes its session where the run's state folder says; here that folder is the owner's.
-      const signsOut = !(movedFolders && inOwners(state))
+      const signsOut = !storeOnly && !(movedFolders && inOwners(state))
       const removed: Entry[] = signsOut ? [signIn] : []
       // Single files, removed without `recursive`: a path the store names is never a folder to empty.
       const crmFiles = new Set<string>()
@@ -375,7 +420,7 @@ const accountRemoveCommandDefinition = (
           await store.close()
         }
       }
-      const kept: Kept[] = [...ownersKept, ...(signsOut ? [] : [{ ...signIn, reason: ownersReason }])]
+      const kept: Kept[] = [...ownersKept, ...(signsOut || storeOnly ? [] : [{ ...signIn, reason: ownersReason }])]
       // An entry the environment supplies is not this tool's to remove.
       const saved = (store: Credentials, name: string) => (store.read(name)?.source ?? "environment") !== "environment"
       for (const { store, accounts } of secrets)
@@ -389,6 +434,7 @@ const accountRemoveCommandDefinition = (
       if (existsSync(journal))
         kept.push({ kind: "file", target: journal, reason: "the record of what was sent for this account" })
       const accountName = account ? `${account.provider}:${account.account}` : undefined
+      const mapping = `profile ${storeKeyOf(app)}:${profile}`
       if (data === "deleted") {
         for (const file of dataFiles.filter(present)) removed.push({ kind: "file", target: file })
         if (accountName && storeHere && ownersStore)
@@ -416,7 +462,12 @@ const accountRemoveCommandDefinition = (
             target: accountName,
             reason: "--keep-data: its messages stay in the store, and search still finds them",
           })
+        if (storeOnly && !ownersStore) removed.push({ kind: "store", target: mapping })
       }
+      const holds =
+        account && storeHere && !ownersStore && (data === "deleted" || storeOnly)
+          ? await holdingsOf(app, env, account)
+          : undefined
 
       const answer = (dryRun: boolean, signedOut?: SignedOut) =>
         renderAnswer(
@@ -427,6 +478,7 @@ const accountRemoveCommandDefinition = (
             data,
             dry_run: dryRun,
             account: account ? { provider: account.provider, account: account.account } : null,
+            ...(holds ? { holds } : {}),
             revoked: signedOut?.revoked ?? null,
             config_file: settings.configPath,
             removed,
@@ -439,7 +491,10 @@ const accountRemoveCommandDefinition = (
         return
       }
       if (this.optsWithGlobals<{ yes?: boolean }>().yes !== true) {
-        const what = `this signs ${profile} out and forgets it, and ${data === "deleted" ? "deletes" : "keeps"} its data`
+        const forgetting = storeOnly
+          ? `forgets ${profile}, which only the store knows,`
+          : `signs ${profile} out and forgets it,`
+        const what = `this ${forgetting} and ${data === "deleted" ? "deletes" : "keeps"} its data`
         const lines = removed.map((one) => `  ${one.kind}: ${one.target}`).join("\n")
         const reply = await answerOf(this, `${what}:\n${lines}\nGo ahead? [y/N] `)
         if (reply === null)
@@ -469,10 +524,12 @@ const accountRemoveCommandDefinition = (
             })
         }
 
-        if (removed.some((one) => one.kind === "store") && account) {
+        const purges = removed.some((one) => one.kind === "store" && one.target === accountName)
+        const forgets = purges || removed.some((one) => one.kind === "store" && one.target === mapping)
+        if (forgets && account) {
           const store = await openStore({ env, command: app.command })
           try {
-            await store.accounts.purge(account)
+            if (purges) await store.accounts.purge(account)
             await store.accounts.forgetProfile(storeKeyOf(app), profile)
           } finally {
             await store.close()
@@ -483,8 +540,8 @@ const accountRemoveCommandDefinition = (
         for (const entry of removed)
           if (entry.kind === "file")
             rmSync(entry.target, crmFiles.has(entry.target) ? { force: true } : { recursive: true, force: true })
-        if (removal.forgetConfig && !ownersConfig)
-          for (const target of removal.forgetConfig(profile, hooks)) removed.push({ kind: "config", target })
+        if (forgetsConfig)
+          for (const target of removal.forgetConfig?.(profile, hooks) ?? []) removed.push({ kind: "config", target })
         else if (sections.length > 0) removeSections(settings.configPath, sections)
 
         answer(false, signedOut)

@@ -23,7 +23,7 @@ import { failureContext } from "../errors/reasons.js"
 import { type AppIdentity, envName, readOnlyLockOf, readOnlyRefusal } from "../ports/app.js"
 import { recorded, wasSettled } from "../runs/recording.js"
 import { runContextOf } from "../runs/run-context.js"
-import { processRun, useAsProcessRun } from "../runs/scope.js"
+import { processRun, typedCommand, useAsProcessRun } from "../runs/scope.js"
 import { withSyncProgress } from "../runs/sync-progress.js"
 import { isBotApi, keyForCommand } from "../sends/permissions.js"
 import { refuseLockedOutput } from "../sends/upload.js"
@@ -673,7 +673,10 @@ const runOnce = async (typed: string[], definition: ProgramDefinition, options: 
     }
     // Not inside the scheduled run itself: its own failure is already on its way to last.json.
     if (commandEnv[envName(definition.app, "SCHEDULED")] === undefined) {
-      const status = lineOf(program, "schedule list")
+      // Read here, not on demand: `lineOf` reads the current run, and the run's system events lost their id without it.
+      const own = lineOf(program, "schedule list")
+      const status = (profile: string | undefined) =>
+        profile === undefined ? own : typedCommand(program.name(), "schedule list", profile)
       const notice = await scheduleNotices(definition.app, commandEnv, path, status, environment.system as ServerSystem)
       if (notice && !flags.quiet) streams.diagnostic(notice)
     }

@@ -1379,6 +1379,18 @@ describe("a failing schedule", () => {
     )
   })
 
+  it("points at the schedule's own profile, not the profile the command named", async () => {
+    const { env } = setup()
+    failed(env.CHAT_STATE_DIR)
+    const file = join(env.CHAT_STATE_DIR, "schedules", "sync", "schedule.json")
+    writeFileSync(
+      file,
+      JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), environment: { CHAT_PROFILE: "personal" } }),
+    )
+    const { err } = await command(["chats", "list"], env)
+    expect(err).toMatch(/— chat personal schedule list\n?$/)
+  })
+
   it("is not said inside the scheduled run, nor under --quiet", async () => {
     const { env } = setup()
     failed(env.CHAT_STATE_DIR)
