@@ -9,8 +9,12 @@ tool's author: what the command does, and what each hook must do.
 In this order, and stopping at the first failure:
 
 1. **Refuses** without exactly one of `--keep-data` and `--delete-data` (`account-remove.no-choice`): the tool never
-   decides for the owner what happens to the data. A profile this computer does not have is `not_found`
-   (`account-remove.unknown-profile`). A `serve` running for the profile (its lock in `state/serve/<profile>.lock`),
+   decides for the owner what happens to the data. A profile neither this computer nor the store has is `not_found`
+   (`account-remove.unknown-profile`); its message names the profiles here and, apart, those only in the store. A
+   profile only the store knows (a run with moved tool folders wrote its account into the shared store) is removed
+   without a sign-out and without the `account`, `secrets` and `forgetConfig` hooks: its account is the one the store
+   maps it to, and keyring entries a tool names may be shared with its other profiles. With `--keep-data` it only
+   forgets that mapping (`store` entry `profile <app>:<profile>`). A `serve` running for the profile (its lock in `state/serve/<profile>.lock`),
    an active serve unit, an `mcp serve --http` for the profile, or whatever the tool's `busy` hook names, is
    `conflict` (`account-remove.busy`).
 2. **Plans** every keyring entry, config section, file and store account it would remove, and every one it keeps.
@@ -77,7 +81,9 @@ and it is not an MCP tool (`mcp: false`).
 }
 ```
 
-`kind` is one of `sign_in`, `keyring`, `config`, `file`, `store`, `unit` (a path), `schedule` (a name). Under `--dry-run`, `removed` is what would go. A
+`kind` is one of `sign_in`, `keyring`, `config`, `file`, `store`, `unit` (a path), `schedule` (a name). Under `--dry-run`, `removed` is what would go.
+With `--delete-data`, or for a profile only the store knows, `holds` counts what the store has of the account
+(`chats`, `messages`, `emails`, `documents`, `meetings`). A
 keyring entry a run with moved folders could not remove is under `kept` with its reason.
 
 ## Adopting it

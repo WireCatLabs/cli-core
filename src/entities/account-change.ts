@@ -27,6 +27,15 @@ export const accountRemoval = v.strictObject({
   data: v.picklist(["kept", "deleted"]),
   dry_run: v.boolean(),
   account: v.nullable(v.strictObject({ provider: text, account: text })),
+  holds: v.optional(
+    v.strictObject({
+      chats: v.number(),
+      messages: v.number(),
+      emails: v.number(),
+      documents: v.number(),
+      meetings: v.number(),
+    }),
+  ),
   revoked: v.nullable(v.boolean()),
   config_file: text,
   removed: v.array(v.strictObject({ kind: removalKind, target: text })),
