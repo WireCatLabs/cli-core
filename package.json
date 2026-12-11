@@ -164,7 +164,7 @@
     "@types/pngjs": "6.0.5",
     "@types/ssh2": "1.15.5",
     "@vitest/coverage-v8": "^5.0.5",
-    "@wirecat/cli-base": "3.3.0",
+    "@wirecat/cli-base": "3.4.0",
     "@wirecat/cli-core-legacy-tags": "npm:@wirecat/cli-core@0.414.0",
     "@wirecat/cli-core-onnx": "1.2.0",
     "ajv": "8.17.1",
