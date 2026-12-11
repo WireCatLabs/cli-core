@@ -1014,6 +1014,8 @@ export const searchAll = async (
           accounts,
           found: offset ? 1 : ordered.filter(matched).length,
           shown: offset ? 1 : ordered.length,
+          hitFrom: ordered.slice(offset, window),
+          targeted: request.source !== undefined,
           ...(lone && coverage?.chat ? { chat: { ...lone, chatId: coverage.chat } } : {}),
         })
   const unmatched = []
