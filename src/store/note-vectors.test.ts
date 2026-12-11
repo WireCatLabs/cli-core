@@ -122,9 +122,9 @@ const seed = async () => {
 
 const bothWays = async <T>(context: StoreContext, search: () => Promise<T>) => {
   const indexed = await search()
-  context.database.prepare("UPDATE vector_indexes SET ready = 0").run()
+  context.database.prepare("UPDATE vector_indexes SET building = ''").run()
   const scanned = await search()
-  context.database.prepare("UPDATE vector_indexes SET ready = 1").run()
+  context.database.prepare("UPDATE vector_indexes SET building = NULL").run()
   return { indexed, scanned }
 }
 

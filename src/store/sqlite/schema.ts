@@ -3143,10 +3143,14 @@ export const vectorIndexes = sqliteTable("vector_indexes", {
   id: integer("id").primaryKey(),
   model: text("model").notNull().unique(),
   dims: integer("dims").notNull(),
-  /** 1 once it holds every vector; until then searches scan. */
+  /** Float: 1 once it holds every vector, until then searches scan; 2: int8, which older builds leave alone. */
   ready: integer("ready").notNull(),
-  /** The last `content_hash` the fill of older vectors reached. */
+  /** The last `content_hash` the fill of older float vectors reached. */
   filledThrough: text("filled_through").notNull(),
+  /** What searches read: `float`, `vector_index_<id>`, or `int8`, `vector_index_int8_<id>` rescored by `embeddings`. */
+  format: text("format").notNull().default("float"),
+  /** While the int8 index is filled: the last `content_hash` the fill reached; null once it holds every vector. */
+  building: text("building"),
 })
 
 /** Always empty: each changed chunk's id passes through it, for `model`'s index or, with none, every model's. */

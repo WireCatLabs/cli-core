@@ -352,6 +352,7 @@ export const MANIFEST: ManifestEntry[] = [
   { name: "20261209212814_version-92-dialog-partner-kind", version: 92, minCompatible: 79 },
   { name: "20261210024921_version-93-source-involvements", version: 93, minCompatible: 79 },
   { name: "20261210051734_version-94-content-author-involvements", version: 94, minCompatible: 79 },
+  { name: "20261211140914_version-95-int8-vector-index", version: 95, minCompatible: 79 },
 ]
 
 export const generatedMigrations = (

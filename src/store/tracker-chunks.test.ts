@@ -190,7 +190,7 @@ describe("tracker chunks", () => {
     const found = await store.tracker.nearest(MODEL, all, { limit: 10, accounts: [A] })
     expect(found.map(({ item }) => item.record.externalId).sort()).toEqual(["i1", "i2"])
     expect(found.every(({ account }) => account.account === "a")).toBe(true)
-    database.exec("UPDATE vector_indexes SET ready = 0")
+    database.exec("UPDATE vector_indexes SET building = ''")
     expect(await store.tracker.nearest(MODEL, all, { limit: 10, accounts: [A] })).toEqual(found)
     expect(await store.tracker.embedded(MODEL, [A])).toBe(true)
     expect(await store.tracker.embedded(MODEL, [{ provider: "fake-tracker", account: "none" }])).toBe(false)
@@ -214,7 +214,7 @@ describe("tracker chunks", () => {
     const indexed = await store.tracker.nearest(MODEL, query, { limit: 30, accounts: [A] })
     expect(indexed).toHaveLength(30)
     expect(new Set(indexed.map(({ score }) => score.toFixed(6))).size).toBe(30)
-    database.exec("UPDATE vector_indexes SET ready = 0")
+    database.exec("UPDATE vector_indexes SET building = ''")
     expect(await store.tracker.nearest(MODEL, query, { limit: 30, accounts: [A] })).toEqual(indexed)
   })
 

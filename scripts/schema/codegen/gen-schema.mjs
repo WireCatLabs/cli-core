@@ -19,6 +19,7 @@ const DEFAULTS = {
   "notes.revision": 1,
   "reminders.revision": 1,
   "projects.tasks_count": 0,
+  "vector_indexes.format": "float",
   "links.confirmed": 1,
   "accounts.scope": "personal",
   "projects.scope": "personal",

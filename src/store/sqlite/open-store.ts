@@ -51,6 +51,11 @@ export interface StoreOptions {
   decisions?: DecisionPolicy
 }
 export const BACKFILL_ON_OPEN = 5_000
+/**
+ * How long one open spends filling an int8 vector index; the float index serves until it is full, so a large archive
+ * moves over across runs instead of holding one of them for minutes.
+ */
+const VECTOR_FILL_ON_OPEN_MS = 2_000
 
 const NOT_WRITABLE = new Set(["EACCES", "EPERM", "EROFS"])
 
@@ -178,8 +183,12 @@ export const openStoreContext = async (
       logPruner(database, now)()
       ensureStoreId(database, now())
       fillVectorIndexes(database, {
+        budgetMs: VECTOR_FILL_ON_OPEN_MS,
         notice: (model) =>
-          warn(`indexing the stored vectors of ${model} for search by meaning — once; a large archive takes minutes`),
+          warn(
+            `indexing the stored vectors of ${model} for search by meaning — a few seconds in each run until done; ` +
+              "search works meanwhile",
+          ),
       })
     }
     loadProviders(database)

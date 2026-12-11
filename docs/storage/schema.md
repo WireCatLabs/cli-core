@@ -3413,15 +3413,17 @@ Texts written or edited since their mentions were found: triggers enqueue, the s
 
 ### `vector_indexes`
 
-One sqlite-vec `vec0` table per embedding model, `vector_index_<id>`: a row per chunk with a vector of that model, rowid `chunks.id`, kept in step by triggers. Searches by meaning rank there before they read the chunks.
+One sqlite-vec `vec0` index per embedding model: a row per chunk with a vector of that model, rowid `chunks.id`, kept in step by triggers. Searches by meaning rank there before they read the chunks. `vector_index_int8_<id>` holds one signed byte per dimension, whose nearest candidates are scored again by the vectors in `embeddings`; `vector_index_<id>` held the float vectors before store version 95 and is empty once the int8 index is full.
 
 | Column | Type | Constraints | References | Meaning |
 |---|---|---|---|---|
 | `id` | integer | PK |  |  |
 | `model` | text | not null, unique |  | the `embeddings.model` it indexes |
 | `dims` | integer | not null |  |  |
-| `ready` | integer | not null |  | 1 once it holds every vector; until then searches scan |
-| `filled_through` | text | not null |  | the last `content_hash` the fill of older vectors reached |
+| `ready` | integer | not null |  | a float index: 1 once it holds every vector, until then searches scan; 2 for an int8 index, which builds before version 95 neither search nor fill |
+| `filled_through` | text | not null |  | the last `content_hash` the fill of older float vectors reached |
+| `format` | text | not null |  | `float` or `int8`: the index searches read |
+| `building` | text |  |  | while the int8 index is filled: the last `content_hash` the fill reached; null once it holds every vector |
 
 ### `vector_index_redo`
 

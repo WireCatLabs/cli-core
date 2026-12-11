@@ -6,7 +6,14 @@ import { nearestImages } from "./sqlite/image-chunks.js"
 import { nearestMessages } from "./sqlite/message-chunks.js"
 import type { StoreContext } from "./sqlite/open.js"
 import { openStoreContext } from "./sqlite/open-store.js"
-import { fillVectorIndexes, searchIndex, vectorIndexCounts } from "./sqlite/vector-index.js"
+import {
+  createRedoTrigger,
+  fillVectorIndexes,
+  RESCORE_DEPTH,
+  searchIndex,
+  vectorIndexCounts,
+  vectorIndexOf,
+} from "./sqlite/vector-index.js"
 import { nearestChunks, saveVectors } from "./sqlite/vectors.js"
 
 const MODEL = "local:invented:8"
@@ -28,7 +35,7 @@ const unit = () => {
   return vector.map((value) => value / norm)
 }
 
-const open = async () => {
+const openStore = async () => {
   const path = join(mkdtempSync(join(tmpdir(), "vector-index-")), "wirecat.db")
   const context = await openStoreContext({ path, now: () => 1000 })
   opened.push(context)
@@ -129,13 +136,44 @@ const seed = (context: StoreContext) => {
   return { accounts, chats, messages, vectors }
 }
 
-/** Every search both ways: the index, then the scan the index is measured against. */
+const knnQueries = (context: StoreContext) => {
+  const prepare = vi.spyOn(context.database, "prepare")
+  const before = prepare.mock.calls.length
+  return () => prepare.mock.calls.slice(before).filter(([sql]) => sql.includes("MATCH")).length
+}
+
+/**
+ * Every search both ways: the index, then the scan the index is measured against. Neither a float index whose `ready`
+ * is 0 nor an int8 one still `building` is searched.
+ */
 const bothWays = <T>(context: StoreContext, search: () => T): { indexed: T; scanned: T } => {
+  const { database } = context
+  const asked = knnQueries(context)
   const indexed = search()
-  context.database.prepare("UPDATE vector_indexes SET ready = 0").run()
+  expect(asked(), "the index answered").toBeGreaterThan(0)
+  const rows = database.prepare("SELECT id, ready, building FROM vector_indexes").all()
+  database.prepare("UPDATE vector_indexes SET ready = 0, building = ''").run()
+  const scanning = knnQueries(context)
   const scanned = search()
-  context.database.prepare("UPDATE vector_indexes SET ready = 1").run()
+  expect(scanning(), "the scan answered").toBe(0)
+  for (const { id, ready, building } of rows)
+    database
+      .prepare("UPDATE vector_indexes SET ready = ?, building = ? WHERE id = ?")
+      .run(Number(ready), building === null ? null : String(building), Number(id))
   return { indexed, scanned }
+}
+
+/**
+ * The store as a build before version 95 left it, while its int8 twin fills: a full float index with its trigger,
+ * searched by the true cosine.
+ */
+const asFloat = (context: StoreContext) => {
+  const { database } = context
+  for (const { id, model, dims } of database.prepare("SELECT id, model, dims FROM vector_indexes").all())
+    createRedoTrigger(database, `vector_index_${id}`, String(model), Number(dims))
+  database.exec(`INSERT INTO vector_index_redo (chunk_id) SELECT id FROM chunks; DELETE FROM vector_index_redo;
+    UPDATE vector_indexes SET format = 'float', ready = 1, building = ''`)
+  expect(vectorIndexOf(database, MODEL)).toMatchObject({ format: "float", ready: true })
 }
 
 const searches = (context: StoreContext, account: number, chat: number) => {
@@ -158,10 +196,16 @@ const searches = (context: StoreContext, account: number, chat: number) => {
   return cases
 }
 
-describe("the vector index", () => {
+describe.each(["int8", "float"])("the vector index, %s", (format) => {
+  const open = async () => {
+    const context = await openStore()
+    const seeded = seed(context)
+    if (format === "float") asFloat(context)
+    return { context, ...seeded }
+  }
+
   it("**answers exactly what the scan answers**, across hidden chats, deleted messages and old builds", async () => {
-    const context = await open()
-    const { accounts, chats } = seed(context)
+    const { context, accounts, chats } = await open()
     for (const [name, search] of searches(context, accounts[0] as number, chats[1] as number)) {
       const { indexed, scanned } = bothWays(context, search)
       expect(indexed, name).toEqual(scanned)
@@ -170,8 +214,7 @@ describe("the vector index", () => {
   })
 
   it("is used, not passed over, for a broad search", async () => {
-    const context = await open()
-    const { accounts } = seed(context)
+    const { context, accounts } = await open()
     const used = searchIndex(
       context.database,
       MODEL,
@@ -187,8 +230,7 @@ describe("the vector index", () => {
   })
 
   it("**stays exact after writes it was not told about**: raw SQL as an older writer would send it", async () => {
-    const context = await open()
-    const { accounts, chats, messages, vectors } = seed(context)
+    const { context, accounts, chats, messages, vectors } = await open()
     const { database } = context
     const run = (sql: string, ...values: (string | number | null)[]) => database.prepare(sql).run(...values)
     // The newest chunk goes and a new one takes its id, with a text that already has a vector.
@@ -220,12 +262,13 @@ describe("the vector index", () => {
   })
 
   it("fills the vectors a store held before its index, and then searches by it", async () => {
-    const context = await open()
-    const { accounts } = seed(context)
-    context.database.exec("DELETE FROM vector_indexes; DROP TRIGGER vector_index_1_redo; DROP TABLE vector_index_1")
+    const { context, accounts } = await open()
+    context.database.exec(`DELETE FROM vector_indexes; DROP TABLE vector_index_1; DROP TRIGGER IF EXISTS vector_index_1_redo;
+      DROP TRIGGER vector_index_int8_1_undo; DROP TRIGGER vector_index_int8_1_redo; DROP TABLE vector_index_int8_1`)
     expect(fillVectorIndexes(context.database, { batch: 50 })).toEqual([MODEL])
     const [counts] = vectorIndexCounts(context.database)
     expect(counts).toMatchObject({ model: MODEL, ready: true })
+    expect(vectorIndexOf(context.database, MODEL)?.format).toBe("int8")
     expect(counts?.indexed).toBe(counts?.expected)
     const query = unit()
     const { indexed, scanned } = bothWays(context, () =>
@@ -280,17 +323,12 @@ const crowd = (context: StoreContext, messages: { hidden: boolean; vector: () =>
   return account
 }
 
-const knnQueries = (context: StoreContext) => {
-  const prepare = vi.spyOn(context.database, "prepare")
-  return () => prepare.mock.calls.filter(([sql]) => sql.includes("MATCH")).length
-}
-
 describe("the vector index at its edges", () => {
   const query = Float32Array.from({ length: DIMS }, (_, n) => (n === 0 ? 1 : 0))
   const close = () => unit().map((value, n) => (n === 0 ? 50 : value) / Math.hypot(50, 1))
 
   it("**breaks ties as the scan does** when many messages share one text", async () => {
-    const context = await open()
+    const context = await openStore()
     const account = crowd(context, [
       ...Array.from({ length: 300 }, () => ({ hidden: false, vector: () => query, hash: "same" })),
       ...Array.from({ length: 200 }, () => ({ hidden: false, vector: unit })),
@@ -303,9 +341,9 @@ describe("the vector index at its edges", () => {
   })
 
   it("asks for more candidates when the nearest are in a hidden chat", async () => {
-    const context = await open()
+    const context = await openStore()
     const account = crowd(context, [
-      ...Array.from({ length: 150 }, () => ({ hidden: true, vector: close })),
+      ...Array.from({ length: RESCORE_DEPTH + 50 }, () => ({ hidden: true, vector: close })),
       ...Array.from({ length: 100 }, () => ({ hidden: false, vector: unit })),
     ])
     const asked = knnQueries(context)
@@ -315,27 +353,44 @@ describe("the vector index at its edges", () => {
     expect(indexed).toEqual(scanned)
   })
 
-  it("scans when even vec0's most candidates leave too few", async () => {
-    const context = await open()
+  it("asks a float index for more when the nearest are in a hidden chat", async () => {
+    const context = await openStore()
     const account = crowd(context, [
-      ...Array.from({ length: 4_200 }, () => ({ hidden: true, vector: close })),
-      ...Array.from({ length: 30 }, () => ({ hidden: false, vector: unit })),
+      ...Array.from({ length: 150 }, () => ({ hidden: true, vector: close })),
+      ...Array.from({ length: 100 }, () => ({ hidden: false, vector: unit })),
     ])
+    asFloat(context)
     const asked = knnQueries(context)
     const indexed = nearestMessages(context, account, { model: MODEL, limit: 20, query })
-    // k = 100, 400, 1,600, then vec0's most, 4,096.
-    expect(asked()).toBe(4)
+    expect(asked()).toBe(2)
     const { scanned } = bothWays(context, () => nearestMessages(context, account, { model: MODEL, limit: 20, query }))
     expect(indexed).toEqual(scanned)
-    expect(indexed).toHaveLength(20)
   })
 
-  it("**asks once for vec0's most and keeps what they hold** with `nearestOnly`, never falling back to the scan", async () => {
-    const context = await open()
+  for (const format of ["int8", "float"])
+    it(`scans when even vec0's most candidates leave too few (${format})`, async () => {
+      const context = await openStore()
+      const account = crowd(context, [
+        ...Array.from({ length: 4_200 }, () => ({ hidden: true, vector: close })),
+        ...Array.from({ length: 30 }, () => ({ hidden: false, vector: unit })),
+      ])
+      if (format === "float") asFloat(context)
+      const asked = knnQueries(context)
+      const indexed = nearestMessages(context, account, { model: MODEL, limit: 20, query })
+      // k = 200 (int8) or 100 (float), × 4 twice, then vec0's most, 4,096.
+      expect(asked()).toBe(4)
+      const { scanned } = bothWays(context, () => nearestMessages(context, account, { model: MODEL, limit: 20, query }))
+      expect(indexed).toEqual(scanned)
+      expect(indexed).toHaveLength(20)
+    })
+
+  it("**asks a float index once for vec0's most** with `nearestOnly`, never falling back to the scan", async () => {
+    const context = await openStore()
     const account = crowd(context, [
       ...Array.from({ length: 4_200 }, () => ({ hidden: true, vector: close })),
       ...Array.from({ length: 30 }, () => ({ hidden: false, vector: unit })),
     ])
+    asFloat(context)
     const asked = knnQueries(context)
     const none = () => ({ results: [], best: [] })
     const filter = { kind: "message", account }
@@ -343,6 +398,24 @@ describe("the vector index at its edges", () => {
     expect(searchIndex(context.database, MODEL, filter, query, 20, none, true)).toEqual([])
     expect(asked()).toBe(1)
     expect(searchIndex(context.database, MODEL, filter, query, 20, none)).toBeUndefined()
+  })
+
+  it("**asks an int8 index for the rescore depth**, not vec0's most, with `nearestOnly`", async () => {
+    const context = await openStore()
+    const account = crowd(
+      context,
+      Array.from({ length: 4_200 }, () => ({ hidden: false, vector: unit })),
+    )
+    const asked = knnQueries(context)
+    const seen: number[] = []
+    const all = (candidates: { id: number }[]) => {
+      seen.push(candidates.length)
+      return { results: candidates, best: candidates.slice(0, 20).map(({ id }) => id) }
+    }
+    const found = searchIndex(context.database, MODEL, { kind: "message", account }, query, 20, all, true)
+    expect(asked()).toBe(1)
+    expect(seen).toEqual([RESCORE_DEPTH])
+    expect(found).toHaveLength(RESCORE_DEPTH)
   })
 })
 
@@ -392,7 +465,7 @@ const inStep = (context: StoreContext) => {
 
 describe("the vector index follows the rows it derives from", () => {
   it("**finds an image a chat merge moved** to the kept chat's message", async () => {
-    const context = await open()
+    const context = await openStore()
     const { first, kept, keptMessage, goneMessage, id } = pair(context)
     const attachment = id(
       `INSERT INTO attachments (attachable_type, attachable_id, position, kind, created_at, updated_at)
@@ -416,7 +489,7 @@ describe("the vector index follows the rows it derives from", () => {
   })
 
   const conversation = async () => {
-    const context = await open()
+    const context = await openStore()
     const rows = pair(context)
     for (const chat of [rows.kept, rows.gone])
       context.database
@@ -468,7 +541,7 @@ describe("the vector index follows the rows it derives from", () => {
 
 describe("vectors the index ranks as the scan does", () => {
   it("**stores every vector at length one**, so a long one ranks by direction both ways", async () => {
-    const context = await open()
+    const context = await openStore()
     const account = crowd(context, [
       ...Array.from({ length: 299 }, () => ({ hidden: false, vector: unit })),
       {
@@ -487,13 +560,13 @@ describe("vectors the index ranks as the scan does", () => {
   })
 
   it("refuses a non-finite vector", async () => {
-    const context = await open()
+    const context = await openStore()
     const vector = Float32Array.from({ length: DIMS }, () => Number.NaN)
     expect(() => saveVectors(context, MODEL, DIMS, [{ hash: "z", vector }])).toThrow(/finite values/)
   })
 
   it("ranks zero vectors (a text the model knows nothing of) as the scan does", async () => {
-    const context = await open()
+    const context = await openStore()
     const account = crowd(context, [
       ...Array.from({ length: 150 }, () => ({ hidden: false, vector: () => new Float32Array(DIMS) })),
       ...Array.from({ length: 300 }, () => ({ hidden: false, vector: unit })),
@@ -507,9 +580,10 @@ describe("vectors the index ranks as the scan does", () => {
     }
   })
 
+  // Below int8's resolution these vectors are one point to an int8 index; a float one must still rank them exactly.
   for (const noise of [1e-5, 1e-6, 1e-7])
-    it(`**answers as the scan does among near-identical vectors** (noise ${noise})`, async () => {
-      const context = await open()
+    it(`**a float index answers as the scan does among near-identical vectors** (noise ${noise})`, async () => {
+      const context = await openStore()
       const base = unit()
       const account = crowd(
         context,
@@ -518,6 +592,7 @@ describe("vectors the index ranks as the scan does", () => {
           vector: () => base.map((value) => value + next() * noise),
         })),
       )
+      asFloat(context)
       for (const limit of [1, 5, 20, 50, 99, 100, 101, 200]) {
         const { indexed, scanned } = bothWays(context, () =>
           nearestMessages(context, account, { model: MODEL, limit, query: base }),

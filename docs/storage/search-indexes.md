@@ -236,31 +236,40 @@ EmbeddingGemma does better.
 conversation's best chunk by **cosine** — how close two vectors point, from −1 to 1; vectors are stored at length
 one, so it is a plain dot product.
 
-**The vector index** (store version 34, `src/store/sqlite/vector-index.ts`). Each embedding model has a sqlite-vec
-`vec0` table in the store, `vector_index_<id>` (listed in `vector_indexes`): one row per chunk with a vector of that
-model, rowid `chunks.id`, the chunk's hash beside it. `kind` (the chunk's type) and `account` are partition keys,
-`chat` and `occurred_at` metadata, so a KNN query filters on them before it ranks — exactly, since sqlite-vec 0.1.9
-compares every vector in the partition (no approximation). Triggers on every column the index derives a row from —
+**The vector index** (store version 34, int8 since 95, `src/store/sqlite/vector-index.ts`). Each embedding model has a
+sqlite-vec `vec0` table in the store, `vector_index_int8_<id>` (listed in `vector_indexes`): one row per chunk with a
+vector of that model, rowid `chunks.id`, the chunk's hash beside it. It keeps one signed byte per dimension,
+`vec_quantize_int8(vector, 'unit')`, a quarter of the float vector; the full vectors stay in `embeddings`. `kind` (the
+chunk's type) and `account` are partition keys, `chat` and `occurred_at` metadata, so a KNN query filters on them
+before it ranks; sqlite-vec 0.1.9 compares every vector in the partition, by the rounded values. Triggers on every column the index derives a row from —
 `chunks`, `embeddings`, `messages` (chat, send time), `attachments` (which message), `conversations` (which chat) and
 `chats` (which account) — pass each changed chunk through `vector_index_redo`, and each model's trigger re-derives that chunk's row, in the same
 transaction as the write — whoever writes, including the schema's own delete triggers. A changed vector names its
 model there (store version 91), so only that model's index redoes the row; any other change names none and reaches
-every model's index. A store that held vectors
-before version 34 is filled on its first writable open, in short batches; until a model's index is `ready` its
-searches scan.
+every model's index. A model's index is filled on writable opens, in short batches for about 2 s each, from where the
+last one stopped (`building` holds the last hash); until it is full its searches scan. A store from before version 95
+keeps searching its float index, `vector_index_<id>`, while the int8 one fills, and then empties it. The float table
+stays, empty: builds before 95 read it in `store check`. `ready` 2 tells them the int8 index is not theirs, so they
+scan, and the int8 triggers act only while their row is int8 or filling, so a table such a build orphaned (its
+`store recover`, its model drop) stands still until the next newer open drops it.
 
-A search takes the nearest candidates from the index, runs the scan's own SQL on just those (hidden chats, deleted
-messages, old builds, the hash, so a reused chunk id is never taken for the old chunk), scores them with the same
-dot product, and asks vec0 for more (up to its limit of 4,096) until enough survive. When even 4,096 leave too few,
+A search takes the nearest 200 candidates (or four times its limit) from the index, runs the scan's own SQL on just
+those (hidden chats, deleted messages, old builds, the hash, so a reused chunk id is never taken for the old chunk),
+scores them by the full vectors with the same dot product, and asks vec0 for more (up to its limit of 4,096) only
+while too few survive, or while a text a result shares crosses the last candidate. 200 kept recall@10 at 1.000 on
+438,892 real message vectors (cli-testing `performance/search/ann-in-sqlite`); the answer is the best of the
+candidates, not a proof. When even 4,096 leave too few,
 or a filter the index cannot express is set (a person, a project, a scope, a list of conversations), the search
 scans: SQLite reads 5,000 rows at a time in the chunks' key order, and JavaScript does the arithmetic
 (`nearestChunks`, `src/store/sqlite/vectors.ts`). Messages (`nearestMessages`) and images (`nearestImages`) search
-the same way. Mail, notes, meeting transcripts and document pictures still scan. `store check` compares each ready
-index's rows, whole, with the rows its sources give now, both ways.
+the same way, and so do mail, notes and documents, content posts, tracker items and CRM activities; meeting
+transcripts and document pictures still scan. `store check` compares each ready index's rows, whole, with the rows
+its sources give now, both ways.
 
 Vectors are stored at length one (`saveVectors` scales them), so the index's cosine and the scan's dot product rank
-alike; vec0 measures in float32, so a result counts as settled only when it is nearer than the last candidate by more
-than 1e-5.
+alike, and no value is past the `unit` scale's ±1. A float index (only while its int8 twin fills) measures the true
+cosine in float32, so there a result counts as settled only when it is nearer than the last candidate by more than
+1e-5.
 
 Every store connection loads the extension (`src/store/vector-extension.ts`); without it the store does not open.
 
