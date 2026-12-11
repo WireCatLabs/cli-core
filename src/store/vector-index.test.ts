@@ -146,15 +146,15 @@ const knnQueries = (context: StoreContext) => {
  * Every search both ways: the index, then the scan the index is measured against. Neither a float index whose `ready`
  * is 0 nor an int8 one still `building` is searched.
  */
-const bothWays = <T>(context: StoreContext, search: () => T): { indexed: T; scanned: T } => {
+const bothWays = async <T>(context: StoreContext, search: () => Promise<T>): Promise<{ indexed: T; scanned: T }> => {
   const { database } = context
   const asked = knnQueries(context)
-  const indexed = search()
+  const indexed = await search()
   expect(asked(), "the index answered").toBeGreaterThan(0)
   const rows = database.prepare("SELECT id, ready, building FROM vector_indexes").all()
   database.prepare("UPDATE vector_indexes SET ready = 0, building = ''").run()
   const scanning = knnQueries(context)
-  const scanned = search()
+  const scanned = await search()
   expect(scanning(), "the scan answered").toBe(0)
   for (const { id, ready, building } of rows)
     database
@@ -178,7 +178,7 @@ const asFloat = (context: StoreContext) => {
 
 const searches = (context: StoreContext, account: number, chat: number) => {
   const query = unit()
-  const cases: [string, () => unknown][] = [
+  const cases: [string, () => Promise<unknown>][] = [
     ["messages", () => nearestMessages(context, account, { model: MODEL, limit: 20, query })],
     ["messages of one chat", () => nearestMessages(context, account, { model: MODEL, limit: 5, query, chatKey: chat })],
     [
@@ -207,7 +207,7 @@ describe.each(["int8", "float"])("the vector index, %s", (format) => {
   it("**answers exactly what the scan answers**, across hidden chats, deleted messages and old builds", async () => {
     const { context, accounts, chats } = await open()
     for (const [name, search] of searches(context, accounts[0] as number, chats[1] as number)) {
-      const { indexed, scanned } = bothWays(context, search)
+      const { indexed, scanned } = await bothWays(context, search)
       expect(indexed, name).toEqual(scanned)
       expect((indexed as unknown[]).length, name).toBeGreaterThan(0)
     }
@@ -255,7 +255,7 @@ describe.each(["int8", "float"])("the vector index, %s", (format) => {
     run("UPDATE messages SET deleted_at = 9 WHERE id = ?", messages[8] as number)
     run("DELETE FROM chunks WHERE chunkable_type = 'message' AND chunkable_id = ?", messages[15] as number)
     for (const [name, search] of searches(context, accounts[0] as number, chats[1] as number)) {
-      const { indexed, scanned } = bothWays(context, search)
+      const { indexed, scanned } = await bothWays(context, search)
       expect(indexed, name).toEqual(scanned)
     }
     for (const { indexed, expected } of vectorIndexCounts(database)) expect(indexed).toBe(expected)
@@ -271,7 +271,7 @@ describe.each(["int8", "float"])("the vector index, %s", (format) => {
     expect(vectorIndexOf(context.database, MODEL)?.format).toBe("int8")
     expect(counts?.indexed).toBe(counts?.expected)
     const query = unit()
-    const { indexed, scanned } = bothWays(context, () =>
+    const { indexed, scanned } = await bothWays(context, () =>
       nearestMessages(context, accounts[0] as number, { model: MODEL, limit: 20, query }),
     )
     expect(indexed).toEqual(scanned)
@@ -333,7 +333,7 @@ describe("the vector index at its edges", () => {
       ...Array.from({ length: 300 }, () => ({ hidden: false, vector: () => query, hash: "same" })),
       ...Array.from({ length: 200 }, () => ({ hidden: false, vector: unit })),
     ])
-    const { indexed, scanned } = bothWays(context, () =>
+    const { indexed, scanned } = await bothWays(context, () =>
       nearestMessages(context, account, { model: MODEL, limit: 20, query }),
     )
     expect(indexed).toEqual(scanned)
@@ -347,9 +347,11 @@ describe("the vector index at its edges", () => {
       ...Array.from({ length: 100 }, () => ({ hidden: false, vector: unit })),
     ])
     const asked = knnQueries(context)
-    const indexed = nearestMessages(context, account, { model: MODEL, limit: 20, query })
+    const indexed = await nearestMessages(context, account, { model: MODEL, limit: 20, query })
     expect(asked()).toBe(2)
-    const { scanned } = bothWays(context, () => nearestMessages(context, account, { model: MODEL, limit: 20, query }))
+    const { scanned } = await bothWays(context, () =>
+      nearestMessages(context, account, { model: MODEL, limit: 20, query }),
+    )
     expect(indexed).toEqual(scanned)
   })
 
@@ -361,9 +363,11 @@ describe("the vector index at its edges", () => {
     ])
     asFloat(context)
     const asked = knnQueries(context)
-    const indexed = nearestMessages(context, account, { model: MODEL, limit: 20, query })
+    const indexed = await nearestMessages(context, account, { model: MODEL, limit: 20, query })
     expect(asked()).toBe(2)
-    const { scanned } = bothWays(context, () => nearestMessages(context, account, { model: MODEL, limit: 20, query }))
+    const { scanned } = await bothWays(context, () =>
+      nearestMessages(context, account, { model: MODEL, limit: 20, query }),
+    )
     expect(indexed).toEqual(scanned)
   })
 
@@ -376,10 +380,12 @@ describe("the vector index at its edges", () => {
       ])
       if (format === "float") asFloat(context)
       const asked = knnQueries(context)
-      const indexed = nearestMessages(context, account, { model: MODEL, limit: 20, query })
+      const indexed = await nearestMessages(context, account, { model: MODEL, limit: 20, query })
       // k = 200 (int8) or 100 (float), × 4 twice, then vec0's most, 4,096.
       expect(asked()).toBe(4)
-      const { scanned } = bothWays(context, () => nearestMessages(context, account, { model: MODEL, limit: 20, query }))
+      const { scanned } = await bothWays(context, () =>
+        nearestMessages(context, account, { model: MODEL, limit: 20, query }),
+      )
       expect(indexed).toEqual(scanned)
       expect(indexed).toHaveLength(20)
     })
@@ -480,7 +486,7 @@ describe("the vector index follows the rows it derives from", () => {
         "UPDATE OR IGNORE attachments SET attachable_id = ? WHERE attachable_type = 'message' AND attachable_id = ?",
       )
       .run(keptMessage, goneMessage)
-    const { indexed, scanned } = bothWays(context, () =>
+    const { indexed, scanned } = await bothWays(context, () =>
       nearestImages(context, first, { model: MODEL, limit: 5, query: axis, chatKey: kept }),
     )
     expect(indexed).toEqual(scanned)
@@ -512,7 +518,7 @@ describe("the vector index follows the rows it derives from", () => {
   it("finds a conversation moved to another chat", async () => {
     const { context, first, kept, conversation: id } = await conversation()
     context.database.prepare("UPDATE conversations SET chat_id = ? WHERE id = ?").run(kept, id)
-    const { indexed, scanned } = bothWays(context, () =>
+    const { indexed, scanned } = await bothWays(context, () =>
       nearestChunks(context, first, { model: MODEL, limit: 5, query: axis, chatKey: kept }),
     )
     expect(indexed).toEqual(scanned)
@@ -523,7 +529,7 @@ describe("the vector index follows the rows it derives from", () => {
   it("finds a conversation whose chat moved to another account", async () => {
     const { context, second, gone } = await conversation()
     context.database.prepare("UPDATE chats SET account_id = ? WHERE id = ?").run(second, gone)
-    const { indexed, scanned } = bothWays(context, () =>
+    const { indexed, scanned } = await bothWays(context, () =>
       nearestChunks(context, second, { model: MODEL, limit: 5, query: axis }),
     )
     expect(indexed).toEqual(scanned)
@@ -553,7 +559,7 @@ describe("vectors the index ranks as the scan does", () => {
       ?.vector as Uint8Array
     const vector = new Float32Array(stored.buffer, stored.byteOffset, DIMS)
     expect(Math.hypot(...vector)).toBeCloseTo(1, 6)
-    const { indexed, scanned } = bothWays(context, () =>
+    const { indexed, scanned } = await bothWays(context, () =>
       nearestMessages(context, account, { model: MODEL, limit: 5, query: axis }),
     )
     expect(indexed).toEqual(scanned)
@@ -573,7 +579,7 @@ describe("vectors the index ranks as the scan does", () => {
     ])
     for (const limit of [5, 200, 400]) {
       const query = unit()
-      const { indexed, scanned } = bothWays(context, () =>
+      const { indexed, scanned } = await bothWays(context, () =>
         nearestMessages(context, account, { model: MODEL, limit, query }),
       )
       expect(indexed, `limit ${limit}`).toEqual(scanned)
@@ -594,7 +600,7 @@ describe("vectors the index ranks as the scan does", () => {
       )
       asFloat(context)
       for (const limit of [1, 5, 20, 50, 99, 100, 101, 200]) {
-        const { indexed, scanned } = bothWays(context, () =>
+        const { indexed, scanned } = await bothWays(context, () =>
           nearestMessages(context, account, { model: MODEL, limit, query: base }),
         )
         expect(indexed, `limit ${limit}`).toEqual(scanned)

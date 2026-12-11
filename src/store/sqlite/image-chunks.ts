@@ -1,7 +1,8 @@
 import { type SQL, sql } from "./drizzle/core.js"
 import { dropGoneChunks } from "./gone-chunks.js"
 import type { StoreContext } from "./open.js"
-import { dropUnusedVectors, searchIndex } from "./vector-index.js"
+import { dropUnusedVectors } from "./vector-index.js"
+import { searchVectors } from "./vector-search.js"
 import { dot } from "./vectors.js"
 
 const IS_IMAGE = sql`(a.kind = 'photo' OR a.mime LIKE 'image/%')`
@@ -180,7 +181,7 @@ const imageRows = (
  * The images of the account nearest to `query` by the vector of `model`, best first. Position 0 of an image is
  * its context text, position 1 its picture (`PICTURE_POSITION`): a model's vectors only ever sit at one.
  */
-export const nearestImages = (
+export const nearestImages = async (
   context: StoreContext,
   accountPk: number,
   {
@@ -191,7 +192,7 @@ export const nearestImages = (
     query,
     position = 0,
   }: { chatKey?: number; model: string; since?: number; limit: number; query: Float32Array; position?: number },
-): NearestImage[] => {
+): Promise<NearestImage[]> => {
   const filter: ImageFilter = {
     model,
     position,
@@ -206,7 +207,7 @@ export const nearestImages = (
   })
   // Stable, so equal scores keep the scan's order, by chunk id.
   const best = (found: (NearestImage & { id: number })[]) => found.sort((a, b) => b.score - a.score).slice(0, limit)
-  const indexed = searchIndex(
+  const indexed = await searchVectors(
     context.database,
     model,
     {

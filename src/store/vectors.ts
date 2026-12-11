@@ -184,7 +184,7 @@ export const accountVectorsOver = (context: StoreContext, mail: () => MailStore)
       if (accountPk === undefined) return []
       const chatKey = chatId === undefined ? undefined : chatKeyOf(key, chatId)
       if (chatId !== undefined && chatKey === undefined) return []
-      const nearest = imageChunks.nearestImages(context, accountPk, {
+      const nearest = await imageChunks.nearestImages(context, accountPk, {
         ...(chatKey === undefined ? {} : { chatKey }),
         ...(since === undefined ? {} : { since: Date.parse(since) }),
         model,
@@ -385,7 +385,7 @@ export const accountVectorsOver = (context: StoreContext, mail: () => MailStore)
             }))
           : []
       if (chatId !== undefined && chatKey === undefined) return mailHits()
-      const nearest = vectors.nearestChunks(context, accountPk, {
+      const nearest = await vectors.nearestChunks(context, accountPk, {
         ...(chatKey === undefined ? {} : { chatKey }),
         ...(since === undefined ? {} : { since: Date.parse(since) }),
         ...(exclude === undefined ? {} : { exclude: Number(exclude) }),

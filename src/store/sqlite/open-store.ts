@@ -4,11 +4,13 @@ import { CliError } from "@wirecat/cli-base"
 import { sqliteCode } from "../../errors/failures.js"
 import { DEFAULT_DECISION_POLICY, type DecisionPolicy } from "../decisions.js"
 import { noteShmWithoutWal, watchJournal } from "../journal.js"
+import { attachLance } from "../lance/lance-vectors.js"
 import { refuseDamagedStore } from "../marks.js"
 import { MIGRATIONS, type Migration, migrate } from "../migrations.js"
 import { storeCapable } from "../open.js"
 import { refuseOwnerStoreInTests, storePath } from "../path.js"
 import { sharedConfigPath } from "../shared-config.js"
+import { lanceUnsupported, vectorBackendOrDefault } from "../vector-backend.js"
 import { backfillNormalized, pendingNormalization } from "./backfill.js"
 import { maskStoredBotTokens } from "./bot-tokens.js"
 import { fillFiles } from "./files.js"
@@ -28,6 +30,7 @@ import { ensureStoreId } from "./system-events.js"
 import { fillFoundTaskTitles } from "./task-titles.js"
 import { purgeTestAccounts } from "./test-accounts.js"
 import { fillVectorIndexes } from "./vector-index.js"
+import { keepJournal } from "./vector-journal.js"
 
 export interface StoreOptions {
   /**
@@ -191,6 +194,10 @@ export const openStoreContext = async (
           ),
       })
     }
+    const lance =
+      vectorBackendOrDefault(sharedConfigPath(file, env ?? process.env)) === "lancedb" && !lanceUnsupported()
+    if (!readOnly) keepJournal(database, lance, now())
+    if (lance) attachLance(database, { store: file, ...(env ? { env } : {}), warn })
     loadProviders(database)
     return {
       ...opened,

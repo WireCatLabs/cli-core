@@ -1061,7 +1061,7 @@ export const mailStoreOver = (
   },
   async nearest(model, query, { accountId, limit, threadExternalId, since }) {
     drainEmailIndex(database, stemmerFor)
-    const best = nearestMailPieces(database, model, query, { accountId, threadExternalId, since }, limit * 2)
+    const best = await nearestMailPieces(database, model, query, { accountId, threadExternalId, since }, limit * 2)
     const threads = new Map<number, Chunk[]>()
     const emails = new Map<number, number>()
     for (const [key, score] of best) {

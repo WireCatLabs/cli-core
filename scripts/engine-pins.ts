@@ -4,7 +4,7 @@
  * registry's and each tarball is downloaded once to check it and learn its size. Run it after any bump of an engine's
  * package (the engines test fails until then):
  *
- *   node scripts/engine-pins.ts
+ *   node scripts/engine-pins.ts [engine ...]
  */
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
@@ -22,6 +22,7 @@ export const ENGINE_ROOTS = [
   "unpdf",
   "@resvg/resvg-js",
   "node-llama-cpp",
+  "@lancedb/lancedb",
 ]
 
 /**
@@ -60,7 +61,15 @@ const sizeOf = async (name: string, url: string, integrity: string): Promise<num
 
 const lock = readFileSync(join(root, "pnpm-lock.yaml"), "utf8")
 const engines: Record<string, unknown> = {}
+// Engines named on the command line are read again; the others keep their pins, so one bump downloads one engine.
+const only = process.argv.slice(2)
+const { ENGINE_PINS } = only.length > 0 ? await import("../src/engines/pins.ts") : { ENGINE_PINS: {} }
 for (const engine of ENGINE_ROOTS) {
+  const kept = (ENGINE_PINS as Record<string, unknown>)[engine]
+  if (only.length > 0 && !only.includes(engine) && kept) {
+    engines[engine] = kept
+    continue
+  }
   const packages = []
   for (const locked of lockedClosure(lock, engine)) {
     const manifest = await manifestOf(locked.name, locked.version)

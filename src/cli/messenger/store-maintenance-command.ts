@@ -580,7 +580,7 @@ export const migrateCommand = (owner: StoreOwner): Command =>
       })
       // Every other index a search reads, and the typo vocabulary of every source.
       const store = await openStore({ path, command: owner.app.command, version: owner.app.version })
-      const { done: _, ...upkeep } = await store.searchIndex.upkeep().finally(() => store.close())
+      const { done: _, ...upkeep } = await store.searchIndex.upkeep({ vectors: true }).finally(() => store.close())
       result(this, { ...answer, upkeep })
     })
 

@@ -15,6 +15,7 @@ import { Command } from "commander"
 import * as v from "valibot"
 import { describe, expect, it } from "vitest"
 import { openCache, ownerLanguages } from "../store/index.js"
+import { lanceUnsupported } from "../store/vector-backend.js"
 import { commandsCommand } from "./commands-command.js"
 import { configCommand } from "./config-command.js"
 import { changesAuthorityAt } from "./effects.js"
@@ -234,6 +235,52 @@ describe("config", () => {
 
     expect((await call({}, "unset", "long_command_timeout")).code).toBe(0)
     expect(readLongTimeout(env)).toBeUndefined()
+  })
+
+  it("**vector_backend is shared and the owner's**: sqlite or lancedb, refused where LanceDB has no build", async () => {
+    const tool = { ...app, messenger: false }
+    const own = settingsFor(tool)
+    const root = mkdtempSync(join(tmpdir(), "config-"))
+    const env = {
+      CHAT_CONFIG_DIR: join(root, "config"),
+      CHAT_STATE_DIR: join(root, "state"),
+      MESSAGING_STORE: join(root, "w.db"),
+    }
+    const call = async (extra: NodeJS.ProcessEnv, ...argv: string[]) => {
+      const streams = captureStreams()
+      const code = await run(
+        ["work", "config", ...argv, "--json"],
+        { app: tool, commands: () => [configCommand(tool, own)] },
+        { streams, tty: false, env: { ...env, ...extra } },
+      )
+      return { code, item: streams.stdout[0] ? JSON.parse(streams.stdout[0]).item : undefined, stderr: streams.stderr }
+    }
+    const row = async () =>
+      ((await call({}, "show")).item.store_settings as { setting: string }[]).find(
+        (one) => one.setting === "vector_backend",
+      )
+    const saved = () => JSON.parse(readFileSync(join(root, "config.json"), "utf8")).vector_backend
+
+    expect(await row()).toMatchObject({ value: "sqlite", from: "default", scope: "shared" })
+    const set = await call({}, "set", "vector_backend", "sqlite")
+    expect(set.code, set.stderr.join("\n")).toBe(0)
+    expect(set.item).toMatchObject({ scope: "shared", setting: "vector_backend", value: "sqlite", models: [] })
+    expect(saved()).toBe("sqlite")
+    expect(await row()).toMatchObject({ value: "sqlite", from: "shared config" })
+    expect((await call({}, "set", "vector_backend", "faiss")).code).toBe(2)
+    expect((await call({ AI_AGENT: "hermes-agent" }, "set", "vector_backend", "lancedb")).code).not.toBe(0)
+    expect(saved()).toBe("sqlite")
+    expect((await call({}, "unset", "vector_backend")).code).toBe(0)
+    expect(saved()).toBeUndefined()
+
+    expect(lanceUnsupported({ platform: "darwin", arch: "x64" })).toMatch(/no build for darwin-x64/)
+    for (const target of [
+      { platform: "darwin", arch: "arm64" },
+      { platform: "linux", arch: "x64", libc: "glibc" as const },
+      { platform: "linux", arch: "arm64", libc: "musl" as const },
+      { platform: "win32", arch: "x64" },
+    ])
+      expect(lanceUnsupported(target)).toBeUndefined()
   })
 
   it("**saves a setting, shows where it came from, and removes it again** — a messenger's own included", async () => {

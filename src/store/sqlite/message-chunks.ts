@@ -1,7 +1,8 @@
 import { sql } from "./drizzle/core.js"
 import { dropGoneChunks } from "./gone-chunks.js"
 import type { StoreContext } from "./open.js"
-import { dropUnusedVectors, searchIndex } from "./vector-index.js"
+import { dropUnusedVectors } from "./vector-index.js"
+import { searchVectors } from "./vector-search.js"
 import { dot } from "./vectors.js"
 
 /** A live message with text, where it was said and by whom, and the chunk and vector it already has, if any. */
@@ -181,11 +182,11 @@ export const scoreMessages = (
     .sort((a, b) => b.score - a.score)
 
 /** The account's live messages nearest to `query` by their vector of `model`, best first. */
-export const nearestMessages = (
+export const nearestMessages = async (
   context: StoreContext,
   accountPk: number,
   { limit, query, ...filter }: MessageFilter & { limit: number; query: Float32Array },
-): NearestMessage[] => {
+): Promise<NearestMessage[]> => {
   const score = (row: { id: number; chatId: string; messageId: string; vector: Uint8Array }) => ({
     id: row.id,
     chatId: row.chatId,
@@ -194,7 +195,7 @@ export const nearestMessages = (
   })
   // Stable, so equal scores keep the scan's order, by chunk id.
   const best = (found: (NearestMessage & { id: number })[]) => found.sort((a, b) => b.score - a.score).slice(0, limit)
-  const indexed = searchIndex(
+  const indexed = await searchVectors(
     context.database,
     filter.model,
     {

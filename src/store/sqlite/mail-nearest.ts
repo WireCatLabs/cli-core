@@ -1,6 +1,6 @@
 import type { CacheDatabase } from "../driver.js"
 import { MAIL_PIECES } from "./email-index.js"
-import { searchIndex } from "./vector-index.js"
+import { searchVectors } from "./vector-search.js"
 import { dot } from "./vectors.js"
 
 interface MailPieceFilter {
@@ -51,7 +51,7 @@ const scannedMailPieces = (database: CacheDatabase, model: string, query: Float3
  * The best `depth` pieces of each kind by the model's vector index, or `undefined` when the index cannot answer and
  * the caller scans. Reading every mail vector of a large mailbox took most of a `search all`.
  */
-const indexedMailPieces = (
+const indexedMailPieces = async (
   database: CacheDatabase,
   model: string,
   query: Float32Array,
@@ -61,7 +61,7 @@ const indexedMailPieces = (
   const candidates = database.prepare(`${MAIL_PIECE_ROWS} AND p.id IN (SELECT value FROM json_each(?)) ORDER BY p.id`)
   const merged = new Map<string, { score: number }>()
   for (const kind of ["email_thread", "attachment", "email_enrichment"]) {
-    const found = searchIndex(
+    const found = await searchVectors(
       database,
       model,
       { kind, account: filter.accountId, ...(filter.since === undefined ? {} : { since: filter.since }) },
@@ -93,12 +93,13 @@ const indexedMailPieces = (
  * Each mail piece of the account (a thread's piece or an email's attachment) by its best score against `query`, best
  * first. Without a thread the index gives the best `depth` of each kind; a thread, or an index not ready, scans.
  */
-export const nearestMailPieces = (
+export const nearestMailPieces = async (
   database: CacheDatabase,
   model: string,
   query: Float32Array,
   filter: MailPieceFilter,
   depth: number,
-): (readonly [string, number])[] =>
-  (filter.threadExternalId === undefined ? indexedMailPieces(database, model, query, filter, depth) : undefined) ??
-  scannedMailPieces(database, model, query, filter)
+): Promise<(readonly [string, number])[]> =>
+  (filter.threadExternalId === undefined
+    ? await indexedMailPieces(database, model, query, filter, depth)
+    : undefined) ?? scannedMailPieces(database, model, query, filter)

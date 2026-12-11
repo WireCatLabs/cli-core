@@ -34,6 +34,11 @@ const source = (model: string, dims: number, format: Format) => `SELECT k.id, k.
   FROM chunks k JOIN embeddings v ON v.model = ${literal(model)} AND v.content_hash = k.content_hash
     AND length(v.vector) = ${dims * 4}`
 
+/** `source`'s rows by name, with the full float vectors, narrowed by `where` on `k` (chunks) and `v` (embeddings). */
+export const indexRowsSql = (model: string, dims: number, where: string): string =>
+  `WITH s(id, kind, account, chat, occurred_at, vector, hash) AS (${source(model, dims, "float")} ${where})
+    SELECT * FROM s`
+
 /**
  * sqlite-vec's `unit` scale maps -1…1 to -128…127 and clips beyond. Every stored vector has length one (below), so
  * no value of any model's vector is past 1. Not `vec_normalize` here: it turns a zero vector into NaN, which the
@@ -349,7 +354,21 @@ export interface IndexFilter {
 const NEAR_TIE = 1e-5
 
 /** vec0 refuses a k above this. */
-const MAX_K = 4_096
+export const MAX_K = 4_096
+
+/**
+ * Whether an index that ranks approximately (int8, LanceDB's PQ) has given enough: `limit` survivors, unless a text
+ * shared by one of them and the last candidate is cut at the edge, where the scan's order would pick among its copies.
+ * One more step at most (`grown`): an ad posted word for word in hundreds of chats only changes which copies show.
+ */
+export const roundedEnough = (candidates: Candidate[], best: number[], limit: number, grown: boolean): boolean => {
+  const edge = candidates.at(-1)?.hash
+  const hashOf = new Map(candidates.map((candidate) => [candidate.id, candidate.hash]))
+  return best.length >= limit && (grown || !best.some((id) => hashOf.get(id) === edge))
+}
+
+/** The first number of candidates an approximate index is asked for. */
+export const firstDepth = (limit: number): number => Math.min(MAX_K, Math.max(RESCORE_DEPTH, limit * 4))
 
 /**
  * How many candidates an int8 index gives `survivors` to score by the full vectors, at the least. On 438,892 real
@@ -424,11 +443,7 @@ export const searchIndex = <T>(
     const { results, best } = survivors(candidates)
     if (candidates.length < k) return results
     if (int8) {
-      const edge = candidates.at(-1)?.hash
-      const hashOf = new Map(candidates.map((candidate) => [candidate.id, candidate.hash]))
-      // A text many chunks share has one vector: cut at the last candidate, the scan's order would pick among them.
-      // One more step at most: an ad posted word for word in hundreds of chats only changes which copies show.
-      if (best.length >= limit && (k > first || !best.some((id) => hashOf.get(id) === edge))) return results
+      if (roundedEnough(candidates, best, limit, k > first)) return results
     } else {
       const edge = candidates.at(-1)?.distance ?? null
       const distance = new Map(candidates.map((candidate) => [candidate.id, candidate.distance]))

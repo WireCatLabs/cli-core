@@ -3,7 +3,8 @@ import { isQueryOnly } from "../driver.js"
 import { type SQL, sql } from "./drizzle/core.js"
 import type { StoreContext } from "./open.js"
 import { isBusy, rollBack } from "./transaction.js"
-import { ensureVectorIndex, searchIndex, unitVector } from "./vector-index.js"
+import { ensureVectorIndex, unitVector } from "./vector-index.js"
+import { searchVectors } from "./vector-search.js"
 
 /** A chunk of the chat's current build: its hash, and the messages its text is cut from. */
 export interface ChunkToEmbed {
@@ -267,7 +268,7 @@ export const dot = (query: Float32Array, blob: Uint8Array): number => {
  * The conversations of the current builds in scope nearest to `query`, best first: each scored by its
  * best chunk. Vectors are unit length, so the dot product is the cosine (phase 5 E3).
  */
-export const nearestChunks = (
+export const nearestChunks = async (
   context: StoreContext,
   accountPk: number,
   filter: {
@@ -284,7 +285,7 @@ export const nearestChunks = (
     personId?: number
     fromOwner?: boolean
   },
-): NearestChunk[] => {
+): Promise<NearestChunk[]> => {
   const { orm } = context
   const { chatKey, model, since, limit, query, exclude, conversations, scope, projectId, before, personId, fromOwner } =
     filter
@@ -354,7 +355,7 @@ export const nearestChunks = (
     !fromOwner
   const indexed =
     indexable &&
-    searchIndex(
+    (await searchVectors(
       context.database,
       model,
       {
@@ -374,7 +375,7 @@ export const nearestChunks = (
         return { results, best: results.map(({ id }) => id) }
       },
       chatKey === undefined,
-    )
+    ))
   if (indexed) return plain(indexed)
   if (fromOwner) {
     // The owner's chunks are few: find them by the owner's messages, then score only those. The owner's own identity

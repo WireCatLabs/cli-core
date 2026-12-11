@@ -3,7 +3,8 @@ import { type CacheDatabase, isQueryOnly } from "../driver.js"
 import { dropGoneChunks } from "./gone-chunks.js"
 import { noteIndexText } from "./index-text.js"
 import { backfillByBytes, write } from "./transaction.js"
-import { dropUnusedVectors, searchIndex } from "./vector-index.js"
+import { dropUnusedVectors } from "./vector-index.js"
+import { searchVectors } from "./vector-search.js"
 import { dot } from "./vectors.js"
 
 /** `chunks.chunkable_type` of an issue's, a project's or a comment's pieces; `chunkable_id` is `tracker_items.id`. */
@@ -313,12 +314,12 @@ const ranked = (best: Map<number, Best>, limit: number) =>
  * The account's live items nearest to `query` by their best chunk's vector of `model`, archived ones too: by the
  * model's vector index, or by a scan of the account's chunks while it has none.
  */
-export const nearestTrackerItems = (
+export const nearestTrackerItems = async (
   database: CacheDatabase,
   model: string,
   query: Float32Array,
   { accountId, limit }: { accountId: number; limit: number },
-): { owner: number; score: number }[] => {
+): Promise<{ owner: number; score: number }[]> => {
   const columns = `k.id, k.chunkable_id AS owner, k.content_hash AS hash, v.vector
     FROM chunks k JOIN embeddings v ON v.model = ? AND v.content_hash = k.content_hash
     WHERE ${LIVE} AND k.account_id = ?`
@@ -329,14 +330,21 @@ export const nearestTrackerItems = (
       best.set(owner, { owner, chunk: Number(row.id), score })
   }
   const candidates = database.prepare(`SELECT ${columns} AND k.id IN (SELECT value FROM json_each(?)) ORDER BY k.id`)
-  const indexed = searchIndex(database, model, { kind: TRACKER_CHUNK, account: accountId }, query, limit, (near) => {
-    const hashes = new Map(near.map(({ id, hash }) => [id, hash]))
-    const best = new Map<number, Best>()
-    for (const row of candidates.all(model, accountId, JSON.stringify([...hashes.keys()])))
-      if (hashes.get(Number(row.id)) === row.hash) keep(best, row)
-    const results = ranked(best, limit)
-    return { results, best: results.map(({ chunk }) => chunk) }
-  })
+  const indexed = await searchVectors(
+    database,
+    model,
+    { kind: TRACKER_CHUNK, account: accountId },
+    query,
+    limit,
+    (near) => {
+      const hashes = new Map(near.map(({ id, hash }) => [id, hash]))
+      const best = new Map<number, Best>()
+      for (const row of candidates.all(model, accountId, JSON.stringify([...hashes.keys()])))
+        if (hashes.get(Number(row.id)) === row.hash) keep(best, row)
+      const results = ranked(best, limit)
+      return { results, best: results.map(({ chunk }) => chunk) }
+    },
+  )
   const plain = (found: Best[]) => found.map(({ owner, score }) => ({ owner, score }))
   if (indexed) return plain(indexed)
   const page = database.prepare(`SELECT ${columns} AND k.id > ? ORDER BY k.id LIMIT ?`)

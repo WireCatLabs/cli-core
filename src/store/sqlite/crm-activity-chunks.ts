@@ -9,7 +9,8 @@ import { dropGoneChunks } from "./gone-chunks.js"
 import { noteIndexText } from "./index-text.js"
 import type { StoreContext } from "./open.js"
 import { backfillByBytes, write } from "./transaction.js"
-import { dropUnusedVectors, searchIndex } from "./vector-index.js"
+import { dropUnusedVectors } from "./vector-index.js"
+import { searchVectors } from "./vector-search.js"
 import { dot } from "./vectors.js"
 
 /** The `records.type` of a CRM activity or task. */
@@ -269,7 +270,7 @@ const ranked = (best: Map<number, Best>, limit: number) =>
  * a hidden deal, is never found, and a hidden deal is never named. By the model's vector index, or by a scan of the
  * account's chunks while it has none.
  */
-export const nearestCrmActivities = (
+export const nearestCrmActivities = async (
   database: CacheDatabase,
   model: string,
   query: Float32Array,
@@ -286,7 +287,7 @@ export const nearestCrmActivities = (
     kinds?: readonly DealKind[]
     viewers?: readonly CopyViewer[]
   },
-): CrmActivityNearest[] => {
+): Promise<CrmActivityNearest[]> => {
   const rules = viewers
     .filter((one) => one.account.provider === account.provider && one.account.account === account.account)
     .map((one) => viewerSql("d", one))
@@ -323,14 +324,14 @@ export const nearestCrmActivities = (
   }
   const candidates = database.prepare(`SELECT ${columns} AND k.id IN (SELECT value FROM json_each(?)) ORDER BY k.id`)
   const activities =
-    searchIndex(database, model, { kind: CRM_ACTIVITY_CHUNK, account: accountId }, query, limit, (near) => {
+    (await searchVectors(database, model, { kind: CRM_ACTIVITY_CHUNK, account: accountId }, query, limit, (near) => {
       const hashes = new Map(near.map(({ id, hash }) => [id, hash]))
       const best = new Map<number, Best>()
       for (const row of candidates.all(model, accountId, JSON.stringify([...hashes.keys()])))
         if (hashes.get(Number(row.id)) === row.hash) keep(best, row)
       const results = ranked(best, limit)
       return { results, best: results.map(({ chunk }) => chunk) }
-    }) ??
+    })) ??
     (() => {
       const page = database.prepare(`SELECT ${columns} AND k.id > ? ORDER BY k.id LIMIT ?`)
       const best = new Map<number, Best>()
@@ -422,10 +423,11 @@ export const crmActivityChunksOver = (context: StoreContext): CrmActivityChunks 
         model,
         accountsOf(accounts).map(({ id }) => id),
       ),
-    nearest: async (model, query, { limit, accounts, kinds, viewers }) =>
-      accountsOf(accounts)
-        .flatMap(({ id, key }) =>
-          nearestCrmActivities(database, model, query, {
+    nearest: async (model, query, { limit, accounts, kinds, viewers }) => {
+      const found: CrmActivityNearest[][] = []
+      for (const { id, key } of accountsOf(accounts))
+        found.push(
+          await nearestCrmActivities(database, model, query, {
             account: key,
             accountId: id,
             limit,
@@ -433,7 +435,10 @@ export const crmActivityChunksOver = (context: StoreContext): CrmActivityChunks 
             ...(viewers === undefined ? {} : { viewers }),
           }),
         )
+      return found
+        .flat()
         .sort((a, b) => b.score - a.score)
-        .slice(0, limit),
+        .slice(0, limit)
+    },
   }
 }

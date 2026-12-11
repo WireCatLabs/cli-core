@@ -34,7 +34,7 @@ import { respelledQuery } from "./respelled-query.js"
 import { stemmerCache } from "./stems.js"
 import { canonicalTagNamed } from "./tags.js"
 import { read } from "./transaction.js"
-import { searchIndex } from "./vector-index.js"
+import { searchVectors } from "./vector-search.js"
 import { dot } from "./vectors.js"
 import { SOURCE_WORDS } from "./words.js"
 
@@ -749,7 +749,7 @@ export const noteSearchOver = (context: StoreContext): NoteSearch => {
       const ranked = (best: Map<string, Best>) =>
         [...best.entries()].sort(([, a], [, b]) => b.score - a.score || a.first - b.first).slice(0, limit)
 
-      const indexed = (): [string, Best][] | undefined => {
+      const indexed = async (): Promise<[string, Best][] | undefined> => {
         const types = source === undefined ? ["document", "note"] : source === "file" ? ["document"] : ["note"]
         const accounts = database.prepare(
           "SELECT DISTINCT coalesce(account_id, 0) AS account FROM chunks WHERE chunkable_type = ?",
@@ -768,7 +768,7 @@ export const noteSearchOver = (context: StoreContext): NoteSearch => {
         for (const type of types)
           for (const { account } of accounts.all(type)) {
             if (type === "document" && wanted && !wanted.has(Number(account))) continue
-            const found = searchIndex(
+            const found = await searchVectors(
               database,
               model,
               { kind: type, account: Number(account) },
@@ -812,7 +812,7 @@ export const noteSearchOver = (context: StoreContext): NoteSearch => {
         return ranked(best)
       }
 
-      const nearest = indexed() ?? scanned()
+      const nearest = (await indexed()) ?? scanned()
       const notes = notesByKey(
         database,
         nearest.map(([key]) => {

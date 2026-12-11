@@ -87,10 +87,10 @@ const messages = (context: StoreContext, model: string, dims: number, count: num
 }
 
 /** The index's answer, then the scan's: an int8 index still being filled is not searched. */
-const bothWays = <T>(context: StoreContext, search: () => T) => {
-  const indexed = search()
+const bothWays = async <T>(context: StoreContext, search: () => Promise<T>) => {
+  const indexed = await search()
   context.database.prepare("UPDATE vector_indexes SET building = ''").run()
-  const scanned = search()
+  const scanned = await search()
   context.database.prepare("UPDATE vector_indexes SET building = NULL").run()
   return { indexed, scanned }
 }
@@ -121,7 +121,7 @@ describe("the int8 vector index", () => {
       const queries = 15
       for (let n = 0; n < queries; n++) {
         const query = vector()
-        const { indexed, scanned } = bothWays(context, () =>
+        const { indexed, scanned } = await bothWays(context, () =>
           nearestMessages(context, account, { model, limit: 10, query }),
         )
         const exact = new Set(scanned.map(({ messageId }) => messageId))
@@ -141,7 +141,9 @@ describe("the int8 vector index", () => {
     database.prepare("UPDATE messages SET deleted_at = 9 WHERE external_id = 'm8'").run()
     database.prepare("UPDATE chunks SET content_hash = 'h1' WHERE content_hash = 'h9'").run()
     const query = vector()
-    const { indexed, scanned } = bothWays(context, () => nearestMessages(context, account, { model, limit: 20, query }))
+    const { indexed, scanned } = await bothWays(context, () =>
+      nearestMessages(context, account, { model, limit: 20, query }),
+    )
     expect(indexed).toEqual(scanned)
     expect(indexed).toHaveLength(20)
     inStep(context)
@@ -187,14 +189,14 @@ describe("store version 95", () => {
     // A write while it fills reaches both tables.
     database.prepare("DELETE FROM chunks WHERE content_hash = 'h7'").run()
     const query = vector()
-    const before = nearestMessages(context, account, { model, limit: 10, query })
+    const before = await nearestMessages(context, account, { model, limit: 10, query })
     fillVectorIndexes(database, { batch: 500 })
     expect(row()).toEqual({ format: "int8", ready: 2, building: null })
     expect(database.prepare("SELECT count(*) AS n FROM vector_index_1").get()?.n).toBe(0)
     expect(tableNames(context, "vector_index_1_redo")).toEqual([])
     inStep(context)
     expect(vectorIndexCounts(database)[0]?.indexed).toBe(2_999)
-    expect(nearestMessages(context, account, { model, limit: 10, query })).toEqual(before)
+    expect(await nearestMessages(context, account, { model, limit: 10, query })).toEqual(before)
   })
 
   it("lets a build before 95 scan, write and check a migrated store", async () => {
@@ -213,7 +215,9 @@ describe("store version 95", () => {
     const context = await open(path)
     inStep(context)
     const query = vector()
-    const { indexed, scanned } = bothWays(context, () => nearestMessages(context, account, { model, limit: 10, query }))
+    const { indexed, scanned } = await bothWays(context, () =>
+      nearestMessages(context, account, { model, limit: 10, query }),
+    )
     expect(indexed).toEqual(scanned)
   })
 
@@ -249,7 +253,9 @@ describe("store version 95", () => {
     expect(vectorIndexOf(context.database, model)).toMatchObject({ format: "int8", ready: true })
     inStep(context)
     const query = vector()
-    const { indexed, scanned } = bothWays(context, () => nearestMessages(context, account, { model, limit: 10, query }))
+    const { indexed, scanned } = await bothWays(context, () =>
+      nearestMessages(context, account, { model, limit: 10, query }),
+    )
     expect(indexed).toEqual(scanned)
 
     // cli-core 3.20's `dropModelVectors`: the float table and its row, then the vectors.
