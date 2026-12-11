@@ -35,6 +35,14 @@ const fakeIndex = (rows: LaterRow[]): LaterIndex => {
       after(asked)
         .filter((row) => row.chat === asked.chat)
         .slice(0, asked.limit),
+    senders: async (asked) =>
+      new Set(
+        rows
+          .filter((row) => row.chat === asked.chat && row.at <= asked.until)
+          .sort((a, b) => b.at - a.at)
+          .slice(0, asked.limit)
+          .flatMap((row) => row.said?.sender ?? []),
+      ).size,
     newestOfSame: async (asked) =>
       after(asked)
         .filter((row) =>
@@ -136,6 +144,40 @@ describe("search all --later", () => {
     const first = titled(1, 0, "Notes", "Parking at gate 4")
     const [hit1] = await withLater(fakeIndex([first, titled(2, 90, "Notes", "Groceries")]), [hit(first)], NOW)
     expect(hit1?.later).toBeUndefined()
+  })
+
+  describe("the next message of a group or a channel", () => {
+    const said = (row: LaterRow, sender: string, more: Partial<NonNullable<LaterRow["said"]>> = {}): LaterRow => ({
+      ...row,
+      said: { message: row.ref.split("/").at(-1) ?? "", sender, own: false, chat: "group", members: 48_000, ...more },
+    })
+    const post = said(message("1", 0, "Looking for a designer for a landing page"), "ana")
+    const under = async (next: LaterRow) =>
+      (await withLater(fakeIndex([post, next]), [hit(post)], NOW))[0]?.later?.map(({ ref }) => ref)
+
+    it("leaves out someone else's post that only follows the hit", async () => {
+      expect(
+        await under(said(message("2", 0.01, "Websites on Tilda from 15,000, see my profile"), "bob")),
+      ).toBeUndefined()
+    })
+
+    it("keeps a reply to the hit, the hit's sender going on, and the owner's message", async () => {
+      const reply = said(message("2", 0.01, "Sent you my portfolio"), "bob", { replyTo: "1" })
+      const goesOn = said(message("2", 0.01, "Budget is 500, two weeks"), "ana")
+      const owner = said(message("2", 0.01, "I can do it"), "me", { own: true })
+      for (const next of [reply, goesOn, owner]) expect(await under(next)).toEqual([next.ref])
+    })
+
+    it("keeps any next message of a private chat or a small group, and one the store says nothing about", async () => {
+      const dialog = said(message("2", 0.01, "ok"), "bob", { chat: "private", members: undefined })
+      const family = said(message("2", 0.01, "ok"), "bob", { members: 4 })
+      const unknown = message("2", 0.01, "ok")
+      for (const next of [dialog, family, unknown]) expect(await under(next)).toEqual([next.ref])
+    })
+
+    it("leaves out a channel's next post from another sender", async () => {
+      expect(await under(said(message("2", 0.01, "ok"), "bob", { chat: "other", members: undefined }))).toBeUndefined()
+    })
   })
 
   it("checks only the 20 rarest terms of a hit", async () => {

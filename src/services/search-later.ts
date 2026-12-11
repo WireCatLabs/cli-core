@@ -71,15 +71,49 @@ const newestOfSame = async (index: LaterIndex, anchor: LaterRow, now: number): P
   return undefined
 }
 
+/** A family or a team: its members answer each other without replying to a message. */
+const SMALL_GROUP = 10
 /**
- * The later records of one hit, oldest first: at most one next message in its chat, and records sharing
- * two rare terms with it, or one held by at most two records. One words lookup and one chat lookup at most.
+ * A supergroup's member count is mostly not stored, so its size is the senders of its last messages up to the hit.
+ * 20 is the largest window that still counts memory-r3's trail-running group as small at the hit whose unmarked
+ * correction ("Wasn't it 35?") follows it; a big public group has about as many senders as messages.
+ */
+const SIZE_WINDOW = 20
+
+/**
+ * Whether the next message of the hit's chat goes with it. In a private chat or a small group it does. In a big group
+ * or a channel the next message is mostly someone else's post (an advert under a job post), so only a reply to the hit,
+ * its sender going on, or the owner's message stays: every answer the benchmarks found only in a later line passed it
+ * (cli-testing performance/memory/stale-facts/later-gate). A row the store gave no such facts stays.
+ */
+const goesWith = async (
+  index: LaterIndex,
+  anchor: LaterRow,
+  next: LaterRow,
+  sizes: Map<number, Promise<number>>,
+): Promise<boolean> => {
+  const hit = anchor.said
+  const said = next.said
+  if (!hit || !said) return true
+  if (said.own || said.replyTo === hit.message || (said.sender !== undefined && said.sender === hit.sender)) return true
+  if (said.chat === "private") return true
+  if (said.chat !== "group" || anchor.chat === undefined) return false
+  if (said.members !== undefined) return said.members <= SMALL_GROUP
+  const size = sizes.get(anchor.chat) ?? index.senders({ chat: anchor.chat, until: anchor.at, limit: SIZE_WINDOW })
+  sizes.set(anchor.chat, size)
+  return (await size) <= SMALL_GROUP
+}
+
+/**
+ * The later records of one hit, oldest first: at most one next message in its chat that goes with it, and records
+ * sharing two rare terms with it, or one held by at most two records. One words lookup and one chat lookup at most, and one
+ * size lookup per group of the page.
  */
 const laterOf = async (
   index: LaterIndex,
   anchor: LaterRow,
   docs: ReadonlyMap<string, number>,
-  { skip, now }: { skip: ReadonlySet<string>; now: number },
+  { skip, now, sizes }: { skip: ReadonlySet<string>; now: number; sizes: Map<number, Promise<number>> },
 ): Promise<LaterItem[]> => {
   const rare = new Map(
     [...laterTerms(anchor.text)]
@@ -100,7 +134,7 @@ const laterOf = async (
   }
   const next = inChat.find((row) => !skip.has(row.ref))
   const rows = new Map(byWords.filter((row) => !skip.has(row.ref) && related(row)).map((row) => [row.ref, row]))
-  if (next) rows.set(next.ref, next)
+  if (next && (await goesWith(index, anchor, next, sizes))) rows.set(next.ref, next)
   const same = await newestOfSame(index, anchor, now)
   const kept = [...rows.values()].sort((a, b) => a.at - b.at)
   const picked =
@@ -129,7 +163,12 @@ export const withLater = async <T extends { ref: string; kind: string }>(
   if (!anchors.size) return [...items]
   const docs = await index.docs([...new Set([...anchors.values()].flatMap((row) => [...laterTerms(row.text)]))])
   const found = new Map<string, LaterItem[]>()
-  for (const [ref, anchor] of anchors) found.set(ref, await laterOf(index, anchor, docs, { skip, now }))
+  // A group's size is read once, at its best-ranked hit: hits are taken in page order.
+  const sizes = new Map<number, Promise<number>>()
+  for (const { ref } of first) {
+    const anchor = anchors.get(ref)
+    if (anchor) found.set(ref, await laterOf(index, anchor, docs, { skip, now, sizes }))
+  }
   return items.map((item) => {
     const later = found.get(item.ref)
     return later?.length ? { ...item, later } : item
