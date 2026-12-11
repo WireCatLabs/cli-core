@@ -127,7 +127,7 @@ describe("the int8 vector index", () => {
         const exact = new Set(scanned.map(({ messageId }) => messageId))
         kept += indexed.filter(({ messageId }) => exact.has(messageId)).length
       }
-      // cli-testing `performance/search/int8-vector-index` measures this at 100,000 vectors per width.
+      // cli-testing `performance/search/int8-vector-index` measures it on up to 100,000 vectors.
       expect(kept / (queries * 10)).toBeGreaterThanOrEqual(0.99)
     })
 
