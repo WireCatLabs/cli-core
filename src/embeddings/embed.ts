@@ -271,6 +271,19 @@ export const openEmbedder = async (
   )
 }
 
+/**
+ * A model a search's holder keeps. In the messenger MCP server it runs in a child process, as the messages lane's does
+ * under the same key: whichever lane opens it first, the server holds one copy, and closing it gives the memory back.
+ */
+export const openHeldEmbedder = async (
+  model: TextModel,
+  directory: string,
+  options: EmbedderOptions & { threads: number },
+): Promise<Embedder> =>
+  keepsOwnModels
+    ? (await import("./process.js")).openProcess(model, directory, options)
+    : openEmbedder(model, directory, options)
+
 /** Queries through the process's warm model; passages stay here, so a sync's batches never queue a search behind them. */
 const warmQueries = (
   warm: WarmEmbedders,

@@ -137,6 +137,10 @@ A run that moves the tool's own folders (`<PREFIX>_STATE_DIR`, `_CACHE_DIR` or `
 variable would open the owner's real store; `run()` and `startCli` give it `WIRECAT_STATE_DIR=<moved state folder>/wirecat-store`
 instead (the cache or config folder when the state one did not move) and say so on stderr (`movedRunStore`,
 `src/cli/moved-run-store.ts`). A moved `HOME` or XDG folder already moves the store with it; wcat's own folders are the store's.
+The other way round, a run that moves the store into a temp folder (`WIRECAT_STATE_DIR` or `MESSAGING_STORE` under
+the system temp folder, `/tmp` or `/var/tmp`) but not the tool's own state would write its runs, schedules and locks
+into the owner's real state folder; it gets `<PREFIX>_STATE_DIR=<store folder>/<command>-state` and a stderr line
+(`movedStoreState`). A store moved anywhere else is the owner's choice, and the tool's state stays where it was.
 `mcp config` copies the variable into the entry it prints, so the server it starts opens the same file.
 
 Every `MessageStore` method is async and is **one whole operation**: inside the SQLite store each
