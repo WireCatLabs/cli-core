@@ -5,6 +5,27 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.21.5 — 13.12.2026
+
+### Added
+
+- **`keepModelsWarm()` and the `WarmEmbedders` type, from `@wirecat/cli-core/mcp`.** A long-running process whose
+  commands are handed no model holder calls it once and closes what it returns when it ends.
+
+### Fixed
+
+- **3.21.4's numbers for the `search all` page of 20 hits are recounted.** The page scorer missed pages where every
+  hit came from one chat ([cli-testing#556](https://github.com/WireCatLabs/cli-testing/pull/556)). On the owner's
+  real-data set (65 questions) twenty lines in rank order show the answer on 55, not 53, against 50 with the cap
+  (unchanged) and 52 with ten lines, not 46. The 20-hit page is still the best of the variants. No code changed.
+- **wcat's MCP server and every CLI's command server for Desktop keep the meaning model and the reranker warm.** They
+  loaded the model again for each search wherever the warm embedding worker does not run (no `XDG_RUNTIME_DIR`, as on
+  macOS and Windows, or `WIRECAT_EMBED_WORKER=0`), and the reranker on every call everywhere. `keepModelsWarm()`,
+  exported from `@wirecat/cli-core/mcp`, gives such a process the holder the messenger MCP server already has: a query's
+  model and the reranker open once, each in a child process, and close after 10 idle minutes. Passages still embed in
+  the calling process. On a synthetic store with the worker off, a `search all` over wcat's MCP server took 470–570 ms
+  each call before and 100–160 ms after the first. Where the worker runs, queries still go to it.
+
 ## 3.21.4 — 13.12.2026
 
 ### Added
