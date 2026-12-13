@@ -512,6 +512,8 @@ export const oauthSessionCommand = upkeepCommand((options: OAuthSessionOptions):
     .description(`show this profile's sign-in and its scopes, never a token; --check asks ${service} whose it is`)
     .option("--check", `ask ${service} whether the sign-in still works, and whose it is`)
     .action(async function (this: Command, args: { check?: boolean }) {
+      // Before the read: under --offline, --check must not open the keyring, which may be locked.
+      if (args.check) refuseOffline(this, service)
       const context = contextOf(this)
       const saved = context.saved()
       if (!saved) return answer(this, { profile: context.profile, state: "missing", verified: false })
@@ -527,7 +529,6 @@ export const oauthSessionCommand = upkeepCommand((options: OAuthSessionOptions):
         ...(refreshExpiresAt ? { refresh_expires_at: new Date(refreshExpiresAt).toISOString() } : {}),
       }
       if (!args.check) return answer(this, { ...state, verified: false })
-      refuseOffline(this, service)
       const { keeper } = await context.keeperOf()
       const { account } = await context.run(async (events) => {
         const tokens = await keeper.tokens()
