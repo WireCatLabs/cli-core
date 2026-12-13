@@ -1,5 +1,6 @@
 import {
   CliError,
+  CREDENTIAL_STORAGE_ENV,
   type CredentialSource,
   Credentials,
   type CredentialsOptions,
@@ -321,8 +322,11 @@ export const credentialStorage = (options: CredentialStorageOptions): TokenStora
   }
   const raw = (name: string) => sourced(name)?.secret
   // A sign-in on a machine with no keyring writes to the file, so an old entry it cannot read is no old entry. With
-  // `storage: "keyring"` there is no file to fall back on: the save would fail too, after the browser.
-  const fallsBack = options.credentials.storage !== "keyring"
+  // keyring-only storage, passed or chosen in WIRECAT_CREDENTIAL_STORAGE, there is no file to fall back on: the save
+  // would fail too, after the browser.
+  const chosen = (options.credentials.env ?? process.env)[CREDENTIAL_STORAGE_ENV]?.trim()
+  const given = options.credentials.storage
+  const fallsBack = given === "file" || (given !== "keyring" && chosen !== "keyring")
   const replaced = (name: string) => {
     try {
       return raw(name)
