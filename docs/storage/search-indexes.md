@@ -420,6 +420,14 @@ takes 7–14 ms of it. A child whose server is killed sees its input close and e
 Vectors are not kept in memory: `embed` and `build` run in other processes, and a copy in the server
 would go stale.
 
+A long-running process whose commands are handed no holder of their own calls `keepModelsWarm` (`embed.ts`, exported
+from `@wirecat/cli-core/mcp`): wcat's MCP server, and every CLI's command server for Desktop (`commands --serve`).
+Where the warm embedding worker below answers, queries still go to it. Where it does not, a query's model opens
+once in a child process the same way and ends after 10 idle minutes. The reranker always goes there, since the
+worker does not hold it. Passages stay in the calling process, as with the worker. Measured 2026-12-13 on a
+synthetic store, EmbeddingGemma 4-bit, worker off: a `search all` over wcat's MCP server took 470–570 ms each call
+before, and 100–160 ms after the first (cli-testing, `performance/search/warm-models`).
+
 ### In a one-shot command
 
 Opening the ONNX session costs a one-shot `search all` 0.3–1.0 s of its ~3.45 s (embeddinggemma, measured
@@ -443,7 +451,8 @@ exits after 10 minutes without a request. Its key covers the `.gguf` file; it ha
 - **When it is not used.** No `XDG_RUNTIME_DIR` (macOS, Windows, the benchmark jail), a folder that is not private,
   no worker, a dead one, one that does not connect in 200 ms, or an answer that is not unit vectors of the right
   count and length: the command loads the model itself, as before. A query the worker has not answered in 400 ms
-  starts that load too, and the first answer wins. The MCP server keeps its own warm models and never uses it.
+  starts that load too, and the first answer wins. The messenger MCP server keeps its own warm models and never
+  uses it.
   `WIRECAT_EMBED_WORKER=0` turns it off; under vitest it is off unless a test sets `WIRECAT_EMBED_WORKER=1`.
 - **Its environment.** Only what places the data folder and the runtime (`HOME`, `XDG_*`, `WIRECAT_*`, `PATH`,
   locale, `TZ`): it outlives the command, and a token from the command's environment has no business there.

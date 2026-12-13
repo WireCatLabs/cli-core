@@ -196,6 +196,7 @@ export const serveEntry = async (
     return { code, stdout: text(request.stdout), stderr: text(request.stderr) }
   }
 
+  const models = (await import("../embeddings/embed.js")).keepModelsWarm()
   try {
     if (entry.sqlite) await ensureSqlite()
     await serveCommands({
@@ -210,6 +211,8 @@ export const serveEntry = async (
     })
     io.setExitCode(0)
   } finally {
+    // An open model's child process would keep this one alive.
+    await models.close()
     io.signals.off("SIGINT", stop).off("SIGTERM", stop)
     unroom()
     unrouteOut()

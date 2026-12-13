@@ -1,4 +1,4 @@
-import { defaultThreads, isTextModelInstalled, textModelsDirectory } from "../embeddings/embed.js"
+import { defaultThreads, isTextModelInstalled, textModelsDirectory, warmModels } from "../embeddings/embed.js"
 import { modelRetry } from "../embeddings/engine.js"
 import { DEFAULT_RERANK_MODEL, rerankModel } from "../embeddings/models.js"
 import type { ServiceDeps } from "./deps.js"
@@ -18,7 +18,7 @@ export const rerankLane = (deps: ServiceDeps): RerankLane | undefined => {
     if (!isTextModelInstalled(model, directory))
       return { skipped: { reason: `${model.id} is not downloaded`, step: "models.download", model: model.id } }
     try {
-      const warm = deps.embedders
+      const warm = deps.embedders ?? warmModels()
       const engine = { ...(deps.env ? { env: deps.env } : {}), retry: modelRetry(model.id, deps.messenger.app.command) }
       const reranker = warm
         ? await warm.reranker(`rerank:${model.id}`, async () =>
