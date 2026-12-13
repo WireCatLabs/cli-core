@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { PassThrough, Readable } from "node:stream"
@@ -494,6 +494,21 @@ describe("on a computer without a keyring", () => {
     expect(kept.code).toBe(0)
     expect(keyring.entries.size).toBe(0)
     expect(JSON.parse(readFileSync(credentialsFile(env), "utf8"))).toEqual({ own: { secret: "s3cret" } })
+  })
+
+  it("asks to unlock the keyring, and writes no file, with --credential-storage keyring or the variable", async () => {
+    for (const [argv, variable] of [
+      [["personal", "session", "start", "--credential-storage", "keyring", "--json"], undefined],
+      [["personal", "session", "start", "--json"], "keyring"],
+    ] as const) {
+      const { cli, env } = setup(noKeyring())
+      if (variable) env.WIRECAT_CREDENTIAL_STORAGE = variable
+      const refused = await cli([...argv], "good-token\n")
+      expect(refused.code).not.toBe(0)
+      expect(refused.err).toContain("unlock the keyring")
+      expect(refused.err).not.toContain("could not reach the OS keyring")
+      expect(existsSync(credentialsFile(env))).toBe(false)
+    }
   })
 
   it("refuses a WIRECAT_CREDENTIAL_STORAGE it does not know before any command runs", async () => {

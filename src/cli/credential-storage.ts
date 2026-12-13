@@ -5,7 +5,7 @@ import { type Command, Option } from "commander"
 export const credentialStorageOption = (): Option =>
   new Option(
     "--credential-storage <storage>",
-    `where sign-ins are kept: keyring, which falls back to a private file by itself, or file; ${CREDENTIAL_STORAGE_ENV} says the same for every tool`,
+    `where sign-ins are kept: keyring only (a locked keyring is an error) or file only; left out, the keyring with a private file behind it; ${CREDENTIAL_STORAGE_ENV} says the same for every tool`,
   ).argParser((raw: string) => credentialStorageOf(raw))
 
 /**

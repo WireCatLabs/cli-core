@@ -286,7 +286,7 @@
     },
     "--credential-storage": {
       "value": "<storage>",
-      "meaning": "where the sign-in secret is kept: keyring, which falls back to a private file by itself when no keyring works, or file, not recommended",
+      "meaning": "where the sign-in secret is kept: keyring only, where a locked keyring is an error, or file only, not recommended; left out, the keyring with a private file behind it",
       "default": "keyring"
     },
     "--cursor": {
