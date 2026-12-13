@@ -65,6 +65,33 @@ let keepsOwnModels = false
 
 export const warmEmbedders = ({ idleMs = WARM_IDLE_MS }: { idleMs?: number } = {}): WarmEmbedders => {
   keepsOwnModels = true
+  return holder(idleMs)
+}
+
+let processModels: WarmEmbedders | undefined
+
+/** The holder `keepModelsWarm` made for this process, while it is open. */
+export const warmModels = (): WarmEmbedders | undefined => processModels
+
+/**
+ * For a long-running process whose commands are handed no holder (wcat's MCP server, a CLI's command server for
+ * Desktop): a query's model and the reranker open once, each in a child process, and close after `idleMs` unused.
+ * The warm embedding worker still answers queries where it runs; this covers where it cannot (no `XDG_RUNTIME_DIR`,
+ * Windows, `WIRECAT_EMBED_WORKER=0`) and the reranker, which the worker does not hold.
+ */
+export const keepModelsWarm = ({ idleMs = WARM_IDLE_MS }: { idleMs?: number } = {}): WarmEmbedders => {
+  const models = holder(idleMs)
+  processModels = models
+  return {
+    ...models,
+    close: async () => {
+      if (processModels === models) processModels = undefined
+      await models.close()
+    },
+  }
+}
+
+const holder = (idleMs: number): WarmEmbedders => {
   const held = new Map<string, Promise<{ close(): Promise<void> }>>()
   const timers = new Map<string, ReturnType<typeof setTimeout>>()
   const running = new Map<string, number>()
@@ -234,11 +261,41 @@ export const openEmbedder = async (
   if (keepsOwnModels) return openLocalEmbedder(model, directory, options)
   const { embedWorker, viaWorker } = await import("./embed-worker.js")
   const folder = embedWorker(options.engine?.env ?? process.env)
-  if (!folder) return openLocalEmbedder(model, directory, options)
+  if (!folder)
+    return processModels
+      ? warmQueries(processModels, model, directory, options)
+      : openLocalEmbedder(model, directory, options)
   const { threads = defaultThreads(), engine } = options
   return viaWorker(folder, model, directory, { threads, engine, idleMs: WARM_IDLE_MS }, () =>
     openLocalEmbedder(model, directory, { threads, ...(engine ? { engine } : {}) }),
   )
+}
+
+/** Queries through the process's warm model; passages stay here, so a sync's batches never queue a search behind them. */
+const warmQueries = (
+  warm: WarmEmbedders,
+  model: TextModel,
+  directory: string,
+  { threads = defaultThreads(), engine }: EmbedderOptions,
+): Embedder => {
+  const options = { threads, ...(engine ? { engine } : {}) }
+  let own: Promise<Embedder> | undefined
+  return {
+    model,
+    embed: async (texts, kind) => {
+      if (kind !== "query") {
+        own ??= openLocalEmbedder(model, directory, options)
+        return (await own).embed(texts, kind)
+      }
+      const shared = await warm.get(`query:${model.id}:${directory}`, async () =>
+        (await import("./process.js")).openProcess(model, directory, options),
+      )
+      return shared.embed(texts, kind)
+    },
+    close: async () => {
+      if (own) await (await own).close()
+    },
+  }
 }
 
 /** The model loaded in this process. */

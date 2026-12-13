@@ -1,6 +1,7 @@
 // Apart from the `cli` entry, so a CLI loads the MCP SDK and zod only when it serves MCP.
 
 export { DEFAULT_OUTPUT_BYTES } from "../cli/execution.js"
+export { keepModelsWarm, type WarmEmbedders } from "../embeddings/embed.js"
 export { mcpUrlOf, portOf, publicUrlOf } from "../http/public-url.js"
 export { type AgentViewOptions, agentView } from "../output-detail.js"
 export {

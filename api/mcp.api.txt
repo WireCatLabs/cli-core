@@ -58,6 +58,11 @@ CommandAvailability · interface · over_mcp?: string;
 CommandAvailability · interface · }
 DEFAULT_OUTPUT_BYTES · const · export declare const DEFAULT_OUTPUT_BYTES: number;
 RunBotCommand · type · export type RunBotCommand = AgentProgram["run"];
+WarmEmbedders · interface · export interface WarmEmbedders {
+WarmEmbedders · interface · get(key: string, open: () => Promise<Embedder>): Promise<Embedder>;
+WarmEmbedders · interface · reranker(key: string, open: () => Promise<Reranker>): Promise<Reranker>;
+WarmEmbedders · interface · close(): Promise<void>;
+WarmEmbedders · interface · }
 agentView · const · export declare const agentView: <T>(value: T) => T;
 answered · const · export declare const answered: (answer: object, maxBytes?: number, targets?: NonNullable<StepInput["targets"]>, view?: AgentViewOptions) => CallToolResult;
 createBotServer · const · export declare const createBotServer: (options: BotServerOptions) => {
@@ -66,6 +71,9 @@ createBotServer · const · tools: import("../agent.js").AgentTool[];
 createBotServer · const · drained: () => Promise<void>;
 createBotServer · const · offered: string[];
 createBotServer · const · };
+keepModelsWarm · const · export declare const keepModelsWarm: ({ idleMs }?: {
+keepModelsWarm · const · idleMs?: number;
+keepModelsWarm · const · }) => WarmEmbedders;
 leansRead · const · export declare const leansRead: ({ writes, entity }: {
 leansRead · const · writes: boolean;
 leansRead · const · entity?: string;
