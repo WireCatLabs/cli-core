@@ -1,5 +1,6 @@
 import {
   CliError,
+  CREDENTIALS_UNREACHABLE,
   type CredentialSource,
   Credentials,
   type CredentialsOptions,
@@ -191,7 +192,7 @@ export class ProfileTokenStore {
     try {
       return this.#stored.read(accountOf(profile))
     } catch (error) {
-      if (isCliError(error) && error.details.reason === "keyring.unreachable") return undefined
+      if (isCliError(error) && error.details.reason === CREDENTIALS_UNREACHABLE) return undefined
       throw error
     }
   }

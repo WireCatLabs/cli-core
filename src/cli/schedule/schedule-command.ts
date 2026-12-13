@@ -1,6 +1,6 @@
 import { existsSync, rmSync } from "node:fs"
 import { delimiter, dirname, isAbsolute, join } from "node:path"
-import { CliError, resolvePaths, writeSecurely } from "@wirecat/cli-base"
+import { CliError, CREDENTIAL_STORAGE_ENV, credentialStorageOf, resolvePaths, writeSecurely } from "@wirecat/cli-base"
 import { annotate } from "@wirecat/cli-base/commands"
 import { Argument, Command, Option } from "commander"
 import { backfillSchedule } from "../../background/backfill.js"
@@ -343,6 +343,10 @@ const scheduleEnvironment = ({ app, env, profile }: ScheduleSite): Record<string
   // The command line refuses a schedule under the lock; a caller that gets here still passes the lock on.
   const readOnly = readOnlyLockOf(app, env)
   const path = stableSearchPath(absolutePath(env.PATH), env.HOME)
+  // `--credential-storage` reaches here as the variable. The timer's own environment lacks what a shell profile sets,
+  // so without it a keyring-only computer's timed run would fall back to the file. Not in `locationVariables`: unit
+  // names are made from those.
+  const storage = env[CREDENTIAL_STORAGE_ENV]?.trim()
   return {
     [`${app.envPrefix}_PROFILE`]: profile,
     ...locationVariables(app, env),
@@ -350,6 +354,7 @@ const scheduleEnvironment = ({ app, env, profile }: ScheduleSite): Record<string
     // ./node_modules/.bin) means another folder from the timer's, and `schedule exec` refuses it.
     ...(path ? { PATH: path } : {}),
     ...(readOnly ? { [readOnly]: "1" } : {}),
+    ...(storage ? { [CREDENTIAL_STORAGE_ENV]: credentialStorageOf(storage, CREDENTIAL_STORAGE_ENV) } : {}),
   }
 }
 

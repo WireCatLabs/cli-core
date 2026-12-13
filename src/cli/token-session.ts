@@ -1,4 +1,4 @@
-import { CliError, type KeyringStore, type StoredCredential } from "@wirecat/cli-base"
+import { CliError, CREDENTIALS_UNREACHABLE, type KeyringStore, type StoredCredential } from "@wirecat/cli-base"
 import { annotate } from "@wirecat/cli-base/commands"
 import type { FetchLike } from "@wirecat/cli-base/http"
 import type { NextStep } from "@wirecat/cli-base/standards"
@@ -146,7 +146,7 @@ export const manifestVerify =
     return { id: String(id), account: { id: String(id), ...(typeof name === "string" ? { name } : {}) } }
   }
 
-const UNREADABLE = new Set(["keyring.unreachable", "oauth.not-saved", "oauth.invalid", "session.unreadable"])
+const UNREADABLE = new Set([CREDENTIALS_UNREACHABLE, "oauth.not-saved", "oauth.invalid", "session.unreadable"])
 
 /**
  * `session list`'s row for a profile whose sign-in cannot be read: a keyring this run cannot reach or a broken entry
@@ -156,7 +156,7 @@ export const unknownSignIn = (warn: (message: string) => void) => {
   const warned = new Set<string>()
   return (profile: string, error: unknown) => {
     if (!(error instanceof CliError) || !UNREADABLE.has(String(error.details.reason))) throw error
-    // By reason, not message: cli-base's keyring.unreachable names the profile, and the cause is the same for all.
+    // By reason, not message: cli-base's credentials.unreachable names the profile, and the cause is the same for all.
     const reason = String(error.details.reason)
     if (!warned.has(reason)) warn(error.message)
     warned.add(reason)
