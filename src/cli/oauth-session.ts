@@ -374,7 +374,7 @@ export const oauthSessionCommand = upkeepCommand((options: OAuthSessionOptions):
     )
     .option(
       "--credential-storage <storage>",
-      "where the sign-in is kept: keyring, which falls back to a private file by itself, or file",
+      "where the sign-in is kept: keyring only (a locked keyring is an error) or file only; left out, the keyring with a private file behind it",
       storageOf,
       "keyring" as TokenStorage,
     )

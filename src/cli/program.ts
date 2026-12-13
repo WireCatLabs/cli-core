@@ -36,6 +36,7 @@ import { enterCommandServer } from "./command-server.js"
 import { exitCodeSet } from "./command-server-request.js"
 import { entityRows, type RowTable } from "./compact.js"
 import { type BaseEnvironment, outputFieldsOf, outputFor, provide, withoutOwnPaging } from "./context.js"
+import { credentialStorageOption, withCredentialStorage } from "./credential-storage.js"
 import {
   refuseByCommandPermissions,
   refuseByLevel,
@@ -189,6 +190,7 @@ export const programFor = (
     .option("--timeout <duration>", "give up on the whole command after this — 30s, 2m, 500ms")
     .option("--offline", "answer from what was recorded and never connect; fails if nothing was")
     .option("--no-input", "never prompt or open interactive login; piped input remains available")
+    .addOption(credentialStorageOption())
     .option("--max-input-bytes <bytes>", "maximum buffered input bytes (default: 16777216)")
     .option("--max-output-bytes <bytes>", "maximum machine output bytes (default: 4194304; 0 disables)")
     .option(
@@ -479,6 +481,7 @@ const runOnce = async (typed: string[], definition: ProgramDefinition, options: 
     >()
     const own = withoutOwnPaging(action, flags)
     const commandEnv = options.env ?? process.env
+    environment.env = withCredentialStorage(program, commandEnv) ?? environment.env
     const argvLog = commandEnv[envName(definition.app, "TEST_ARGV_LOG")]
     if (argvLog) logParsedArgv(argvLog, action)
     const headless =
