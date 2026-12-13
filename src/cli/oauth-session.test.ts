@@ -467,6 +467,22 @@ describe("oauthSessionCommand for a CLI that kept its own sign-ins", () => {
     ])
     expect(listed.err.match(/unlock the keyring/g)).toHaveLength(1)
   })
+
+  it("refuses status --check under --offline before it opens the keyring", async () => {
+    let opened = false
+    const keyring: KeyringStore = {
+      get: () => {
+        opened = true
+        throw new Error("synthetic: locked")
+      },
+      set: () => {},
+      delete: () => false,
+    }
+    const { cli } = setup(keyring)
+    const checked = await cli(["personal", "session", "status", "--check", "--offline", "--json"])
+    expect(checked.error).toMatchObject({ code: "permission_error", reason: "offline.refused" })
+    expect(opened).toBe(false)
+  })
 })
 
 it("is cli-core's own session group, which a CLI changes only through its options", () => {
