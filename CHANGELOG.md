@@ -5,6 +5,13 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.22.1 — 13.12.2026
+
+### Fixed
+
+- **`session status --check --offline` refuses before it opens the keyring.** It read the saved sign-in first, so a
+  locked keyring answered `credentials.unreachable` instead of the offline refusal (`offline.refused`).
+
 ## 3.22.0 — 13.12.2026
 
 ### Changed — may break callers
