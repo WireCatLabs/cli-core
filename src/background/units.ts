@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, readFileSync } from "node:fs"
-import { dirname, join } from "node:path"
-import { CliError } from "@wirecat/cli-base"
+import { delimiter, dirname, isAbsolute, join } from "node:path"
+import { CliError, CREDENTIAL_STORAGE_ENV, credentialStorageOf } from "@wirecat/cli-base"
 import type { AppIdentity } from "../ports/app.js"
-import type { ServerSystem } from "./system.js"
+import { type ServerSystem, stableSearchPath } from "./system.js"
 
 export interface Unit {
   profile: string
@@ -38,6 +38,32 @@ export const locationNames = (app: AppIdentity): string[] => [
 
 export const locationVariables = (app: AppIdentity, env: NodeJS.ProcessEnv): Record<string, string> =>
   Object.fromEntries(locationNames(app).flatMap((name) => (env[name] === undefined ? [] : [[name, env[name]]])))
+
+/**
+ * PATH for a unit: systemd starts one with almost no PATH, and the program a unit names may be an installer's link that
+ * finds Node there. A relative folder (pnpm's ./node_modules/.bin) means another folder from the unit's, so it is left
+ * out.
+ */
+export const unitSearchPath = (env: NodeJS.ProcessEnv): Record<string, string> => {
+  const path = stableSearchPath(
+    (env.PATH ?? "")
+      .split(delimiter)
+      .filter((folder) => folder !== "" && isAbsolute(folder))
+      .join(delimiter),
+    env.HOME,
+  )
+  return path ? { PATH: path } : {}
+}
+
+/**
+ * `--credential-storage` reaches a command as `WIRECAT_CREDENTIAL_STORAGE`. A unit lacks what a shell profile sets, so
+ * without it a keyring-only computer's background run would fall back to the file. Not in `locationVariables`: unit
+ * names are made from those.
+ */
+export const unitCredentialStorage = (env: NodeJS.ProcessEnv): Record<string, string> => {
+  const storage = env[CREDENTIAL_STORAGE_ENV]?.trim()
+  return storage ? { [CREDENTIAL_STORAGE_ENV]: credentialStorageOf(storage, CREDENTIAL_STORAGE_ENV) } : {}
+}
 
 /**
  * A unit written with location variables runs another installation — a development checkout — so
@@ -82,7 +108,7 @@ const home = (env: NodeJS.ProcessEnv): string => {
 }
 
 /** `%` is a specifier in both; `$` is a variable only in `ExecStart=` — in `Environment=` it is itself. */
-const systemdQuote = (value: string, { command = false } = {}) => {
+export const systemdQuote = (value: string, { command = false } = {}) => {
   const quoted = value.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("%", "%%")
   return `"${command ? quoted.replaceAll("$", "$$$$") : quoted}"`
 }

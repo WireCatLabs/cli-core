@@ -1,12 +1,16 @@
-import { existsSync, realpathSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
+import { basename, join } from "node:path"
 import { resolvePaths } from "@wirecat/cli-base"
 import type { AppIdentity } from "../ports/app.js"
 import { listSchedules, scheduleFile, schedulesDir } from "./schedules.js"
 import { globalRoots, isGlobalInstall, type ServerSystem, thisMachine } from "./system.js"
 import { type Timer, timerFor } from "./timers.js"
+import { systemdQuote, unitSearchPath } from "./units.js"
 
 export interface Repointed {
+  /** A schedule's name, or a serve unit's file name. */
   name: string
+  kind?: "serve"
   /** The program words the timer started, which no longer exist. */
   from: string[]
   to: string[]
@@ -37,8 +41,7 @@ export const followInstall = async (
 ): Promise<Repointed[]> => {
   const { installed, repoint } = timer
   if (!installed || !repoint) return []
-  const [node = "", script = ""] = system.entry
-  if (!isGlobalInstall(real(script), globalRoots(env, real(node)))) return []
+  if (!fromGlobalInstall(system, env)) return []
   const state = resolvePaths({ appName: app.appName, prefix: app.envPrefix, env }).state
   const done: Repointed[] = []
   for (const schedule of listSchedules(state)) {
@@ -54,6 +57,77 @@ export const followInstall = async (
   return done
 }
 
+/**
+ * An installer's program link outside any `node_modules` proves a global install by itself: WireCat Desktop's pnpm keeps
+ * its tools in a home of its own, which `globalRoots` does not know without `PNPM_HOME`.
+ */
+const fromGlobalInstall = (system: ServerSystem, env: NodeJS.ProcessEnv): boolean => {
+  if (system.running && system.entry.length === 1) return true
+  const [node = "", script = ""] = system.entry
+  const running = system.running ?? { node, script }
+  return isGlobalInstall(real(running.script), globalRoots(env, real(running.node)))
+}
+
+const unitFolder = (env: NodeJS.ProcessEnv): string | undefined =>
+  env.XDG_CONFIG_HOME
+    ? join(env.XDG_CONFIG_HOME, "systemd", "user")
+    : env.HOME && join(env.HOME, ".config", "systemd", "user")
+
+/** This CLI's serve units, by the prefix `server install` names them with. */
+export const serveUnitFiles = (app: AppIdentity, env: NodeJS.ProcessEnv): string[] => {
+  const folder = unitFolder(env)
+  if (!folder) return []
+  try {
+    return readdirSync(folder)
+      .filter((name) => name.startsWith(`${app.command}-serve-`) && name.endsWith(".service"))
+      .map((name) => join(folder, name))
+  } catch {
+    return []
+  }
+}
+
+const execWords = (line: string): string[] =>
+  [...line.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(([, word = ""]) =>
+    word.replace(/\\(.)/g, "$1").replaceAll("%%", "%").replaceAll("$$", "$"),
+  )
+
+/**
+ * Points each serve unit whose program is gone at the install running now, as `followInstall` does for schedules.
+ * `serve` restarts on failure, so a unit naming a removed install fails every 30 seconds and archives nothing until a
+ * command mends it. A unit written before units carried PATH gets the PATH of this run: the link a unit now names finds
+ * Node there. Nothing is started: systemd takes the new program at the unit's next start.
+ */
+export const followServeUnits = async (
+  app: AppIdentity,
+  system: ServerSystem,
+  env: NodeJS.ProcessEnv,
+): Promise<Repointed[]> => {
+  if (system.platform !== "linux" || !fromGlobalInstall(system, env)) return []
+  const done: Repointed[] = []
+  for (const file of serveUnitFiles(app, env)) {
+    const text = readFileSync(file, "utf8")
+    const line = /^ExecStart=(.*)$/m.exec(text)
+    if (!line) continue
+    const words = execWords(line[1] ?? "")
+    const first = words.findIndex((word) => !word.startsWith("/"))
+    const from = words.slice(0, first === -1 ? words.length : first)
+    if (from.length === 0 || from.every((word) => existsSync(word))) continue
+    const program = `ExecStart=${[...system.entry, ...words.slice(from.length)]
+      .map((word) => systemdQuote(word, { command: true }))
+      .join(" ")}`
+    const path = unitSearchPath(env).PATH
+    const withPath =
+      /^Environment="PATH=/m.test(text) || !path ? program : `${program}\nEnvironment=${systemdQuote(`PATH=${path}`)}`
+    writeFileSync(
+      file,
+      text.replace(line[0], () => withPath),
+    )
+    done.push({ name: basename(file), kind: "serve", from, to: system.entry })
+  }
+  if (done.length) await system.run(["systemctl", "--user", "daemon-reload"], env)
+  return done
+}
+
 /** What `followInstall` did, as one stderr line per schedule, or nothing; it never fails the command it runs before. */
 export const followInstallNotice = async (
   app: AppIdentity,
@@ -61,14 +135,17 @@ export const followInstallNotice = async (
   given: ServerSystem | undefined,
 ): Promise<string | undefined> => {
   try {
-    if (!existsSync(schedulesDir(resolvePaths({ appName: app.appName, prefix: app.envPrefix, env }).state)))
-      return undefined
-    const moved = await followInstall(app, given ?? thisMachine(env.HOME), env)
+    const system = given ?? thisMachine(env.HOME)
+    const schedules = existsSync(schedulesDir(resolvePaths({ appName: app.appName, prefix: app.envPrefix, env }).state))
+    const moved = [
+      ...(schedules ? await followInstall(app, system, env) : []),
+      ...(await followServeUnits(app, system, env)),
+    ]
     return moved.length
       ? moved
           .map(
-            ({ name, from, to }) =>
-              `${app.command}: schedule ${name} started ${from.join(" ")}, which is gone; it now starts ${to.join(" ")}`,
+            ({ name, kind, from, to }) =>
+              `${app.command}: ${kind === "serve" ? "serve unit" : "schedule"} ${name} started ${from.join(" ")}, which is gone; it now starts ${to.join(" ")}`,
           )
           .join("\n")
       : undefined

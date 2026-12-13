@@ -1,0 +1,14 @@
+### Fixed
+
+- **Schedule, serve and media-archive units survive a Node or package-manager upgrade.** A unit named the versioned
+  Node and package folders (`mise/installs/node/24.24.0/…`, pnpm 11's `global/v11/<hash>/…`), which the next upgrade
+  removes, and the unit then failed before any of the CLI's code ran. A unit now starts the installer's own program
+  link on PATH (npm's or Bun's link, pnpm's shim), which every upgrade rewrites, when that link finds the Node running
+  now; otherwise Node and the script, through mise's major-version link (`installs/node/24`) where one leads to the same
+  folder. Serve and media-archive units now carry PATH for that link, and `WIRECAT_CREDENTIAL_STORAGE` as schedule
+  units already did. `programEntry`, `programLink`, `startsScript`, `unitSearchPath` and `unitCredentialStorage` give
+  a CLI that writes its own unit the same.
+- **A serve unit left by a removed install is pointed at the one running now.** A `serve` unit naming a Node folder
+  that is gone failed and restarted every 30 seconds, archiving nothing. Any command of a global install now rewrites
+  the program of such a unit, adds PATH when it has none, reloads systemd and says so on stderr, as it already did for
+  schedules; it starts nothing.

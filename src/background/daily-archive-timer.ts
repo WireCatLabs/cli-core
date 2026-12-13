@@ -5,7 +5,7 @@ import { CliError } from "@wirecat/cli-base"
 import { acquireLock, readBoundedUtf8File, syncDirectory, writeFileAtomic } from "../files/index.js"
 import type { AppIdentity } from "../ports/app.js"
 import type { ServerSystem } from "./system.js"
-import { locationVariables } from "./units.js"
+import { locationVariables, unitCredentialStorage, unitSearchPath } from "./units.js"
 
 export const runArchiveTimerCommand = (args: string[], env: NodeJS.ProcessEnv, signal?: AbortSignal) =>
   new Promise<{ code: number; stdout: string; stderr: string }>((resolve, reject) => {
@@ -67,6 +67,8 @@ export const dailyArchiveTimer = (input: DailyArchiveTimerInput): DailyArchiveTi
   const at = input.at ?? "03:00"
   const timeZone = input.timeZone ?? "UTC"
   const environment = locationVariables(input.app, input.env)
+  // Not in the name's scope: a timer written before these were carried keeps its name.
+  const carried = { ...environment, ...unitSearchPath(input.env), ...unitCredentialStorage(input.env) }
   let zone: string
   try {
     zone = new Intl.DateTimeFormat("en", { timeZone }).resolvedOptions().timeZone
@@ -85,7 +87,7 @@ export const dailyArchiveTimer = (input: DailyArchiveTimerInput): DailyArchiveTi
       input.profile,
       input.directory,
       ...input.entry,
-      ...Object.values(environment),
+      ...Object.values(carried),
       ...(input.chats ?? []),
       input.sinceTime ?? "",
     ].some((one) => /[\p{Cc}]/u.test(one))
@@ -120,7 +122,7 @@ export const dailyArchiveTimer = (input: DailyArchiveTimerInput): DailyArchiveTi
     unitDirectory: unitFolder(input.env),
     service: seal(
       `${owner}\n[Unit]\nDescription=WireCat media archive\n\n[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=6h\n${Object.entries(
-        environment,
+        carried,
       )
         .map(([key, value]) => `Environment=${quote(`${key}=${value}`, false)}\n`)
         .join("")}ExecStart=${command.map((one) => quote(one, true)).join(" ")}\n`,
