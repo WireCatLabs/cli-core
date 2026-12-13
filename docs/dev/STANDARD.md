@@ -487,7 +487,7 @@ table. "Not" lists the words a term replaces. How `cli-dev lint` runs over a CLI
 | `--from-app` |  | switch | the owner acted in the app; its word, not a check |  |
 | `--allow-any-file` |  | switch | send a file even from a credential folder or the tool's own folders |  |
 | `--allow-dangerous` |  | switch | go ahead without the question an ask level puts before a deletion |  |
-| `--allow-writes` |  | switch | permit writing: offer the profile's writing tools, or let a generic call change the source |  |
+| `--allow-writes` |  | switch | let a generic call change the source (`mcp add` still takes it and ignores it, NEED-3032) |  |
 | `--as-file` |  | switch | send every file as a plain file to download |  |
 | `--background` |  | switch | run as a job that outlives this command |  |
 | `--base-url` | `<url>` | string | the address of an OpenAI-compatible model API |  |
@@ -528,7 +528,7 @@ table. "Not" lists the words a term replaces. How `cli-dev lint` runs over a CLI
 | `--allow-remote` |  | switch | consent to sending the stored data to the configured remote model |  |
 | `--answerer` | `<person>` | string | a person whose reply counts as an answer; repeat it for more |  |
 | `--browser` | `<program>` | string | the browser to open for sign-in |  |
-| `--credential-storage` | `<storage>` | choice | where a sign-in is kept: keyring, which falls back to a private file by itself, or file (WC-SECR-4) |  |
+| `--credential-storage` | `<storage>` | choice | where sign-ins are kept: keyring, which falls back to a private file by itself, or file; on every command, as WIRECAT_CREDENTIAL_STORAGE (WC-SECR-4) |  |
 | `--checkpoint` | `<file>` | path | keep resume progress in this file |  |
 | `--site` | `<address>` | string | the owner's site a sign-in is for |  |
 | `--login` | `<name>` | string | the user name a password is for |  |
@@ -581,6 +581,7 @@ table. "Not" lists the words a term replaces. How `cli-dev lint` runs over a CLI
 | `--no-mark-read` |  | switch | do not mark read, whatever the configuration says |  |
 | `--ocr` |  | switch | also read the text in images and scanned PDFs with the configured OCR model |  |
 | `--online` |  | switch | also connect once and read the account; sends nothing |  |
+| `--full-check` |  | switch | also read the whole store and every search index |  |
 | `--sync-first` |  | switch | first bring what it reads up to date from the source |  |
 | `--domain-age` |  | switch | also ask each domain's registry when it was registered; the registry learns the domain |  |
 | `--retry-attachments` |  | switch | also reread the stored attachments whose text was not read before |  |
@@ -829,6 +830,7 @@ table. "Not" lists the words a term replaces. How `cli-dev lint` runs over a CLI
 | `--read-receipts` | `<on\|off>` | choice | send read receipts |  |
 | `--client-id` | `<id>` | id | sign in through the owner's own OAuth app with this client ID instead of WireCat's (WC-SECR-25) |  |
 | `--client-file` | `<file>` | path | sign in through the owner's own OAuth app read from this client JSON instead of WireCat's (WC-SECR-25) |  |
+| `--access` | `<level>` | choice | what a sign-in asks the provider for: write (the default) to read and change, or read only (WC-PERM-25) |  |
 | `--keep-data` |  | switch | remove the account but leave what the store holds of it, still searchable |  |
 | `--delete-data` |  | switch | remove the account and delete what the store and the tool's files hold of it |  |
 | `--answer-stdin` |  | switch | a sign-in step asks its question as a JSON line and reads the answer from stdin |  |
@@ -946,6 +948,7 @@ table. "Not" lists the words a term replaces. How `cli-dev lint` runs over a CLI
 | `undeclared-host` | medium | source | every `http(s)://` host in the CLI's own source is in the manifest's `network.hosts` |
 | `result-shape` | medium | type | a list or search in the published TypeScript API returns `{ items, hasMore, nextOffset?, total? }`: no bare array, no `hits` or `has_more` |
 | `reserved-shared-command` | high | command | `session start\|status\|end\|list`, `doctor`, `mcp`, `account remove`, `mirrors` and `complete` are cli-core's shared commands, never built by the CLI |
+| `missing-account-remove` | high | group | a CLI that signs in (`session start`) also has `account remove`, which WireCat Desktop removes an account with |
 | `skill-description-size` | medium | skill | a skill's description is at most 400 characters: what it does and when to use it (WC-GUIDE-2) |
 | `skill-size` | medium | skill | a SKILL.md is at most 6,144 bytes; detail goes into references it links (WC-GUIDE-3) |
 | `skill-reference-size` | medium | skill | a reference file is at most 12,288 bytes, and one over 100 lines opens with a contents list (WC-GUIDE-6) |
