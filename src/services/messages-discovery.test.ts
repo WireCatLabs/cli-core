@@ -92,6 +92,29 @@ describe("archive discovery", () => {
     await store.searchIndex.fillStems({})
     expect(ids(await searchStore(store, account, request("which Alfa-bank?")))).toContain("6")
   })
+  it("finds a word written in the other alphabet, as half a word, and leaves the other hits' coverage alone", async () => {
+    const store = await open()
+    await store.messages.saveMessages(
+      account,
+      "102",
+      [
+        msg("6", "мы переехали на зендеск в марте", { chatId: "102" }),
+        msg("7", "support moved to the new office", { chatId: "102" }),
+      ],
+      { via: "synthetic" },
+    )
+    await store.searchIndex.fillSearchIndex({})
+    await store.searchIndex.fillStems({})
+
+    const found = await searchStore(store, account, request("when did support move to Zendesk?"))
+
+    expect(ids(found)).toContain("6")
+    expect(found.items.find((m) => m.id === "6")?.discovery).toMatchObject({
+      coverage: 0.5 / 3,
+      matchedTerms: ["zendesk"],
+    })
+    expect(found.items.find((m) => m.id === "7")?.discovery?.coverage).toBe(2 / 3)
+  })
   it("joins no date or field value written with hyphens, so every word of the question still counts", async () => {
     const store = await open()
     const found = await searchStore(store, account, request("What time does Helix export run? date:2026-10-08"))

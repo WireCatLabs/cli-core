@@ -79,6 +79,19 @@ describe("compactText", () => {
     ])
   })
 
+  it("prints who wrote on every row, never once in the header, when every row is the owner's", () => {
+    const text = compactText(
+      list([msg(9001, { sender_is_me: true }), msg(9002, { sender_is_me: true, text: "Да" })]),
+      message,
+      zone,
+    )
+    expect(text.split("\n")).toEqual([
+      "# ref: msg:max/500/-1001/<id> · chat_title: Книжный клуб · 2026-10-01 · Europe/Madrid",
+      "#9001 · 2026-10-01 09:11 +02:00 · me · Встречаемся в четверг?",
+      "#9002 · 2026-10-01 09:12 +02:00 · me · Да",
+    ])
+  })
+
   it("draws an under list as short indented lines below its row, whole with --full", () => {
     const hit: RowShape = {
       columns: [{ field: "ref" }, { field: "timestamp", as: "time" }],
@@ -253,9 +266,9 @@ describe("compactText", () => {
       "key: BOOK",
       "title: Книжный клуб",
       "# 2026-10-01 · Europe/Madrid",
-      "# messages: 2 · ref: msg:max/500/-1001/<id> · chat_title: Книжный клуб · sender_name: Анна",
-      "#1 · 2026-10-01 09:11 +02:00 · Встречаемся в четверг?",
-      "#2 · 2026-10-01 09:12 +02:00 · Встречаемся в четверг?",
+      "# messages: 2 · ref: msg:max/500/-1001/<id> · chat_title: Книжный клуб",
+      "#1 · 2026-10-01 09:11 +02:00 · Анна · Встречаемся в четверг?",
+      "#2 · 2026-10-01 09:12 +02:00 · Анна · Встречаемся в четверг?",
     ])
   })
 
@@ -368,9 +381,9 @@ describe("compactText", () => {
     )
     expect(text.split("\n").slice(1, 6)).toEqual([
       "# 2026-10-01",
-      "#1 · 09:00 +02:00 · Встречаемся в четверг?",
-      "#2 · 10:00 +02:00 · Встречаемся в четверг?",
-      "#3 · 11:00 +02:00 · Встречаемся в четверг?",
+      "#1 · 09:00 +02:00 · Анна · Встречаемся в четверг?",
+      "#2 · 10:00 +02:00 · Анна · Встречаемся в четверг?",
+      "#3 · 11:00 +02:00 · Анна · Встречаемся в четверг?",
       "# 2026-10-02",
     ])
     const shuffled = list([
@@ -378,7 +391,7 @@ describe("compactText", () => {
       at(2, "2026-10-02T07:00:00.000Z"),
       at(3, "2026-10-01T08:00:00.000Z"),
     ])
-    expect(compactText(shuffled, message, zone)).toContain("#2 · 2026-10-02 09:00 +02:00 · Встречаемся")
+    expect(compactText(shuffled, message, zone)).toContain("#2 · 2026-10-02 09:00 +02:00 · Анна · Встречаемся")
   })
 
   it("counts a chat's unread messages and leaves a zero out", () => {

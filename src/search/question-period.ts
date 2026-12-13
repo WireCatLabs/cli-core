@@ -4,6 +4,8 @@ import { dayBoundary } from "@wirecat/cli-base/query"
 export interface Period {
   from: number
   to: number
+  /** The question's words the period was read from, as typed. */
+  named?: string[]
 }
 
 const DAY = 86_400_000
@@ -129,21 +131,22 @@ const RULES: Rule[] = [
  */
 export const questionPeriod = (text: string, now: number, zone: string): Period | undefined => {
   const today = Date.parse(`${new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(now)}T00:00:00Z`)
-  const found: Days[] = []
+  const found: { days: Days; at: number; words: string }[] = []
   for (const [pattern, days] of RULES)
     for (const match of text.matchAll(pattern)) {
       const span = days((n) => match[n] ?? "", today, match as RegExpExecArray)
-      if (span) found.push(span)
+      if (span) found.push({ days: span, at: match.index, words: match[0] })
     }
   // "In March this year" means March: a span that holds another one named beside it only gives that one its year.
   const inner = found.filter(
-    ([first, last]) => !found.some(([f, l]) => f >= first && l <= last && l - f < last - first),
+    ({ days: [first, last] }) => !found.some(({ days: [f, l] }) => f >= first && l <= last && l - f < last - first),
   )
   if (!inner.length) return
   const iso = (day: number) => new Date(day).toISOString().slice(0, 10)
   return {
-    from: dayBoundary(iso(inner.reduce((min, [first]) => Math.min(min, first), Infinity)), zone, false, SPAN),
-    to: dayBoundary(iso(inner.reduce((max, [, last]) => Math.max(max, last), -Infinity)), zone, true, SPAN),
+    from: dayBoundary(iso(inner.reduce((min, { days: [first] }) => Math.min(min, first), Infinity)), zone, false, SPAN),
+    to: dayBoundary(iso(inner.reduce((max, { days: [, last] }) => Math.max(max, last), -Infinity)), zone, true, SPAN),
+    named: inner.sort((one, other) => one.at - other.at).map(({ words }) => words),
   }
 }
 
