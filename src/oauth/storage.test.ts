@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { errorObjectOf, type KeyringStore } from "@wirecat/cli-base"
@@ -375,6 +375,24 @@ describe("a keyring that cannot be reached", () => {
 
   it("refuses a sign-in up front with keyring-only storage, which has no file to save to", () => {
     expect(failureOf(() => storage(unreadable).probe())).toMatchObject({ details: { reason: "keyring.unreachable" } })
+  })
+
+  it("refuses a sign-in up front when WIRECAT_CREDENTIAL_STORAGE chooses the keyring only", () => {
+    const configDir = folder()
+    const signingIn = credentialStorage({
+      credentials: {
+        service: "cal-cli",
+        configDir,
+        keyring: unreadable,
+        env: { WIRECAT_CREDENTIAL_STORAGE: "keyring" },
+      },
+      account: oauthAccount("google", "personal"),
+      codec: standardCodec("google"),
+    })
+    const failure = failureOf(() => signingIn.probe()) as Error
+    expect(failure).toMatchObject({ details: { reason: "keyring.unreachable" } })
+    expect(failure.message).toContain("unlock the keyring")
+    expect(existsSync(join(configDir, "credentials.json"))).toBe(false)
   })
 
   it("signs in to the file when the keyring answers neither a read nor a write", () => {
