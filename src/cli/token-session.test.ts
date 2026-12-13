@@ -1,11 +1,12 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { PassThrough, Readable } from "node:stream"
-import { CliError, captureStreams, type KeyringStore } from "@wirecat/cli-base"
+import { brokenKeyring, CliError, Credentials, captureStreams, type KeyringStore } from "@wirecat/cli-base"
 import { memoryKeyring } from "@wirecat/cli-base/testing"
 import { Command } from "commander"
 import { afterEach, describe, expect, it } from "vitest"
+import { baseContext } from "./context.js"
 import { accountFileFor } from "./messenger/accounts.js"
 import { run } from "./program.js"
 import { hostsFetch } from "./service-api-call.js"
@@ -426,4 +427,79 @@ it("is cli-core's own session group", () => {
     verify: async () => ({ id: "w", account: {} }),
   })
   expect(session.commands.every(hasSharedContract) && hasSharedContract(session)).toBe(true)
+})
+
+describe("on a computer without a keyring", () => {
+  const noKeyring = () => brokenKeyring("Platform failure: DBus error: Failed to connect to socket /run/user/1000/bus")
+  const credentialsFile = (env: NodeJS.ProcessEnv) => join(env.PAGES_CONFIG_DIR as string, "credentials.json")
+
+  it("signs in to the file, says so in the answer and warns once on stderr naming the file", async () => {
+    const { cli, env } = setup(noKeyring())
+    const started = await cli(["personal", "session", "start", "--json"], "good-token\n")
+    expect(started.code).toBe(0)
+    expect(started.json.item).toMatchObject({ state: "saved", stored_in: "file" })
+    expect(started.err.match(/could not reach the OS keyring/g)).toHaveLength(1)
+    expect(started.err).toContain(credentialsFile(env))
+    expect(statSync(credentialsFile(env)).mode & 0o777).toBe(0o600)
+    const status = await cli(["personal", "session", "status", "--json"])
+    expect(status.json.item).toMatchObject({ state: "saved", token_from: "file" })
+    expect(status.err).toBe("")
+  })
+
+  it("keeps a sign-in in the file with --credential-storage file anywhere on the line, never touching the keyring", async () => {
+    for (const argv of [
+      ["--credential-storage", "file", "personal", "session", "start", "--json"],
+      ["personal", "--credential-storage", "file", "session", "start", "--json"],
+      ["personal", "session", "start", "--credential-storage", "file", "--json"],
+    ]) {
+      const keyring = memoryKeyring()
+      const { cli, env } = setup(keyring)
+      const started = await cli(argv, "good-token\n")
+      expect(started.json.item).toMatchObject({ stored_in: "file" })
+      expect(keyring.entries.size).toBe(0)
+      expect(readFileSync(credentialsFile(env), "utf8")).toContain("good-token")
+      expect(started.err).toBe("")
+    }
+  })
+
+  it("keeps a sign-in in the file with WIRECAT_CREDENTIAL_STORAGE=file", async () => {
+    const keyring = memoryKeyring()
+    const { cli, env } = setup(keyring)
+    env.WIRECAT_CREDENTIAL_STORAGE = "file"
+    const started = await cli(["personal", "session", "start", "--json"], "good-token\n")
+    expect(started.json.item).toMatchObject({ stored_in: "file" })
+    expect(keyring.entries.size).toBe(0)
+  })
+
+  it("hands --credential-storage to a CLI's own store through the run's env", async () => {
+    const keyring = memoryKeyring()
+    const { cli, env } = setup(keyring)
+    const own = new Command("remember").action(function (this: Command) {
+      const { env: runEnv } = baseContext(this, settingsFor(app).resolveSettings)
+      new Credentials({ configDir: env.PAGES_CONFIG_DIR as string, service: "pages-cli", env: runEnv, keyring }).write(
+        "own",
+        "s3cret",
+        { signIn: true },
+      )
+    })
+    const kept = await cli(
+      ["--credential-storage", "file", "personal", "remember"],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      [own],
+    )
+    expect(kept.err).toBe("")
+    expect(kept.code).toBe(0)
+    expect(keyring.entries.size).toBe(0)
+    expect(JSON.parse(readFileSync(credentialsFile(env), "utf8"))).toEqual({ own: { secret: "s3cret" } })
+  })
+
+  it("refuses a storage it does not know, naming the flag", async () => {
+    const { cli } = setup()
+    const refused = await cli(["--credential-storage", "vault", "personal", "session", "status", "--json"])
+    expect(refused.code).not.toBe(0)
+    expect(refused.err).toContain("--credential-storage takes keyring or file")
+  })
 })
