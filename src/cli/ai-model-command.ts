@@ -1,4 +1,4 @@
-import { CliError, type CredentialSource, type KeyringStore } from "@wirecat/cli-base"
+import { CliError, CREDENTIALS_UNREACHABLE, type CredentialSource, type KeyringStore } from "@wirecat/cli-base"
 import { annotate } from "@wirecat/cli-base/commands"
 import { Command } from "commander"
 import {
@@ -122,7 +122,7 @@ const removeKey = (app: AppIdentity, options: AiModelCommandOptions, origin: str
     // An older per-tool key or OPENAI_API_KEY/ANTHROPIC_API_KEY still answers for the official addresses.
     still = keys.read(origin)?.source ?? null
   } catch (error) {
-    if (!(error instanceof CliError) || error.details?.reason !== "keyring.unreachable") throw error
+    if (!(error instanceof CliError) || error.details?.reason !== CREDENTIALS_UNREACHABLE) throw error
     keyringAnswered = false
   }
   if (removed.length > 0) options.diagnostic(`removed the key for ${origin} from ${removed.join(" and ")}`)

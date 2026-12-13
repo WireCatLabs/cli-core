@@ -12,7 +12,7 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join, relative } from "node:path"
-import { CliError, errorCodes, writeSecurely } from "@wirecat/cli-base"
+import { CliError, CREDENTIALS_UNREACHABLE, errorCodes, writeSecurely } from "@wirecat/cli-base"
 import { linkConfigOf, linkFor } from "../domain/links.js"
 import { type AppIdentity, envName, mailHolderVariable, readOnlyLockOf } from "../ports/app.js"
 import { withCurrentEnvNames } from "../ports/wirecat-tools.js"
@@ -499,10 +499,11 @@ const KEEP_RUNS = 30
 /** How long a stopped child has to save and answer after SIGTERM before it is killed. */
 export const KILL_AFTER_MS = 10_000
 /**
- * The reason tg and max give when a profile that has logged in here cannot read its sign-in: the keyring is
- * locked or out of reach, which a later try fixes and a new login does not.
+ * cli-base's reason, which tg and max also give, when a profile that has logged in here cannot read its sign-in: the
+ * keyring is locked or out of reach, which a later try fixes and a new login does not.
  */
-export const CREDENTIALS_UNREACHABLE = "credentials.unreachable"
+export { CREDENTIALS_UNREACHABLE }
+
 const LOCKED_FIRST_WAIT_MS = 60_000
 const LOCKED_LONGEST_WAIT_MS = 15 * 60_000
 /** A night's catch-up waits for the morning's login; past that the run fails as it is. */

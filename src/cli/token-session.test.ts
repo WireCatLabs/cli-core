@@ -101,7 +101,7 @@ it("session list names every profile when the keyring cannot be reached", async 
     { profile: "personal", signed_in: null, state: "unknown", token_from: null },
     { profile: "work", signed_in: null, state: "unknown", token_from: null },
   ])
-  expect(listed.err.match(/keyring did not answer/g)).toHaveLength(1)
+  expect(listed.err.match(/unlock the keyring/g)).toHaveLength(1)
 })
 
 it("tells verify whether session start or session status --check asks", async () => {

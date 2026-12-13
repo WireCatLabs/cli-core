@@ -1,6 +1,7 @@
 import {
   CliError,
   CREDENTIAL_STORAGE_ENV,
+  CREDENTIALS_UNREACHABLE,
   type CredentialSource,
   Credentials,
   type CredentialsOptions,
@@ -279,15 +280,22 @@ export interface CredentialStorageOptions {
 
 // On a write or a removal the keyring's own words go to `--debug` and the run record as the cause, never into the
 // answer; a store that echoes what it was handed loses the secret from them first. A read's failure is cli-base's own
-// keyring.unreachable, which names the platform's reason.
+// credentials.unreachable, which names the platform's reason. So is a write's or a removal's with keyring-only
+// storage: it goes on as that reason, so a locked keyring reads as locked, not as a failed save.
 const keyringFailure = (thrown: unknown, secret?: string) => {
-  const failure = new CliError(
-    "configuration_error",
-    "could not reach the saved sign-in; use an available keyring or file storage",
-    { reason: "oauth.not-saved" },
-  )
   const words = thrown instanceof Error ? thrown.message : String(thrown)
-  failure.cause = new Error(secret ? words.replaceAll(secret, "[secret]") : words)
+  const safe = (text: string) => (secret ? text.replaceAll(secret, "[secret]") : text)
+  const failure =
+    thrown instanceof CliError && thrown.details.reason === CREDENTIALS_UNREACHABLE
+      ? new CliError(thrown.code, safe(thrown.message), thrown.details)
+      : new CliError(
+          "configuration_error",
+          "could not reach the saved sign-in; use an available keyring or file storage",
+          {
+            reason: "oauth.not-saved",
+          },
+        )
+  failure.cause = new Error(safe(words))
   return failure
 }
 
@@ -331,7 +339,7 @@ export const credentialStorage = (options: CredentialStorageOptions): TokenStora
     try {
       return raw(name)
     } catch (error) {
-      if (fallsBack && error instanceof CliError && error.details.reason === "keyring.unreachable") return undefined
+      if (fallsBack && error instanceof CliError && error.details.reason === CREDENTIALS_UNREACHABLE) return undefined
       throw error
     }
   }

@@ -336,9 +336,9 @@ describe("a keyring that cannot be reached", () => {
 
   // Since cli-base 0.108 `Credentials#read` answers a keyring that throws with its own error, which names the
   // platform's reason beside the fix; a raw keyring error is wrapped without its words only on a write.
-  it("answers a read with cli-base's keyring.unreachable, the platform's reason and the fix in it", () => {
+  it("answers a read with cli-base's credentials.unreachable, the platform's reason and the fix in it", () => {
     const object = errorObjectOf(failureOf(() => storage().read()))
-    expect(object.error).toMatchObject({ code: "configuration_error", reason: "keyring.unreachable" })
+    expect(object.error).toMatchObject({ code: "provider_unavailable", reason: "credentials.unreachable" })
     expect(object.error.message).toContain("Failed to connect to socket")
     expect(object.error.message).toContain("DBUS_SESSION_BUS_ADDRESS")
   })
@@ -350,12 +350,16 @@ describe("a keyring that cannot be reached", () => {
         tokens: { accessToken: "a", refreshToken: SECRET, expiresAt: NOW, scopes: [] },
       }),
     )
+    // Keyring-only storage: a locked keyring is cli-base's own error, never a failed save or a sign-out.
+    expect(failure).toMatchObject({ code: "provider_unavailable", details: { reason: "credentials.unreachable" } })
+    expect((failure as Error).message).toContain("unlock the keyring")
+    expect((failure as Error).message).not.toContain(SECRET)
     const cause = (failure as Error).cause as Error
     expect(cause.message).toContain("collection is locked")
     expect(cause.message).not.toContain(SECRET)
   })
 
-  // Since cli-base 0.108 `Credentials#read` wraps whatever the keyring throws in its own keyring.unreachable error.
+  // Since cli-base 0.108 `Credentials#read` wraps whatever the keyring throws in its own credentials.unreachable error.
   const unreadable: KeyringStore = {
     get: () => {
       throw new Error("no secret service")
@@ -368,13 +372,15 @@ describe("a keyring that cannot be reached", () => {
 
   it("shows cli-base's own keyring error on a read", () => {
     expect(failureOf(() => storage(unreadable).read())).toMatchObject({
-      code: "configuration_error",
-      details: { reason: "keyring.unreachable" },
+      code: "provider_unavailable",
+      details: { reason: "credentials.unreachable" },
     })
   })
 
   it("refuses a sign-in up front with keyring-only storage, which has no file to save to", () => {
-    expect(failureOf(() => storage(unreadable).probe())).toMatchObject({ details: { reason: "keyring.unreachable" } })
+    expect(failureOf(() => storage(unreadable).probe())).toMatchObject({
+      details: { reason: "credentials.unreachable" },
+    })
   })
 
   it("refuses a sign-in up front when WIRECAT_CREDENTIAL_STORAGE chooses the keyring only", () => {
@@ -390,7 +396,7 @@ describe("a keyring that cannot be reached", () => {
       codec: standardCodec("google"),
     })
     const failure = failureOf(() => signingIn.probe()) as Error
-    expect(failure).toMatchObject({ details: { reason: "keyring.unreachable" } })
+    expect(failure).toMatchObject({ details: { reason: "credentials.unreachable" } })
     expect(failure.message).toContain("unlock the keyring")
     expect(existsSync(join(configDir, "credentials.json"))).toBe(false)
   })

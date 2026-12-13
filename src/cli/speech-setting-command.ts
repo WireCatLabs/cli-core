@@ -1,4 +1,4 @@
-import { isCliError } from "@wirecat/cli-base"
+import { CREDENTIALS_UNREACHABLE, isCliError } from "@wirecat/cli-base"
 import { annotate } from "@wirecat/cli-base/commands"
 import { Command } from "commander"
 import { aiKeys, aiOrigin, aiSettingPath } from "../models/ai.js"
@@ -36,7 +36,7 @@ const storedKey = (app: AppIdentity, options: AiModelCommandOptions, origin: str
     const key = aiKeys(app, options.env(), options.keyring).read(origin)
     return { stored: key !== undefined, source: key?.source ?? null }
   } catch (error) {
-    if (!isCliError(error) || error.details.reason !== "keyring.unreachable") throw error
+    if (!isCliError(error) || error.details.reason !== CREDENTIALS_UNREACHABLE) throw error
     options.diagnostic(`the keyring did not answer, so whether a key is stored for ${origin} is not known`)
     return { stored: null, source: null }
   }

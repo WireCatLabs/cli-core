@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
 import { delimiter, dirname, isAbsolute } from "node:path"
-import { CliError, resolvePaths } from "@wirecat/cli-base"
+import { CliError, CREDENTIAL_STORAGE_ENV, resolvePaths } from "@wirecat/cli-base"
 import {
   type AgentCli,
   type AgentSpec,
@@ -73,7 +73,8 @@ export const agentStart = (site: StartSite, spec: AgentSpec): HarnessStart => {
 }
 
 /**
- * The saved variables a run may take, or why not: the profile, where the files are, PATH and the lock, and an agent's
+ * The saved variables a run may take, or why not: the profile, where the files are, PATH, the lock and the credential
+ * storage, and an agent's
  * harness variables, which are rebuilt. A timer's run keeps the saved ones, as its timer starts with none. A run by hand
  * takes PATH from the shell it runs in, and its files must be where the schedule's are: a run against another store
  * is refused, never moved there.
@@ -86,9 +87,19 @@ const checkedEnvironment = (
 ): Record<string, string> | string => {
   const { app } = site
   const locations = locationNames(app)
-  const known = new Set([`${app.envPrefix}_PROFILE`, `${app.envPrefix}_READ_ONLY`, "PATH", ...locations, ...rebuilt])
+  const known = new Set([
+    `${app.envPrefix}_PROFILE`,
+    `${app.envPrefix}_READ_ONLY`,
+    "PATH",
+    CREDENTIAL_STORAGE_ENV,
+    ...locations,
+    ...rebuilt,
+  ])
   const unknown = Object.keys(saved).filter((name) => !known.has(name))
   if (unknown.length > 0) return `its file sets ${unknown.join(", ")}, which no schedule sets; save it again to run it`
+  const storage = saved[CREDENTIAL_STORAGE_ENV]
+  if (storage !== undefined && storage !== "keyring" && storage !== "file")
+    return `its file sets ${CREDENTIAL_STORAGE_ENV} to ${JSON.stringify(storage)}; save it again to run it`
   const relativeAt = [...locations.filter((name) => saved[name] !== undefined && !isAbsolute(saved[name] as string))]
   const path = saved.PATH ?? ""
   if (path.split(delimiter).some((dir) => dir !== "" && !isAbsolute(dir))) relativeAt.push("PATH")

@@ -397,6 +397,25 @@ describe.runIf(posix)("schedule on Linux", () => {
     expect(ran).toEqual([])
   })
 
+  it("keeps the credential storage it was made with, from the variable or the option", async () => {
+    const { system } = machine("linux")
+    const stored = async (env: NodeJS.ProcessEnv, argv: string[]) => {
+      expect(
+        (await call(["command", "sync", "--every", "15m", ...argv, "--", "chats", "list"], env, system)).code,
+      ).toBe(0)
+      return (JSON.parse(readFileSync(scheduleFile(env.CHAT_STATE_DIR as string, "sync"), "utf8")) as Schedule)
+        .environment
+    }
+
+    expect(await stored({ ...setup().env, WIRECAT_CREDENTIAL_STORAGE: "keyring" }, [])).toMatchObject({
+      WIRECAT_CREDENTIAL_STORAGE: "keyring",
+    })
+    expect(await stored(setup().env, ["--credential-storage", "file"])).toMatchObject({
+      WIRECAT_CREDENTIAL_STORAGE: "file",
+    })
+    expect(await stored(setup().env, [])).not.toHaveProperty("WIRECAT_CREDENTIAL_STORAGE")
+  })
+
   it("writes a oneshot service and a timer that run `schedule exec <file>`, lists it, and removes both", async () => {
     const { env } = setup()
     const { system, ran } = machine("linux")
@@ -1025,6 +1044,33 @@ describe("a run", () => {
     expect(text).not.toContain("secret words")
     expect(text).not.toContain(NOT_ALLOWED)
     expect(readFileSync(last.output, "utf8")).toContain(`-${last.traceId}-`)
+  })
+
+  it("runs with the credential storage the schedule was saved with, and refuses a value no schedule saves", async () => {
+    const { env } = setup()
+    const { system } = machine("linux", [
+      process.execPath,
+      "-e",
+      "console.log('storage=' + process.env.WIRECAT_CREDENTIAL_STORAGE)",
+    ])
+    const exec = (storage: string) => {
+      const file = scheduleFile(env.CHAT_STATE_DIR, "sync")
+      mkdirSync(join(file, ".."), { recursive: true })
+      const environment = { CHAT_PROFILE: "work", WIRECAT_CREDENTIAL_STORAGE: storage }
+      writeFileSync(file, JSON.stringify({ name: "sync", kind: "command", argv: [], when: { every: 5 }, environment }))
+      const streams = captureStreams()
+      return run(
+        ["schedule", "exec", file],
+        { app, commands: () => [scheduleCommand(messenger)] },
+        { streams, env, system },
+      ).then((code) => ({ code, file, err: streams.stderr.join("") }))
+    }
+
+    const kept = await exec("keyring")
+    expect(kept.code, kept.err).toBe(0)
+    expect(readFileSync(lastRunOutput(kept.file), "utf8")).toContain("storage=keyring")
+    const odd = await exec("vault")
+    expect(odd.code).not.toBe(0)
   })
 
   it("runs from a timer's own argv, which names no profile", async () => {
