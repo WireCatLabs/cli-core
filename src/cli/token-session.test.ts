@@ -496,6 +496,14 @@ describe("on a computer without a keyring", () => {
     expect(JSON.parse(readFileSync(credentialsFile(env), "utf8"))).toEqual({ own: { secret: "s3cret" } })
   })
 
+  it("refuses a WIRECAT_CREDENTIAL_STORAGE it does not know before any command runs", async () => {
+    const { cli, env } = setup()
+    env.WIRECAT_CREDENTIAL_STORAGE = "disk"
+    const refused = await cli(["personal", "session", "status", "--json"])
+    expect(refused.error).toMatchObject({ code: "validation_error" })
+    expect(refused.err).toContain("WIRECAT_CREDENTIAL_STORAGE takes keyring or file")
+  })
+
   it("refuses a storage it does not know, naming the flag", async () => {
     const { cli } = setup()
     const refused = await cli(["--credential-storage", "vault", "personal", "session", "status", "--json"])

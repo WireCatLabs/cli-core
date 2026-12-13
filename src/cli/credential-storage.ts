@@ -13,6 +13,9 @@ export const credentialStorageOption = (): Option =>
  * included. The root's own value: a command's `--credential-storage` has a default, which must not beat the variable.
  */
 export const withCredentialStorage = (program: Command, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv | undefined => {
+  // Checked here so a typo fails every command the same way, not as "not signed in" where a caller catches a read.
+  const chosen = env[CREDENTIAL_STORAGE_ENV]
+  if (chosen?.trim()) credentialStorageOf(chosen, CREDENTIAL_STORAGE_ENV)
   const storage = program.getOptionValue("credentialStorage") as "keyring" | "file" | undefined
   return storage === undefined ? undefined : { ...env, [CREDENTIAL_STORAGE_ENV]: storage }
 }
