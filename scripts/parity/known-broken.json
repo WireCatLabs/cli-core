@@ -4,5 +4,29 @@
     "pr": 3924,
     "until": "2026-12-17",
     "reason": "On purpose: #3924's owner rule no longer counts the unseen mail contact made from a user's own address, so the CRM user a sync signs in as (BUG-3, owner-link) now merges into the owner. bitrix24-cli's tests pin the webhook user as a separate person named Example Owner (src/calls/calls.test.ts people, src/crm/relations.test.ts x4); with owner-link off they pass. bitrix24-cli adopts it in its cli-core 3.20.11 bump PR (branch chore/cli-core-3.20.11)."
+  },
+  {
+    "repo": "max-cli",
+    "pr": 3956,
+    "until": "2026-12-20",
+    "reason": "On purpose: cli-base 3.8.0 (via #3956) makes a locked or unreachable keyring provider_unavailable / credentials.unreachable instead of configuration_error / keyring.unreachable. max-cli pins the old code or reason (src/client.test.ts, src/session/adopt.test.ts). It adopts the new one in its cli-core 3.22 bump PR (branch chore/credentials-unreachable)."
+  },
+  {
+    "repo": "gcal-cli",
+    "pr": 3956,
+    "until": "2026-12-20",
+    "reason": "On purpose: cli-base 3.8.0 (via #3956) makes a locked or unreachable keyring provider_unavailable / credentials.unreachable instead of configuration_error / keyring.unreachable. gcal-cli pins the old code or reason (src/session.test.ts). It adopts the new one in its cli-core 3.22 bump PR (branch chore/credentials-unreachable)."
+  },
+  {
+    "repo": "zoom-cli",
+    "pr": 3956,
+    "until": "2026-12-20",
+    "reason": "On purpose: cli-base 3.8.0 (via #3956) makes a locked or unreachable keyring provider_unavailable / credentials.unreachable instead of configuration_error / keyring.unreachable. zoom-cli pins the old code or reason (src/keyring-unreachable.test.ts). It adopts the new one in its cli-core 3.22 bump PR (branch chore/credentials-unreachable)."
+  },
+  {
+    "repo": "slack-cli",
+    "pr": 3956,
+    "until": "2026-12-20",
+    "reason": "On purpose: cli-base 3.8.0 (via #3956) makes a locked or unreachable keyring provider_unavailable / credentials.unreachable instead of configuration_error / keyring.unreachable. slack-cli pins the old code or reason (src/messenger.test.ts and src/context.ts, which told an unseen profile from a locked keyring by configuration_error). It adopts the new one in its cli-core 3.22 bump PR (branch chore/credentials-unreachable)."
   }
 ]
