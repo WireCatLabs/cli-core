@@ -8,6 +8,7 @@ import {
   type Embedder,
   isTextModelInstalled,
   openEmbedder,
+  openHeldEmbedder,
   textModelsDirectory,
   type WarmEmbedders,
 } from "../embeddings/embed.js"
@@ -199,7 +200,7 @@ export const withLocal = async <T>(
   engine?: EngineContext,
 ): Promise<T> => {
   const options = { threads: threads ?? defaultThreads(), ...(engine ? { engine } : {}) }
-  if (shared) return work(await shared.get(vectorModelKey(model), () => openEmbedder(model, directory, options)))
+  if (shared) return work(await shared.get(vectorModelKey(model), () => openHeldEmbedder(model, directory, options)))
   const embedder = await openEmbedder(model, directory, options)
   try {
     return await work(embedder)

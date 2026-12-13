@@ -54,6 +54,7 @@ import { storedDeps } from "../services/deps.js"
 import { embeddingsService } from "../services/embeddings.js"
 import { servicesFor } from "../services/index.js"
 import { refreshMeetingIndex } from "../services/meeting-hit-search.js"
+import { embedNotes } from "../services/notes-search.js"
 import { openStore } from "../store/store.js"
 import { asAgentSees } from "../testing/agent-view.js"
 import { pdf } from "../testing/files.js"
@@ -1939,6 +1940,69 @@ describe("the MCP server", () => {
     expect(models).toEqual({ opened: 1, closed: 0 })
     await embedders.close()
     expect(models.closed).toBe(1)
+    vi.unstubAllEnvs()
+  })
+
+  it("**loads the model once for two search_all calls** that search notes by meaning, on the server's warm holder", async () => {
+    const { call, env, embedders } = await connect(scripted())
+    await call("messages list", { chat: "7" })
+    mkdirSync(join(env.WIRECAT_STATE_DIR, "models", "text"), { recursive: true })
+    symlinkSync(
+      fileURLToPath(new URL("../embeddings/fixtures/tiny", import.meta.url)),
+      join(env.WIRECAT_STATE_DIR, "models", "text", "tiny"),
+    )
+    vi.stubEnv("WIRECAT_STATE_DIR", env.WIRECAT_STATE_DIR)
+    const store = await openStore({ path: env.MESSAGING_STORE })
+    await store.notes.addNote({ text: "kitten" })
+    await embedNotes(store, { threads: 1 })
+    await store.close()
+    models.opened = 0
+    models.closed = 0
+
+    const first = await call("search all", { query: "cat", only: ["notes"] })
+    const second = await call("search all", { query: "cat", only: ["notes"] })
+
+    expect([first, second].map(({ body }) => body.items.map((item: { found_by: string[] }) => item.found_by))).toEqual([
+      [["meaning"]],
+      [["meaning"]],
+    ])
+    expect(models).toEqual({ opened: 1, closed: 0 })
+    await embedders.close()
+    expect(models.closed).toBe(1)
+    vi.unstubAllEnvs()
+  })
+
+  it("search_all's messages and notes lanes share the server's one model", async () => {
+    const { call, env, embedders } = await connect(
+      scripted({ history: async () => ({ items: [{ ...message, text: "cat dog" }], hasMore: false }) }),
+    )
+    await call("messages list", { chat: "7" })
+    mkdirSync(join(env.WIRECAT_STATE_DIR, "models", "text"), { recursive: true })
+    symlinkSync(
+      fileURLToPath(new URL("../embeddings/fixtures/tiny", import.meta.url)),
+      join(env.WIRECAT_STATE_DIR, "models", "text", "tiny"),
+    )
+    vi.stubEnv("WIRECAT_STATE_DIR", env.WIRECAT_STATE_DIR)
+    const store = await openStore({ path: env.MESSAGING_STORE })
+    const deps = storedDeps(
+      { provider: "chat", app } as Messenger,
+      store,
+      { provider: "chat", account: "500" },
+      {} as SendGuard,
+    )
+    await embeddingsService(deps).refresh({ threads: 1 })
+    await store.notes.addNote({ text: "kitten" })
+    await embedNotes(store, { threads: 1 })
+    await store.close()
+    models.opened = 0
+
+    for (const query of ["cat", "cat"]) {
+      const { body } = await call("search all", { query, only: ["messages", "notes"] })
+      const kinds = body.items.filter((item: { found_by: string[] }) => item.found_by.includes("meaning"))
+      expect(kinds.map((item: { kind: string }) => item.kind).sort()).toEqual(["message", "note"])
+    }
+    expect(models.opened).toBe(1)
+    await embedders.close()
     vi.unstubAllEnvs()
   })
 

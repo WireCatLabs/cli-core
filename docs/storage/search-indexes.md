@@ -420,6 +420,11 @@ takes 7–14 ms of it. A child whose server is killed sees its input close and e
 Vectors are not kept in memory: `embed` and `build` run in other processes, and a copy in the server
 would go stale.
 
+`search all` takes the same holder (`deps.embedders`), so its notes, events and records lanes share the messages
+lane's model. A model they open through it runs in a child process too (`openHeldEmbedder`). Measured 2026-12-13,
+when each call still made a holder of its own: in real stdio sessions over a synthetic store (EmbeddingGemma 4-bit, notes only), the
+calls after the first took 365–570 ms each; after, 54–91 ms, with the server near 290 MB and the model in a child.
+
 A long-running process whose commands are handed no holder of their own calls `keepModelsWarm` (`embed.ts`, exported
 from `@wirecat/cli-core/mcp`): wcat's MCP server, and every CLI's command server for Desktop (`commands --serve`).
 Where the warm embedding worker below answers, queries still go to it. Where it does not, a query's model opens

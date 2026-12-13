@@ -643,9 +643,10 @@ export const messagesService = (deps: ServiceDeps): MessagesService => {
     },
 
     searchAll: (request) =>
-      inStore((store, account) =>
-        searchAll(store, account, request, deps.messenger, unifiedMessages(store, account), meaningLane(deps)),
-      ),
+      inStore((store, account) => {
+        const messages = unifiedMessages(store, account)
+        return searchAll(store, account, request, deps.messenger, messages, meaningLane(deps), deps.embedders)
+      }),
 
     syncSearch: (request) =>
       inStore(async (store) => {

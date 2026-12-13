@@ -6,7 +6,7 @@ import type { DealKind } from "../domain/deals.js"
 import { parseLocator } from "../domain/locator.js"
 import { type MailFields, senderIsBot, senderIsMe } from "../domain/models.js"
 import { holdsKind, INTERNAL_NOTES, isDocumentAccountProvider } from "../domain/providers.js"
-import { runEmbedders } from "../embeddings/embed.js"
+import { runEmbedders, type WarmEmbedders } from "../embeddings/embed.js"
 import { skipsMeaning } from "../embeddings/engine.js"
 import { chosenTextModel } from "../embeddings/models.js"
 import type { MessengerTraits } from "../ports/traits.js"
@@ -496,6 +496,8 @@ export const searchAll = async (
   searchMessages: (query: SearchQuery) => Promise<SearchFound> = (query) =>
     searchStore(store, account, query, messenger),
   meaning?: MeaningLane,
+  /** The messenger MCP server's warm models: kept past this search, where its own would load the model each call. */
+  held?: Pick<WarmEmbedders, "get" | "close">,
 ): Promise<SearchAllFound> => {
   if (!asked.text.trim()) throw new CliError("validation_error", "say what to find")
   if (asked.quick && asked.harder)
@@ -693,7 +695,7 @@ export const searchAll = async (
     return { by: found, ...(meaningSkipped === undefined ? {} : { meaningSkipped }) }
   }
   // Messages, notes and events all look up by meaning with the same model: loading it costs most of a second.
-  const embedders = request.quick ? WORDS_ONLY : runEmbedders()
+  const embedders = request.quick ? WORDS_ONLY : (held ?? runEmbedders())
   try {
     for (const resource of only) {
       try {
@@ -993,7 +995,7 @@ export const searchAll = async (
         if (!(error instanceof CliError)) throw error
       }
   } finally {
-    await embedders.close()
+    if (embedders !== held) await embedders.close()
   }
 
   // Meetings say their own: each account's coverage names the meetings not indexed yet.
@@ -1058,14 +1060,8 @@ export const searchAll = async (
   const timedOut = (left: typeof skipped) => left.some(({ code }) => code === "timeout")
   if (!ordered.length && !offset && !discover && !request.quick && !timedOut(skipped))
     for (const word of strictWords(request.text)) {
-      const alone = await searchAll(store, account, {
-        ...local,
-        text: word,
-        limit: 1,
-        only: searched,
-        periods: false,
-        later: false,
-      })
+      const one: SearchAllRequest = { ...local, text: word, limit: 1, only: searched, periods: false, later: false }
+      const alone = await searchAll(store, account, one, undefined, undefined, undefined, held)
       if (!alone.items.length && !timedOut(alone.skipped)) unmatched.push(word)
     }
   const page = await withDirections(store, withOwnSlots(cut, ownHits, ownCosines, scores))

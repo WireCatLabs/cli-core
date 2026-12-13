@@ -5,7 +5,7 @@ import { captureStreams } from "@wirecat/cli-base"
 import { describe, expect, it } from "vitest"
 import { fakeAdapter } from "../kit/fake.js"
 import { contractSeed } from "../kit/seed.js"
-import { movedRunStore } from "../store/path.js"
+import { movedRunStore, movedStoreState } from "../store/path.js"
 import { messagesCommand } from "./messenger/messages-command.js"
 import { run } from "./program.js"
 import { settingsFor } from "./settings.js"
@@ -77,6 +77,47 @@ describe("a run with the tool's folders moved and the store not", () => {
     expect(code).toBe(0)
     expect(existsSync(join(owner, ".local", "share", "WireCat", "wirecat.db"))).toBe(true)
     expect(err).not.toContain("WIRECAT_STATE_DIR")
+  })
+})
+
+describe("a run with the store moved to a temp folder and the tool's state not", () => {
+  it("**keeps its run records beside the moved store, never in the owner's state** (2026-12-13)", async () => {
+    const { owner, tool } = folders()
+    const store = join(tool, "store")
+    const env = { HOME: owner, WIRECAT_STATE_DIR: store }
+
+    const { code, err } = await list(env, owner)
+
+    expect(code).toBe(0)
+    expect(existsSync(join(owner, ".local", "share", "chat-cli"))).toBe(false)
+    expect(existsSync(join(store, "chat-state", "runs"))).toBe(true)
+    expect(err).toContain(join(store, "chat-state"))
+    expect(err).toContain("CHAT_STATE_DIR")
+  })
+
+  it("keeps the state CHAT_STATE_DIR names, and says nothing", async () => {
+    const { owner, tool } = folders()
+    const env = { HOME: owner, WIRECAT_STATE_DIR: join(tool, "store"), CHAT_STATE_DIR: join(tool, "state") }
+
+    const { code, err } = await list(env, owner)
+
+    expect(code).toBe(0)
+    expect(existsSync(join(tool, "state", "runs"))).toBe(true)
+    expect(existsSync(join(tool, "store", "chat-state"))).toBe(false)
+    expect(err).not.toContain("CHAT_STATE_DIR")
+  })
+})
+
+describe("movedStoreState", () => {
+  it("moves nothing for a store kept outside a temp folder, an unmoved store, or a moved home", () => {
+    const { owner, tool } = folders()
+
+    expect(movedStoreState(app, { HOME: owner, WIRECAT_STATE_DIR: "/srv/wirecat" }, owner)).toBeUndefined()
+    expect(movedStoreState(app, { HOME: owner }, owner)).toBeUndefined()
+    expect(movedStoreState(app, { HOME: tool, WIRECAT_STATE_DIR: join(tool, "store") }, owner)).toBeUndefined()
+    expect(movedStoreState(app, { HOME: owner, MESSAGING_STORE: join(tool, "m.db") }, owner)).toBe(
+      join(tool, "chat-state"),
+    )
   })
 })
 

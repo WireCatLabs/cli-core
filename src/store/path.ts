@@ -1,5 +1,5 @@
 import { realpathSync } from "node:fs"
-import { userInfo } from "node:os"
+import { tmpdir, userInfo } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { resolvePaths } from "@wirecat/cli-base"
 
@@ -28,13 +28,18 @@ export const accountHome = (): string | undefined => {
 /** Whether `file` is in the owner's real WireCat folder, whatever HOME or MESSAGING_STORE this process was given. */
 export const inOwnerFolder = (file: string, home: string | undefined = accountHome()): boolean => {
   if (!home || file === ":memory:") return false
-  const owner = wirecatDirectory({ HOME: home, USERPROFILE: home })
-  const within = (path: string, folder: string) => {
-    const inside = relative(folder, path)
+  return contains(wirecatDirectory({ HOME: home, USERPROFILE: home }), file)
+}
+
+const contains = (folder: string, path: string): boolean => {
+  const within = (one: string, outer: string) => {
+    const inside = relative(outer, one)
     return !(inside.startsWith("..") || isAbsolute(inside))
   }
-  return within(resolve(file), owner) || within(settled(resolve(file)), settled(owner))
+  return within(resolve(path), folder) || within(settled(resolve(path)), settled(folder))
 }
+
+const tempFolders = (): string[] => [tmpdir(), ...(process.platform === "win32" ? [] : ["/tmp", "/var/tmp"])]
 
 /**
  * Where a run with the tool's own folders moved (`<PREFIX>_STATE_DIR`, `_CACHE_DIR`, `_CONFIG_DIR`) keeps the shared
@@ -53,6 +58,30 @@ export const movedRunStore = (
   const moved = ["STATE", "CACHE", "CONFIG"].map((kind) => env[`${app.envPrefix}_${kind}_DIR`]).find(Boolean)
   if (moved === undefined || !inOwnerFolder(storePath(env), home)) return undefined
   return join(resolve(moved), "wirecat-store")
+}
+
+/**
+ * The other way round: where a run that moved the shared store into a temp folder keeps the tool's own state (runs,
+ * schedules, locks) when nothing moved that: an `<app>-state` folder beside the store. `undefined` when
+ * `<PREFIX>_STATE_DIR` chose it, the store stayed or moved somewhere lasting (an owner may keep it on another disk), or
+ * the tool's state is not in the owner's real folder anyway. A test run set only `WIRECAT_STATE_DIR` and wrote its run
+ * records into the owner's `~/.local/share/wcat/runs` (2026-12-13).
+ */
+export const movedStoreState = (
+  app: { command: string; appName: string; envPrefix: string },
+  env: NodeJS.ProcessEnv,
+  home: string | undefined = accountHome(),
+): string | undefined => {
+  if (!home || env[`${app.envPrefix}_STATE_DIR`] !== undefined) return undefined
+  if (env.WIRECAT_STATE_DIR === undefined && env.MESSAGING_STORE === undefined) return undefined
+  const file = storePath(env)
+  if (file === ":memory:") return undefined
+  const store = dirname(resolve(file))
+  if (!tempFolders().some((temp) => contains(temp, store))) return undefined
+  const paths = { appName: app.appName, prefix: app.envPrefix }
+  const owners = resolvePaths({ ...paths, env: { HOME: home, USERPROFILE: home } }).state
+  if (!contains(owners, resolvePaths({ ...paths, env }).state)) return undefined
+  return join(store, `${app.command}-state`)
 }
 
 /** The path with every link in its existing part followed, so a link into the owner's folder is seen as one. */
