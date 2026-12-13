@@ -392,7 +392,7 @@ describe("signIn", () => {
           opened = true
         },
       }),
-    ).rejects.toMatchObject({ code: "configuration_error" })
+    ).rejects.toMatchObject({ code: "provider_unavailable", details: { reason: "credentials.unreachable" } })
     expect(opened).toBe(false)
   })
 })
