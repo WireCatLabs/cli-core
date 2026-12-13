@@ -1,3 +1,8 @@
+### Added
+
+- **`keepModelsWarm()` and the `WarmEmbedders` type, from `@wirecat/cli-core/mcp`.** A long-running process whose
+  commands are handed no model holder calls it once and closes what it returns when it ends.
+
 ### Fixed
 
 - **wcat's MCP server and every CLI's command server for Desktop keep the meaning model and the reranker warm.** They
