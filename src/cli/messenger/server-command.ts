@@ -7,7 +7,15 @@ import { Command } from "commander"
 import { lockPath, readCurrent, readLock } from "../../background/lock.js"
 import { alive, carries } from "../../background/processes.js"
 import { type ServerSystem, thisMachine } from "../../background/system.js"
-import { locationVariables, platformFor, readableLog, tail, type Unit } from "../../background/units.js"
+import {
+  locationVariables,
+  platformFor,
+  readableLog,
+  tail,
+  type Unit,
+  unitCredentialStorage,
+  unitSearchPath,
+} from "../../background/units.js"
 import { parseDuration } from "../../domain/duration.js"
 import type { AppIdentity } from "../../ports/app.js"
 import { FloodMemory, floodPathFor, holdEnd } from "../../sends/flood.js"
@@ -133,7 +141,12 @@ export const serverCommand = upkeepCommand((messenger: Messenger, options: Serve
     const unit = platform.unit({
       profile: context.profile,
       command: [...system.entry, ...serveArgv],
-      environment: { [`${app.envPrefix}_PROFILE`]: context.profile, ...locationVariables(app, context.env) },
+      environment: {
+        [`${app.envPrefix}_PROFILE`]: context.profile,
+        ...locationVariables(app, context.env),
+        ...unitSearchPath(context.env),
+        ...unitCredentialStorage(context.env),
+      },
       logPath,
       ...options.unit,
     })

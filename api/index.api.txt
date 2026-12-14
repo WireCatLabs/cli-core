@@ -2660,6 +2660,10 @@ ServerSystem · interface · export interface ServerSystem {
 ServerSystem · interface · platform: NodeJS.Platform;
 ServerSystem · interface · run: (argv: string[], env: NodeJS.ProcessEnv, options?: RunOptions) => Promise<Ran>;
 ServerSystem · interface · entry: string[];
+ServerSystem · interface · running?: {
+ServerSystem · interface · node: string;
+ServerSystem · interface · script: string;
+ServerSystem · interface · };
 ServerSystem · interface · uid: number;
 ServerSystem · interface · spawn: (argv: string[], env: NodeJS.ProcessEnv, log: string) => number;
 ServerSystem · interface · pause: () => Promise<void>;

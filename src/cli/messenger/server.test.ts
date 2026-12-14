@@ -324,6 +324,21 @@ describe("server with a systemd unit", () => {
     )
   })
 
+  it("**the unit carries PATH and the credential storage**: systemd gives neither, and the program link finds Node on PATH", async () => {
+    const { env } = setup()
+    const { system } = machine("linux")
+
+    await call(
+      ["install", "--json"],
+      { ...env, PATH: "./node_modules/.bin:/opt/bin:/usr/bin", WIRECAT_CREDENTIAL_STORAGE: "keyring" },
+      system,
+    )
+
+    const unit = readFileSync(unitPath(env), "utf8")
+    expect(unit).toContain('Environment="PATH=/opt/bin:/usr/bin"')
+    expect(unit).toContain('Environment="WIRECAT_CREDENTIAL_STORAGE=keyring"')
+  })
+
   it("**a checkout's unit is not the installed tool's** — only one with no location variables keeps the bare name", async () => {
     const { env } = setup()
     const { CHAT_STATE_DIR: _state, MESSAGING_STORE: _store, ...installed } = env

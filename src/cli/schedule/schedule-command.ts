@@ -1,6 +1,6 @@
 import { existsSync, rmSync } from "node:fs"
-import { delimiter, dirname, isAbsolute, join } from "node:path"
-import { CliError, CREDENTIAL_STORAGE_ENV, credentialStorageOf, resolvePaths, writeSecurely } from "@wirecat/cli-base"
+import { dirname, join } from "node:path"
+import { CliError, resolvePaths, writeSecurely } from "@wirecat/cli-base"
 import { annotate } from "@wirecat/cli-base/commands"
 import { Argument, Command, Option } from "commander"
 import { backfillSchedule } from "../../background/backfill.js"
@@ -36,9 +36,9 @@ import {
   WEEKDAYS,
   type When,
 } from "../../background/schedules.js"
-import { type ServerSystem, stableSearchPath, thisMachine } from "../../background/system.js"
+import { type ServerSystem, thisMachine } from "../../background/system.js"
 import { HIDDEN_RUN } from "../../background/timers.js"
-import { locationVariables } from "../../background/units.js"
+import { locationVariables, unitCredentialStorage, unitSearchPath } from "../../background/units.js"
 import { parseDuration } from "../../domain/duration.js"
 import { shownTime } from "../../domain/moment.js"
 import { HOLDER, type MailWaiting } from "../../mail/marks.js"
@@ -332,29 +332,17 @@ export interface ScheduleSite {
 export const scheduleState = ({ app, env }: Pick<ScheduleSite, "app" | "env">) =>
   resolvePaths({ appName: app.appName, prefix: app.envPrefix, env }).state
 
-const absolutePath = (path: string | undefined) =>
-  (path ?? "")
-    .split(delimiter)
-    .filter((folder) => folder !== "" && isAbsolute(folder))
-    .join(delimiter)
-
 /** The variables a run gets on top of the timer's: the profile, where the files are, PATH. Never a credential. */
 const scheduleEnvironment = ({ app, env, profile }: ScheduleSite): Record<string, string> => {
   // The command line refuses a schedule under the lock; a caller that gets here still passes the lock on.
   const readOnly = readOnlyLockOf(app, env)
-  const path = stableSearchPath(absolutePath(env.PATH), env.HOME)
-  // `--credential-storage` reaches here as the variable. The timer's own environment lacks what a shell profile sets,
-  // so without it a keyring-only computer's timed run would fall back to the file. Not in `locationVariables`: unit
-  // names are made from those.
-  const storage = env[CREDENTIAL_STORAGE_ENV]?.trim()
   return {
     [`${app.envPrefix}_PROFILE`]: profile,
     ...locationVariables(app, env),
-    // The timer starts with almost no PATH; an agent runs the CLI and its own tools by name. A relative folder (pnpm's
-    // ./node_modules/.bin) means another folder from the timer's, and `schedule exec` refuses it.
-    ...(path ? { PATH: path } : {}),
+    // An agent runs the CLI and its own tools by name.
+    ...unitSearchPath(env),
     ...(readOnly ? { [readOnly]: "1" } : {}),
-    ...(storage ? { [CREDENTIAL_STORAGE_ENV]: credentialStorageOf(storage, CREDENTIAL_STORAGE_ENV) } : {}),
+    ...unitCredentialStorage(env),
   }
 }
 
