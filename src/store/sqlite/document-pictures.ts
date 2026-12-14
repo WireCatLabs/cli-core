@@ -3,6 +3,7 @@ import type { SqlValue } from "../driver.js"
 import type { StoreContext } from "./open.js"
 import { write } from "./transaction.js"
 import { dropUnusedVectors, ensureVectorIndex, unitVector } from "./vector-index.js"
+import { searchPartitions } from "./vector-search.js"
 import { dot } from "./vectors.js"
 
 /** A document's picture is one chunk of this type at position 0; its vector is the picture's, not text's. */
@@ -100,23 +101,52 @@ export const documentPicturesOver = ({ database, now }: StoreContext): DocumentP
   nearestPictures: async (model, query, { limit, folderIds }) => {
     const folders = folderIds?.length ? JSON.stringify(folderIds) : null
     const page = database.prepare(
-      `SELECT k.id, k.chunkable_id AS owner, v.vector
+      `SELECT k.id, k.content_hash AS hash, k.chunkable_id AS owner, v.vector
          FROM chunks k JOIN embeddings v ON v.model = ? AND v.content_hash = k.content_hash
         WHERE k.chunkable_type = ? AND k.position = 0 AND k.id > ?
+          AND (? IS NULL OR k.id IN (SELECT value FROM json_each(?)))
           AND EXISTS (SELECT 1 FROM documents d WHERE d.id = k.chunkable_id AND d.deleted_at IS NULL
             AND coalesce(json_extract(d.metadata, '$.catalog.active'), 1) = 1
             AND (? IS NULL OR d.account_id IN (SELECT CAST(value AS INTEGER) FROM json_each(?))))
         ORDER BY k.id LIMIT ?`,
     )
-    const found: { ref: string; score: number }[] = []
-    let after = 0
-    for (;;) {
-      const rows = page.all(model, DOCUMENT_PICTURE, after, folders, folders, SCAN_PAGE)
-      for (const row of rows) found.push({ ref: `document:${row.owner}`, score: dot(query, row.vector as Uint8Array) })
-      const last = rows.at(-1)
-      if (!last || rows.length < SCAN_PAGE) break
-      after = Number(last.id)
+    const rowsOf = (after: number, ids: number[] | null, count: number) => {
+      const list = ids && JSON.stringify(ids)
+      return page.all(model, DOCUMENT_PICTURE, after, list, list, folders, folders, count)
     }
-    return found.sort((a, b) => b.score - a.score).slice(0, limit)
+    const scored = (rows: Record<string, unknown>[]) =>
+      rows.map((row) => ({
+        ref: `document:${row.owner}`,
+        chunk: Number(row.id),
+        score: dot(query, row.vector as Uint8Array),
+      }))
+    const byScore = <T extends { score: number }>(found: T[]) => found.sort((a, b) => b.score - a.score).slice(0, limit)
+    // A picture's chunk sits under its document's account, which is what `folderIds` names.
+    const indexed = await searchPartitions(
+      database,
+      model,
+      [DOCUMENT_PICTURE],
+      query,
+      limit,
+      (near) => {
+        const hashes = new Map(near.map(({ id, hash }) => [id, hash]))
+        const rows = rowsOf(0, [...hashes.keys()], -1).filter((row) => hashes.get(Number(row.id)) === row.hash)
+        const results = byScore(scored(rows))
+        return { results, best: results.map(({ chunk }) => chunk) }
+      },
+      folderIds?.length ? folderIds.map(Number) : undefined,
+    )
+    const found = indexed ?? []
+    if (!indexed) {
+      let after = 0
+      for (;;) {
+        const rows = rowsOf(after, null, SCAN_PAGE)
+        for (const hit of scored(rows)) found.push(hit)
+        const last = rows.at(-1)
+        if (!last || rows.length < SCAN_PAGE) break
+        after = Number(last.id)
+      }
+    }
+    return byScore(found).map(({ ref, score }) => ({ ref, score }))
   },
 })

@@ -67,7 +67,12 @@ export const meaningLane =
           const [query] = await embedder.embed([words], "query")
           for (const one of ready) {
             const near = pks
-              ? await store.vectors.scoreMessages(one, { model: target.key, query: query as Float32Array, pks })
+              ? await store.vectors.scoreMessages(one, {
+                  model: target.key,
+                  query: query as Float32Array,
+                  pks,
+                  limit: MEANING_DEPTH,
+                })
               : await store.vectors.nearestMessages(one, {
                   model: target.key,
                   limit: MEANING_DEPTH,

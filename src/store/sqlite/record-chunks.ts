@@ -5,6 +5,7 @@ import { dropGoneChunks } from "./gone-chunks.js"
 import type { StoreContext } from "./open.js"
 import { write } from "./transaction.js"
 import { dropUnusedVectors } from "./vector-index.js"
+import { searchPartitions } from "./vector-search.js"
 import { dot, saveVectors } from "./vectors.js"
 
 /** The kinds of the owner's records embedded whole, one chunk each, and their `chunks.chunkable_type`. */
@@ -259,24 +260,58 @@ export const hasRecordVectors = (
   )
 
 /**
- * The live records of these kinds nearest to `query` by their vector of `model`, best first. A scan: the owner's
- * payments and tasks number thousands, not the millions of messages the index is for.
+ * The live records of these kinds nearest to `query` by their vector of `model`, best first. Their chunks have no
+ * account, so each kind is one partition of the index.
  */
-export const nearestRecords = (
+export const nearestRecords = async (
   { database }: StoreContext,
   model: string,
   query: Float32Array,
   { kinds, limit }: { kinds: readonly ChunkedRecordKind[]; limit: number },
-): NearestRecord[] => {
+): Promise<NearestRecord[]> => {
+  const statement = (kind: ChunkedRecordKind, picked: boolean) =>
+    database.prepare(
+      "SELECT k.id AS chunk, k.content_hash AS hash, k.chunkable_id AS id, v.vector FROM chunks k " +
+        "JOIN embeddings v ON v.model = ? AND v.content_hash = k.content_hash " +
+        "WHERE k.chunkable_type = ? AND k.position = 0 " +
+        (picked
+          ? `AND k.id IN (SELECT value FROM json_each(?)) AND EXISTS (${LIVE_OWNER[kind]}) ORDER BY k.id`
+          : `AND k.chunkable_id IN (${LIVE_IDS[kind]})`),
+    )
+  const candidates = new Map(kinds.map((kind) => [kind, statement(kind, true)]))
+  const rows = (kind: ChunkedRecordKind, ids?: number[]) =>
+    ids
+      ? (candidates.get(kind) ?? statement(kind, true)).all(model, RECORD_CHUNK_TYPES[kind], JSON.stringify(ids))
+      : statement(kind, false).all(model, RECORD_CHUNK_TYPES[kind])
+  const scored = (kind: ChunkedRecordKind, found: Record<string, unknown>[]) =>
+    found.map((row) => ({
+      kind,
+      id: Number(row.id),
+      chunk: Number(row.chunk),
+      score: dot(query, row.vector as Uint8Array),
+    }))
+  const byScore = <T extends { score: number }>(found: T[]) => found.sort((a, b) => b.score - a.score).slice(0, limit)
   const found: NearestRecord[] = []
-  for (const kind of kinds)
-    for (const row of database
-      .prepare(
-        "SELECT k.chunkable_id AS id, v.vector FROM chunks k " +
-          "JOIN embeddings v ON v.model = ? AND v.content_hash = k.content_hash " +
-          `WHERE k.chunkable_type = ? AND k.position = 0 AND k.chunkable_id IN (${LIVE_IDS[kind]})`,
-      )
-      .all(model, RECORD_CHUNK_TYPES[kind]))
-      found.push({ kind, id: Number(row.id), score: dot(query, row.vector as Uint8Array) })
-  return found.sort((a, b) => b.score - a.score).slice(0, limit)
+  for (const kind of kinds) {
+    const indexed = await searchPartitions(
+      database,
+      model,
+      [RECORD_CHUNK_TYPES[kind]],
+      query,
+      limit,
+      (near) => {
+        const hashes = new Map(near.map(({ id, hash }) => [id, hash]))
+        const results = byScore(
+          scored(
+            kind,
+            rows(kind, [...hashes.keys()]).filter((row) => hashes.get(Number(row.chunk)) === row.hash),
+          ),
+        )
+        return { results, best: results.map(({ chunk }) => chunk) }
+      },
+      [0],
+    )
+    for (const { chunk: _, ...hit } of indexed ?? scored(kind, rows(kind))) found.push(hit)
+  }
+  return byScore(found)
 }

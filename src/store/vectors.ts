@@ -94,11 +94,12 @@ export interface AccountVectors {
   ): Promise<{ chatId: Id; messageId: Id; score: number }[]>
   /**
    * The account's messages among `pks` (store keys, as a query's matches give them) scored against `query` by their
-   * own vector of `model`, best first: a filter's own messages ranked, not the nearest overall.
+   * own vector of `model`, best first: a filter's own messages ranked, not the nearest overall. With `limit`, the best
+   * `limit` of them, by the vector index when they are many.
    */
   scoreMessages(
     key: AccountKey,
-    options: { model: string; query: Float32Array; pks: number[] },
+    options: { model: string; query: Float32Array; pks: number[]; limit?: number },
   ): Promise<{ chatId: Id; messageId: Id; score: number }[]>
   /** The current build's distinct chunks, and how many have a vector of `model`. */
   vectorStatus(key: AccountKey, chatId: Id, model: string): Promise<{ chunks: number; embedded: number }>

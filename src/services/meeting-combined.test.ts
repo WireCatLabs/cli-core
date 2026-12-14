@@ -3,6 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import { sampleMeeting } from "../meetings/testing/index.js"
+import { openCache } from "../store/open.js"
 import { type MessageStore, openStore } from "../store/store.js"
 import { searchMeetingsCombined } from "./meeting-combined.js"
 import { refreshMeetingIndex } from "./meeting-hit-search.js"
@@ -40,7 +41,8 @@ const conceptual = (): MeetingEmbedder => ({
 })
 
 const fixture = async () => {
-  const store = await openStore({ path: join(mkdtempSync(join(tmpdir(), "zm-test-combined-")), "store.db") })
+  const path = join(mkdtempSync(join(tmpdir(), "zm-test-combined-")), "store.db")
+  const store = await openStore({ path })
   stores.push(store)
   const accountId = await store.accounts.saveAccount(
     { provider: "example", account: "alice-example" },
@@ -76,7 +78,13 @@ const fixture = async () => {
   await store.meetingVectors.rebuild({ accountId })
   const model = conceptual()
   await applyMeetingEmbedding(store.meetingVectors, accountId, model)
-  return { store, accountId, meetings, model }
+  // `maxChunks` bounds the scan only: the vector index ranks the whole selection.
+  const scanning = async () => {
+    const database = await openCache(path)
+    database.prepare("UPDATE vector_indexes SET building = ''").run()
+    database.close()
+  }
+  return { store, accountId, meetings, model, scanning }
 }
 
 describe("combined meeting search", () => {
@@ -132,7 +140,8 @@ describe("combined meeting search", () => {
   })
 
   it("puts a line with the words above a passage that only resembles the query, when they tie", async () => {
-    const { store, accountId, meetings, model } = await fixture()
+    const { store, accountId, meetings, model, scanning } = await fixture()
+    await scanning()
     const found = await searchMeetingsCombined(store, model, "flight", { accountId, maxChunks: 1 })
     expect(found.items.map((hit) => [hit.meetingId, hit.by])).toEqual([
       [meetings.travel, ["words"]],
@@ -141,7 +150,10 @@ describe("combined meeting search", () => {
   })
 
   it("says when the vector budget stopped the scan", async () => {
-    const { store, accountId, model } = await fixture()
+    const { store, accountId, model, scanning } = await fixture()
+    const indexed = await searchMeetingsCombined(store, model, "hotel", { accountId, maxChunks: 2 })
+    expect(indexed.coverage).toMatchObject({ meaningScanComplete: true })
+    await scanning()
     const found = await searchMeetingsCombined(store, model, "hotel", { accountId, maxChunks: 2 })
     expect(found.coverage).toMatchObject({ meaningScanComplete: false, scanned: 2 })
   })

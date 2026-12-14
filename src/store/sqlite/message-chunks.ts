@@ -2,7 +2,7 @@ import { sql } from "./drizzle/core.js"
 import { dropGoneChunks } from "./gone-chunks.js"
 import type { StoreContext } from "./open.js"
 import { dropUnusedVectors } from "./vector-index.js"
-import { searchVectors } from "./vector-search.js"
+import { indexPays, readsWhole, searchVectors } from "./vector-search.js"
 import { dot } from "./vectors.js"
 
 /** A live message with text, where it was said and by whom, and the chunk and vector it already has, if any. */
@@ -138,13 +138,13 @@ export interface NearestMessage {
 
 const SCAN_PAGE = 5_000
 
-type MessageFilter = { chatKey?: number; model: string; since?: number; before?: number }
+type MessageFilter = { chatKey?: number; model: string; since?: number; before?: number; pks?: number[] }
 
 /** The scan's rows: one page after `after`, or the `ids` the index picked. */
 const messageRows = (
   { orm }: StoreContext,
   accountPk: number,
-  { chatKey, model, since, before }: MessageFilter,
+  { chatKey, model, since, before, pks }: MessageFilter,
   rows: { after: number } | { ids: number[] },
 ) =>
   orm.all<{ id: number; hash: string; chatId: string; messageId: string; vector: Uint8Array }>(
@@ -156,6 +156,7 @@ const messageRows = (
         ${chatKey === undefined ? sql`AND ch.searchable = 1` : sql`AND m.chat_id = ${chatKey}`}
         ${since === undefined ? sql`` : sql`AND m.sent_at >= ${since}`}
         ${before === undefined ? sql`` : sql`AND m.sent_at < ${before}`}
+        ${pks === undefined ? sql`` : sql`AND k.chunkable_id IN (SELECT value FROM json_each(${JSON.stringify(pks)}))`}
         ${
           "ids" in rows
             ? sql`AND k.id IN (SELECT value FROM json_each(${JSON.stringify(rows.ids)})) ORDER BY k.id`
@@ -163,8 +164,35 @@ const messageRows = (
         }`,
   )
 
-/** Each of the account's messages among `pks` that has a vector of `model`, scored against `query`, best first. */
-export const scoreMessages = (
+/**
+ * Each of the account's messages among `pks` that has a vector of `model`, scored against `query`, best first; with
+ * `limit`, the best `limit`, through the index when the account's `pks` are more than `readsWhole` reads itself and
+ * not so few of its messages that `indexPays` says no.
+ */
+export const scoreMessages = async (
+  context: StoreContext,
+  accountPk: number,
+  { model, query, pks, limit }: { model: string; query: Float32Array; pks: number[]; limit?: number },
+): Promise<NearestMessage[]> => {
+  const count = (sql: string, ...values: (number | string)[]) =>
+    Number(context.database.prepare(`SELECT count(*) AS n FROM chunks WHERE ${sql}`).get(...values)?.n ?? 0)
+  const within = () =>
+    count(
+      "chunkable_type = 'message' AND position = 0 AND account_id = ? AND chunkable_id IN (SELECT value FROM json_each(?))",
+      accountPk,
+      JSON.stringify(pks),
+    )
+  const asksIndex = (held: number) =>
+    !readsWhole(held) && indexPays(held, count("account_id = ? AND chunkable_type = 'message'", accountPk), limit ?? 0)
+  if (limit !== undefined && !readsWhole(pks.length) && asksIndex(within())) {
+    const indexed = await indexedMessages(context, accountPk, { model, pks, limit, query })
+    if (indexed) return indexed
+  }
+  const scored = scoredMessages(context, accountPk, { model, query, pks })
+  return limit === undefined ? scored : scored.slice(0, limit)
+}
+
+const scoredMessages = (
   { orm }: StoreContext,
   accountPk: number,
   { model, query, pks }: { model: string; query: Float32Array; pks: number[] },
@@ -187,14 +215,38 @@ export const nearestMessages = async (
   accountPk: number,
   { limit, query, ...filter }: MessageFilter & { limit: number; query: Float32Array },
 ): Promise<NearestMessage[]> => {
-  const score = (row: { id: number; chatId: string; messageId: string; vector: Uint8Array }) => ({
-    id: row.id,
-    chatId: row.chatId,
-    messageId: row.messageId,
-    score: dot(query, row.vector),
-  })
-  // Stable, so equal scores keep the scan's order, by chunk id.
-  const best = (found: (NearestMessage & { id: number })[]) => found.sort((a, b) => b.score - a.score).slice(0, limit)
+  const indexed = await indexedMessages(context, accountPk, { limit, query, ...filter })
+  if (indexed) return indexed
+  const found: (NearestMessage & { id: number })[] = []
+  let after = 0
+  for (;;) {
+    const rows = messageRows(context, accountPk, filter, { after })
+    for (const row of rows) found.push(scoreOf(query, row))
+    const last = rows.at(-1)
+    if (!last || rows.length < SCAN_PAGE) break
+    after = last.id
+  }
+  return plain(bestOf(found, limit))
+}
+
+const scoreOf = (query: Float32Array, row: { id: number; chatId: string; messageId: string; vector: Uint8Array }) => ({
+  id: row.id,
+  chatId: row.chatId,
+  messageId: row.messageId,
+  score: dot(query, row.vector),
+})
+// Stable, so equal scores keep the scan's order, by chunk id.
+const bestOf = (found: (NearestMessage & { id: number })[], limit: number) =>
+  found.sort((a, b) => b.score - a.score).slice(0, limit)
+const plain = (found: (NearestMessage & { id: number })[]) =>
+  found.map(({ chatId, messageId, score }) => ({ chatId, messageId, score }))
+
+/** `nearestMessages` by the index, or `undefined` when it cannot answer. */
+const indexedMessages = async (
+  context: StoreContext,
+  accountPk: number,
+  { limit, query, ...filter }: MessageFilter & { limit: number; query: Float32Array },
+): Promise<NearestMessage[] | undefined> => {
   const indexed = await searchVectors(
     context.database,
     filter.model,
@@ -209,25 +261,14 @@ export const nearestMessages = async (
     limit,
     (candidates) => {
       const hashes = new Map(candidates.map(({ id, hash }) => [id, hash]))
-      const results = best(
+      const results = bestOf(
         messageRows(context, accountPk, filter, { ids: [...hashes.keys()] })
           .filter((row) => hashes.get(row.id) === row.hash)
-          .map(score),
+          .map((row) => scoreOf(query, row)),
+        limit,
       )
       return { results, best: results.map(({ id }) => id) }
     },
   )
-  const plain = (found: (NearestMessage & { id: number })[]) =>
-    found.map(({ chatId, messageId, score }) => ({ chatId, messageId, score }))
-  if (indexed) return plain(indexed)
-  const found: (NearestMessage & { id: number })[] = []
-  let after = 0
-  for (;;) {
-    const rows = messageRows(context, accountPk, filter, { after })
-    for (const row of rows) found.push(score(row))
-    const last = rows.at(-1)
-    if (!last || rows.length < SCAN_PAGE) break
-    after = last.id
-  }
-  return plain(best(found))
+  return indexed && plain(indexed)
 }

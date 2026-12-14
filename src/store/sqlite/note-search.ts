@@ -34,7 +34,7 @@ import { respelledQuery } from "./respelled-query.js"
 import { stemmerCache } from "./stems.js"
 import { canonicalTagNamed } from "./tags.js"
 import { read } from "./transaction.js"
-import { searchVectors } from "./vector-search.js"
+import { indexPays, readsWhole, searchPartitions, searchVectors } from "./vector-search.js"
 import { dot } from "./vectors.js"
 import { SOURCE_WORDS } from "./words.js"
 
@@ -577,10 +577,17 @@ export interface NoteSearch extends DocumentPictureStore {
     options: { limit: number; folderIds?: string[]; withInternal?: boolean; source?: Note["source"] },
   ): Promise<NearestNote[]>
   /**
-   * Each of `refs` scored by its best chunk, best first, every chunk compared: a filter's own notes ranked, not the
-   * nearest overall. A note with no vector of `model` is left out; the notes themselves are not read.
+   * Each of `refs` scored by its best chunk, best first: a filter's own notes ranked, not the nearest overall. A note
+   * with no vector of `model` is left out; the notes themselves are not read. With `limit`, the vector index gives
+   * the best `limit` when their chunks are more than `readsWhole` reads itself and `indexPays`; otherwise every one
+   * is scored, so more than `limit` means all of them.
    */
-  scoreNotes(model: string, query: Float32Array, refs: string[]): Promise<{ ref: string; score: number }[]>
+  scoreNotes(
+    model: string,
+    query: Float32Array,
+    refs: string[],
+    limit?: number,
+  ): Promise<{ ref: string; score: number }[]>
 }
 
 const SCAN_PAGE = 5_000
@@ -825,31 +832,79 @@ export const noteSearchOver = (context: StoreContext): NoteSearch => {
         return note ? [{ ref: note.ref, note, score, range: { start, end } }] : []
       })
     },
-    scoreNotes: async (model, query, refs) => {
+    scoreNotes: async (model, query, refs, limit) => {
       const scope = live(undefined, undefined, true)
       // Liveness once per note, not per chunk: a document's deleted_at sits after its body, so each check walks the
       // body's overflow pages, 1.2M page reads for 23,642 chunks on the owner's store.
-      const owned = database.prepare(
-        `SELECT k.chunkable_type AS type, k.chunkable_id AS owner, v.vector
-           FROM chunks k JOIN embeddings v ON v.model = ? AND v.content_hash = k.content_hash
-          WHERE k.chunkable_type = ? AND k.chunkable_id IN (
-            SELECT k.chunkable_id FROM (SELECT ? AS chunkable_type, value AS chunkable_id FROM json_each(?)) k
-             WHERE 1${scope.sql})`,
+      const living = database.prepare(
+        `SELECT k.chunkable_id AS id FROM (SELECT ? AS chunkable_type, value AS chunkable_id FROM json_each(?)) k
+          WHERE 1${scope.sql}`,
       )
-      const best = new Map<string, number>()
-      for (const type of ["document", "note"]) {
-        const ids = refs.flatMap((ref) => (ref.startsWith(`${type}:`) ? [Number(ref.slice(type.length + 1))] : []))
-        if (!ids.length) continue
-        for (const row of owned.all(model, type, type, JSON.stringify(ids), ...scope.params)) {
-          const key = `${row.type}:${row.owner}`
-          const score = dot(query, row.vector as Uint8Array)
-          if (score > (best.get(key) ?? Number.NEGATIVE_INFINITY)) best.set(key, score)
-        }
-      }
+      const owned = database.prepare(
+        `SELECT k.id, k.content_hash AS hash, k.chunkable_type AS type, k.chunkable_id AS owner, v.vector
+           FROM chunks k JOIN embeddings v ON v.model = ? AND v.content_hash = k.content_hash
+          WHERE k.chunkable_type = ? AND (? IS NULL OR k.id IN (SELECT value FROM json_each(?)))
+            AND k.chunkable_id IN (SELECT value FROM json_each(?))`,
+      )
+      const partitions = database.prepare(
+        `SELECT coalesce(account_id, 0) AS account, count(*) AS n FROM chunks
+          WHERE chunkable_type = ? AND chunkable_id IN (SELECT value FROM json_each(?)) GROUP BY 1`,
+      )
+      const ofType = database.prepare("SELECT count(*) AS n FROM chunks WHERE chunkable_type = ?")
       const order = new Map(refs.map((ref, index) => [ref, index]))
-      return [...best]
-        .map(([ref, score]) => ({ ref, score }))
-        .sort((a, b) => b.score - a.score || (order.get(a.ref) ?? 0) - (order.get(b.ref) ?? 0))
+      const ranked = (best: Map<string, { score: number; chunk: number }>) =>
+        [...best]
+          .map(([ref, { score, chunk }]) => ({ ref, score, chunk }))
+          .sort((a, b) => b.score - a.score || (order.get(a.ref) ?? 0) - (order.get(b.ref) ?? 0))
+      const keep = (best: Map<string, { score: number; chunk: number }>, row: Record<string, unknown>) => {
+        const key = `${row.type}:${row.owner}`
+        const score = dot(query, row.vector as Uint8Array)
+        if (score > (best.get(key)?.score ?? Number.NEGATIVE_INFINITY)) best.set(key, { score, chunk: Number(row.id) })
+      }
+      const byType = ["document", "note"].flatMap((type) => {
+        const ids = refs.flatMap((ref) => (ref.startsWith(`${type}:`) ? [Number(ref.slice(type.length + 1))] : []))
+        if (!ids.length) return []
+        const live = JSON.stringify(living.all(type, JSON.stringify(ids), ...scope.params).map(({ id }) => Number(id)))
+        const held = partitions.all(type, live).map(({ account, n }) => ({ account: Number(account), n: Number(n) }))
+        return [{ type, live, held, chunks: held.reduce((sum, { n }) => sum + n, 0) }]
+      })
+      const chunks = byType.reduce((sum, { chunks }) => sum + chunks, 0)
+      const total = byType.reduce((sum, { type }) => sum + Number(ofType.get(type)?.n ?? 0), 0)
+      const indexed = async () => {
+        if (limit === undefined || readsWhole(chunks) || !indexPays(chunks, total, limit)) return undefined
+        const found: { ref: string; score: number; chunk: number }[] = []
+        for (const { type, live, held } of byType) {
+          const part = await searchPartitions(
+            database,
+            model,
+            [type],
+            query,
+            limit,
+            (near) => {
+              const hashes = new Map(near.map(({ id, hash }) => [id, hash]))
+              const best = new Map<string, { score: number; chunk: number }>()
+              const list = JSON.stringify([...hashes.keys()])
+              for (const row of owned.all(model, type, list, list, live))
+                if (hashes.get(Number(row.id)) === row.hash) keep(best, row)
+              const results = ranked(best).slice(0, limit)
+              return { results, best: results.map(({ chunk }) => chunk) }
+            },
+            held.map(({ account }) => account),
+          )
+          if (!part) return undefined
+          for (const one of part) found.push(one)
+        }
+        return found
+          .sort((a, b) => b.score - a.score || (order.get(a.ref) ?? 0) - (order.get(b.ref) ?? 0))
+          .slice(0, limit)
+      }
+      // The read of every vector scores every ref, so a caller can count them all.
+      const scanned = () => {
+        const best = new Map<string, { score: number; chunk: number }>()
+        for (const { type, live } of byType) for (const row of owned.all(model, type, null, null, live)) keep(best, row)
+        return ranked(best)
+      }
+      return ((await indexed()) ?? scanned()).map(({ ref, score }) => ({ ref, score }))
     },
   }
 }

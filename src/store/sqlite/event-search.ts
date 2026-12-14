@@ -18,6 +18,7 @@ import type { StoreContext } from "./open.js"
 import { respelledQuery } from "./respelled-query.js"
 import { stemmerCache } from "./stems.js"
 import { read } from "./transaction.js"
+import { indexPays, searchPartitions } from "./vector-search.js"
 import { dot } from "./vectors.js"
 import { SOURCE_WORDS } from "./words.js"
 
@@ -298,20 +299,110 @@ export const eventSearchOver = (context: StoreContext): EventSearch => {
           WHERE k.id > ?${scope.sql}
           ORDER BY k.id LIMIT ?`,
       )
-      const best = new Map<number, number>()
-      let after = 0
-      for (;;) {
-        const rows = page.all(model, after, ...scope.params, SCAN_PAGE)
-        for (const row of rows) {
-          const score = dot(query, row.vector as Uint8Array)
-          const owner = Number(row.owner)
-          if (score > (best.get(owner) ?? Number.NEGATIVE_INFINITY)) best.set(owner, score)
-        }
-        const last = rows.at(-1)
-        if (!last || rows.length < SCAN_PAGE) break
-        after = Number(last.id)
+      const keep = (best: Map<number, { score: number; chunk: number }>, row: Record<string, unknown>) => {
+        const score = dot(query, row.vector as Uint8Array)
+        const owner = Number(row.owner)
+        if (score > (best.get(owner)?.score ?? Number.NEGATIVE_INFINITY))
+          best.set(owner, { score, chunk: Number(row.id) })
       }
-      const ranked = [...best.entries()].map(([id, score]) => ({ id, score })).sort((a, b) => b.score - a.score)
+      const byScore = (best: Iterable<[number, { score: number; chunk: number }]>) =>
+        [...best].map(([id, { score, chunk }]) => ({ id, score, chunk })).sort((a, b) => b.score - a.score)
+      const candidates = database.prepare(
+        `SELECT k.id, k.chunkable_id AS owner, k.content_hash AS hash, v.vector,
+            (SELECT e.event_series_id FROM events e WHERE e.id = k.chunkable_id) AS series
+           FROM chunks k JOIN embeddings v ON v.model = ? AND v.content_hash = k.content_hash
+          WHERE k.id IN (SELECT value FROM json_each(?))${scope.sql} ORDER BY k.id`,
+      )
+      const siblings = database.prepare(
+        `SELECT DISTINCT k.chunkable_id AS owner
+           FROM chunks k JOIN embeddings v ON v.model = ? AND v.content_hash = k.content_hash
+          WHERE k.chunkable_id IN (SELECT id FROM events WHERE event_series_id = ?)${scope.sql} ORDER BY k.chunkable_id`,
+      )
+      // An event's chunks sit under the account of its first calendar copy, and `accountIds` matches any copy: so
+      // the partitions searched are those holding an event in scope, whatever account, and the scope is checked on
+      // the candidates. A hit is a series, as `grouped` shows it: one weekly meeting's copies of one text would
+      // otherwise fill the whole limit.
+      const held = accountIds?.length
+        ? database
+            .prepare(
+              `SELECT coalesce(k.account_id, 0) AS account, count(*) AS n FROM chunks k WHERE 1${scope.sql} GROUP BY 1`,
+            )
+            .all(...scope.params)
+            .map(({ account, n }) => ({ account: Number(account), n: Number(n) }))
+        : undefined
+      const total = () =>
+        Number(
+          database
+            .prepare(
+              `SELECT count(*) AS n FROM chunks WHERE chunkable_type = 'event' AND coalesce(account_id, 0) IN
+                (SELECT value FROM json_each(?))`,
+            )
+            .get(JSON.stringify(held?.map(({ account }) => account) ?? []))?.n ?? 0,
+        )
+      const asksIndex =
+        !held ||
+        (held.length > 0 &&
+          indexPays(
+            held.reduce((sum, { n }) => sum + n, 0),
+            total(),
+            limit,
+          ))
+      const search = async (accounts: number[] | undefined) =>
+        searchPartitions(
+          database,
+          model,
+          ["event"],
+          query,
+          limit,
+          (near) => {
+            const hashes = new Map(near.map(({ id, hash }) => [id, hash]))
+            const best = new Map<string, { id: number; series: number | null; score: number; chunk: number }>()
+            for (const row of candidates.all(model, JSON.stringify([...hashes.keys()]), ...scope.params)) {
+              if (hashes.get(Number(row.id)) !== row.hash) continue
+              const score = dot(query, row.vector as Uint8Array)
+              const series = row.series == null ? null : Number(row.series)
+              const key = series === null ? `e${row.owner}` : `s${series}`
+              if (score > (best.get(key)?.score ?? Number.NEGATIVE_INFINITY))
+                best.set(key, { id: Number(row.owner), series, score, chunk: Number(row.id) })
+            }
+            const results = [...best.values()].sort((a, b) => b.score - a.score).slice(0, limit)
+            return { results, best: results.map(({ chunk }) => chunk) }
+          },
+          accounts,
+        )
+      const indexed = asksIndex ? await search(held?.map(({ account }) => account)) : undefined
+      // Each series found, led by its nearest occurrence, with its other occurrences, as the scan would group them.
+      const expanded = (found: { id: number; series: number | null; score: number }[]) => {
+        const seen = new Set<string>()
+        return found
+          .sort((a, b) => b.score - a.score)
+          .flatMap(({ id, series, score }) => {
+            const key = series === null ? `e${id}` : `s${series}`
+            if (seen.has(key)) return []
+            seen.add(key)
+            const others =
+              series === null
+                ? []
+                : siblings
+                    .all(model, series, ...scope.params)
+                    .map(({ owner }) => Number(owner))
+                    .filter((other) => other !== id)
+            return [{ id, score }, ...others.map((other) => ({ id: other, score }))]
+          })
+      }
+      const scanned = () => {
+        const best = new Map<number, { score: number; chunk: number }>()
+        let after = 0
+        for (;;) {
+          const rows = page.all(model, after, ...scope.params, SCAN_PAGE)
+          for (const row of rows) keep(best, row)
+          const last = rows.at(-1)
+          if (!last || rows.length < SCAN_PAGE) break
+          after = Number(last.id)
+        }
+        return byScore(best)
+      }
+      const ranked = indexed ? expanded(indexed) : scanned()
       return read(database, () =>
         grouped(ranked, accountIds)
           .slice(0, limit)

@@ -28,6 +28,7 @@ import { closeSourceReviews, eraseSourceReviews, sourceReviewOf } from "./source
 import { stemmerCache, storeStemmers } from "./stems.js"
 import { referenceOfThing, storedThing } from "./things.js"
 import { write } from "./transaction.js"
+import { indexPays, searchPartitions } from "./vector-search.js"
 import { dot } from "./vectors.js"
 import { SOURCE_WORDS } from "./words.js"
 
@@ -719,24 +720,44 @@ export const memoriesStoreOver = (
     nearest: async (model, query, { limit, subject, scope }) => {
       const ids = idsWithin(subject, scope)
       if (ids?.length === 0) return []
-      const best = new Map<number, number>()
-      const rows = database
-        .prepare(
-          `SELECT k.chunkable_id AS owner, v.vector FROM chunks k
-             JOIN embeddings v ON v.model = ? AND v.content_hash = k.content_hash
-            WHERE 1${LIVE_CHUNKS}${ids ? " AND k.chunkable_id IN (SELECT value FROM json_each(?))" : ""}`,
-        )
-        .all(model, ...(ids ? [JSON.stringify(ids)] : []))
-      for (const row of rows) {
-        const score = dot(query, row.vector as Uint8Array)
-        const owner = Number(row.owner)
-        if (score > (best.get(owner) ?? Number.NEGATIVE_INFINITY)) best.set(owner, score)
+      const owners = ids ? " AND k.chunkable_id IN (SELECT value FROM json_each(?))" : ""
+      const select = database.prepare(
+        `SELECT k.id, k.content_hash AS hash, k.chunkable_id AS owner, v.vector FROM chunks k
+           JOIN embeddings v ON v.model = ? AND v.content_hash = k.content_hash
+          WHERE 1${LIVE_CHUNKS}${owners} AND (? IS NULL OR k.id IN (SELECT value FROM json_each(?)))`,
+      )
+      const rows = (chunkIds?: number[]) => {
+        const picked = chunkIds ? JSON.stringify(chunkIds) : null
+        return select.all(model, ...(ids ? [JSON.stringify(ids)] : []), picked, picked)
       }
+      const count = (sql: string) =>
+        Number(
+          database
+            .prepare(`SELECT count(*) AS n FROM chunks k WHERE 1${LIVE_CHUNKS}${sql}`)
+            .get(...(sql ? [JSON.stringify(ids)] : []))?.n ?? 0,
+        )
+      const asksIndex = !ids || indexPays(count(owners), count(""), limit)
+      const scored = (found: Record<string, unknown>[]) => {
+        const best = new Map<number, { score: number; chunk: number }>()
+        for (const row of found) {
+          const score = dot(query, row.vector as Uint8Array)
+          const owner = Number(row.owner)
+          if (score > (best.get(owner)?.score ?? Number.NEGATIVE_INFINITY))
+            best.set(owner, { score, chunk: Number(row.id) })
+        }
+        return [...best.entries()].sort(([a, x], [b, y]) => y.score - x.score || b - a).slice(0, limit)
+      }
+      const indexed =
+        asksIndex &&
+        (await searchPartitions(database, model, ["memory"], query, limit, (candidates) => {
+          const hashes = new Map(candidates.map(({ id, hash }) => [id, hash]))
+          const results = scored(rows([...hashes.keys()]).filter((row) => hashes.get(Number(row.id)) === row.hash))
+          return { results, best: results.map(([, { chunk }]) => chunk) }
+        }))
       const named = database.prepare(`${NAMED} WHERE m.id = ?`)
-      return [...best.entries()]
-        .sort(([a, x], [b, y]) => y - x || b - a)
-        .slice(0, limit)
-        .map(([id, score]) => ({ memory: memoryOf(named.get(id) as Row), score }))
+      return (
+        indexed ? indexed.sort(([a, x], [b, y]) => y.score - x.score || b - a).slice(0, limit) : scored(rows())
+      ).map(([id, { score }]) => ({ memory: memoryOf(named.get(id) as Row), score }))
     },
   }
 }

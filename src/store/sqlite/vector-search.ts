@@ -40,3 +40,47 @@ export const searchVectors = async <T>(
   }
   return searchIndex(database, model, filter, query, limit, survivors, nearestOnly)
 }
+
+/**
+ * `searchVectors` in every partition of `kinds`: each of `accounts`, or every account and 0 (the rows of none). For
+ * a search not narrowed to one account; an account with no rows of a kind costs an empty lookup. Every partition's
+ * results together, for the caller to rank, or `undefined` once one of them must scan.
+ */
+export const searchPartitions = async <T>(
+  database: CacheDatabase,
+  model: string,
+  kinds: readonly string[],
+  query: Float32Array,
+  limit: number,
+  survivors: (candidates: Candidate[]) => { results: T[]; best: number[] },
+  accounts?: readonly number[],
+): Promise<T[] | undefined> => {
+  const every = accounts ?? [
+    0,
+    ...database
+      .prepare("SELECT id FROM accounts ORDER BY id")
+      .all()
+      .map(({ id }) => Number(id)),
+  ]
+  const found: T[] = []
+  for (const kind of kinds)
+    for (const account of every) {
+      const part = await searchVectors(database, model, { kind, account }, query, limit, survivors)
+      if (part === undefined) return undefined
+      for (const one of part) found.push(one)
+    }
+  return found
+}
+
+/**
+ * Whether a search among a known set of rows should read their full vectors itself: at most `MAX_K` of them, as many
+ * as the index's widest rescore reads, and exact. A bigger set asks the index first.
+ */
+export const readsWhole = (vectors: number): boolean => vectors <= MAX_K
+
+/**
+ * Whether a filter that keeps `within` of its partitions' `total` rows leaves the index enough to answer `limit`:
+ * its widest answer, `MAX_K` candidates, should hold twice the limit of them. A thinner filter would widen the index
+ * four times and then scan anyway, so it scans at once.
+ */
+export const indexPays = (within: number, total: number, limit: number): boolean => within * MAX_K >= 2 * limit * total
