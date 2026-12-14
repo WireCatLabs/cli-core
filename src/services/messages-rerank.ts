@@ -10,14 +10,17 @@ import { plainWords } from "./pictures.js"
  * `search all`'s lanes from the service's deps; `null` when the settings turned the reranker off. The MCP server's
  * deps hold the models between searches and close them after 10 idle minutes.
  */
-export const modelLanes = (deps: ServiceDeps) => [meaningLane(deps), rerankLane(deps) ?? null] as const
+export const modelLanes = (deps: ServiceDeps) => [meaningLane(deps), rerankLane(deps, { apart: true }) ?? null] as const
 
 /**
  * Discovery's last step: the reranker reads the question with each of the first hits. It runs only when the model
- * is on disk — never a download, never a remote model — and any failure leaves discovery's order alone.
+ * is on disk — never a download, never a remote model — and any failure leaves discovery's order alone. `apart`
+ * opens it in a process of its own also outside the MCP server, as `search all` does to load and score it while
+ * its other lanes search; discovery has nothing to hide that behind, and the process start would only add to it.
  */
 export const rerankLane = (
   deps: Pick<ServiceDeps, "reranker" | "env" | "embedders"> & { messenger: { app: { command?: string } } },
+  { apart = false }: { apart?: boolean } = {},
 ): RerankLane | undefined => {
   const choice = deps.reranker ?? DEFAULT_RERANK_MODEL
   if (choice === "off") return undefined
@@ -35,11 +38,16 @@ export const rerankLane = (
           threads: defaultThreads(),
           engine,
         })
-      const reranker = warm ? await warm.reranker(`rerank:${model.id}`, open) : await open()
+      const inProcess = !warm && !apart
+      const reranker = warm
+        ? await warm.reranker(`rerank:${model.id}`, open)
+        : inProcess
+          ? await (await import("../embeddings/rerank.js")).openReranker(model, directory, { engine })
+          : await open()
       return {
         model: model.id,
         score: (question, passages) => reranker.score(plainWords(question), passages),
-        queues: true,
+        queues: !inProcess,
         done: async () => {
           if (!warm) await reranker.close()
         },

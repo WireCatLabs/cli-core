@@ -82,7 +82,10 @@ export const messagesReranking = (
   // A caller that reads no reranker setting (wcat) gets the default model, if it is on disk.
   const lane =
     rerank ??
-    rerankLane({ ...(request.env ? { env: request.env } : {}), messenger: { app: command ? { command } : {} } })
+    rerankLane(
+      { ...(request.env ? { env: request.env } : {}), messenger: { app: command ? { command } : {} } },
+      { apart: true },
+    )
   if (!lane) return undefined
   // A deeper read with nothing to reorder it would change the page for someone who never downloaded the model.
   const depth = lane.ready?.() === false ? 0 : RERANK_DEPTH

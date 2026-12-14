@@ -12,10 +12,13 @@ export interface Reranker {
 export const openReranker = async (
   model: RerankModel,
   directory: string,
-  { threads = defaultThreads(), engine }: { threads?: number; engine?: EngineContext } = {},
+  {
+    threads = defaultThreads(),
+    engine,
+    spinning = true,
+  }: { threads?: number; engine?: EngineContext; spinning?: boolean } = {},
 ): Promise<Reranker> => {
-  // It scores while the search's other lanes run, and beside other searches.
-  const { ort, tokenizer, session } = await loadModel(model, directory, threads, engine, { spinning: false })
+  const { ort, tokenizer, session } = await loadModel(model, directory, threads, engine, { spinning })
   const typeIds = session.inputNames.includes("token_type_ids")
   const output = session.outputNames[0] as string
 
