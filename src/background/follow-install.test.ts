@@ -67,6 +67,32 @@ describe("followServeUnits", () => {
     expect(unit.match(/PATH=/g)).toHaveLength(1)
   })
 
+  it("mends the unit `server install` wrote under an nvm Node that was removed, restart loop and all", async () => {
+    const gone = "/home/owner/.nvm/versions/node/v24.19.0"
+    const { file, system, env } = setup(
+      `"${gone}/bin/node" "${gone}/lib/node_modules/@wirecat/chat/dist/bin/chat.js" "serve"`,
+      'Environment="CHAT_PROFILE=personal"\nRestartSec=30\nRestartPreventExitStatus=4 5\n',
+    )
+
+    expect((await followServeUnits(app, system, env)).map(({ name }) => name)).toEqual(["chat-serve-personal.service"])
+    expect(readFileSync(file, "utf8")).toBe(
+      "[Unit]\nDescription=chat serve\n\n[Service]\n" +
+        'ExecStart="/opt/pnpm/home/bin/chat" "serve"\nEnvironment="PATH=/opt/pnpm/home/bin:/usr/bin"\n' +
+        'Environment="CHAT_PROFILE=personal"\nRestartSec=30\nRestartPreventExitStatus=4 5\nRestart=on-failure\n',
+    )
+  })
+
+  it("leaves a checkout's unit, which runs on other folders, and moves it only from that checkout's run", async () => {
+    const { file, system, env } = setup(
+      '"/gone/node" "/gone/chat.js" "serve"',
+      'Environment="CHAT_STATE_DIR=/dev/state"\n',
+    )
+
+    expect(await followServeUnits(app, system, env)).toEqual([])
+    expect(readFileSync(file, "utf8")).toContain('ExecStart="/gone/node"')
+    expect(await followServeUnits(app, system, { ...env, CHAT_STATE_DIR: "/dev/state" })).toHaveLength(1)
+  })
+
   it("does not move a unit to a checkout or `npx`, which may go at any time", async () => {
     const { ran, system, env } = setup('"/gone/node" "/gone/chat.js" "serve"')
     const checkout = { ...system, entry: ["/opt/node/bin/node", "/home/me/src/chat/dist/chat.js"] }

@@ -5,7 +5,7 @@ import type { AppIdentity } from "../ports/app.js"
 import { listSchedules, scheduleFile, schedulesDir } from "./schedules.js"
 import { globalRoots, isGlobalInstall, type ServerSystem, thisMachine } from "./system.js"
 import { type Timer, timerFor } from "./timers.js"
-import { systemdQuote, unitSearchPath } from "./units.js"
+import { locationNames, locationVariables, systemdQuote, unitSearchPath } from "./units.js"
 
 export interface Repointed {
   /** A schedule's name, or a serve unit's file name. */
@@ -91,11 +91,26 @@ const execWords = (line: string): string[] =>
     word.replace(/\\(.)/g, "$1").replaceAll("%%", "%").replaceAll("$$", "$"),
   )
 
+/** The unit's location variables, which say whose folders it runs on: the owner's, or a checkout's. */
+const unitLocations = (app: AppIdentity, text: string): Record<string, string> => {
+  const names = new Set(locationNames(app))
+  return Object.fromEntries(
+    [...text.matchAll(/^Environment=(.*)$/gm)]
+      .flatMap(([, line = ""]) => execWords(line))
+      .map((pair) => [pair.slice(0, pair.indexOf("=")), pair.slice(pair.indexOf("=") + 1)])
+      .filter(([name]) => names.has(name ?? "")),
+  )
+}
+
+const sameLocations = (one: Record<string, string>, other: Record<string, string>) =>
+  JSON.stringify(Object.entries(one).sort()) === JSON.stringify(Object.entries(other).sort())
+
 /**
  * Points each serve unit whose program is gone at the install running now, as `followInstall` does for schedules.
  * `serve` restarts on failure, so a unit naming a removed install fails every 30 seconds and archives nothing until a
- * command mends it. A unit written before units carried PATH gets the PATH of this run: the link a unit now names finds
- * Node there. Nothing is started: systemd takes the new program at the unit's next start.
+ * command mends it. Only a unit on this run's folders moves: a checkout's unit names other ones. A unit written before
+ * units carried PATH gets the PATH of this run: the link a unit now names finds Node there. Nothing is started here, but
+ * a unit still restarting takes the new program at its next restart, within `RestartSec`.
  */
 export const followServeUnits = async (
   app: AppIdentity,
@@ -107,7 +122,7 @@ export const followServeUnits = async (
   for (const file of serveUnitFiles(app, env)) {
     const text = readFileSync(file, "utf8")
     const line = /^ExecStart=(.*)$/m.exec(text)
-    if (!line) continue
+    if (!line || !sameLocations(unitLocations(app, text), locationVariables(app, env))) continue
     const words = execWords(line[1] ?? "")
     const first = words.findIndex((word) => !word.startsWith("/"))
     const from = words.slice(0, first === -1 ? words.length : first)

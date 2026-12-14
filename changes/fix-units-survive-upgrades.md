@@ -6,9 +6,12 @@
   link on PATH (npm's or Bun's link, pnpm's shim), which every upgrade rewrites, when that link finds the Node running
   now; otherwise Node and the script, through mise's major-version link (`installs/node/24`) where one leads to the same
   folder. Serve and media-archive units now carry PATH for that link, and `WIRECAT_CREDENTIAL_STORAGE` as schedule
-  units already did. `programEntry`, `programLink`, `startsScript`, `unitSearchPath` and `unitCredentialStorage` give
+  units already did. Under mise, global npm packages live inside each Node version, so a Node upgrade still needs the
+  CLIs reinstalled; the unit then follows without a further command. WireCat Desktop's pnpm shim finds Node on the
+  unit's PATH, so a unit written before Desktop replaces its own Node keeps the old Node folder there. `programEntry`, `programLink`, `startsScript`, `unitSearchPath` and `unitCredentialStorage` give
   a CLI that writes its own unit the same.
 - **A serve unit left by a removed install is pointed at the one running now.** A `serve` unit naming a Node folder
   that is gone failed and restarted every 30 seconds, archiving nothing. Any command of a global install now rewrites
-  the program of such a unit, adds PATH when it has none, reloads systemd and says so on stderr, as it already did for
-  schedules; it starts nothing.
+  the program of such a unit on this run's folders (never a checkout's), adds PATH when it has none, reloads systemd and
+  says so on stderr, as it already did for schedules. It starts nothing itself, but a unit still restarting runs the
+  new program at its next restart, within 30 seconds.
