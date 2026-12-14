@@ -5,9 +5,17 @@ import { defineQuery } from "@wirecat/cli-base/query"
 import { Command } from "commander"
 import { isTextModelInstalled, textModelsDirectory } from "../embeddings/embed.js"
 import { embeddingKeys } from "../embeddings/keys.js"
-import { chosenTextModel, DEFAULT_TEXT_MODEL, type TextModel, textModel, textModels } from "../embeddings/models.js"
+import {
+  chosenTextModel,
+  DEFAULT_RERANK_MODEL,
+  DEFAULT_TEXT_MODEL,
+  RERANK_MODELS,
+  type TextModel,
+  textModel,
+  textModels,
+} from "../embeddings/models.js"
 import type { AppIdentity } from "../ports/app.js"
-import { downloadTextModel } from "../services/model-downloads.js"
+import { downloadRerankModel, downloadTextModel } from "../services/model-downloads.js"
 import { addCustomTextModel, type TextModelSwitch, useTextModel } from "../services/text-model-choice.js"
 import { install, installedBytes, isInstalled, modelsDirectory } from "../speech/install.js"
 import { DEFAULT_ORDER, orderedModels, speechModel } from "../speech/models.js"
@@ -104,7 +112,7 @@ export const modelCatalogueCommand = upkeepCommand((app: AppIdentity, options: M
       `${app.command} models download ${options.kinds.includes("text") ? DEFAULT_TEXT_MODEL : DEFAULT_ORDER[0]}`,
     ],
   })
-    .description("download and verify one speech or embedding model")
+    .description("download and verify one speech, embedding or reranker model")
     .argument("<model>", "a model id from models list")
     .option("--offline", "refuse a download that needs the network")
     .option("--accept-terms", "no longer needed; kept so older scripts still run")
@@ -118,7 +126,24 @@ export const modelCatalogueCommand = upkeepCommand((app: AppIdentity, options: M
         stepLines(options.diagnostic, Boolean(this.optsWithGlobals<{ json?: unknown }>().json)),
         id,
       )
-      if (textModels(env).some((model) => model.id === id)) {
+      // `search all` names this command when its reranker is missing.
+      if (options.kinds.includes("text") && RERANK_MODELS.some((model) => model.id === id)) {
+        const { model, directory } = await downloadRerankModel(id, { env, progress: options.diagnostic, bytes })
+        options.output(
+          itemOf({
+            id: model.id,
+            kind: "reranker",
+            title: model.title,
+            languages: model.languages,
+            licence: model.licence,
+            size_bytes: model.files.reduce((sum, file) => sum + file.bytes, 0),
+            downloaded: true,
+            default: model.id === DEFAULT_RERANK_MODEL,
+            path: join(directory, model.id),
+          }),
+          this,
+        )
+      } else if (textModels(env).some((model) => model.id === id)) {
         if (!options.kinds.includes("text"))
           throw new CliError("validation_error", "this tool does not use text models")
         await downloadTextModel(id, {
