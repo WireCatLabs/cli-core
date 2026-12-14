@@ -710,6 +710,9 @@
       "meaning": "do not ask the public ban lists; nothing about them leaves this machine",
       "note": "TG clarifies that profile and photo reads still use Telegram when public registries are disabled; MAX retains the generic SDK wording. Public registry queries apply to Telegram only."
     },
+    "--no-rerank": {
+      "meaning": "keep the messages in the order words and meaning found them: no reranker model reads the first 50 (search_reranker: off in the config file turns it off for good)"
+    },
     "--no-serve": {
       "meaning": "do not start it; log in on this command's own connection unless one is running"
     },
@@ -4264,6 +4267,7 @@
         },
         "--exact": "all",
         "--limit": "all",
+        "--no-rerank": "all",
         "--only": "all",
         "--page": "all",
         "--quick": "all",

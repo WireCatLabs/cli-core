@@ -135,6 +135,22 @@ describe("search answers", () => {
     )
   })
 
+  it("**search all says its messages were not reranked** while the model is not downloaded, and not with --no-rerank", async () => {
+    const { pretty, store } = await setup()
+    await store.close()
+
+    const found = await pretty("search", "all", "which chapter?")
+    const off = await pretty("search", "all", "which chapter?", "--no-rerank")
+
+    expect(found.code).toBe(0)
+    expect(found.stderr.join("")).toContain(
+      "messages not reranked: mmarco is not downloaded — `chat models download mmarco`",
+    )
+    expect(off.code).toBe(0)
+    expect(off.stderr.join("")).not.toContain("not reranked")
+    expect(off.stdout.join("")).toBe(found.stdout.join(""))
+  })
+
   it("**says discovery kept its own order** while the reranker is not downloaded", async () => {
     const { call, pretty, store } = await setup()
     await store.close()

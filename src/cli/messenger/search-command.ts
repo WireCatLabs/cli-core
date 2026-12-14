@@ -90,8 +90,13 @@ const allCommand = (messenger: Messenger): Command => {
 --json: the list is items; each result's reference is ref, with its kind.`,
     )
 
-  return backendOptions(annotate(searchAllOptions(command), { output: { entity: "hit" } }), messenger).action(
-    async function (this: Command, words: string[]) {
+  return backendOptions(annotate(searchAllOptions(command), { output: { entity: "hit" } }), messenger)
+    .option(
+      "--no-rerank",
+      "keep the messages in the order words and meaning found them: no reranker model reads the first 50 " +
+        "(search_reranker: off in the config file turns it off for good)",
+    )
+    .action(async function (this: Command, words: string[]) {
       const context = messengerContext(this, messenger)
       const {
         only,
@@ -100,6 +105,7 @@ const allCommand = (messenger: Messenger): Command => {
         page,
         exact,
         quick,
+        rerank,
         timezone,
       } = this.opts<{
         only?: SourceSearched[]
@@ -108,6 +114,7 @@ const allCommand = (messenger: Messenger): Command => {
         page?: number
         exact?: boolean
         quick?: boolean
+        rerank?: boolean
         timezone?: string
       }>()
       const limit = typed ?? context.settings.limit
@@ -121,6 +128,7 @@ const allCommand = (messenger: Messenger): Command => {
             ...(offset === undefined ? {} : { offset }),
             ...(exact ? { exact: true } : {}),
             ...(quick ? { quick: true } : {}),
+            ...(rerank === false ? { rerank: false } : {}),
             ...(timezone === undefined ? {} : { timezone }),
             ...backendRequest(this),
             env: context.env,
@@ -147,12 +155,18 @@ const allCommand = (messenger: Messenger): Command => {
       if (found.posts?.meaningSkipped) context.renderer.note(`posts by words only: ${found.posts.meaningSkipped}`)
       if (found.messages?.meaningSkipped)
         context.renderer.note(`messages: ${meaningNote(found.messages.meaningSkipped, messenger.app.command)}`)
+      const reranked = found.messagesRerank
+      if (reranked && "skipped" in reranked)
+        context.renderer.note(
+          `messages not reranked: ${reranked.skipped.reason}${reranked.skipped.step === "models.download" ? ` — \`${messenger.app.command} models download ${reranked.skipped.model}\`` : ""}`,
+        )
       const again = {
         query: words.join(" "),
         ...(only === undefined ? {} : { only: only.join(",") }),
         ...(source === undefined ? {} : { source }),
         ...(exact ? { exact: true } : {}),
         ...(quick ? { quick: true } : {}),
+        ...(rerank === false ? { no_rerank: true } : {}),
         ...(timezone === undefined ? {} : { timezone }),
       }
       const skips = await context
@@ -172,8 +186,7 @@ const allCommand = (messenger: Messenger): Command => {
           return found.items.map(searchAllLine).join("")
         },
       )
-    },
-  )
+    })
 }
 
 const notesCommand = (messenger: Messenger): Command =>

@@ -33,6 +33,24 @@ export const titleWords = (
   refused = "deals and leads are found by the words of their title, company, contacts, activities and field values only",
 ): WordsQuery => wordsQueryOf(parseLucene(text, SEARCH_QUERY).root, refused)
 
+/** The single words of an all-words query, when it has two to eight of them; none for OR, fields or phrases. */
+export const strictWords = (text: string): string[] => {
+  try {
+    const { words, anyWord, without } = titleWords(text)
+    const unique = [...new Set(words)]
+    return anyWord ||
+      without.length ||
+      unique.length < 2 ||
+      unique.length > 8 ||
+      unique.some((word) => /\s/u.test(word))
+      ? []
+      : unique
+  } catch (error) {
+    if (error instanceof CliError) return []
+    throw error
+  }
+}
+
 /** A question finds by any of its words, so «что», «кто» or "the" would match nearly every record. */
 export const contentWords = (found: WordsQuery, discover: boolean) => {
   if (!discover) return found
