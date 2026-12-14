@@ -3203,6 +3203,14 @@
         }
       }
     },
+    "discover": {
+      "in": [],
+      "planned": {
+        "tg": "tg-cli feat/discover: public channels and groups the account is not in, from Telegram's own search, recommendations and t.me previews"
+      },
+      "reason": "Finding public chats the account is not in uses Telegram's directory (contacts.search, channel recommendations, t.me previews); the other messengers have no public directory of this kind",
+      "subtree": true
+    },
     "doctor": {
       "in": "all",
       "options": {
