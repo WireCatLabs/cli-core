@@ -5,6 +5,42 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.22.2 — 14.12.2026
+
+### Added
+
+- **`store compact` gives the store's free pages back and puts its pages in order, and `serve` does it weekly at
+  night.** On the owner's 10.9 GB store a compact by hand took it to 8.9 GB and a cold `search all` from 15–17 s to
+  6–7 s. The command copies the store with `VACUUM INTO` under the write lock, checks the copy and swaps it in without
+  the path ever standing empty; a writer in another process gets `store.busy` meanwhile and its retry lands in the new
+  file. It refuses while another process has the store open (`store.in-use`) or when the copy would not fit
+  (`store.low-disk`); `--dry-run` says the free pages, the share added since the last compact, the expected size and
+  the disk it needs, and `--keep-copy` keeps the old file as `<store>.pre-compact`. A running `serve` compacts the store
+  itself between 2:00 and 5:00 local time, at most once a week, when 20% of its pages are free or a quarter were added
+  since the last compact, and listens again after; the shared setting `store_compact` (`weekly` or `off`, the owner's)
+  turns it off. `store info` shows the last compact as `compact`
+  ([ARCHITECTURE, "Compaction"](docs/dev/ARCHITECTURE.md#compaction)).
+- **`ServerSystem.running`** names the Node and the script running now when `entry` is the installer's link, so a
+  caller can tell a global install from a checkout. `programEntry`, `programLink`, `startsScript`, `unitSearchPath`
+  and `unitCredentialStorage` let a CLI that writes its own systemd unit start the same program the shared units do.
+
+### Fixed
+
+- **Schedule, serve and media-archive units survive a Node or package-manager upgrade.** A unit named the versioned
+  Node and package folders (`mise/installs/node/24.24.0/…`, pnpm 11's `global/v11/<hash>/…`), which the next upgrade
+  removes, and the unit then failed before any of the CLI's code ran. A unit now starts the installer's own program
+  link on PATH (npm's or Bun's link, pnpm's shim), which every upgrade rewrites, when that link finds the Node running
+  now; otherwise Node and the script, through mise's major-version link (`installs/node/24`) where one leads to the same
+  folder. Serve and media-archive units now carry PATH for that link, and `WIRECAT_CREDENTIAL_STORAGE` as schedule
+  units already did. Under mise, global npm packages live inside each Node version, so a Node upgrade still needs the
+  CLIs reinstalled; the unit then follows without a further command. WireCat Desktop's pnpm shim finds Node on the
+  unit's PATH, so a unit written before Desktop replaces its own Node keeps the old Node folder there.
+- **A serve unit left by a removed install is pointed at the one running now.** A `serve` unit naming a Node folder
+  that is gone failed and restarted every 30 seconds, archiving nothing. Any command of a global install now rewrites
+  the program of such a unit on this run's folders (never a checkout's), adds PATH when it has none, reloads systemd and
+  says so on stderr, as it already did for schedules. It starts nothing itself, but a unit still restarting runs the
+  new program at its next restart, within 30 seconds.
+
 ## 3.22.1 — 13.12.2026
 
 ### Fixed
