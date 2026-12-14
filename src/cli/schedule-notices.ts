@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs"
+import { existsSync, readdirSync } from "node:fs"
+import { join } from "node:path"
 import { resolvePaths } from "@wirecat/cli-base"
 import { failingNotice, scheduledRuns, schedulesDir } from "../background/schedules.js"
 import type { ServerSystem } from "../background/system.js"
@@ -16,14 +17,28 @@ const failingNoticeFor = (app: AppIdentity, env: NodeJS.ProcessEnv, statusComman
   }
 }
 
+const serveUnitsMayExist = (app: AppIdentity, env: NodeJS.ProcessEnv) => {
+  const folder = env.XDG_CONFIG_HOME
+    ? join(env.XDG_CONFIG_HOME, "systemd", "user")
+    : env.HOME && join(env.HOME, ".config", "systemd", "user")
+  try {
+    return !!folder && readdirSync(folder).some((name) => name.startsWith(`${app.command}-serve-`))
+  } catch {
+    return false
+  }
+}
+
 const followInstall = async (app: AppIdentity, env: NodeJS.ProcessEnv, system: ServerSystem | undefined) => {
   try {
-    if (!existsSync(schedulesDir(resolvePaths({ appName: app.appName, prefix: app.envPrefix, env }).state)))
+    if (
+      !existsSync(schedulesDir(resolvePaths({ appName: app.appName, prefix: app.envPrefix, env }).state)) &&
+      !serveUnitsMayExist(app, env)
+    )
       return undefined
   } catch {
     return undefined
   }
-  // Loaded only where schedules exist: every command of every CLI pays for what loads before it.
+  // Loaded only where schedules or serve units exist: every command of every CLI pays for what loads before it.
   const { followInstallNotice } = await import("../background/follow-install.js")
   return followInstallNotice(app, env, system)
 }

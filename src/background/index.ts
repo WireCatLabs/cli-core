@@ -36,6 +36,8 @@ export { failingNotice, type LastRun, reasonOf, recordRun, scheduledRuns } from 
 export {
   globalRoots,
   isGlobalInstall,
+  programEntry,
+  programLink,
   type Ran,
   runProgram,
   type ServerSystem,
@@ -43,6 +45,7 @@ export {
   stablePackagePath,
   stablePaths,
   stableSearchPath,
+  startsScript,
   thisMachine,
 } from "./system.js"
 export {
@@ -56,5 +59,7 @@ export {
   systemd,
   tail,
   type Unit,
+  unitCredentialStorage,
   unitScope,
+  unitSearchPath,
 } from "./units.js"

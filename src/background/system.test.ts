@@ -3,7 +3,16 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { CliError } from "@wirecat/cli-base"
 import { describe, expect, it } from "vitest"
-import { runProgram, stableNodeLink, stablePackagePath, stablePaths, stableSearchPath, thisMachine } from "./system.js"
+import {
+  programEntry,
+  runProgram,
+  stableNodeLink,
+  stablePackagePath,
+  stablePaths,
+  stableSearchPath,
+  startsScript,
+  thisMachine,
+} from "./system.js"
 
 describe("runProgram", () => {
   it("answers the exit code and both streams", async () => {
@@ -74,6 +83,84 @@ describe("stablePaths", () => {
     expect(stablePaths(mkdtempSync(join(tmpdir(), "home-")), execPath)(execPath)).toBe(execPath)
     expect(stablePaths(homeLinkedTo(join(root, "removed")), execPath)(execPath)).toBe(execPath)
     expect(stablePaths(undefined, execPath)(execPath)).toBe(execPath)
+  })
+})
+
+describe("stablePaths under mise", () => {
+  /** `installs/node/24.24.0` and mise's own `24` link to it. */
+  const mise = (to = "24.24.0") => {
+    const root = join(mkdtempSync(join(tmpdir(), "mise-")), "installs", "node")
+    const node = nodeFolder(root, "24.24.0")
+    nodeFolder(root, "24.25.0")
+    symlinkSync(join(root, to), join(root, "24"))
+    return { root, node }
+  }
+
+  it("moves the versioned folder to the major's link, which `mise upgrade` moves to the next 24.x", () => {
+    const { root, node } = mise()
+    const stable = stablePaths(mkdtempSync(join(tmpdir(), "home-")), join(node, "bin", "node"))
+
+    expect(stable(join(node, "bin", "node"))).toBe(join(root, "24", "bin", "node"))
+    expect(stable(join(node, "lib", "node_modules", "@wirecat", "wirecat", "dist", "bin", "w.js"))).toBe(
+      join(root, "24", "lib", "node_modules", "@wirecat", "wirecat", "dist", "bin", "w.js"),
+    )
+    expect(stable("/usr/bin")).toBe("/usr/bin")
+  })
+
+  it("keeps the versioned folder when the major's link leads to another version", () => {
+    const { node } = mise("24.25.0")
+
+    expect(stablePaths(undefined, join(node, "bin", "node"))(join(node, "bin", "node"))).toBe(join(node, "bin", "node"))
+  })
+})
+
+/**
+ * A global install under `prefix`: the package in `lib/node_modules`, and `bin` holding Node (a link to the one running
+ * these tests) and the program `link` makes for the package's `cli` bin.
+ */
+const installed = (link: (bin: string, script: string) => void) => {
+  const prefix = mkdtempSync(join(tmpdir(), "prefix-"))
+  const pkg = join(prefix, "lib", "node_modules", "@wirecat", "cli")
+  mkdirSync(join(pkg, "dist"), { recursive: true })
+  writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "@wirecat/cli", bin: { cli: "dist/cli.js" } }))
+  writeFileSync(join(pkg, "dist", "cli.js"), "")
+  mkdirSync(join(prefix, "bin"))
+  symlinkSync(process.execPath, join(prefix, "bin", "node"))
+  link(join(prefix, "bin", "cli"), join(pkg, "dist", "cli.js"))
+  return { prefix, script: join(pkg, "dist", "cli.js"), bin: join(prefix, "bin") }
+}
+
+describe("programEntry", () => {
+  it("names npm's link on PATH, which every upgrade repoints, instead of Node and the script", () => {
+    const { script, bin } = installed((link, target) => symlinkSync(target, link))
+
+    expect(programEntry(script, { PATH: `${bin}:/usr/bin` })).toEqual([join(bin, "cli")])
+    expect(startsScript([join(bin, "cli"), "sync"], script)).toBe(true)
+  })
+
+  it("names pnpm's shim, whose package folder is a hash the next install replaces", () => {
+    const { script, bin } = installed((link, target) =>
+      writeFileSync(link, `#!/bin/sh\nexec node "${target}" "$@"\n# cmd-shim-target=${target}\n`),
+    )
+
+    expect(programEntry(script, { PATH: bin })).toEqual([join(bin, "cli")])
+    expect(startsScript([join(bin, "cli")], script)).toBe(true)
+    expect(startsScript(["/usr/bin/env", "cli"], script)).toBe(false)
+  })
+
+  it("keeps Node and the script when the link would find another Node, or none, or sits in a project", () => {
+    const { prefix, script, bin } = installed((link, target) => symlinkSync(target, link))
+    const other = join(prefix, "other")
+    mkdirSync(other)
+    writeFileSync(join(other, "node"), "")
+
+    expect(programEntry(script, { PATH: `${other}:${bin}` })).toEqual([process.execPath, script])
+    expect(programEntry(script, { PATH: "/nowhere" })).toEqual([process.execPath, script])
+    const project = join(prefix, "project", "node_modules", ".bin")
+    mkdirSync(project, { recursive: true })
+    symlinkSync(process.execPath, join(project, "node"))
+    symlinkSync(script, join(project, "cli"))
+    expect(programEntry(script, { PATH: project })).toEqual([process.execPath, script])
   })
 })
 
