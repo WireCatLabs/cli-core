@@ -14,6 +14,7 @@ import { typedCommand } from "../runs/scope.js"
 import { ACCOUNT_GROUPS_SETTING, type AccountGroups, groupMembers, groupName } from "../search/account-list.js"
 import { NOT_GROUP_NAMES } from "../search/groups.js"
 import { DEFAULT_STEMMERS, parseStemmers, type Stemmers } from "../search/stem.js"
+import { COMPACT_SETTING, readCompactMode, writeCompactMode } from "../store/compact.js"
 import { openCache } from "../store/open.js"
 import { storePath } from "../store/path.js"
 import {
@@ -107,8 +108,22 @@ const CRM_SETTINGS = [
  */
 export const storeSettingsOf = (app: Pick<AppIdentity, "messenger">): string[] =>
   app.messenger === false
-    ? [...Object.keys(SCRIPTS), OWNER_LANGUAGES, LONG_TIMEOUT_SECTION, VECTOR_BACKEND_SETTING, ...CRM_SETTINGS]
-    : [...STORE_SETTINGS, LONG_TIMEOUT_SECTION, VECTOR_BACKEND_SETTING, `${GROUP_PREFIX}<name>`, ...CRM_SETTINGS]
+    ? [
+        ...Object.keys(SCRIPTS),
+        OWNER_LANGUAGES,
+        LONG_TIMEOUT_SECTION,
+        VECTOR_BACKEND_SETTING,
+        COMPACT_SETTING,
+        ...CRM_SETTINGS,
+      ]
+    : [
+        ...STORE_SETTINGS,
+        LONG_TIMEOUT_SECTION,
+        VECTOR_BACKEND_SETTING,
+        COMPACT_SETTING,
+        `${GROUP_PREFIX}<name>`,
+        ...CRM_SETTINGS,
+      ]
 
 export const offersStoreSetting = (app: Pick<AppIdentity, "messenger">, setting: string): boolean =>
   app.messenger !== false ||
@@ -116,6 +131,7 @@ export const offersStoreSetting = (app: Pick<AppIdentity, "messenger">, setting:
   setting === OWNER_LANGUAGES ||
   setting === LONG_TIMEOUT_SECTION ||
   setting === VECTOR_BACKEND_SETTING ||
+  setting === COMPACT_SETTING ||
   parseCrmSetting(setting) !== undefined
 
 /**
@@ -127,6 +143,8 @@ export const isOwnerOnlyStoreSetting = (setting: string): boolean => {
   if (setting === LONG_TIMEOUT_SECTION) return true
   // A 90–140 MB download and a second copy of every vector on disk.
   if (setting === VECTOR_BACKEND_SETTING) return true
+  // Minutes of the store closed at night, and a copy the size of the store on disk.
+  if (setting === COMPACT_SETTING) return true
   const name = parseCrmSetting(setting)?.name
   return (
     name === "scope" ||
@@ -153,6 +171,7 @@ export const isStoreSetting = (setting: string): boolean =>
   setting === FIRST_PASS ||
   setting === LONG_TIMEOUT_SECTION ||
   setting === VECTOR_BACKEND_SETTING ||
+  setting === COMPACT_SETTING ||
   setting.startsWith(GROUP_PREFIX) ||
   parseCrmSetting(setting) !== undefined
 
@@ -165,6 +184,18 @@ export const changeStoreSetting = async (
   progress: (line: string) => void = () => {},
 ) => {
   if (setting === VECTOR_BACKEND_SETTING) return changeVectorBackend(app, env, value, progress)
+  if (setting === COMPACT_SETTING) {
+    const file = sharedConfigPath(storePath(env), env)
+    const mode = writeCompactMode(file, value?.trim())
+    return {
+      result: { file, scope: "shared", setting, value: mode },
+      note:
+        mode === "off"
+          ? "every CLI on this computer — serve no longer compacts the store; `store compact` still does when asked"
+          : "every CLI on this computer — a running serve compacts the store at most once a week, between 2:00 and " +
+            "5:00, when it has 20% free pages or grew a quarter since, the copy fits and nothing else has it open",
+    }
+  }
   if (setting.startsWith(GROUP_PREFIX)) return changeGroup(app, env, setting, value)
   if (parseCrmSetting(setting)) return changeCrm(env, setting, value)
   if (setting === OWNER_LANGUAGES) return changeOwnerLanguages(env, value)
@@ -526,6 +557,21 @@ const vectorBackendRow = (env: NodeJS.ProcessEnv) => {
   }
 }
 
+const compactRow = (env: NodeJS.ProcessEnv) => {
+  const file = sharedConfigPath(storePath(env), env)
+  try {
+    const saved = readSharedSection(file, COMPACT_SETTING)
+    return {
+      setting: COMPACT_SETTING,
+      value: readCompactMode(file),
+      from: saved === undefined ? "default" : "shared config",
+      scope: "shared",
+    }
+  } catch {
+    return { setting: COMPACT_SETTING, value: null, from: "shared config unreadable", scope: "shared" }
+  }
+}
+
 const longTimeoutRow = (env: NodeJS.ProcessEnv) => {
   try {
     const saved = readLongTimeout(env)
@@ -633,6 +679,7 @@ export const storeSettings = async (env: NodeJS.ProcessEnv) => {
         ]),
     longTimeoutRow(env),
     vectorBackendRow(env),
+    compactRow(env),
     ...crm.map(({ setting, value }) => ({ setting, value: crmValueText(value), from: "store", scope: "store" })),
     ...Object.entries(groups).map(([name, members]) => ({
       setting: `${GROUP_PREFIX}${name}`,

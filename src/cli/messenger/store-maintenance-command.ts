@@ -70,6 +70,7 @@ import { answerOf } from "./ask.js"
 import type { Messenger } from "./context.js"
 import { ENCRYPT_OPTION, passwordOf } from "./password.js"
 import { servingProfiles } from "./serve-command.js"
+import { compactCommand, refuseWhileServing } from "./store-compact-command.js"
 import { storeTablesCommand } from "./store-tables-command.js"
 
 const SEARCH_INDEXES = ["messages_fts", "chats_fts", "identities_fts"]
@@ -215,6 +216,7 @@ export const storeMaintenanceCommands = (owner: StoreOwner): Command[] => [
   migrateCommand(owner),
   reindexCommand(owner),
   writesFileAt(backupCommand(), "file"),
+  compactCommand(owner.app),
   restoreCommand(owner),
   destroysLocalData(decryptCommand()),
   repairCommand(owner),
@@ -227,6 +229,7 @@ export const storeMaintenanceCommands = (owner: StoreOwner): Command[] => [
 const EXAMPLES: Record<string, string> = {
   backup: "./backup.db",
   check: "",
+  compact: "--dry-run",
   "copies delete": "messages_copy_1",
   decrypt: "./backup.enc --output ./restored.db",
   info: "",
@@ -252,17 +255,6 @@ export const addStoreMaintenanceCommands = upkeepCommand(
   },
 )
 
-/** Renaming tables under a running `serve` would pull them from under its statements. */
-const refuseWhileServing = (command: Command, owner: StoreOwner) => {
-  const serving = servingProfiles(owner.app, environmentOf(command).env ?? process.env)
-  if (serving.length > 0) {
-    throw new CliError(
-      "validation_error",
-      `${owner.app.command} serve is running for ${serving.join(", ")} — ${serving.map((profile) => `\`${owner.app.command} ${profile} server stop\``).join(", ")} first`,
-    )
-  }
-}
-
 const repairCommand = (owner: StoreOwner): Command =>
   annotate(new Command("repair"), { output: { entity: "store_repair" }, effects: LOCAL_WRITE })
     .summary("repair table shapes while keeping the old tables")
@@ -278,7 +270,7 @@ const repairCommand = (owner: StoreOwner): Command =>
         result(this, { path, exists: false })
         return
       }
-      if (!dryRun) refuseWhileServing(this, owner)
+      if (!dryRun) refuseWhileServing(this, owner.app)
       const fresh = await openCache(":memory:")
       try {
         const report = await reading(path, (database) => repairStore(database, fresh, { dryRun: dryRun === true }))
@@ -771,7 +763,7 @@ const restoreCommand = (owner: StoreOwner): Command =>
       const path = storePath(environmentOf(this).env ?? process.env)
       const given = resolve(file)
       refuseNoFile(given)
-      refuseWhileServing(this, owner)
+      refuseWhileServing(this, owner.app)
       if (!isSealed(given)) return restoreFrom(this, owner, given, given)
       const opened = `${path}.unsealing-${process.pid}`
       mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
@@ -960,7 +952,7 @@ const resetCommand = (owner: StoreOwner): Command =>
         result(this, await resetPreview(path, owner, env, keep))
         return
       }
-      refuseWhileServing(this, owner)
+      refuseWhileServing(this, owner.app)
       if (this.optsWithGlobals<{ yes?: boolean }>().yes !== true) {
         const what = `this deletes the store at ${path} and starts an empty one, ${keep ? "after a backup beside it" : "with no backup"}`
         const answer = await answerOf(this, `${what}. Go ahead? [y/N] `)

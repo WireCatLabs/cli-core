@@ -160,6 +160,7 @@ import { sendAttempt } from "./send-attempt.js"
 import {
   storeBackup,
   storeCheck,
+  storeCompact,
   storeCopyRemoval,
   storeDecrypt,
   storeImport,
@@ -390,6 +391,7 @@ export {
   storeChatStatus,
   storeCheck,
   storeClear,
+  storeCompact,
   storeCopyRemoval,
   storeDecrypt,
   storedAiKey,
@@ -667,6 +669,7 @@ const DECLARED = {
   store_migration: storeMigration,
   store_reindex: storeReindex,
   store_backup: storeBackup,
+  store_compact: storeCompact,
   store_decrypt: storeDecrypt,
   store_restore: storeRestore,
   store_reset: storeReset,

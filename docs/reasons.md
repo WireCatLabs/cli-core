@@ -669,12 +669,14 @@ headings.
 | `stemmer.unknown` | `validation_error` | the store asks for stemmers this tool does not know |  |
 | `store.busy` | `conflict` | another process held the store for longer than this command waits; run it again |  |
 | `store.changed-during-recovery` | `validation_error` | the store was written to during the recovery, so it was left as it was |  |
+| `store.compact-failed` | `validation_error` | the compacted copy did not pass its check or open; the store was kept |  |
 | `store.damaged` | `configuration_error` | the store file is damaged; store recover says what is lost and recovers it |  |
 | `store.dry-run` | `conflict` | a dry run of an import holds the store; the read or write waits for it to end |  |
 | `store.file-damaged` | `validation_error` | the named store file is damaged or not a database |  |
 | `store.foreign-keys` | `configuration_error` | a migration would break references between rows, so it was not run; the store is whole |  |
 | `store.in-use` | `validation_error` | a process or a scheduled timer has the store open; stop it, then recover the store |  |
 | `store.journal-replaced` | `conflict` | another program deleted or replaced the store's journal file while it was open; store recover says what to do |  |
+| `store.low-disk` | `validation_error` | a compact needs about the store's used size free beside it; details name both |  |
 | `store.not-writable` | `permission_error` | the message store cannot be written from this process |  |
 | `store.recovering` | `validation_error` | another recovery of the store is running; wait for it to finish |  |
 | `store.recovery-failed` | `validation_error` | the recovered store did not pass its check, so the store was left as it was |  |

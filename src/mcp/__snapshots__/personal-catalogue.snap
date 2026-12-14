@@ -271,6 +271,7 @@ write stats charts
 write stats messages counters sync
 write store backup
 write store clear
+write store compact
 write store copies delete
 write store decrypt
 write store export
