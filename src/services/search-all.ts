@@ -64,10 +64,12 @@ import {
   PERIOD_DEPTH,
   QUICK_WORDS_ONLY,
   RECORD_WORDS_ONLY,
+  strictWords,
   titleWords,
   WORDS_ONLY,
 } from "./search-all-rank.js"
 import { isRecordLane, RECORD_LANES, type RecordLane, searchRecordLane } from "./search-all-records.js"
+import { type MessagesRerank, messagesReranking, type RerankLane } from "./search-all-rerank.js"
 import { trackerLane } from "./search-all-tracker.js"
 import { HARDER_CANDIDATES, type HarderOptions, type HarderResult, reorderHarder } from "./search-harder.js"
 import { listContextOf } from "./search-kind.js"
@@ -228,6 +230,8 @@ export interface SearchAllFound {
   }
   /** How the messages were searched, when they were; never by meaning with `exact` or the server alone. */
   messages?: { by: "words" | "words and meaning"; meaningSkipped?: MeaningSkipped }
+  /** Whether the reranker reordered the first messages, or why not; absent when it was off or not asked. */
+  messagesRerank?: MessagesRerank
   /** How the mail was searched, when it was; never by meaning with `exact`. */
   mail?: { by: "words" | "words and meaning"; meaningSkipped?: MeaningSkipped }
   /** The messenger's server step for messages, as `search messages` reports it. */
@@ -268,6 +272,8 @@ export interface SearchAllRequest {
    * only the newest rows of each kind. With `exact`, the words as written only.
    */
   quick?: boolean
+  /** `false` (`--no-rerank`): keep the messages in the order words and meaning gave them. */
+  rerank?: boolean
   timezone?: string
   /** The clock a question's "last week" or "in March" is read on; absent, the time of the call. */
   now?: number
@@ -367,24 +373,6 @@ const filtersBeside = (text: string): string | undefined => {
   return top.every(({ node, occur }) => occur !== "must_not" && followable(node, occur === "must"))
     ? planQuestion(text).scope
     : undefined
-}
-
-/** The single words of an all-words query, when it has two to eight of them; none for OR, fields or phrases. */
-const strictWords = (text: string): string[] => {
-  try {
-    const { words, anyWord, without } = titleWords(text)
-    const unique = [...new Set(words)]
-    return anyWord ||
-      without.length ||
-      unique.length < 2 ||
-      unique.length > 8 ||
-      unique.some((word) => /\s/u.test(word))
-      ? []
-      : unique
-  } catch (error) {
-    if (error instanceof CliError) return []
-    throw error
-  }
 }
 
 /** The lanes that read a record by its words alone: a query of fields alone is nothing they could answer. */
@@ -498,6 +486,7 @@ export const searchAll = async (
   meaning?: MeaningLane,
   /** The messenger MCP server's warm models: kept past this search, where its own would load the model each call. */
   held?: Pick<WarmEmbedders, "get" | "close">,
+  rerank?: RerankLane | null,
 ): Promise<SearchAllFound> => {
   if (!asked.text.trim()) throw new CliError("validation_error", "say what to find")
   if (asked.quick && asked.harder)
@@ -519,6 +508,9 @@ export const searchAll = async (
       : await sourceScope(store, account, request.source, request.only ?? RESOURCES_SEARCHED, messenger)
   const { only, scope } = chosen
   const command = messenger.hintCommand === undefined ? messenger.app?.command : (messenger.hintCommand ?? undefined)
+  const reranking = only.includes("messages")
+    ? messagesReranking(request, store, { readsMeaning: !!meaning, rerank, command })
+    : undefined
   const lists: SearchAllItem[][] = []
   /** The first hits inside the private chat of each person the question names: on top of every source's. */
   let personHits: SearchAllItem[] = []
@@ -576,7 +568,7 @@ export const searchAll = async (
             ...(request.server === undefined ? {} : { server: request.server }),
           }
         : {}),
-      limit: inside ? PERSON_HITS : depth,
+      limit: inside ? PERSON_HITS : Math.max(depth, kind === "messages" ? (reranking?.depth ?? 0) : 0),
       ...(request.exact ? { exact: true } : {}),
       ...(request.quick ? { quick: true } : {}),
       ...(newestOnly ? { newest: true, newestRows: QUICK_NEWEST_ROWS } : {}),
@@ -625,9 +617,13 @@ export const searchAll = async (
       }
     }
     const byWords = found.items.map((hit) => itemOf(hit, ["words"]))
+    const ordered = (list: SearchAllRecordItem[], near: FoundMessage[] = []) => {
+      if (kind === "messages" && !inside && reranking) reranking.reorder(list, [...found.items, ...near], cosines)
+      return list
+    }
     // Server hits are only those the server returned; the local vectors would add others.
     if (!meaning || request.exact || request.quick || (kind === "messages" && request.backend === "server"))
-      return byWords
+      return ordered(byWords)
     const filters = filtersBeside(text)
     const lane =
       filters === undefined
@@ -646,7 +642,7 @@ export const searchAll = async (
           )
     if ("skipped" in lane) {
       if (!inside) by[kind] = { by: "words", meaningSkipped: lane.skipped }
-      return byWords
+      return ordered(byWords)
     }
     if (!inside) by[kind] = { by: "words and meaning", ...(lane.partly ? { meaningSkipped: lane.partly } : {}) }
     const near = await nearEligible(store, account, query, messenger, lane.ranked, filters ? { text: filters } : {})
@@ -667,7 +663,10 @@ export const searchAll = async (
         score: (held?.score ?? 0) + 1 / (RRF_K + rank + 1),
       })
     })
-    return [...fused.values()].sort((a, b) => b.score - a.score).map(({ item }) => item)
+    return ordered(
+      [...fused.values()].sort((a, b) => b.score - a.score).map(({ item }) => item),
+      near,
+    )
   }
 
   let named: Named[] | undefined
@@ -994,7 +993,9 @@ export const searchAll = async (
       } catch (error) {
         if (!(error instanceof CliError)) throw error
       }
+    await reranking?.settled()
   } finally {
+    await reranking?.close()
     if (embedders !== held) await embedders.close()
   }
 
@@ -1088,6 +1089,7 @@ export const searchAll = async (
     ...(code === undefined ? {} : { code }),
     ...(crm === undefined ? {} : { crm }),
     ...(by.messages === undefined ? {} : { messages: by.messages }),
+    ...reranking?.found(),
     ...(by.mail === undefined ? {} : { mail: by.mail }),
     ...(server === undefined ? {} : { server }),
     ...(coverage === undefined ? {} : { coverage }),

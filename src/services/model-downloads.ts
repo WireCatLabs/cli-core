@@ -3,7 +3,7 @@ import { join } from "node:path"
 import { CliError } from "@wirecat/cli-base"
 import { isTextModelInstalled, placedText, textModelsDirectory } from "../embeddings/embed.js"
 import { modelRetry } from "../embeddings/engine.js"
-import { type RerankModel, rerankModel, type TextModel, textModel } from "../embeddings/models.js"
+import { DEFAULT_RERANK_MODEL, type RerankModel, rerankModel, type TextModel, textModel } from "../embeddings/models.js"
 import { installNativeRuntime } from "../embeddings/onnx-runtime.js"
 import {
   type ImageModel,
@@ -60,7 +60,16 @@ const nativeRuntime = async ({ env, progress = () => {} }: ModelDownloadOptions,
  */
 export const downloadTextModel = async (
   id: string,
-  { env, progress = () => {}, bytes }: ModelDownloadOptions & { acceptTerms?: boolean },
+  {
+    env,
+    progress = () => {},
+    bytes,
+    reranker = DEFAULT_RERANK_MODEL,
+  }: ModelDownloadOptions & {
+    acceptTerms?: boolean
+    /** The reranker fetched with it, `off` for none: the `search_reranker` setting. */
+    reranker?: string
+  },
 ): Promise<DownloadedModel<TextModel>> => {
   const model = textModel(id, env)
   const directory = textModelsDirectory(env)
@@ -82,6 +91,16 @@ export const downloadTextModel = async (
   } finally {
     await embedder.close()
   }
+  // `search all` reranks its first messages with it, and skips that while it is missing: fetched here, a search that
+  // reads meaning also gets the better order.
+  if (reranker !== "off")
+    try {
+      await downloadRerankModel(reranker, { env, progress, bytes: everyFewSeconds(reranker, progress) })
+    } catch (error) {
+      progress(
+        `${reranker} not installed (${error instanceof Error ? error.message : String(error)}); search all keeps its order until \`models download ${reranker}\``,
+      )
+    }
   return { model, directory }
 }
 

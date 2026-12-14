@@ -158,6 +158,7 @@ table. "Not" lists the words a term replaces. How `cli-dev lint` runs over a CLI
 | `backup` | copy a file somewhere safe |  |
 | `restore` | put a backup back in its place |  |
 | `repair` | bring a file's tables to this build's shape without deleting anything |  |
+| `compact` | rewrite a file without its free space and with its parts in order, keeping everything it holds |  |
 | `rebuild` | compute again, from what the store already holds, what the tool derives from it, keeping the owner's decisions |  |
 | `link` | record that two identities are one person |  |
 | `unlink` | undo a link |  |
@@ -519,6 +520,7 @@ table. "Not" lists the words a term replaces. How `cli-dev lint` runs over a CLI
 | `--public-url` | `<url>` | string | the public https address of the tunnel |  |
 | `--record` |  | switch | keep this run, with the command as typed and secrets hidden; record_input false leaves the typed words out |  |
 | `--quick` |  | switch | words and word starts only, for typing as you go |  |
+| `--no-rerank` |  | switch | no reranker model reorders the first hits |  |
 | `--regex` |  | switch | the words are one regular expression |  |
 | `--silent` |  | switch | deliver without a notification |  |
 | `--thread` |  | switch | the stored reply chain instead of time neighbours |  |
@@ -1232,6 +1234,7 @@ its meaning, and this table is regenerated from it. **Bold** marks a clash still
 | `--no-question` |  | do not require a question |  | `replies edit` |
 | `--no-record` |  | do not keep it, whatever the configuration says |  | every command |
 | `--no-registries` |  | do not ask the public ban lists; nothing about them leaves this machine. **TG clarifies that profile and photo reads still use Telegram when public registries are disabled; MAX retains the generic SDK wording. Public registry queries apply to Telegram only.** |  | `contacts check` |
+| `--no-rerank` |  | keep the messages in the order words and meaning found them: no reranker model reads the first 50 (search_reranker: off in the config file turns it off for good) |  | `search all` |
 | `--no-serve` |  | do not start it; log in on this command's own connection unless one is running |  | every command (planned) |
 | `--notification` | `<text>` | a note only the person who pressed sees |  | `bot callbacks answer` (planned) |
 | `--notify` |  | tell the chat's members about the pin |  | `bot messages pin` (planned), `messages pin` (max, tg only) |

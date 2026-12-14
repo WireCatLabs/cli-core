@@ -164,6 +164,7 @@ const downloadEmbeddingModel = async (
         env: context.env,
         acceptTerms: options.acceptTerms === true,
         progress: (line) => context.renderer.note(line),
+        reranker: context.settings.searchReranker ?? DEFAULT_RERANK_MODEL,
       })
       renderAnswer(
         command,

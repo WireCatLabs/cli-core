@@ -3,12 +3,24 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { Command } from "commander"
 import * as v from "valibot"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { placedText, textModelsDirectory } from "../embeddings/embed.js"
 import { textModel } from "../embeddings/models.js"
 import { model } from "../entities/model.js"
 import type { Body } from "./envelope.js"
 import { modelCatalogueCommand } from "./model-catalogue-command.js"
+
+const reranked = vi.hoisted(() => ({ ids: [] as string[] }))
+vi.mock("../services/model-downloads.js", async (original) => {
+  const { rerankModel } = await import("../embeddings/models.js")
+  return {
+    ...(await original<typeof import("../services/model-downloads.js")>()),
+    downloadRerankModel: async (id: string) => {
+      reranked.ids.push(id)
+      return { model: rerankModel(id), directory: "/models/text" }
+    },
+  }
+})
 
 const app = { command: "fixture", appName: "fixture", envPrefix: "FIXTURE", description: "synthetic", version: "1.0.0" }
 const fixture = (kinds: ("audio" | "text")[]) => {
@@ -33,6 +45,23 @@ describe("provider model commands share the canonical contract", () => {
     expect(answer && "items" in answer && answer.items).toHaveLength(1)
     if (!answer || !("items" in answer)) throw new Error("missing list")
     for (const item of answer.items) expect(v.safeParse(model, item).success).toBe(true)
+  })
+  it("a text tool downloads the reranker that search all names when it is missing", async () => {
+    const home = mkdtempSync(join(tmpdir(), "model-contract-"))
+    const answers: Body[] = []
+    const models = modelCatalogueCommand(app, {
+      kinds: ["text"],
+      env: () => ({ HOME: home, XDG_DATA_HOME: home }),
+      output: (body) => answers.push(body),
+      diagnostic: () => {},
+    })
+
+    await new Command("fixture").addCommand(models).parseAsync(["models", "download", "mmarco"], { from: "user" })
+
+    expect(reranked.ids).toEqual(["mmarco"])
+    const item = answers[0] && "item" in answers[0] ? answers[0].item : undefined
+    expect(item).toMatchObject({ id: "mmarco", kind: "reranker", downloaded: true, default: true })
+    expect(v.safeParse(model, item).success).toBe(true)
   })
   it("a text-only tool returns no audio rows and refuses downloads in offline mode before network work", async () => {
     const { root, answers } = fixture(["text"])

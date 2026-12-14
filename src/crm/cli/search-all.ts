@@ -142,6 +142,8 @@ export const addCrmSearchAll = (
         { app, hintCommand: commandAt(rootOf(leaf), "models download") ? app.command : null },
         undefined,
         meaningLane({ env, messenger: { app }, store: async () => run.store }),
+        undefined,
+        null,
       )
       const note = (text: string) => outputFor(leaf).renderer.note(text)
       for (const { why } of denied) note(why)

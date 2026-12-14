@@ -54,10 +54,20 @@ const RARE_AT = 3
 const FOLLOW_UP_CANDIDATES = 20
 
 /** The reranker, opened; or why discovery keeps its own order. */
-export type RerankLane = () => Promise<
-  | { model: string; score(question: string, passages: string[]): Promise<number[]>; done(): Promise<void> }
-  | { skipped: RerankSkipped }
->
+export type RerankLane = {
+  (): Promise<
+    | {
+        model: string
+        score(question: string, passages: string[]): Promise<number[]>
+        done(): Promise<void>
+        /** Takes several scorings at once and answers them in turn: a model in its own process. */
+        queues?: boolean
+      }
+    | { skipped: RerankSkipped }
+  >
+  /** Whether the model is on disk, asked without opening it. */
+  ready?: () => boolean
+}
 
 export interface RerankSkipped {
   reason: string
@@ -377,37 +387,14 @@ export const searchDiscovery = async (
     const reranker = await rerank()
     if ("skipped" in reranker) rerankSkipped = reranker.skipped
     else {
-      const scoring = performance.now()
       try {
         const head = candidates.slice(0, RERANK_DEPTH)
-        // Telegram keeps only the id a reply answers: the parent is read from the store.
-        const parents = await Promise.all(
-          head.map(
-            async (m) =>
-              parentByLocator.get(m.locator) ??
-              m.replyTo ??
-              (m.replyToId === undefined
-                ? undefined
-                : await store.messages.message(accountOfHit(m), m.replyToId, { chatId: m.chatId })),
-          ),
+        const passages = await Promise.all(
+          head.map(async (m) => pairInput(m, parentByLocator.get(m.locator) ?? (await replyParent(store, m)))),
         )
-        const passages = head.map((m, i) => pairInput(m, parents[i]))
-        let scores: number[] = []
-        let chunk = 0
-        while (scores.length < passages.length) {
-          if (request.signal?.aborted)
-            throw new CliError("validation_error", "search was aborted", { reason: "query.aborted", complete: false })
-          const now = performance.now()
-          if (now + chunk > scoring + RERANK_MILLISECONDS) break
-          scores = scores.concat(
-            await reranker.score(text, passages.slice(scores.length, scores.length + RERANK_CHUNK)),
-          )
-          chunk = performance.now() - now
-        }
-        if (scores.length < passages.length || performance.now() > scoring + RERANK_MILLISECONDS) {
-          // A part of the hits rescored cannot be mixed with the rest.
-          rerankSkipped = { reason: "scoring would take longer than it may", model: reranker.model }
-        } else {
+        const scores = await scoredInTime(reranker, text, passages, request.signal)
+        if (!scores) rerankSkipped = { reason: RERANK_LATE, model: reranker.model }
+        else {
           candidates = mixedWithReranker(head, scores).concat(candidates.slice(RERANK_DEPTH))
           reranked = { model: reranker.model, scored: head.length }
         }
@@ -608,6 +595,43 @@ const accountOfHit = (hit: FoundMessage): AccountKey => {
   return { provider, account }
 }
 
+/** Telegram keeps only the id a reply answers: the parent is read from the store. */
+export const replyParent = async (store: MessageStore, m: FoundMessage): Promise<Said | null | undefined> =>
+  m.replyTo ??
+  (m.replyToId === undefined
+    ? undefined
+    : await store.messages.message(accountOfHit(m), m.replyToId, { chatId: m.chatId }))
+
+export const RERANK_LATE = "scoring would take longer than it may"
+
+/** The reranker's scores in order, or `undefined` when they would not all come in time: a part rescored cannot be mixed with the rest. */
+export const scoredInTime = async (
+  reranker: { score(question: string, passages: string[]): Promise<number[]>; queues?: boolean },
+  text: string,
+  passages: string[],
+  signal?: AbortSignal,
+): Promise<number[] | undefined> => {
+  const scoring = performance.now()
+  const chunks = Array.from({ length: Math.ceil(passages.length / RERANK_CHUNK) }, (_, i) =>
+    passages.slice(i * RERANK_CHUNK, (i + 1) * RERANK_CHUNK),
+  )
+  // A model in its own process gets every chunk at once and scores them back to back: the search's own work here
+  // no longer holds it up between two chunks.
+  const queued = reranker.queues ? chunks.map((part) => reranker.score(text, part)) : undefined
+  for (const sent of queued ?? []) sent.catch(() => {})
+  let scores: number[] = []
+  let chunk = 0
+  for (const [i, part] of chunks.entries()) {
+    if (signal?.aborted)
+      throw new CliError("validation_error", "search was aborted", { reason: "query.aborted", complete: false })
+    const now = performance.now()
+    if (now + chunk > scoring + RERANK_MILLISECONDS) return undefined
+    scores = scores.concat(await (queued?.[i] ?? reranker.score(text, part)))
+    chunk = performance.now() - now
+  }
+  return performance.now() > scoring + RERANK_MILLISECONDS ? undefined : scores
+}
+
 const scaled = (values: number[]): number[] => {
   const low = values.reduce((a, b) => Math.min(a, b), Number.POSITIVE_INFINITY)
   const span = values.reduce((a, b) => Math.max(a, b), Number.NEGATIVE_INFINITY) - low
@@ -615,17 +639,22 @@ const scaled = (values: number[]): number[] => {
 }
 
 /**
- * The benchmark's winning mix: discovery's score and the reranker's, each scaled to 0–1 over the hits it read,
- * weighed 0.3 and 0.7. `score` keeps discovery's own; the reranker's is beside it.
+ * The benchmark's winning mix: the list's own score and the reranker's, each scaled to 0–1 over the hits it read,
+ * weighed 0.3 and 0.7. The positions of `own`, best first.
  */
-const mixedWithReranker = (head: Ranked[], scores: number[]): Ranked[] => {
-  const fused = scaled(head.map((m) => m.score ?? 0))
+export const mixedOrder = (own: number[], scores: number[]): number[] => {
+  const fused = scaled(own)
   const read = scaled(scores)
-  return head
-    .map((m, i) => ({
-      hit: m.discovery ? { ...m, discovery: { ...m.discovery, rerankerScore: scores[i] as number } } : m,
-      mixed: (1 - RERANK_WEIGHT) * (fused[i] as number) + RERANK_WEIGHT * (read[i] as number),
-    }))
-    .sort((a, b) => b.mixed - a.mixed)
-    .map(({ hit }) => hit)
+  const mixed = own.map((_, i) => (1 - RERANK_WEIGHT) * (fused[i] as number) + RERANK_WEIGHT * (read[i] as number))
+  return own.map((_, i) => i).sort((a, b) => (mixed[b] as number) - (mixed[a] as number))
 }
+
+/** `score` keeps discovery's own; the reranker's is beside it. */
+const mixedWithReranker = (head: Ranked[], scores: number[]): Ranked[] =>
+  mixedOrder(
+    head.map((m) => m.score ?? 0),
+    scores,
+  ).map((i) => {
+    const m = head[i] as Ranked
+    return m.discovery ? { ...m, discovery: { ...m.discovery, rerankerScore: scores[i] as number } } : m
+  })
