@@ -1,3 +1,4 @@
+import type { ResolvedPredicate } from "../../search/lucene/resolved.js"
 import type { CacheDatabase, SqlValue } from "../driver.js"
 import type { Corpus } from "./lucene-fields.js"
 
@@ -72,6 +73,26 @@ export const scopedMessages = (database: CacheDatabase, corpus: Corpus): string 
   const scope = SCOPES.messages
   return scope && corpus.rows === "messages" && hasIndex(database, scope.index) ? ` INDEXED BY ${scope.index}` : ""
 }
+
+const OUTGOING_INDEX = "messages_by_chat_id_outgoing_sender_identity_id"
+/**
+ * `from` for the keys of a `from:me` filter without words, read by chat and `outgoing`; `from` as it is otherwise.
+ * Led by the account index SQLite read every message row to test `outgoing` (865 MB, 9 s cold on the owner's store;
+ * 40 MB by chat). Named, because with a date SQLite picked the time index and read the rows again. Keys only: a page
+ * may stop early on an ordered walk.
+ */
+export const outgoingByChats = (
+  database: CacheDatabase,
+  corpus: Corpus,
+  from: string,
+  leaves: readonly { node: ResolvedPredicate }[],
+): string =>
+  corpus.rows === "messages" &&
+  from.startsWith("FROM messages m JOIN chats c ON c.id=m.chat_id ") &&
+  leaves.some(({ node }) => node.resolution?.outgoing) &&
+  hasIndex(database, OUTGOING_INDEX)
+    ? `FROM chats c JOIN accounts ac ON ac.id=c.account_id CROSS JOIN messages m INDEXED BY ${OUTGOING_INDEX} ON m.chat_id=c.id LEFT JOIN identities i ON i.id=m.sender_identity_id`
+    : from
 
 /** An `ORDER BY` list's expressions, without their directions. */
 const keyExpressions = (keys: string): string[] => {

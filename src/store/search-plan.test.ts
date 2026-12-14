@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest"
+import type { ResolvedNode } from "../search/lucene/resolved.js"
 import { createStemmer } from "../search/stem.js"
 import { migrate } from "./migrations.js"
-import { matchQuery } from "./sqlite/lucene.js"
+import { matchingPks, matchQuery } from "./sqlite/lucene.js"
 import { openSqlite } from "./sqlite/open.js"
 import { matching, newestHits } from "./sqlite/search.js"
 import { nearestChunks, readiness } from "./sqlite/vectors.js"
@@ -156,6 +157,69 @@ describe("the search query plan", () => {
       plan.filter((line) => /\bSCAN rarity\b/.test(line)),
       plan.join("\n"),
     ).toEqual([])
+    context.database.close()
+  })
+
+  it("**lists own messages by chat and `outgoing`**, never by reading every message row of the account", async () => {
+    const context = await opened()
+    context.database.exec(`
+      INSERT INTO accounts (id, provider, external_id, created_at, updated_at) VALUES (1, 'telegram', '1', 0, 0);
+      INSERT INTO chats (id, account_id, external_id, kind, updated_at, created_at) VALUES
+        (1, 1, '-100', 'group', 0, 0), (2, 1, '-200', 'group', 0, 0);
+      INSERT INTO messages (id, account_id, chat_id, external_id, outgoing, sent_at, deleted_at, text, source,
+        created_at, updated_at)
+      VALUES (1, 1, 1, '1', 1, 100, NULL, 'a', 'sync', 0, 0), (2, 1, 1, '2', 0, 100, NULL, 'b', 'sync', 0, 0),
+        (3, 1, 2, '3', 1, 300, NULL, 'c', 'sync', 0, 0), (4, 1, 2, '4', 1, 300, 5, 'd', 'sync', 0, 0),
+        (5, 1, 2, '5', 1, 50, NULL, 'e', 'sync', 0, 0);
+    `)
+    const statements: string[] = []
+    const recording = {
+      ...context,
+      database: {
+        ...context.database,
+        prepare: (sql: string) => {
+          statements.push(sql)
+          return context.database.prepare(sql)
+        },
+      },
+    }
+    const span = { start: 0, end: 0 }
+    const mine = { kind: "predicate" as const, field: "from", operator: "term" as const, value: "me", span }
+    const since = {
+      kind: "predicate" as const,
+      field: "date",
+      operator: "term" as const,
+      value: "x",
+      span,
+      resolution: { date: { lower: 100, lower_inclusive: true } },
+    }
+    const pks = (root: ResolvedNode) =>
+      matchingPks(recording as never, { root, accounts: [{ provider: "telegram", account: "1" }], limit: 20 }, 100)
+
+    expect(pks({ ...mine, resolution: { outgoing: true } })?.sort()).toEqual([1, 3, 5])
+    const dated = {
+      kind: "boolean" as const,
+      clauses: [
+        { occur: "must" as const, node: { ...mine, resolution: { outgoing: true } } },
+        { occur: "must" as const, node: since },
+      ],
+      span,
+    }
+    expect(pks(dated as ResolvedNode)?.sort()).toEqual([1, 3])
+
+    const keys = statements.filter((sql) => /^SELECT m\.id /.test(sql))
+    expect(keys).toHaveLength(2)
+    for (const sql of keys) {
+      const plan = context.database
+        .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+        .all(...Array.from({ length: (sql.match(/\?/g) ?? []).length }, () => 1 as never))
+        .map((row) => String(row.detail))
+      expect(plan, plan.join("\n")).toContainEqual(
+        expect.stringMatching(
+          /^SEARCH m USING INDEX messages_by_chat_id_outgoing_sender_identity_id \(chat_id=\? AND outgoing=\?\)/,
+        ),
+      )
+    }
     context.database.close()
   })
 

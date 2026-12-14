@@ -6,7 +6,7 @@ import type { QueryExecution, ResolvedNode, ResolvedPredicate } from "../../sear
 import { isStemmed } from "../../search/lucene/resolved.js"
 import { exhausted, outOfTime, QUERY_LIMITS, searchError, sqliteLimit, tooWideTerm } from "../../search/lucene/types.js"
 import { type SqlValue, TIME_LIMIT_FUNCTION, TimeLimitReached } from "../driver.js"
-import { noMessagesOf, pageFromCut, scoped, scopedMessages } from "./candidate-cut.js"
+import { noMessagesOf, outgoingByChats, pageFromCut, scoped, scopedMessages } from "./candidate-cut.js"
 import { placesOf } from "./context-words.js"
 import { typeCondition, typesCurrent } from "./email-types.js"
 import { emailHitsByPk } from "./emails.js"
@@ -65,7 +65,7 @@ export const matchingPks = (context: StoreContext, execution: QueryExecution, ca
     })
     if (leaves.some(({ test }) => test)) return undefined
     if (noMessagesOf(database, corpus, execution.accounts)) return []
-    const statement = `${withRanking}SELECT m.id ${from} WHERE ${where.sql} LIMIT ?`
+    const statement = `${withRanking}SELECT m.id ${outgoingByChats(database, corpus, from, leaves)} WHERE ${where.sql} LIMIT ?`
     const rows = database
       .prepare(scoped(database, corpus, statement) ?? statement)
       .all(...ranked.params, ...where.params, cap + 1)

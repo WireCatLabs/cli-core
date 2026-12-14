@@ -176,9 +176,11 @@ export const scoreMessages = async (
 ): Promise<NearestMessage[]> => {
   const count = (sql: string, ...values: (number | string)[]) =>
     Number(context.database.prepare(`SELECT count(*) AS n FROM chunks WHERE ${sql}`).get(...values)?.n ?? 0)
+  // `+account_id` here and in `scoredMessages`: by the account index SQLite read every chunk of the account to keep
+  // the few `pks` (161 MB cold on the owner's store for 17k own messages); the unique key finds each in 17 MB.
   const within = () =>
     count(
-      "chunkable_type = 'message' AND position = 0 AND account_id = ? AND chunkable_id IN (SELECT value FROM json_each(?))",
+      "chunkable_type = 'message' AND position = 0 AND +account_id = ? AND chunkable_id IN (SELECT value FROM json_each(?))",
       accountPk,
       JSON.stringify(pks),
     )
@@ -203,7 +205,7 @@ const scoredMessages = (
         FROM chunks k CROSS JOIN messages m ON m.id = k.chunkable_id AND m.deleted_at IS NULL
           JOIN chats ch ON ch.id = m.chat_id AND ch.searchable = 1
           JOIN embeddings v ON v.model = ${model} AND v.content_hash = k.content_hash
-        WHERE k.chunkable_type = 'message' AND k.position = 0 AND k.account_id = ${accountPk}
+        WHERE k.chunkable_type = 'message' AND k.position = 0 AND +k.account_id = ${accountPk}
           AND k.chunkable_id IN (SELECT value FROM json_each(${JSON.stringify(pks)}))`,
     )
     .map(({ chatId, messageId, vector }) => ({ chatId, messageId, score: dot(query, vector) }))
