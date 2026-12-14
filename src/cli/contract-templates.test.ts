@@ -38,10 +38,15 @@ it("keeps a standalone source shell explicit and exposes its exact deviations", 
 })
 it("keeps the search template's `search all` as cli-memo, zoom-cli and drive-cli reviewed it", () => {
   const all = sharedCommandTemplate(app, "search").commands.find((command) => command.name() === "all")
-  expect(all?.options.map(({ flags }) => flags).slice(0, 3)).toEqual([
+  expect(all?.options.map(({ flags }) => flags)).toEqual([
     "--only <resources>",
     "--source <accounts>",
     "--max-meetings <n>",
+    "--limit <n>",
+    "--page <n>",
+    "--exact",
+    "--quick",
+    "--timezone <zone>",
   ])
   expect(all?.summary()).toBe("search stored messages, notes, calendar events and selected meeting transcripts")
 })

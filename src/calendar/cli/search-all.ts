@@ -92,6 +92,8 @@ export const addSearchAll = (searches: Command, { within, app, zone, example }: 
           { app, hintCommand: commandAt(rootOf(leaf), "models download") ? app.command : null },
           undefined,
           meaningLane({ env, messenger: { app }, store: async () => store }),
+          undefined,
+          null,
         )
         const note = (text: string) => outputFor(leaf).renderer.note(text)
         for (const { why } of denied) note(why)

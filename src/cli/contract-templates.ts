@@ -32,6 +32,8 @@ const frozenSearch = (search: Command): Command => {
         "something was written; search messages or notes reads one kind with all its fields",
     )
   const option = (flags: string) => all.options.find((one) => one.flags === flags)
+  const rerank = option("--no-rerank")
+  if (rerank) (all.options as Option[]).splice(all.options.indexOf(rerank), 1)
   const only = option("--only <resources>")
   const source = option("--source <accounts>")
   if (only)

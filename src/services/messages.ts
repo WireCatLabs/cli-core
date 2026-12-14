@@ -29,7 +29,7 @@ import { readChatId, storedChatId } from "./message-resolution.js"
 import { searchStore, statsStore, topUp } from "./messages-archive-search.js"
 import type { MeaningSkipped, RerankSkipped } from "./messages-discovery.js"
 import { meaningLane } from "./messages-meaning.js"
-import { rerankLane } from "./messages-rerank.js"
+import { modelLanes, rerankLane } from "./messages-rerank.js"
 import type { MessageStats, QueryMetadata, SearchCoverage, SearchReads, StatsGrouping } from "./messages-search.js"
 import type { PictureHit } from "./pictures.js"
 import { type SearchAllFound, type SearchAllRequest, searchAll } from "./search-all.js"
@@ -645,7 +645,8 @@ export const messagesService = (deps: ServiceDeps): MessagesService => {
     searchAll: (request) =>
       inStore((store, account) => {
         const messages = unifiedMessages(store, account)
-        return searchAll(store, account, request, deps.messenger, messages, meaningLane(deps), deps.embedders)
+        const [meaning, rerank] = modelLanes(deps)
+        return searchAll(store, account, request, deps.messenger, messages, meaning, deps.embedders, rerank)
       }),
 
     syncSearch: (request) =>

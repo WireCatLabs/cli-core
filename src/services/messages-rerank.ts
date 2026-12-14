@@ -3,16 +3,26 @@ import { modelRetry } from "../embeddings/engine.js"
 import { DEFAULT_RERANK_MODEL, rerankModel } from "../embeddings/models.js"
 import type { ServiceDeps } from "./deps.js"
 import type { RerankLane } from "./messages-discovery.js"
+import { meaningLane } from "./messages-meaning.js"
 import { plainWords } from "./pictures.js"
+
+/**
+ * `search all`'s lanes from the service's deps; `null` when the settings turned the reranker off. The MCP server's
+ * deps hold the models between searches and close them after 10 idle minutes.
+ */
+export const modelLanes = (deps: ServiceDeps) => [meaningLane(deps), rerankLane(deps) ?? null] as const
 
 /**
  * Discovery's last step: the reranker reads the question with each of the first hits. It runs only when the model
  * is on disk — never a download, never a remote model — and any failure leaves discovery's order alone.
  */
-export const rerankLane = (deps: ServiceDeps): RerankLane | undefined => {
+export const rerankLane = (
+  deps: Pick<ServiceDeps, "reranker" | "env" | "embedders"> & { messenger: { app: { command?: string } } },
+): RerankLane | undefined => {
   const choice = deps.reranker ?? DEFAULT_RERANK_MODEL
   if (choice === "off") return undefined
-  return async () => {
+  const ready = () => isTextModelInstalled(rerankModel(choice), textModelsDirectory(deps.env))
+  const lane: RerankLane = async () => {
     const model = rerankModel(choice)
     const directory = textModelsDirectory(deps.env)
     if (!isTextModelInstalled(model, directory))
@@ -44,4 +54,6 @@ export const rerankLane = (deps: ServiceDeps): RerankLane | undefined => {
       }
     }
   }
+  lane.ready = ready
+  return lane
 }
