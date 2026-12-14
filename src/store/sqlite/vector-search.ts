@@ -15,7 +15,8 @@ export const searchVectors = async <T>(
   survivors: (candidates: Candidate[]) => { results: T[]; best: number[] },
   nearestOnly = false,
 ): Promise<T[] | undefined> => {
-  const lance = lanceOf(database)
+  // The LanceDB copy filters by the four columns only: an id set would come back unfiltered and widen to a scan.
+  const lance = filter.ids === undefined ? lanceOf(database) : undefined
   const index = lance ? vectorIndexOf(database, model) : undefined
   if (lance && index?.ready && index.dims === query.length) {
     try {

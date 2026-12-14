@@ -11,6 +11,7 @@ import type { StoreContext } from "./sqlite/open.js"
 import { openStoreContext } from "./sqlite/open-store.js"
 import { nearestRecords } from "./sqlite/record-chunks.js"
 import { MAX_K } from "./sqlite/vector-index.js"
+import { indexPays } from "./sqlite/vector-search.js"
 import { saveVectors } from "./sqlite/vectors.js"
 
 /** How many searches the index answered, so a test knows the index, not the scan, gave the first answer. */
@@ -334,4 +335,52 @@ describe("int8 search with a full-vector rescore, beside the scan, for every kin
       ),
     )
   })
+
+  it("the owner's own messages, too few of the account's for candidates checked after the index", async () => {
+    const context = await open()
+    const vector = topics(17)
+    const [account] = accountsOf(context)
+    const chat = insert(
+      context,
+      `INSERT INTO chats (account_id, external_id, kind, searchable, created_at, updated_at)
+        VALUES (?, 'c', 'group', 1, 1, 1)`,
+      account as number,
+    )
+    const total = 100_000
+    const message = context.database.prepare(
+      `INSERT INTO messages (chat_id, account_id, external_id, sent_at, text, outgoing, source, created_at, updated_at)
+        VALUES (?, ?, ?, ?, 'x', ?, 'fixture', 1, 1) RETURNING id`,
+    )
+    const own: number[] = []
+    owned(
+      context,
+      "message",
+      total,
+      vector,
+      (n) => {
+        const id = Number(message.get(chat, account as number, `m${n}`, n, n % 22 === 0 ? 1 : 0)?.id)
+        if (n % 22 === 0) own.push(id)
+        return id
+      },
+      { accounts: [account as number] },
+    )
+    // `search all`'s own lane asks for `MEANING_DEPTH`; at this share the index's widest answer held too few of them.
+    const depth = 100
+    expect(own.length).toBeGreaterThan(MAX_K)
+    expect(indexPays(own.length, total, depth)).toBe(false)
+    report(
+      "own messages (4,546 of 100,000)",
+      await measure(
+        context,
+        vector,
+        10,
+        async (query) =>
+          (await scoreMessages(context, account as number, { model: MODEL, query, pks: own, limit: depth })).slice(
+            0,
+            10,
+          ),
+        ({ messageId }) => messageId,
+      ),
+    )
+  }, 120_000)
 })

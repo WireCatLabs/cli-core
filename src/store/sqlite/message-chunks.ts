@@ -2,7 +2,7 @@ import { sql } from "./drizzle/core.js"
 import { dropGoneChunks } from "./gone-chunks.js"
 import type { StoreContext } from "./open.js"
 import { dropUnusedVectors } from "./vector-index.js"
-import { indexPays, readsWhole, searchVectors } from "./vector-search.js"
+import { readsWhole, searchVectors } from "./vector-search.js"
 import { dot } from "./vectors.js"
 
 /** A live message with text, where it was said and by whom, and the chunk and vector it already has, if any. */
@@ -138,13 +138,13 @@ export interface NearestMessage {
 
 const SCAN_PAGE = 5_000
 
-type MessageFilter = { chatKey?: number; model: string; since?: number; before?: number; pks?: number[] }
+type MessageFilter = { chatKey?: number; model: string; since?: number; before?: number; ids?: readonly number[] }
 
 /** The scan's rows: one page after `after`, or the `ids` the index picked. */
 const messageRows = (
   { orm }: StoreContext,
   accountPk: number,
-  { chatKey, model, since, before, pks }: MessageFilter,
+  { chatKey, model, since, before }: MessageFilter,
   rows: { after: number } | { ids: number[] },
 ) =>
   orm.all<{ id: number; hash: string; chatId: string; messageId: string; vector: Uint8Array }>(
@@ -156,7 +156,6 @@ const messageRows = (
         ${chatKey === undefined ? sql`AND ch.searchable = 1` : sql`AND m.chat_id = ${chatKey}`}
         ${since === undefined ? sql`` : sql`AND m.sent_at >= ${since}`}
         ${before === undefined ? sql`` : sql`AND m.sent_at < ${before}`}
-        ${pks === undefined ? sql`` : sql`AND k.chunkable_id IN (SELECT value FROM json_each(${JSON.stringify(pks)}))`}
         ${
           "ids" in rows
             ? sql`AND k.id IN (SELECT value FROM json_each(${JSON.stringify(rows.ids)})) ORDER BY k.id`
@@ -166,29 +165,30 @@ const messageRows = (
 
 /**
  * Each of the account's messages among `pks` that has a vector of `model`, scored against `query`, best first; with
- * `limit`, the best `limit`, through the index when the account's `pks` are more than `readsWhole` reads itself and
- * not so few of its messages that `indexPays` says no.
+ * `limit`, the best `limit`, through the index ranking among their chunks alone when they are more than `readsWhole`
+ * reads itself.
  */
 export const scoreMessages = async (
   context: StoreContext,
   accountPk: number,
   { model, query, pks, limit }: { model: string; query: Float32Array; pks: number[]; limit?: number },
 ): Promise<NearestMessage[]> => {
-  const count = (sql: string, ...values: (number | string)[]) =>
-    Number(context.database.prepare(`SELECT count(*) AS n FROM chunks WHERE ${sql}`).get(...values)?.n ?? 0)
   // `+account_id` here and in `scoredMessages`: by the account index SQLite read every chunk of the account to keep
   // the few `pks` (161 MB cold on the owner's store for 17k own messages); the unique key finds each in 17 MB.
   const within = () =>
-    count(
-      "chunkable_type = 'message' AND position = 0 AND +account_id = ? AND chunkable_id IN (SELECT value FROM json_each(?))",
-      accountPk,
-      JSON.stringify(pks),
-    )
-  const asksIndex = (held: number) =>
-    !readsWhole(held) && indexPays(held, count("account_id = ? AND chunkable_type = 'message'", accountPk), limit ?? 0)
-  if (limit !== undefined && !readsWhole(pks.length) && asksIndex(within())) {
-    const indexed = await indexedMessages(context, accountPk, { model, pks, limit, query })
-    if (indexed) return indexed
+    context.database
+      .prepare(
+        `SELECT id FROM chunks WHERE chunkable_type = 'message' AND position = 0 AND +account_id = ?
+          AND chunkable_id IN (SELECT value FROM json_each(?))`,
+      )
+      .all(accountPk, JSON.stringify(pks))
+      .map(({ id }) => Number(id))
+  if (limit !== undefined && !readsWhole(pks.length)) {
+    const ids = within()
+    if (!readsWhole(ids.length)) {
+      const indexed = await indexedMessages(context, accountPk, { model, ids, limit, query })
+      if (indexed) return indexed
+    }
   }
   const scored = scoredMessages(context, accountPk, { model, query, pks })
   return limit === undefined ? scored : scored.slice(0, limit)
@@ -258,6 +258,7 @@ const indexedMessages = async (
       ...(filter.chatKey === undefined ? {} : { chat: filter.chatKey }),
       ...(filter.since === undefined ? {} : { since: filter.since }),
       ...(filter.before === undefined ? {} : { before: filter.before }),
+      ...(filter.ids === undefined ? {} : { ids: filter.ids }),
     },
     query,
     limit,
