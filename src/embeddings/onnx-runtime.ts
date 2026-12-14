@@ -265,7 +265,7 @@ export const onnxRuntime = (engine: MeaningEngine, env: NodeJS.ProcessEnv = proc
 export const openSession = async (
   bytes: Uint8Array,
   threads: number,
-  { spinning = true, ...options }: { externalData?: { path: string; data: Uint8Array }[]; spinning?: boolean } = {},
+  options: { externalData?: { path: string; data: Uint8Array }[] } = {},
   context: EngineContext = {},
 ) => {
   const engine = await meaningEngine(context)
@@ -276,9 +276,6 @@ export const openSession = async (
         ...options,
         intraOpNumThreads: threads,
         interOpNumThreads: 1,
-        // Idle threads that spin hold their cores: a model scoring beside other work took 2.3 s for 50 pairs with
-        // them and 1.0 s without, two searches at once (alone it is 0.65 s against 0.8 s, measured 2026-12-14).
-        ...(spinning ? {} : { extra: { "session.intra_op.allow_spinning": "0" } }),
       })
       return { ort: runtime.ort, session }
     } catch {

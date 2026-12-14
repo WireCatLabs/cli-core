@@ -11,10 +11,8 @@ const { model, directory, threads, rerank, folders } = JSON.parse(process.argv[2
   rerank?: boolean
   folders: MeaningFolders
 }
-// A reranker in its own process scores beside other work (`search all`'s other lanes, other searches), so its
-// threads do not spin.
 const session = rerank
-  ? { reranker: await openReranker(model, directory, { threads, engine: { folders }, spinning: false }) }
+  ? { reranker: await openReranker(model, directory, { threads, engine: { folders } }) }
   : { embedder: await openLocalEmbedder(model, directory, { threads, engine: { folders } }) }
 // stdout carries the answers alone, one JSON line each: anything else there breaks the parent's reading.
 const answer = (line: object) => process.stdout.write(`${JSON.stringify(line)}\n`)
