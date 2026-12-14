@@ -1,5 +1,14 @@
 import { spawn, spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  statSync,
+  truncateSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { captureStreams } from "@wirecat/cli-base"
@@ -7,7 +16,7 @@ import * as v from "valibot"
 import { describe, expect, it } from "vitest"
 import { holdersOf } from "../../background/processes.js"
 import { ENTITIES } from "../../entities/index.js"
-import { compactMarkPath, compactStore, keptPath, readCompactMark } from "../../store/compact.js"
+import { compactMarkPath, compactStore, copyPath, keptPath, readCompactMark } from "../../store/compact.js"
 import { migrate } from "../../store/migrations.js"
 import { openCache } from "../../store/open.js"
 import { openStore } from "../../store/store.js"
@@ -224,6 +233,18 @@ describe("store compact", () => {
       details: { reason: "store.low-disk" },
     })
     expect(sizeOf(path)).toBe(bytes)
+  })
+
+  it("counts what a stopped run left beside the store as free, and deletes it", async () => {
+    const env = envFor()
+    const path = env.MESSAGING_STORE
+    await fragmented(path)
+    // Sparse: the size counts, the disk is not used.
+    writeFileSync(copyPath(path), "")
+    truncateSync(copyPath(path), 256 * 1024 * 1024)
+
+    await compactStore(path, { tool: "chat", diskFree: () => 0 })
+    expect(existsSync(copyPath(path))).toBe(false)
   })
 
   it.skipIf(process.platform !== "linux")("**refuses while another process has the store open**", async () => {

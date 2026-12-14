@@ -128,6 +128,22 @@ describe("serve's weekly compact check", () => {
     expect(off.notes).toEqual([])
   })
 
+  it.runIf(process.platform === "linux")("**does not try again the same night after a compact failed**", async () => {
+    const { store, configFile } = await storeIn()
+    const { schedule, notes, stopped } = scheduleFor(store, configFile, at(14, 3))
+    expect(await schedule.check()).toBe(true)
+    const held = await openCache(store)
+    try {
+      expect(await schedule.run()).toBeUndefined()
+    } finally {
+      held.close()
+    }
+    expect(notes.at(-1)).toMatchObject({ code: "compact_failed", errorCode: "store.in-use" })
+    expect(schedule.requested()).toBe(false)
+    expect(await schedule.check()).toBe(false)
+    expect(stopped()).toBe(1)
+  })
+
   it("skips a store with too little to give back, saying the numbers", async () => {
     const root = mkdtempSync(join(tmpdir(), "serve-compact-"))
     const store = join(root, "m.db")

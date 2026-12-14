@@ -562,15 +562,18 @@ located email), and an mbox point written since is dropped. The answer says per 
 ### Compaction
 
 `compactStore` (`src/store/compact.ts`) gives free pages back and puts each table's pages together, which is what a
-cold search pays for: on the owner's 10.9 GB store a compact copy read the same vectors 4–7× faster
+cold search pays for: on the owner's 10.9 GB store a compact by hand took a cold `search all` from 15–17 s to 6–7 s
 ([cli-testing, search-all-cold-reads](https://github.com/WireCatLabs/cli-testing/tree/main/performance/search/search-all-cold-reads)).
-It refuses unless about the store's used size plus a margin is free beside it (`store.low-disk`) and no other process
-has the file open (`storeHolders`, as `store recover`; `store.in-use`). One connection then holds the write lock
+It refuses unless no other process has the file open (`storeHolders`, as `store recover`; `store.in-use`), nor this one
+(its handles in `/proc/self/fd`, on Linux), and about the store's used size plus a margin is free beside it
+(`store.low-disk`; what a stopped run left, `.compacting` and `.pre-compact`, counts as free and is deleted first, so
+one copy is kept at a time). One connection then holds the write lock
 (`BEGIN IMMEDIATE`, after a `TRUNCATE` checkpoint, so `-wal` is empty) while a second runs `VACUUM INTO
 <store>.compacting`: a write from another process waits and fails with `store.busy`, so none lands in the old file
-after the copy. The copy passes `quick_check` and is set to WAL. Still under the lock the holders are asked again,
-then the old file gets a second name, `<store>.pre-compact` (a hard link), the copy is renamed over the path in one
-step, and `-wal` and `-shm` move to `<store>.pre-compact-wal`/`-shm`; the path never stands empty, where the next open
+after the copy. The copy passes `quick_check` and is set to WAL. Still under the lock the holders are asked again (and
+this process's handles counted again), then the old file gets a second name, `<store>.pre-compact` (a hard link; a
+folder that cannot hold one gives `store.compact-failed`), the copy is renamed over the path in one step, and `-shm`
+then `-wal` move to `<store>.pre-compact-shm`/`-wal`; the path never stands empty, where the next open
 would create a new store, and a run stopped between any two steps leaves a store that opens. SQLite does not
 checkpoint or delete the journal of a file that moved, so closing the lock connection leaves the new file's journal
 alone. Once the new file opens the old one is deleted (`--keep-copy` keeps it); the mark `<store>.compact.json` (`at`,
@@ -582,8 +585,12 @@ compacts it itself (`src/cli/messenger/serve-compact.ts`), as the shared setting
 default, or `off`; the owner's) allows: every ten minutes, between 2:00 and 5:00 local time, a week after the last
 compact, when 20% of the pages are free or a quarter of them were added since the last compact (a store never compacted:
 from 256 MB), the copy fits, no other process has the store open and the one-minute load is at most half the cores, it
-ends its listening, waits for its reply and task rules, compacts with its own connections closed and listens again;
-the messenger's catch-up brings in what came meanwhile. The page-order estimate is the share of pages added since the
+ends its listening, closes its relay (a client then runs its command on its own, and gets `store.busy` while the lock
+is held), waits for its reply and task rules, pauses its outdated check, compacts with its own connections closed and
+listens again; the messenger's catch-up and serve's catch-up, made again and anchored where the compact began, bring
+in what came meanwhile. A signal while it compacts ends serve after the compact instead of listening again; the
+forced exit five seconds after a signal can still cut the run between two steps, which leaves a store that opens and
+leftovers the next run deletes. A failed compact is not tried again for 20 hours. The page-order estimate is the share of pages added since the
 last compact, because SQLite appends every new page at the end for whichever table writes; measuring page order with
 `dbstat` would read every page of a table. A skip is logged once per reason (`compact_skipped`, its `detail`), a
 compact as `compacted`, a failure as `compact_failed` with its reason. Two serves (another profile or CLI) hold the

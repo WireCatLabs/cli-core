@@ -16,6 +16,7 @@ import type { ServeNotice } from "./serve-notice.js"
 
 /** @experimental */
 export const COMPACT_CHECK_MS = 10 * 60_000
+const FAILED_PAUSE_MS = 20 * 60 * 60_000
 
 const reasonOf = (error: unknown): string =>
   isCliFailure(error) && typeof error.details?.reason === "string" ? error.details.reason : failureKey(error)
@@ -28,6 +29,8 @@ export interface CompactSchedule {
   check(): Promise<boolean>
   /** Whether a check asked for a compact that has not run yet. */
   requested(): boolean
+  /** Whether the compact is running now, with the store about to be swapped. */
+  running(): boolean
   /** Runs the compact asked for, with serve's own store closed. Never throws: a failure is a warning. */
   run(): Promise<CompactResult | undefined>
 }
@@ -63,6 +66,9 @@ export const compactSchedule = ({
 }): CompactSchedule => {
   let timer: NodeJS.Timeout | undefined
   let asked = false
+  let running = false
+  // A compact that failed is not tried again the same night: each try ends serve's listening.
+  let failedAt: number | undefined
   let said: string | undefined
   const skip = (why: string) => {
     if (why === said) return
@@ -70,8 +76,9 @@ export const compactSchedule = ({
     note({ code: "compact_skipped", text: `the store was not compacted: ${why}`, detail: why })
   }
   const check = async (): Promise<boolean> => {
-    if (asked || !existsSync(store)) return false
+    if (asked || running || !existsSync(store)) return false
     const at = now()
+    if (failedAt !== undefined && at.getTime() - failedAt < FAILED_PAUSE_MS) return false
     let mode: ReturnType<typeof readCompactMode>
     try {
       mode = readCompactMode(configFile)
@@ -123,9 +130,10 @@ export const compactSchedule = ({
     },
     check,
     requested: () => asked,
+    running: () => running,
     run: async () => {
-      if (!asked) return undefined
-      asked = false
+      if (!asked || running) return undefined
+      running = true
       said = undefined
       try {
         const done = await compactStore(store, { tool, now: () => now().getTime() })
@@ -133,9 +141,13 @@ export const compactSchedule = ({
         note({ code: "compacted", text: `compacted the store: ${detail}`, detail })
         return done
       } catch (error) {
+        failedAt = now().getTime()
         const errorCode = reasonOf(error)
         warn({ code: "compact_failed", errorCode, text: `the store was not compacted: ${errorCode}` })
         return undefined
+      } finally {
+        running = false
+        asked = false
       }
     },
   }

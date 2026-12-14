@@ -115,6 +115,11 @@ const freeBytesIn = (folder: string) => {
   return Number(bavail) * Number(bsize)
 }
 
+const partsBytes = (base: string) => STORE_PARTS.reduce((sum, suffix) => sum + bytesOf(`${base}${suffix}`), 0)
+
+const leftoverBytes = (path: string) =>
+  partsBytes(copyPath(path)) + (sameFile(keptPath(path), path) ? 0 : partsBytes(keptPath(path)))
+
 /** Header reads only: answers in milliseconds on any size, and opens the file read-only. */
 export const compactPlan = async (
   path: string,
@@ -135,7 +140,8 @@ export const compactPlan = async (
   const mark = readCompactMark(path)
   const expectedBytes = (pages - freePages) * pageSize
   const neededDisk = expectedBytes + DISK_MARGIN(expectedBytes)
-  const freeDisk = diskFree(dirname(path))
+  // What a stopped run left beside the store is deleted before the copy, so its space counts as free.
+  const freeDisk = diskFree(dirname(path)) + leftoverBytes(path)
   const freeShare = pages > 0 ? freePages / pages : 0
   const addedShare = mark && pages > 0 ? Math.max(0, pages - mark.pages_after) / pages : null
   const { worth, why } = worthOf({ freeShare, addedShare, bytes: pages * pageSize })
@@ -200,25 +206,32 @@ export const compactDue = ({
   return { due: true, why: plan.why }
 }
 
-/** The CLI's own process holds no store file it would rename: `storeHolders` sees only other processes. */
-const heldHere = (path: string): boolean => {
-  if (process.platform !== "linux") return false
+/** How many handles this process has on the store's files: `storeHolders` sees only other processes. */
+const handlesHere = (path: string): number => {
+  if (process.platform !== "linux") return 0
   const wanted = new Set(
     STORE_PARTS.map((suffix) => `${path}${suffix}`)
       .filter(existsSync)
       .map((file) => realpathSync(file)),
   )
   try {
-    return readdirSync("/proc/self/fd").some((fd) => {
+    return readdirSync("/proc/self/fd").filter((fd) => {
       try {
         return wanted.has(readlinkSync(`/proc/self/fd/${fd}`))
       } catch {
         return false
       }
-    })
+    }).length
   } catch {
-    return false
+    return 0
   }
+}
+
+const refuseHeldHere = (path: string, own: number) => {
+  if (handlesHere(path) > own)
+    throw new CliError("validation_error", "this process still has the store open; nothing was changed", {
+      reason: "store.in-use",
+    })
 }
 
 const refuseInUse = (path: string, command: string) => {
@@ -226,7 +239,8 @@ const refuseInUse = (path: string, command: string) => {
   if (holders === undefined) {
     throw new CliError(
       "validation_error",
-      "this system cannot say which processes have the store open, and a compact needs to know — nothing was changed",
+      `this system${process.platform === "win32" ? " (Windows)" : ""} cannot say which processes have the store ` +
+        "open, and a compact needs to know — nothing was changed",
       { reason: "store.in-use" },
     )
   }
@@ -294,6 +308,8 @@ export const compactStore = async (
 ): Promise<CompactResult> => {
   if (!existsSync(path)) throw new CliError("not_found", `no store at ${path}`)
   const started = now()
+  refuseInUse(path, tool)
+  refuseHeldHere(path, 0)
   const plan = await compactPlan(path, diskFree ? { diskFree } : {})
   if (!plan.enoughDisk) {
     throw new CliError(
@@ -303,19 +319,15 @@ export const compactStore = async (
       { reason: "store.low-disk", needed: plan.neededDisk, free: plan.freeDisk },
     )
   }
-  refuseInUse(path, tool)
-  if (heldHere(path))
-    throw new CliError("validation_error", "this process still has the store open; nothing was changed", {
-      reason: "store.in-use",
-    })
-
   const copy = copyPath(path)
   const kept = keptPath(path)
+  // A copy kept by `keep` is given up here too: one is kept at a time, the newest.
   removeParts(copy)
-  if (existsSync(kept) && sameFile(kept, path)) rmSync(kept)
+  removeParts(kept)
 
   const lock = await openFile(path)
   let locked = false
+  let own = 0
   try {
     lock.exec(`PRAGMA busy_timeout = ${waitMs}`)
     try {
@@ -339,12 +351,25 @@ export const compactStore = async (
       } finally {
         reader.close()
       }
+      // Counted after the reader: SQLite keeps a closed connection's handles while another one in this process holds
+      // the lock, and the copy ran without yielding, so nothing else here could open the store meanwhile.
+      own = handlesHere(path)
       note("checking the copy")
       await checkCopy(copy)
       refuseInUse(path, tool)
+      refuseHeldHere(path, own)
 
-      if (existsSync(kept)) removeParts(kept)
-      linkSync(path, kept)
+      removeParts(kept)
+      try {
+        linkSync(path, kept)
+      } catch (error) {
+        throw new CliError(
+          "validation_error",
+          `the store's folder cannot give a file a second name (${messageOf(error)}), which the swap needs — ` +
+            "nothing was changed",
+          { reason: "store.compact-failed" },
+        )
+      }
       try {
         renameSync(copy, path)
       } catch (error) {
@@ -356,7 +381,8 @@ export const compactStore = async (
       throw error
     }
     hooks.swapped?.()
-    for (const suffix of ["-wal", "-shm"])
+    // The index first: a -shm left without its -wal reads as a lost journal at the next open.
+    for (const suffix of ["-shm", "-wal"])
       if (existsSync(`${path}${suffix}`)) renameSync(`${path}${suffix}`, `${kept}${suffix}`)
   } finally {
     if (locked) {
