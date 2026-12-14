@@ -404,15 +404,13 @@ const queryVector = async (
   return { key, vector: vector as Float32Array, floor: meaningFloor(key) }
 }
 
-/** Every note of `refs` nearer in meaning than the model's floor, best first. */
-const nearestAmong = async (
-  store: MessageStore,
-  query: string,
-  refs: string[],
-  options: Omit<NearestOptions, "limit">,
-): Promise<{ ref: string; score: number }[]> => {
+/**
+ * The notes of `refs` nearer in meaning than the model's floor, best first: all of them, or the index's best `limit`,
+ * so exactly `limit` may be cut.
+ */
+const nearestAmong = async (store: MessageStore, query: string, refs: string[], options: NearestOptions) => {
   const { key, vector, floor } = await queryVector(store, query, options)
-  return (await store.notes.scoreNotes(key, vector, refs)).filter(({ score }) => score > floor)
+  return (await store.notes.scoreNotes(key, vector, refs, options.limit)).filter(({ score }) => score > floor)
 }
 
 export interface FoundNote {
@@ -783,7 +781,8 @@ export const searchNotes = async (
         nearest = await nearestNotes(store, words, { ...lane, limit: depth })
         meaningComplete = nearest.length < depth
       } else {
-        const ranked = within.length ? await nearestAmong(store, words, within, lane) : []
+        const ranked = within.length ? await nearestAmong(store, words, within, { ...lane, limit: depth }) : []
+        meaningComplete = ranked.length !== depth
         meaningRefs = new Set(ranked.map(({ ref }) => ref))
         nearest = ranked.slice(0, depth)
       }

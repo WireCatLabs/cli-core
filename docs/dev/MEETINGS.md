@@ -260,8 +260,9 @@ retains that selection but drops the old cursor to restart the search.
 `searchMeetingsCombined(store, embedder, query, request)` from the services export ranks word hits and passage
 vectors together. It resolves `project`, `tag` and `topic` names like `searchMeetingHits`, then reads two lists of at
 most 200 each over the same selection of meetings (`meetingSelectionSql`): the word hits, and
-`meetingVectors.ranked` — every vector of the embedder's model in the selection, compared in batches of 512 up to
-`maxChunks`, with transcript text read only for the passages kept. Hits under the model's similarity floor
+`meetingVectors.ranked` — the account's int8 vector index gives candidates, checked against the selection and scored
+by their full vectors; while the index is not ready, every vector of the embedder's model in the selection is
+compared in batches of 512 up to `maxChunks` — with transcript text read only for the passages kept. Hits under the model's similarity floor
 (`meaningFloor`) are dropped. The lists are merged by reciprocal rank fusion (k = 60). A transcript word hit whose
 line lies inside a passage the meaning search found joins that passage: the item is cited by the word hit's line
 (`ref`), keeps the passage as `passage.first`/`passage.last`, and says `by: ["words", "meaning"]`. Chat and summary
@@ -273,7 +274,7 @@ language refuses is still asked by meaning: the word side is skipped and `words.
 scores a line that has the words ranks above a passage that only resembles the query
 ([measurement](https://github.com/WireCatLabs/cli-testing/tree/main/performance/search/meeting-hybrid)). `from:` and `exact:` apply to the word side only: a passage mixes speakers, so meaning has no speaker.
 The cursor is an offset into one ranking, bound to the query, the filters and the model; a page past 200 hits of
-either list has nothing more. `coverage.meaningScanComplete` is false when `maxChunks` stopped the scan; indexing and
+either list has nothing more. `coverage.meaningScanComplete` is false when `maxChunks` stopped the scan (never with the index); indexing and
 archive completeness stay unknown, as in word search.
 
 ## Meeting stats

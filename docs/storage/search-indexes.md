@@ -259,12 +259,22 @@ scores them by the full vectors with the same dot product, and asks vec0 for mor
 while too few survive, or while a text a result shares crosses the last candidate. 200 kept recall@10 at 1.000 on
 438,892 real message vectors (cli-testing `performance/search/ann-in-sqlite`); the answer is the best of the
 candidates, not a proof. When even 4,096 leave too few,
-or a filter the index cannot express is set (a person, a project, a scope, a list of conversations), the search
-scans: SQLite reads 5,000 rows at a time in the chunks' key order, and JavaScript does the arithmetic
-(`nearestChunks`, `src/store/sqlite/vectors.ts`). Messages (`nearestMessages`) and images (`nearestImages`) search
-the same way, and so do mail, notes and documents, content posts, tracker items and CRM activities; meeting
-transcripts and document pictures still scan. `store check` compares each ready index's rows, whole, with the rows
-its sources give now, both ways.
+or a conversation search names a person, a project, a scope or a list of conversations, the search scans: SQLite
+reads 5,000 rows at a time in the chunks' key order, and JavaScript does the arithmetic (`nearestChunks`,
+`src/store/sqlite/vectors.ts`). Elsewhere a filter the index cannot express is checked on the candidates, unless it
+keeps so few rows that 4,096 candidates would not hold twice the limit of them (`indexPays`): the index would widen
+four times and then scan anyway, so such a search scans at once (a memory's subject, one meeting, a person's
+meetings, events of a few accounts). Every other search by meaning goes the same way: messages (`nearestMessages`), images
+(`nearestImages`), mail, notes and documents, document pictures, memories, calendar events, records (payments,
+transactions, tasks, people), meeting transcripts (`meetingVectors.ranked`, where `maxChunks` bounds only the
+scan), content posts, tracker items and CRM activities. A kind searched across accounts asks each account's
+partition (`searchPartitions`, `src/store/sqlite/vector-search.ts`); an account with none of the kind is an empty
+lookup. A search among a filter's own rows (`scoreNotes`, `scoreMessages`) reads their full vectors itself while
+they are at most 4,096, as many as the widest rescore reads, and asks the index for its best `limit` above that.
+Measured on synthetic vectors in `src/store/int8-all-kinds.test.ts`: recall@10 1.000 against the scan for each.
+Three reads stay scans, as none is a search over many rows: `meetingVectors.nearest` (a paged scan with a cursor,
+its contract), a conversation's best chunk (`bestChunkOf`, one conversation), and mail in one thread. `store check`
+compares each ready index's rows, whole, with the rows its sources give now, both ways.
 
 Vectors are stored at length one (`saveVectors` scales them), so the index's cosine and the scan's dot product rank
 alike, and no value is past the `unit` scale's ±1. A float index (only while its int8 twin fills) measures the true

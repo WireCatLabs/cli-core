@@ -5,6 +5,7 @@ import { type MeetingSelection, meetingSelectionSql } from "./meeting-selection.
 import type { StoreContext } from "./open.js"
 import { read, write, writeBatch } from "./transaction.js"
 import { dropUnusedVectors } from "./vector-index.js"
+import { indexPays, searchVectors } from "./vector-search.js"
 import { dot, saveVectors } from "./vectors.js"
 
 interface Scope {
@@ -456,16 +457,68 @@ export const meetingVectorsOver = (context: StoreContext): MeetingVectors => ({
       maxChunks = limitOf(input.maxChunks ?? 10000, "maxChunks", 100000)
     if (!query.length || query.length > 65536 || Array.from(query).some((value) => !Number.isFinite(value)))
       throw new CliError("validation_error", "Query vector must have finite dimensions")
-    return read(context.database, () => {
-      const { clauses, params } = meetingSelectionSql(input)
-      const batch = context.database.prepare(
-        `SELECT k.id,k.chunkable_id,k.content_hash,k.start_offset,k.end_offset,e.dims,e.vector FROM chunks k JOIN meeting_transcripts t ON k.chunkable_type='meeting_transcript' AND t.id=k.chunkable_id JOIN meetings m ON m.id=t.meeting_id JOIN embeddings e ON e.content_hash=k.content_hash AND e.model=? WHERE ${clauses.join(" AND ")} AND t.deleted_at IS NULL AND t.superseded_at IS NULL AND k.id>? ORDER BY k.id LIMIT ?`,
+    const { clauses, params } = meetingSelectionSql(input)
+    const columns = `SELECT k.id,k.chunkable_id,k.content_hash,k.start_offset,k.end_offset,e.dims,e.vector FROM chunks k JOIN meeting_transcripts t ON k.chunkable_type='meeting_transcript' AND t.id=k.chunkable_id JOIN meetings m ON m.id=t.meeting_id JOIN embeddings e ON e.content_hash=k.content_hash AND e.model=? WHERE ${clauses.join(" AND ")} AND t.deleted_at IS NULL AND t.superseded_at IS NULL`
+    const batch = context.database.prepare(`${columns} AND k.id>? ORDER BY k.id LIMIT ?`)
+    const picked = context.database.prepare(`${columns} AND k.id IN (SELECT value FROM json_each(?)) ORDER BY k.id`)
+    type Held = { row: Record<string, unknown>; score: number }
+    const keep = (best: Held[], row: Record<string, unknown>) => {
+      if (
+        Number(row.dims) !== query.length ||
+        !(row.vector instanceof Uint8Array) ||
+        row.vector.byteLength !== query.length * 4
       )
-      const best: { row: Record<string, unknown>; score: number }[] = []
-      let scanned = 0
+        throw new CliError("validation_error", "Stored vector dimensions do not match query")
+      const score = dot(query, row.vector)
+      if (!Number.isFinite(score)) throw new CliError("invalid_response", "Stored vector contains non-finite values")
+      if (best.length < limit || score > (best.at(-1)?.score ?? Number.NEGATIVE_INFINITY)) {
+        const { vector: _, ...kept } = row
+        const at = best.findIndex((held) => held.score < score)
+        best.splice(at < 0 ? best.length : at, 0, { row: kept, score })
+        if (best.length > limit) best.pop()
+      }
+    }
+    // The index reads every vector of the account's meetings, so its answer is the whole selection's: `maxChunks`
+    // bounds only the scan, and `scanned` counts the candidates scored by their full vectors.
+    const selected = () =>
+      Number(
+        context.database
+          .prepare(
+            `SELECT count(*) AS n FROM chunks k JOIN meeting_transcripts t ON k.chunkable_type='meeting_transcript' AND t.id=k.chunkable_id JOIN meetings m ON m.id=t.meeting_id WHERE ${clauses.join(" AND ")} AND t.deleted_at IS NULL AND t.superseded_at IS NULL`,
+          )
+          .get(...params)?.n ?? 0,
+      )
+    const all = () => Number(context.database.prepare(`SELECT count(*) AS n ${LIVE}`).get(input.accountId)?.n ?? 0)
+    // A meeting, a person or a tag picks few passages of the account's: the index would widen, then scan anyway.
+    const asksIndex = clauses.length <= 2 || indexPays(selected(), all(), limit)
+    let rescored = 0
+    const indexed =
+      asksIndex &&
+      (await searchVectors(
+        context.database,
+        model,
+        { kind: "meeting_transcript", account: input.accountId },
+        query,
+        limit,
+        (near) => {
+          input.signal?.throwIfAborted()
+          const hashes = new Map(near.map(({ id, hash }) => [id, hash]))
+          const best: Held[] = []
+          rescored = 0
+          for (const row of picked.all(model, ...params, JSON.stringify([...hashes.keys()])))
+            if (hashes.get(Number(row.id)) === row.content_hash) {
+              rescored++
+              keep(best, row)
+            }
+          return { results: best, best: best.map(({ row }) => Number(row.id)) }
+        },
+      ))
+    return read(context.database, () => {
+      const best: Held[] = indexed || []
+      let scanned = indexed ? rescored : 0
       let after = 0
       let complete = true
-      for (;;) {
+      while (!indexed) {
         input.signal?.throwIfAborted()
         const take = Math.min(RANK_BATCH, maxChunks - scanned)
         if (take <= 0) {
@@ -473,23 +526,7 @@ export const meetingVectorsOver = (context: StoreContext): MeetingVectors => ({
           break
         }
         const rows = batch.all(model, ...params, after, take)
-        for (const row of rows) {
-          if (
-            Number(row.dims) !== query.length ||
-            !(row.vector instanceof Uint8Array) ||
-            row.vector.byteLength !== query.length * 4
-          )
-            throw new CliError("validation_error", "Stored vector dimensions do not match query")
-          const score = dot(query, row.vector)
-          if (!Number.isFinite(score))
-            throw new CliError("invalid_response", "Stored vector contains non-finite values")
-          if (best.length < limit || score > (best.at(-1)?.score ?? Number.NEGATIVE_INFINITY)) {
-            const { vector: _, ...kept } = row
-            const at = best.findIndex((held) => held.score < score)
-            best.splice(at < 0 ? best.length : at, 0, { row: kept, score })
-            if (best.length > limit) best.pop()
-          }
-        }
+        for (const row of rows) keep(best, row)
         scanned += rows.length
         after = Number(rows.at(-1)?.id ?? after)
         if (rows.length < take) break
