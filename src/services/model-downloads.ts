@@ -95,7 +95,7 @@ export const downloadTextModel = async (
   // reads meaning also gets the better order.
   if (reranker !== "off")
     try {
-      await downloadRerankModel(reranker, { env, progress })
+      await downloadRerankModel(reranker, { env, progress, bytes: everyFewSeconds(reranker, progress) })
     } catch (error) {
       progress(
         `${reranker} not installed (${error instanceof Error ? error.message : String(error)}); search all keeps its order until \`models download ${reranker}\``,
