@@ -22,9 +22,10 @@ import { pathToFileURL } from "node:url"
  * then 12.121 MB with the moved run's own store and `account remove` of a profile only the store knows, then
  * 12.151 MB with LanceDB's engine pins and the `vector_backend` setting (the LanceDB module loads only when chosen).
  * 2026-12-14: 12.177 MB with `store compact`, serve's weekly compact and the `store_compact` setting, then 12.196 MB
- * with every search by meaning through the int8 index.
+ * with every search by meaning through the int8 index, then 12.203 MB with `search all`'s reranker on by default,
+ * loaded in its own process, `--no-rerank` and cli-base 3.8.2.
  */
-export const ENTRY_BYTES = { index: 12_205_000, start: 200_000 }
+export const ENTRY_BYTES = { index: 12_212_000, start: 200_000 }
 
 const HOOK = (bundle: string) => `import { registerHooks } from "node:module"
 let bytes = 0
