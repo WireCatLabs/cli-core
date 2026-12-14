@@ -20,6 +20,7 @@ import { servicesFor } from "../../services/index.js"
 import { patiently } from "../../services/patience.js"
 import { applyTaskRulesOnArrival, openRequestTask } from "../../services/task-rules.js"
 import { storePath } from "../../store/path.js"
+import { sharedConfigPath } from "../../store/shared-config.js"
 import { emitQuietly, failureData, isExpiredSignIn, syncEvents } from "../../system-events/emit.js"
 import { environmentOf } from "../context.js"
 import { REMOTE_WRITE } from "../effects.js"
@@ -29,6 +30,7 @@ import { recalledAccount } from "./accounts.js"
 import { type Messenger, type MessengerContext, messengerContext } from "./context.js"
 import { messengerEventStore } from "./event-store.js"
 import { START_SYNC_PER_CHAT, startSync } from "./serve-catch-up.js"
+import { compactSchedule } from "./serve-compact.js"
 import { memberFetches } from "./serve-members.js"
 import { noticeFor, recordDiagnostics, type ServeNotice } from "./serve-notice.js"
 import { outdatedReason, ownPackageRoot, watchOutdated } from "./serve-outdated.js"
@@ -109,7 +111,7 @@ export const serveCommand = (messenger: Messenger): Command => {
       messenger.resolveSettings(this.optsWithGlobals(), { env: context.env }),
     )
     const tasks = tasking(context, warn)
-    const { handled, startSyncDelayMs, outdated: outdatedHook } = environmentOf(this)
+    const { handled, startSyncDelayMs, outdated: outdatedHook, compact: compactHook } = environmentOf(this)
     const count = (event: MessageEvent) => {
       counts[event.event] = (counts[event.event] ?? 0) + 1
       if (event.event === "message") {
@@ -120,86 +122,117 @@ export const serveCommand = (messenger: Messenger): Command => {
       if (handled) void Promise.all([rules.settled(), tasks.settled()]).then(() => handled(event))
     }
     let connection: MessengerAdapter | undefined
-    const members = memberFetches({
-      withStore: (work) => context.withStore(work, { name: "serve members" }),
-      fetch: (store, account, chatId) =>
-        servicesFor({
-          ...onlineDeps(messenger, connection as MessengerAdapter, context.guard, {
-            profile: context.profile,
-            env: context.env,
-          }),
-          store: async () => store,
-          account: async () => account,
-        }).chats.fetchMembers(chatId, {}),
-      warn,
-    })
-    const fetching = messenger.fetching ?? FETCHING
-    const catchingUp = startSync({
-      chats: async (stop) => {
-        const list = capability(connection as MessengerAdapter, "chats", "list its chats")
-        const all: Chat[] = []
-        for (let offset = 0; ; ) {
-          const page = await patiently(() => list({ offset, limit: 100 }), context.renderer.note, stop)
-          for (const chat of page.items) all.push(chat)
-          offset += page.items.length
-          if (!page.hasMore || page.items.length === 0) return all
-        }
-      },
-      newestHeld: (chatId) =>
-        context.withStore(
-          async (store, account) => {
-            // What this serve stored itself would hide the gap before it.
-            const [newest] = await store.messages.messagesWindow(account, chatId, {
-              at: startedAt,
-              before: 1,
-              after: 0,
-            })
-            return newest ? Date.parse(newest.timestamp) : undefined
-          },
-          { name: "serve catch-up" },
-        ),
-      fetch: (chatId, sinceMs, stop) =>
-        context.withStore(
-          (store, account) =>
-            servicesFor({
-              ...onlineDeps(messenger, connection as MessengerAdapter, context.guard, {
-                profile: context.profile,
-                env: context.env,
-              }),
-              store: async () => store,
-              account: async () => account,
-            }).archive.fetch(chatId, {
-              limit: START_SYNC_PER_CHAT,
-              pageSize: fetching.page,
-              pauseMs: parseDuration(fetching.pause, "pause"),
-              sinceMs,
-              catchUp: false,
-              note: context.renderer.note,
-              stop,
-              onPage: () => {},
+    // Made again for each listening: a compact stops them with the store closed, and a stopped one does not restart.
+    const newMembers = () =>
+      memberFetches({
+        withStore: (work) => context.withStore(work, { name: "serve members" }),
+        fetch: (store, account, chatId) =>
+          servicesFor({
+            ...onlineDeps(messenger, connection as MessengerAdapter, context.guard, {
+              profile: context.profile,
+              env: context.env,
             }),
-          { name: "serve catch-up" },
-        ),
+            store: async () => store,
+            account: async () => account,
+          }).chats.fetchMembers(chatId, {}),
+        warn,
+      })
+    let members = newMembers()
+    const fetching = messenger.fetching ?? FETCHING
+    // Made again after a compact, anchored where that listening began: what arrived during the compact is fetched too.
+    const newCatchingUp = (from: string) =>
+      startSync({
+        chats: async (stop) => {
+          const list = capability(connection as MessengerAdapter, "chats", "list its chats")
+          const all: Chat[] = []
+          for (let offset = 0; ; ) {
+            const page = await patiently(() => list({ offset, limit: 100 }), context.renderer.note, stop)
+            for (const chat of page.items) all.push(chat)
+            offset += page.items.length
+            if (!page.hasMore || page.items.length === 0) return all
+          }
+        },
+        newestHeld: (chatId) =>
+          context.withStore(
+            async (store, account) => {
+              // What this serve stored itself would hide the gap before it.
+              const [newest] = await store.messages.messagesWindow(account, chatId, {
+                at: from,
+                before: 1,
+                after: 0,
+              })
+              return newest ? Date.parse(newest.timestamp) : undefined
+            },
+            { name: "serve catch-up" },
+          ),
+        fetch: (chatId, sinceMs, stop) =>
+          context.withStore(
+            (store, account) =>
+              servicesFor({
+                ...onlineDeps(messenger, connection as MessengerAdapter, context.guard, {
+                  profile: context.profile,
+                  env: context.env,
+                }),
+                store: async () => store,
+                account: async () => account,
+              }).archive.fetch(chatId, {
+                limit: START_SYNC_PER_CHAT,
+                pageSize: fetching.page,
+                pauseMs: parseDuration(fetching.pause, "pause"),
+                sinceMs,
+                catchUp: false,
+                note: context.renderer.note,
+                stop,
+                onPage: () => {},
+              }),
+            { name: "serve catch-up" },
+          ),
+        note,
+        warn,
+        events: syncEvents(eventStore, { ...where, what: "serve-catch-up" }),
+        ...(startSyncDelayMs === undefined ? {} : { delayMs: startSyncDelayMs }),
+      })
+    let catchingUp = newCatchingUp(startedAt)
+    const firstCatchUp = catchingUp
+    const newStems = () =>
+      stemFills({
+        withStore: (work) => context.withStore((store) => work(store), { name: "serve stems" }),
+        warn,
+      })
+    let stems = newStems()
+    const done = { members: { fetched: 0, failed: 0 }, stems: { stemmed: 0, indexed: 0 } }
+    const endRound = async () => {
+      await members.stop()
+      await stems.stop()
+      done.members.fetched += members.summary().fetched
+      done.members.failed += members.summary().failed
+      done.stems.stemmed += stems.summary().stemmed
+      done.stems.indexed += stems.summary().indexed
+    }
+    let listening = new AbortController()
+    let outdated: string | undefined
+    const compacting = compactSchedule({
+      store: storePath(context.env),
+      configFile: sharedConfigPath(storePath(context.env), context.env),
+      tool: messenger.app.command,
+      stop: () => listening.abort(),
       note,
       warn,
-      events: syncEvents(eventStore, { ...where, what: "serve-catch-up" }),
-      ...(startSyncDelayMs === undefined ? {} : { delayMs: startSyncDelayMs }),
+      ...(compactHook?.everyMs === undefined ? {} : { everyMs: compactHook.everyMs }),
+      ...(compactHook?.now === undefined ? {} : { now: compactHook.now }),
+      ...(compactHook?.idle === undefined ? {} : { idle: compactHook.idle }),
     })
-    const stems = stemFills({
-      withStore: (work) => context.withStore((store) => work(store), { name: "serve stems" }),
-      warn,
-    })
-    const listening = new AbortController()
-    let outdated: string | undefined
     const packageRoot = outdatedHook?.packageRoot ?? ownPackageRoot(version)
     const watch = watchOutdated({
-      check: () =>
-        outdatedReason({
-          command: messenger.app.command,
-          running: version,
-          storePath: storePath(context.env),
-          packageRoot,
-        }),
+      check: async () =>
+        compacting.running()
+          ? undefined
+          : outdatedReason({
+              command: messenger.app.command,
+              running: version,
+              storePath: storePath(context.env),
+              packageRoot,
+            }),
       onOutdated: (reason) => {
         outdated = reason
         listening.abort()
@@ -207,23 +240,59 @@ export const serveCommand = (messenger: Messenger): Command => {
       ...(outdatedHook?.everyMs === undefined ? {} : { everyMs: outdatedHook.everyMs }),
     })
     let stoppedBy: unknown
+    const signal = environmentOf(this).signal
+    // A signal while listening ends only that phase, which a compact also ends: this tells the two apart.
+    let stopAsked = false
+    const asked = () => {
+      stopAsked = true
+    }
+    const stopping = () => stopAsked || outdated !== undefined || signal?.aborted === true
+    process.on("SIGINT", asked)
+    process.on("SIGTERM", asked)
     try {
-      await listenUntilStopped(this, context, relay?.messenger ?? messenger, count, {
-        stop: listening,
-        catchUp: true,
-        onReady,
-        connected: (open) => {
-          connection = open
-          rules.connected(open)
-          members.start()
-          stems.start()
-          if (messenger.history !== "store" && typeof open.chats === "function") catchingUp.start()
-        },
-      })
+      compacting.start()
+      for (;;) {
+        try {
+          await listenUntilStopped(this, context, relay?.messenger ?? messenger, count, {
+            stop: listening,
+            catchUp: true,
+            onReady,
+            connected: (open) => {
+              connection = open
+              rules.connected(open)
+              members.start()
+              stems.start()
+              if (messenger.history !== "store" && typeof open.chats === "function") catchingUp.start()
+            },
+          })
+        } finally {
+          await endRound()
+        }
+        if (!compacting.requested() || stopping()) break
+        // Every connection this process has to the store is closed before the file is swapped, and the relay, which
+        // runs clients' commands in this process, is closed until serve listens again: a client then runs on its own.
+        await relaying
+        await relay?.close()
+        relaying = undefined
+        holdLock(path, { pid: process.pid, startedAt, version })
+        await rules.settled()
+        await tasks.settled()
+        await catchingUp.stop()
+        const from = new Date().toISOString()
+        await compacting.run()
+        if (stopping()) break
+        listening = new AbortController()
+        members = newMembers()
+        stems = newStems()
+        catchingUp = newCatchingUp(from)
+      }
     } catch (error) {
       stoppedBy = error
       throw error
     } finally {
+      process.off("SIGINT", asked)
+      process.off("SIGTERM", asked)
+      compacting.stop()
       if (current) {
         clearInterval(current)
         stamp()
@@ -263,9 +332,9 @@ export const serveCommand = (messenger: Messenger): Command => {
         stopped_at: new Date().toISOString(),
         kept: counts,
         ...rules.summary(),
-        ...(members.summary().fetched + members.summary().failed > 0 ? { members: members.summary() } : {}),
-        ...(stems.summary().stemmed + stems.summary().indexed > 0 ? { stems: stems.summary() } : {}),
-        ...(catchingUp.summary() ? { caught_up: catchingUp.summary() } : {}),
+        ...(done.members.fetched + done.members.failed > 0 ? { members: done.members } : {}),
+        ...(done.stems.stemmed + done.stems.indexed > 0 ? { stems: done.stems } : {}),
+        ...(firstCatchUp.summary() ? { caught_up: firstCatchUp.summary() } : {}),
         ...tasks.summary(),
       }),
     )

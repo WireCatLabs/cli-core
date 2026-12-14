@@ -77,6 +77,8 @@ export interface BaseEnvironment {
   startSyncDelayMs?: number
   /** A test's hook into `serve`: how often it checks for a newer store or install, and the package it checks. */
   outdated?: { everyMs?: number; packageRoot?: string }
+  /** A test's hook into `serve`: how often its compact check runs, the clock it reads and whether the machine is idle. */
+  compact?: { everyMs?: number; now?: () => Date; idle?: () => boolean }
   /** Set by an MCP server on a command it runs for an agent (`runCommandForAgent`). */
   agent?: AgentRun
   /** Set by `run()`: the words it was given, which a run keeps as `record_input` says (`maskArgv`). */

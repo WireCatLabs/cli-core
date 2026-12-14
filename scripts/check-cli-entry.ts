@@ -21,8 +21,9 @@ import { pathToFileURL } from "node:url"
  * 94. 2026-12-11: 12.107 MB with `messages sync --dry-run` over `--all` and a time window, and `chats list` by title,
  * then 12.121 MB with the moved run's own store and `account remove` of a profile only the store knows, then
  * 12.151 MB with LanceDB's engine pins and the `vector_backend` setting (the LanceDB module loads only when chosen).
+ * 2026-12-14: 12.177 MB with `store compact`, serve's weekly compact and the `store_compact` setting.
  */
-export const ENTRY_BYTES = { index: 12_160_000, start: 200_000 }
+export const ENTRY_BYTES = { index: 12_185_000, start: 200_000 }
 
 const HOOK = (bundle: string) => `import { registerHooks } from "node:module"
 let bytes = 0

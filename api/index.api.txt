@@ -303,6 +303,11 @@ BaseEnvironment · interface · outdated?: {
 BaseEnvironment · interface · everyMs?: number;
 BaseEnvironment · interface · packageRoot?: string;
 BaseEnvironment · interface · };
+BaseEnvironment · interface · compact?: {
+BaseEnvironment · interface · everyMs?: number;
+BaseEnvironment · interface · now?: () => Date;
+BaseEnvironment · interface · idle?: () => boolean;
+BaseEnvironment · interface · };
 BaseEnvironment · interface · agent?: AgentRun;
 BaseEnvironment · interface · argv?: readonly string[];
 BaseEnvironment · interface · untilStopped?: () => AbortSignal;

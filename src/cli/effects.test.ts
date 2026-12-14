@@ -158,6 +158,7 @@ describe("command effects", () => {
         "server stop",
         "stats charts",
         "store backup",
+        "store compact",
         "store export",
         "store jobs cancel",
         "store jobs clear",

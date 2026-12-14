@@ -70,6 +70,10 @@ export const storeInfo = v.union([
     migrations: v.array(v.strictObject({ version: count, min_compatible: count, applied_at: time })),
     /** From the marker a backup job leaves in `backups/last.json` beside the store; null without one. */
     backup: v.nullable(v.strictObject({ at: time, file: v.nullable(text), checked: v.nullable(text) })),
+    /** The newest `store compact` or serve's weekly one, from `<store>.compact.json`; null when never compacted. */
+    compact: v.nullable(
+      v.strictObject({ at: time, tool: text, bytes_before: count, bytes_after: count, seconds: v.number() }),
+    ),
     schema: infoSchema,
     clients: v.array(client),
     rows,
@@ -185,6 +189,44 @@ export const storeBackup = v.strictObject({
   rows: v.strictObject({ chats: count, messages: count }),
   encrypted: v.optional(v.literal(true)),
 })
+export const storeCompact = v.union([
+  absent,
+  v.strictObject({
+    path: text,
+    exists: v.literal(true),
+    dry_run: v.literal(true),
+    /** The store file and its write-ahead log. */
+    bytes: count,
+    page_size: count,
+    pages: count,
+    free_pages: count,
+    free_percent: v.number(),
+    last_compact_at: v.nullable(time),
+    /** Pages added since the last compact, as a percent of the file: how much is out of order; null when never compacted. */
+    added_percent: v.nullable(v.number()),
+    /** About what the file will weigh after. */
+    expected_bytes: count,
+    needed_disk: count,
+    free_disk: count,
+    enough_disk: v.boolean(),
+    /** Whether serve's weekly check would compact it, and why. */
+    worth: v.boolean(),
+    why: text,
+    /** Whether a process has the store open now, which the real run refuses; null where the system cannot say. */
+    in_use: v.nullable(v.boolean()),
+  }),
+  v.strictObject({
+    path: text,
+    exists: v.literal(true),
+    dry_run: v.literal(false),
+    bytes_before: count,
+    bytes_after: count,
+    pages_before: count,
+    pages_after: count,
+    seconds: v.number(),
+    kept_at: v.nullable(text),
+  }),
+])
 export const storeDecrypt = v.strictObject({ path: text, from: text, bytes: count })
 export const storeRestore = v.union([
   v.strictObject({

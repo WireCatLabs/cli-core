@@ -1576,6 +1576,7 @@ const samples: Record<EntityName, unknown> = {
   store_migration: { path: "./synthetic.db", exists: false },
   store_reindex: { path: "./synthetic.db", exists: false },
   store_backup: { path: "./backup.db", from: "./synthetic.db", bytes: 1, schema: 1, rows: { chats: 0, messages: 0 } },
+  store_compact: { path: "./synthetic.db", exists: false },
   store_decrypt: { path: "./synthetic.db", from: "./sealed", bytes: 1 },
   store_restore: { path: "./synthetic.db", restored_from: "./backup.db", kept_at: null, schema: 1 },
   store_reset: { path: "./synthetic.db", exists: false, reset: false },

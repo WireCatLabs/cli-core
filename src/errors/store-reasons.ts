@@ -41,6 +41,8 @@ export const STORE: Entry[] = [
     "configuration_error",
     "recovering the store needs the sqlite3 program, 3.43 or newer, with its .recover command",
   ],
+  validation("store.low-disk", "a compact needs about the store's used size free beside it; details name both"),
+  validation("store.compact-failed", "the compacted copy did not pass its check or open; the store was kept"),
   validation("store.recovery-failed", "the recovered store did not pass its check, so the store was left as it was"),
   validation("store.recovering", "another recovery of the store is running; wait for it to finish"),
   validation("store.changed-during-recovery", "the store was written to during the recovery, so it was left as it was"),

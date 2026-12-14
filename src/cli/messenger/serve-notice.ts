@@ -11,6 +11,8 @@ export interface ServeNotice {
   text: string
   chatId?: string
   errorCode?: string
+  /** Kept in the log record, unlike `text`: only sizes, times, thresholds and process names, never content. */
+  detail?: string
 }
 
 type Severity = "info" | "warn" | "error"

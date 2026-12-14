@@ -3,6 +3,7 @@ import { annotate } from "@wirecat/cli-base/commands"
 import { Command } from "commander"
 import type * as v from "valibot"
 import type { storeInfo as storeInfoEntity } from "../entities/store-maintenance.js"
+import { readCompactMark } from "../store/compact.js"
 import { compatibilityOf, fileSchemaOf } from "../store/compatibility.js"
 import type { CacheDatabase } from "../store/driver.js"
 import { storePath } from "../store/path.js"
@@ -32,6 +33,19 @@ const pendingIfKnown = (database: CacheDatabase): number | null =>
     : null
 
 const bytesOf = (path: string) => (existsSync(path) ? statSync(path).size : 0)
+
+const lastCompact = (path: string) => {
+  const mark = readCompactMark(path)
+  return mark
+    ? {
+        at: mark.at,
+        tool: mark.tool,
+        bytesBefore: mark.bytes_before,
+        bytesAfter: mark.bytes_after,
+        seconds: mark.seconds,
+      }
+    : null
+}
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
@@ -64,6 +78,7 @@ export const storeInfo = async (env: NodeJS.ProcessEnv): Promise<StoreInfo> => {
         exists: true,
         ...fileFacts(database, path),
         bytes: { file: bytesOf(path), wal: bytesOf(`${path}-wal`) },
+        compact: lastCompact(path),
         schema,
         clients: storeClients(database).map(({ seenAt, ...client }) => ({
           ...client,

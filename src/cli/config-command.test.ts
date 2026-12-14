@@ -283,6 +283,43 @@ describe("config", () => {
       expect(lanceUnsupported(target)).toBeUndefined()
   })
 
+  it("**store_compact is shared and the owner's**: weekly or off, weekly by default", async () => {
+    const tool = { ...app, messenger: false }
+    const own = settingsFor(tool)
+    const root = mkdtempSync(join(tmpdir(), "config-"))
+    const env = {
+      CHAT_CONFIG_DIR: join(root, "config"),
+      CHAT_STATE_DIR: join(root, "state"),
+      MESSAGING_STORE: join(root, "w.db"),
+    }
+    const call = async (extra: NodeJS.ProcessEnv, ...argv: string[]) => {
+      const streams = captureStreams()
+      const code = await run(
+        ["work", "config", ...argv, "--json"],
+        { app: tool, commands: () => [configCommand(tool, own)] },
+        { streams, tty: false, env: { ...env, ...extra } },
+      )
+      return { code, item: streams.stdout[0] ? JSON.parse(streams.stdout[0]).item : undefined, stderr: streams.stderr }
+    }
+    const row = async () =>
+      ((await call({}, "show")).item.store_settings as { setting: string }[]).find(
+        (one) => one.setting === "store_compact",
+      )
+    const saved = () => JSON.parse(readFileSync(join(root, "config.json"), "utf8")).store_compact
+
+    expect(await row()).toMatchObject({ value: "weekly", from: "default", scope: "shared" })
+    const set = await call({}, "set", "store_compact", "off")
+    expect(set.code, set.stderr.join("\n")).toBe(0)
+    expect(set.item).toMatchObject({ scope: "shared", setting: "store_compact", value: "off" })
+    expect(saved()).toBe("off")
+    expect(await row()).toMatchObject({ value: "off", from: "shared config" })
+    expect((await call({}, "set", "store_compact", "daily")).code).toBe(2)
+    expect((await call({ AI_AGENT: "hermes-agent" }, "set", "store_compact", "weekly")).code).not.toBe(0)
+    expect(saved()).toBe("off")
+    expect((await call({}, "unset", "store_compact")).code).toBe(0)
+    expect(saved()).toBeUndefined()
+  })
+
   it("**saves a setting, shows where it came from, and removes it again** — a messenger's own included", async () => {
     const root = mkdtempSync(join(tmpdir(), "config-"))
     const env = { CHAT_CONFIG_DIR: join(root, "config"), CHAT_PROFILE: "default", CHAT_STATE_DIR: join(root, "state") }
