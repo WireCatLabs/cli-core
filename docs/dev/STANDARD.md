@@ -158,6 +158,7 @@ table. "Not" lists the words a term replaces. How `cli-dev lint` runs over a CLI
 | `backup` | copy a file somewhere safe |  |
 | `restore` | put a backup back in its place |  |
 | `repair` | bring a file's tables to this build's shape without deleting anything |  |
+| `compact` | rewrite a file without its free space and with its parts in order, keeping everything it holds |  |
 | `rebuild` | compute again, from what the store already holds, what the tool derives from it, keeping the owner's decisions |  |
 | `link` | record that two identities are one person |  |
 | `unlink` | undo a link |  |
@@ -519,6 +520,7 @@ table. "Not" lists the words a term replaces. How `cli-dev lint` runs over a CLI
 | `--public-url` | `<url>` | string | the public https address of the tunnel |  |
 | `--record` |  | switch | keep this run, with the command as typed and secrets hidden; record_input false leaves the typed words out |  |
 | `--quick` |  | switch | words and word starts only, for typing as you go |  |
+| `--no-rerank` |  | switch | no reranker model reorders the first hits |  |
 | `--regex` |  | switch | the words are one regular expression |  |
 | `--silent` |  | switch | deliver without a notification |  |
 | `--thread` |  | switch | the stored reply chain instead of time neighbours |  |
