@@ -345,6 +345,8 @@ export interface IndexFilter {
   chat?: number
   since?: number
   before?: number
+  /** Chunk ids the KNN ranks among, before it ranks: a thin set would leave too few of candidates checked after. */
+  ids?: readonly number[]
 }
 
 /**
@@ -388,6 +390,7 @@ const knn = (database: CacheDatabase, index: VectorIndex, filter: IndexFilter, q
     .prepare(
       `SELECT rowid AS id, hash, distance FROM ${index.table}
         WHERE embedding MATCH ${index.format === "int8" ? QUANTIZE("?") : "?"} AND k = ? AND kind = ? AND account = ?
+        ${filter.ids === undefined ? "" : "AND rowid IN (SELECT value FROM json_each(?))"}
         ${filter.chat === undefined ? "" : "AND chat = ?"}
         ${filter.since === undefined ? "" : "AND occurred_at >= ?"}
         ${filter.before === undefined ? "" : "AND occurred_at < ?"}`,
@@ -398,6 +401,7 @@ const knn = (database: CacheDatabase, index: VectorIndex, filter: IndexFilter, q
       filter.kind,
       // node:sqlite binds a JS number as REAL, which vec0's integer columns refuse.
       BigInt(filter.account),
+      ...(filter.ids === undefined ? [] : [JSON.stringify(filter.ids)]),
       ...[filter.chat, filter.since, filter.before].flatMap((value) => (value === undefined ? [] : [BigInt(value)])),
     ) as unknown as Candidate[]
 }

@@ -271,6 +271,11 @@ scan), content posts, tracker items and CRM activities. A kind searched across a
 partition (`searchPartitions`, `src/store/sqlite/vector-search.ts`); an account with none of the kind is an empty
 lookup. A search among a filter's own rows (`scoreNotes`, `scoreMessages`) reads their full vectors itself while
 they are at most 4,096, as many as the widest rescore reads, and asks the index for its best `limit` above that.
+`scoreMessages` hands the index the rows' chunk ids (`IndexFilter.ids`, vec0's `rowid IN`), so it ranks among them
+alone, however thin a share of the account they are: `search all`'s own lane (`from:me`, about 14,000 of an account's
+440,000 messages) takes the same 200-or-more candidates as the messages lane and reads only their full vectors. vec0
+still walks the account's int8 partition, which the messages lane has just read. The LanceDB copy cannot filter by
+ids, so such a search asks the SQLite index.
 Measured on synthetic vectors in `src/store/int8-all-kinds.test.ts`: recall@10 1.000 against the scan for each.
 Three reads stay scans, as none is a search over many rows: `meetingVectors.nearest` (a paged scan with a cursor,
 its contract), a conversation's best chunk (`bestChunkOf`, one conversation), and mail in one thread. `store check`
