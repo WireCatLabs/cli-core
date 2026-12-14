@@ -20,9 +20,14 @@ export type MessagesRerank = { model: string; scored: number } | { skipped: Rera
 export interface MessagesReranking {
   /** How many messages the lane reads at least: the reranker's depth, or none when its model is not on disk. */
   depth: number
-  order<T extends { ref: string }>(list: T[], hits: readonly FoundMessage[]): Promise<T[]>
-  /** The lane's cosines handed out again in the reranked order, so the merge across lanes keeps that order. */
-  carry<T extends { ref: string }>(before: T[], after: T[], cosines: Map<string, number>): T[]
+  /**
+   * Starts scoring `list` and reorders it in place when done, the cosines carried into the new order, so the lanes
+   * after messages search while the model scores. `settled` waits for it.
+   */
+  reorder<T extends { ref: string }>(list: T[], hits: readonly FoundMessage[], cosines: Map<string, number>): void
+  settled(): Promise<void>
+  /** Releases the model loaded ahead, if nothing used it. */
+  close(): Promise<void>
   found(): { messagesRerank?: MessagesRerank }
 }
 
@@ -79,28 +84,62 @@ export const messagesReranking = (
     rerank ??
     rerankLane({ ...(request.env ? { env: request.env } : {}), messenger: { app: command ? { command } : {} } })
   if (!lane) return undefined
+  // A deeper read with nothing to reorder it would change the page for someone who never downloaded the model.
+  const depth = lane.ready?.() === false ? 0 : RERANK_DEPTH
+  const ahead = depth ? loadedAhead(lane) : undefined
   let messagesRerank: MessagesRerank | undefined
+  let scoring: Promise<void> | undefined
   return {
-    // A deeper read with nothing to reorder it would change the page for someone who never downloaded the model.
-    depth: lane.ready?.() === false ? 0 : RERANK_DEPTH,
-    order: async (list, hits) => {
-      const done = await rerankedMessages(
+    depth,
+    reorder: (list, hits, cosines) => {
+      scoring = rerankedMessages(
         list,
         new Map(hits.map((hit) => [hit.locator, hit])),
         request.text,
-        lane,
+        ahead ?? lane,
         store,
         request.signal,
-      )
-      messagesRerank = done.rerank
-      return done.items
+      ).then((done) => {
+        messagesRerank = done.rerank
+        if (done.items === list) return
+        carriedCosines(list, done.items, cosines)
+        list.splice(0, list.length, ...done.items)
+      })
+      // Awaited in `settled`; without a handler now, a failure would end the process before that.
+      scoring.catch(() => {})
     },
-    carry: (before, after, cosines) => {
-      if (after !== before) carriedCosines(before, after, cosines)
-      return after
+    settled: async () => {
+      await scoring
+    },
+    close: async () => {
+      await scoring?.catch(() => {})
+      await ahead?.close()
     },
     found: () => (messagesRerank ? { messagesRerank } : {}),
   }
+}
+
+/**
+ * The lane's model opened now, in its own process, while the words and meaning lanes search: loading it takes most of
+ * a second (the tokenizer about 0.5 s, the ONNX session 0.2 s, measured 2026-12-14), which a one-shot command paid
+ * after them.
+ */
+const loadedAhead = (lane: RerankLane): RerankLane & { close(): Promise<void> } => {
+  const opening = lane()
+  // A failure is the lane's own answer, read when the reranker is asked.
+  opening.catch(() => {})
+  let released = false
+  const release = async () => {
+    if (released) return
+    released = true
+    const opened = await opening.catch(() => undefined)
+    if (opened && !("skipped" in opened)) await opened.done()
+  }
+  const ahead = async () => {
+    const opened = await opening
+    return "skipped" in opened ? opened : { ...opened, done: release }
+  }
+  return Object.assign(ahead, { ready: () => true, close: release })
 }
 
 /** The fused messages list with its first hits reordered by the reranker, as `--discover` mixes them. */
@@ -123,7 +162,15 @@ export const rerankedMessages = async <T extends { ref: string }>(
         return pairInput(hit, await replyParent(store, hit))
       }),
     )
-    const scores = await scoredInTime(reranker, text, passages, signal)
+    let scores: number[] | undefined
+    try {
+      scores = await scoredInTime(reranker, text, passages, signal)
+    } catch (error) {
+      if (signal?.aborted) throw error
+      // The model runs in its own process: one that died leaves the order as words and meaning gave it.
+      const reason = `${reranker.model} failed: ${error instanceof Error ? error.message : String(error)}`
+      return { items, rerank: { skipped: { reason, model: reranker.model } } }
+    }
     if (!scores) return { items, rerank: { skipped: { reason: RERANK_LATE, model: reranker.model } } }
     const own = head.map((_, i) => 1 / (60 + i + 1))
     const read = new Set(head)

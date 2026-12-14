@@ -228,6 +228,7 @@ export const loadModel = async (
   directory: string,
   threads: number,
   engine: EngineContext = {},
+  { spinning = true }: { spinning?: boolean } = {},
 ) => {
   if (!model.onnx) throw new Error(`${model.id} names no ONNX file`)
   const { Tokenizer, folders } = await meaningEngine(engine)
@@ -236,9 +237,12 @@ export const loadModel = async (
   const { ort, session } = await openSession(
     readFileSync(path(model.onnx)),
     threads,
-    model.externalData
-      ? { externalData: [{ path: basename(model.externalData), data: readFileSync(path(model.externalData)) }] }
-      : {},
+    {
+      spinning,
+      ...(model.externalData
+        ? { externalData: [{ path: basename(model.externalData), data: readFileSync(path(model.externalData)) }] }
+        : {}),
+    },
     engine,
   )
   return { ort, tokenizer, session }

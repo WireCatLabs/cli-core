@@ -508,7 +508,9 @@ export const searchAll = async (
       : await sourceScope(store, account, request.source, request.only ?? RESOURCES_SEARCHED, messenger)
   const { only, scope } = chosen
   const command = messenger.hintCommand === undefined ? messenger.app?.command : (messenger.hintCommand ?? undefined)
-  const reranking = messagesReranking(request, store, { readsMeaning: !!meaning, rerank, command })
+  const reranking = only.includes("messages")
+    ? messagesReranking(request, store, { readsMeaning: !!meaning, rerank, command })
+    : undefined
   const lists: SearchAllItem[][] = []
   /** The first hits inside the private chat of each person the question names: on top of every source's. */
   let personHits: SearchAllItem[] = []
@@ -615,10 +617,10 @@ export const searchAll = async (
       }
     }
     const byWords = found.items.map((hit) => itemOf(hit, ["words"]))
-    const ordered = async (list: SearchAllRecordItem[], near: FoundMessage[] = []) =>
-      kind === "messages" && !inside && reranking
-        ? reranking.carry(list, await reranking.order(list, [...found.items, ...near]), cosines)
-        : list
+    const ordered = (list: SearchAllRecordItem[], near: FoundMessage[] = []) => {
+      if (kind === "messages" && !inside && reranking) reranking.reorder(list, [...found.items, ...near], cosines)
+      return list
+    }
     // Server hits are only those the server returned; the local vectors would add others.
     if (!meaning || request.exact || request.quick || (kind === "messages" && request.backend === "server"))
       return ordered(byWords)
@@ -991,7 +993,9 @@ export const searchAll = async (
       } catch (error) {
         if (!(error instanceof CliError)) throw error
       }
+    await reranking?.settled()
   } finally {
+    await reranking?.close()
     if (embedders !== held) await embedders.close()
   }
 

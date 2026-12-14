@@ -56,7 +56,13 @@ const FOLLOW_UP_CANDIDATES = 20
 /** The reranker, opened; or why discovery keeps its own order. */
 export type RerankLane = {
   (): Promise<
-    | { model: string; score(question: string, passages: string[]): Promise<number[]>; done(): Promise<void> }
+    | {
+        model: string
+        score(question: string, passages: string[]): Promise<number[]>
+        done(): Promise<void>
+        /** Takes several scorings at once and answers them in turn: a model in its own process. */
+        queues?: boolean
+      }
     | { skipped: RerankSkipped }
   >
   /** Whether the model is on disk, asked without opening it. */
@@ -600,20 +606,27 @@ export const RERANK_LATE = "scoring would take longer than it may"
 
 /** The reranker's scores in order, or `undefined` when they would not all come in time: a part rescored cannot be mixed with the rest. */
 export const scoredInTime = async (
-  reranker: { score(question: string, passages: string[]): Promise<number[]> },
+  reranker: { score(question: string, passages: string[]): Promise<number[]>; queues?: boolean },
   text: string,
   passages: string[],
   signal?: AbortSignal,
 ): Promise<number[] | undefined> => {
   const scoring = performance.now()
+  const chunks = Array.from({ length: Math.ceil(passages.length / RERANK_CHUNK) }, (_, i) =>
+    passages.slice(i * RERANK_CHUNK, (i + 1) * RERANK_CHUNK),
+  )
+  // A model in its own process gets every chunk at once and scores them back to back: the search's own work here
+  // no longer holds it up between two chunks.
+  const queued = reranker.queues ? chunks.map((part) => reranker.score(text, part)) : undefined
+  for (const sent of queued ?? []) sent.catch(() => {})
   let scores: number[] = []
   let chunk = 0
-  while (scores.length < passages.length) {
+  for (const [i, part] of chunks.entries()) {
     if (signal?.aborted)
       throw new CliError("validation_error", "search was aborted", { reason: "query.aborted", complete: false })
     const now = performance.now()
     if (now + chunk > scoring + RERANK_MILLISECONDS) return undefined
-    scores = scores.concat(await reranker.score(text, passages.slice(scores.length, scores.length + RERANK_CHUNK)))
+    scores = scores.concat(await (queued?.[i] ?? reranker.score(text, part)))
     chunk = performance.now() - now
   }
   return performance.now() > scoring + RERANK_MILLISECONDS ? undefined : scores

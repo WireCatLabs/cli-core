@@ -30,17 +30,16 @@ export const rerankLane = (
     try {
       const warm = deps.embedders ?? warmModels()
       const engine = { ...(deps.env ? { env: deps.env } : {}), retry: modelRetry(model.id, deps.messenger.app.command) }
-      const reranker = warm
-        ? await warm.reranker(`rerank:${model.id}`, async () =>
-            (await import("../embeddings/process.js")).openRerankerProcess(model, directory, {
-              threads: defaultThreads(),
-              engine,
-            }),
-          )
-        : await (await import("../embeddings/rerank.js")).openReranker(model, directory, { engine })
+      const open = async () =>
+        (await import("../embeddings/process.js")).openRerankerProcess(model, directory, {
+          threads: defaultThreads(),
+          engine,
+        })
+      const reranker = warm ? await warm.reranker(`rerank:${model.id}`, open) : await open()
       return {
         model: model.id,
         score: (question, passages) => reranker.score(plainWords(question), passages),
+        queues: true,
         done: async () => {
           if (!warm) await reranker.close()
         },

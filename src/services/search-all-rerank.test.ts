@@ -172,6 +172,57 @@ describe("search all's reranker", () => {
     expect(messagesReranking({ text: "boat" }, store, { readsMeaning: true, rerank: present })?.depth).toBe(50)
   })
 
+  it("keeps the order and releases the model when scoring fails", async () => {
+    const store = await seeded()
+    const plain = (await search(store, { rerank: null })).items.map(({ ref }) => ref)
+    let closed = 0
+    const failing: RerankLane = async () => ({
+      model: "fake-reranker",
+      score: async () => {
+        throw new Error("the model process ended")
+      },
+      done: async () => {
+        closed++
+      },
+    })
+
+    const found = await search(store, { rerank: failing })
+
+    expect(found.items.map(({ ref }) => ref)).toEqual(plain)
+    expect(found.messagesRerank).toEqual({
+      skipped: { reason: "fake-reranker failed: the model process ended", model: "fake-reranker" },
+    })
+    expect(closed).toBe(1)
+  })
+
+  it("loads no model for a search that reads no messages", async () => {
+    const store = await seeded()
+    const { lane, calls } = fakeReranker("marina")
+
+    await searchAll(
+      store,
+      account,
+      { text: "boat", limit: 10, only: ["notes"], env: env() },
+      {},
+      undefined,
+      noMeaning,
+      undefined,
+      lane,
+    )
+
+    expect(calls.opened).toBe(0)
+  })
+
+  it("releases a model it loaded ahead when nothing asked it to score", async () => {
+    const store = await seeded()
+    const { lane, calls } = fakeReranker("marina")
+
+    const reranking = messagesReranking({ text: "boat" }, store, { readsMeaning: true, rerank: lane })
+    await reranking?.close()
+
+    expect(calls).toMatchObject({ opened: 1, closed: 1 })
+  })
+
   it("hands the lane's cosines out again in the reranked order, so the merge keeps it", () => {
     const before = [{ ref: "a" }, { ref: "b" }, { ref: "c" }]
     const after = [{ ref: "c" }, { ref: "a" }, { ref: "b" }]
