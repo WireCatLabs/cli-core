@@ -5,6 +5,22 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.22.5 — 14.12.2026
+
+### Fixed
+
+- **`search all`'s own messages are ranked through the int8 index.** The `from:me` lane and any messages search among
+  a filter's own messages ask the index to rank among those messages' chunks alone (`rowid IN`), then rescore its
+  candidates by the full vectors, as every other search by meaning does. Before, a set under about 5% of the account's
+  messages read every one of its full vectors (about 200 MB, 3.5 s cold for 14,000 own messages on the owner's store);
+  now only the candidates' full vectors are read, beside the account's int8 rows that the messages lane has just read.
+  On 100,000 synthetic messages with 4,546 own, recall@10 against the exact ranking is 1.000. The cold time on a real
+  store is not measured yet. See [search indexes](docs/storage/search-indexes.md).
+- **A cold `search all` no longer reads every message to find your own.** The lane of your own messages listed them by
+  reading each message row of every account (about 865 MB and 9 s cold on a 9 GB store); it now reads the chat and
+  `outgoing` index (40 MB, 0.3 s). Ranking them by meaning no longer reads every chunk of the account to count and
+  fetch the few asked for.
+
 ## 3.22.4 — 14.12.2026
 
 ### Added
