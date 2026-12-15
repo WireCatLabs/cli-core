@@ -115,6 +115,10 @@ describe("search all --later on a store", () => {
 
   it("sizes a group with no member count by the senders of its last 20 messages up to the hit", async () => {
     const store = await seeded()
-    expect(await laterOf(store, [ref("club", "1"), ref("market", "31")])).toEqual([[ref("club", "2")], []])
+    // The small club's exchange goes on past the next message; the market's ends at the advert.
+    expect(await laterOf(store, [ref("club", "1"), ref("market", "31")])).toEqual([
+      [ref("club", "2"), ref("club", "3")],
+      [],
+    ])
   })
 })

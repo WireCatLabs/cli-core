@@ -180,6 +180,29 @@ describe("search all --later", () => {
     })
   })
 
+  describe("what answers a hit in its chat", () => {
+    const MINUTE = 60_000 / DAY
+    const dialog = (row: LaterRow, more: Partial<NonNullable<LaterRow["said"]>> = {}): LaterRow => ({
+      ...row,
+      said: { message: row.ref.split("/").at(-1) ?? "", sender: "bob", own: false, chat: "private", ...more },
+    })
+    const question = dialog(message("1", 0, "How many months a year may we stay abroad?"))
+    const aside = dialog(message("2", 3 * MINUTE, "One sec"))
+    const settled = dialog(message("3", 40 * MINUTE, "Ten months over five years"), { replyTo: "1" })
+    const thanks = dialog(message("4", 41 * MINUTE, "Thanks!"))
+
+    it("puts the hit's reply first, then the rest of its exchange, though they share no word with it", async () => {
+      const [first] = await withLater(fakeIndex([question, aside, settled, thanks]), [hit(question)], NOW)
+      expect(first?.later?.map(({ ref }) => ref)).toEqual([aside.ref, settled.ref])
+    })
+
+    it("gives a hit past the first five one record: its reply", async () => {
+      const head = Array.from({ length: 5 }, (_, n) => document(200 + n, -10, `Other record ${n}`))
+      const page = await withLater(fakeIndex([...head, question, aside, settled]), [...head, question].map(hit), NOW)
+      expect(page[5]?.later?.map(({ ref }) => ref)).toEqual([settled.ref])
+    })
+  })
+
   it("checks only the 20 rarest terms of a hit", async () => {
     const words = Array.from({ length: 25 }, (_, n) => `w${String(n).padStart(2, "0")}x`)
     const long = document(1, 0, words.join(", "))
