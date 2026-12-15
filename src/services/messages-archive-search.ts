@@ -96,7 +96,7 @@ export const searchStore = async (
   const discovery = found.query?.discovery
   const total = discovery
     ? totalOf(discovery.candidates, found.items.length, found.hasMore, !discovery.truncated)
-    : request.quick
+    : request.quick || request.countTotal === false
       ? totalOf(undefined, found.items.length, found.hasMore)
       : totalOf(
           await countLucene(

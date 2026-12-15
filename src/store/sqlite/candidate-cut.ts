@@ -66,6 +66,13 @@ export const scoped = (database: CacheDatabase, corpus: Corpus, statement: strin
 }
 
 /**
+ * `statement` prepared over the scope index when it reads nothing else of a row. Counting a common word's matches by
+ * chat read 75 MB of message rows, 1.2–2.2 s cold on the owner's store; from the index, 3–27 MB.
+ */
+export const prepareScoped = (database: CacheDatabase, corpus: Corpus, statement: string) =>
+  database.prepare(scoped(database, corpus, statement) ?? statement)
+
+/**
  * `INDEXED BY` the scope index for a query that reads only its columns of a message, else nothing. A message row
  * holds its text: read by key, the sender and chat check of every word match cost 39 MB cold on the owner's store.
  */

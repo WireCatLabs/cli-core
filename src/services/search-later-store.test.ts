@@ -117,4 +117,18 @@ describe("search all --later on a store", () => {
     const store = await seeded()
     expect(await laterOf(store, [ref("club", "1"), ref("market", "31")])).toEqual([[ref("club", "2")], []])
   })
+
+  it("counts the records holding a word up to the cap, and names no word no record holds", async () => {
+    const store = await seeded()
+    const docs = await store.searchIndex.later().docs(["parking", "budget", "websites", "tilda", "nowhere"], 4)
+    // "parking" and "budget" are each in one message; the advert is in 33, read no further than the cap.
+    expect(docs).toEqual(
+      new Map([
+        ["parking", 1],
+        ["budget", 1],
+        ["websites", 4],
+        ["tilda", 4],
+      ]),
+    )
+  })
 })

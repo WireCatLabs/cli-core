@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import type { Chat } from "../domain/models.js"
 import type { CacheDatabase } from "./driver.js"
 import { openCache } from "./open.js"
+import { shownReasons } from "./sqlite/person-ties.js"
 import { type AccountKey, type MessageStore, openStore } from "./store.js"
 
 const TG: AccountKey = { provider: "telegram", account: "1" }
@@ -125,8 +126,23 @@ describe("people's ties to the owner", () => {
       email.get(account, thread(2), "m2", identityPk(db, "email", "news@shop.ru"), 0, NOW, NOW)?.id,
     )
     recipient.run(newsletter, null, "me@acme.ru", NOW, NOW)
+    const draft = Number(email.get(account, thread(3), "m3", null, 1, NOW, NOW)?.id)
+    db.prepare("UPDATE emails SET draft = 1 WHERE id = ?").run(draft)
+    await store.people.savePeople(MAIL, [{ id: "bo@acme.ru", name: "Bo" }])
+    recipient.run(draft, identityPk(db, "email", "bo@acme.ru"), "bo@acme.ru", NOW, NOW)
 
     expect(await shownOf(store)).toEqual({ Ann: ["mail"] })
+    const personOf = (address: string) =>
+      Number(
+        db.prepare("SELECT person_id FROM identity_links WHERE identity_id = ?").get(identityPk(db, "email", address))
+          ?.person_id,
+      )
+    const [ann, news, bo] = ["ann@acme.ru", "news@shop.ru", "bo@acme.ru"].map(personOf) as [number, number, number]
+    // A page's few people take the per-identity path; it must agree with the list of everyone.
+    expect(shownReasons(db, [ann, news, bo])).toEqual(new Map([[ann, ["mail"]]]))
+    expect(shownReasons(db).get(ann)).toEqual(["mail"])
+    expect(shownReasons(db).has(bo)).toBe(false)
+    expect(shownReasons(db, [])).toEqual(new Map())
   })
 
   it("shows meeting guests, the owner's CRM clients and the address book, and drops someone the book no longer has", async () => {

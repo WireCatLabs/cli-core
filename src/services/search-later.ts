@@ -161,7 +161,10 @@ export const withLater = async <T extends { ref: string; kind: string }>(
   const first = items.slice(0, LATER_HITS).filter(({ kind }) => kind !== "meeting")
   const anchors = await index.anchors(first.map(({ ref }) => ref))
   if (!anchors.size) return [...items]
-  const docs = await index.docs([...new Set([...anchors.values()].flatMap((row) => [...laterTerms(row.text)]))])
+  const docs = await index.docs(
+    [...new Set([...anchors.values()].flatMap((row) => [...laterTerms(row.text)]))],
+    RARE_DOCS + 1,
+  )
   const found = new Map<string, LaterItem[]>()
   // A group's size is read once, at its best-ranked hit: hits are taken in page order.
   const sizes = new Map<number, Promise<number>>()

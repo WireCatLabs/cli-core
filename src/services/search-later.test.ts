@@ -25,8 +25,8 @@ const fakeIndex = (rows: LaterRow[]): LaterIndex => {
     rows.filter((row) => row.at > asked.after && row.at <= asked.until).sort((a, b) => a.at - b.at)
   return {
     anchors: async (refs) => new Map(rows.filter((row) => refs.includes(row.ref)).map((row) => [row.ref, row])),
-    docs: async (words) =>
-      new Map(words.map((word) => [word, rows.filter((row) => laterTerms(row.text).has(word)).length])),
+    docs: async (words, cap) =>
+      new Map(words.map((word) => [word, Math.min(cap, rows.filter((row) => laterTerms(row.text).has(word)).length)])),
     newer: async (asked) =>
       after(asked)
         .filter((row) => [...laterTerms(row.text)].some((term) => asked.terms.includes(term)))

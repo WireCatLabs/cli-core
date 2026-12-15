@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { QueryExecution, ResolvedPredicate } from "../search/lucene/resolved.js"
 import { createStemmer } from "../search/stem.js"
+import type { SqlValue } from "./driver.js"
 import { migrate } from "./migrations.js"
 import { countQuery, withQuerySelection } from "./sqlite/lucene.js"
 import { openSqlite, type StoreContext } from "./sqlite/open.js"
@@ -148,6 +149,41 @@ describe("a compiled ranking selection", () => {
       expect(plan.some((line) => /message_words|message_stems/.test(line))).toBe(true)
       expect(plan.filter((line) => / m\b/.test(line))).toEqual(["SEARCH m USING INTEGER PRIMARY KEY (rowid=?)"])
     })
+  })
+
+  it("counts word matches by chat from the scope index, never reading a message row", async () => {
+    const context = await opened()
+    context.database.exec(
+      "INSERT INTO message_words (rowid, normalized_text) VALUES (1, 'alpha'), (3, 'alpha'), (4, 'alpha')",
+    )
+    const grouped: { sql: string; params: unknown[] }[] = []
+    const recording = {
+      ...context,
+      database: {
+        ...context.database,
+        prepare: (sql: string) => {
+          const statement = context.database.prepare(sql)
+          return {
+            ...statement,
+            all: (...params: Parameters<typeof statement.all>) => {
+              if (sql.includes("GROUP BY")) grouped.push({ sql, params })
+              return statement.all(...params)
+            },
+          }
+        },
+      },
+    } as StoreContext
+    const execution = { ...query(leaf("text", "alpha")), stemmer: createStemmer() }
+    // Only the searchable chat of the account asked about: the hidden chat and the other account's room are left out.
+    expect(await countQuery(recording, execution, "chat")).toMatchObject([{ id: "room", count: 1 }])
+    const [counted] = grouped
+    const plan = context.database
+      .prepare(`EXPLAIN QUERY PLAN ${counted?.sql}`)
+      .all(...((counted?.params ?? []) as SqlValue[]))
+      .map(({ detail }) => String(detail))
+    expect(plan.filter((line) => / m\b/.test(line))).toEqual([
+      expect.stringMatching(/^SEARCH m USING COVERING INDEX messages_by_id_scope \(id=\?/),
+    ])
   })
 
   it("applies an explicit chat before collecting filename keys", async () => {

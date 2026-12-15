@@ -32,12 +32,15 @@ export interface Said {
   members?: number
 }
 
-/** Each method is one SQL statement. @experimental */
+/** Each method is one SQL statement, `docs` a few per word. @experimental */
 export interface LaterIndex {
   /** The records the hits name, with their whole text; a kind `--later` does not read is left out. */
   anchors(refs: readonly string[]): Promise<Map<string, LaterRow>>
-  /** How many records of every words index hold each word, from the indexes' vocabularies. */
-  docs(words: readonly string[]): Promise<Map<string, number>>
+  /**
+   * How many records of every words index hold each word, counted no further than `cap`: only a rare word's count
+   * is read. The vocabularies' counts read every common word's whole list, 37–44 MB cold on the owner's store.
+   */
+  docs(words: readonly string[], cap: number): Promise<Map<string, number>>
   /** Messages, mail and documents after `after` up to `until` holding any of `terms`, oldest first. */
   newer(asked: { terms: readonly string[]; after: number; until: number; limit: number }): Promise<LaterRow[]>
   /** The messages of `chat` after `after` up to `until`, oldest first. */
@@ -149,16 +152,20 @@ export const laterIndexOver = (database: CacheDatabase): LaterIndex => ({
       .map(rowOf)
     return new Map(rows.map((row) => [row.ref, row]))
   },
-  docs: async (words) => {
-    if (!words.length) return new Map()
-    const each = WORD_TABLES.map(
-      (table) =>
-        `SELECT term, doc FROM ${table}_vocab WHERE col = 'normalized_text' AND term IN (${marks(words.length)})`,
+  docs: async (words, cap) => {
+    const held = WORD_TABLES.map((table) =>
+      database.prepare(`SELECT count(*) AS n FROM (SELECT 1 FROM ${table} WHERE ${table} MATCH ? LIMIT ?)`),
     )
-    const rows = database
-      .prepare(`SELECT term, sum(doc) AS doc FROM (${each.join(" UNION ALL ")}) GROUP BY term`)
-      .all(...WORD_TABLES.flatMap(() => words))
-    return new Map(rows.map((row) => [String(row.term), Number(row.doc)]))
+    const docs = new Map<string, number>()
+    for (const word of words) {
+      let count = 0
+      for (const statement of held) {
+        if (count >= cap) break
+        count += Number(statement.get(`normalized_text : ${phraseOf(word)}`, cap - count)?.n ?? 0)
+      }
+      if (count) docs.set(word, count)
+    }
+    return docs
   },
   newer: async ({ terms, after, until, limit }) => {
     if (!terms.length) return []

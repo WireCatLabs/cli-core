@@ -88,4 +88,8 @@ it("pages a word start as the whole candidate set orders it, past newer rows a p
   const first = await searchStore(store, OTHER, { text: "ana", kind: "messages", limit: 7 })
   expect(first.items.map(({ locator }) => locator)).toEqual(theirs.items.slice(0, 7).map(({ locator }) => locator))
   expect(first.total).toEqual(theirs.total)
+  // Without the count the same page comes back, its total only what it shows and that more follow.
+  const uncounted = await searchStore(store, OTHER, { text: "ana", kind: "messages", limit: 7, countTotal: false })
+  expect(uncounted.items).toEqual(first.items)
+  expect(uncounted.total).toEqual({ value: 8, relation: "gte" })
 })

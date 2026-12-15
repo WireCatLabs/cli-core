@@ -579,6 +579,8 @@ export const searchAll = async (
       ...(request.signal === undefined ? {} : { signal: request.signal }),
       timeLimitMs: laneTime(),
       reads,
+      // The page is merged and cut here, so a count of every hit is never read: 0.9 s cold on the owner's store.
+      countTotal: false,
     }
     // Messages go the way `search messages` goes, server included, so `search all` finds whatever it finds.
     const found =
