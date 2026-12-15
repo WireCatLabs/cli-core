@@ -1,6 +1,43 @@
 import type { CacheDatabase } from "../driver.js"
 import { lanceOf } from "../lance/registry.js"
-import { type Candidate, type IndexFilter, MAX_K, roundedEnough, searchIndex, vectorIndexOf } from "./vector-index.js"
+import {
+  type Candidate,
+  type IndexFilter,
+  MAX_K,
+  roundedEnough,
+  searchIndex,
+  type VectorIndex,
+  vectorIndexOf,
+} from "./vector-index.js"
+
+/**
+ * Full vectors LanceDB reads per candidate (`refineFactor`). On the owner's 1.1 M vectors 20 kept 0.998 of the exact top
+ * 100 among 400 candidates (100 kept 0.999) and cut the LanceDB reads of a cold `search all` from 859 to 383 MB; below
+ * 10 whole answers went missing in small groups. It also bounds a widened ask: 4,096 candidates fetch 82,000 vectors
+ * where 100 fetched 410,000 (1.6 GB read for one query). Keeping the compressed pool as wide as the first ask's
+ * instead, or not refining a widened ask, lost a third to two thirds of the answer once filters dropped nine candidates
+ * in ten (cli-testing `performance/search/lancedb-settings`).
+ */
+export const REFINE = 20
+
+/**
+ * Whether the index may hold rows of the filter's kind and account. sqlite-vec keeps a row per 1,024 vectors of each
+ * partition in `<table>_chunks` and drops it once empty, so this reads about a thousandth of the index. Read each
+ * time, not cached: a rolled-back delete brings rows back without moving any change counter. A `search all` asked
+ * LanceDB 83 times on the owner's store, 45 of them for a kind and account with no rows (memories every account).
+ * True whenever it cannot tell.
+ */
+const partitionHeld = (database: CacheDatabase, index: VectorIndex, filter: IndexFilter): boolean => {
+  try {
+    return (
+      database
+        .prepare(`SELECT 1 FROM ${index.table}_chunks WHERE partition00 = ? AND partition01 = ? LIMIT 1`)
+        .get(filter.kind, BigInt(Math.trunc(filter.account))) !== undefined
+    )
+  } catch {
+    return true
+  }
+}
 
 /**
  * `searchIndex` through the LanceDB folder when the owner chose it (`vector_backend`) and it can answer now; the SQLite
@@ -15,18 +52,19 @@ export const searchVectors = async <T>(
   survivors: (candidates: Candidate[]) => { results: T[]; best: number[] },
   nearestOnly = false,
 ): Promise<T[] | undefined> => {
+  const index = vectorIndexOf(database, model)
+  if (index?.ready && index.dims === query.length && !partitionHeld(database, index, filter))
+    return survivors([]).results
   // The LanceDB copy filters by the four columns only: an id set would come back unfiltered and widen to a scan.
   const lance = filter.ids === undefined ? lanceOf(database) : undefined
-  const index = lance ? vectorIndexOf(database, model) : undefined
   if (lance && index?.ready && index.dims === query.length) {
     try {
-      // Lance ranks its candidates by the full vectors already (`refineFactor`), and reads 100 of them per candidate:
-      // the int8 index's 200 read 142 MB cold and made it no faster than int8. On 200,000 vectors four times the limit
-      // kept recall@10 ≥ 0.99 under every filter, twice 0.96 with a big group, ten times 1.000 at twice the time
-      // (cli-testing `performance/search/lancedb-backend`).
+      // Lance ranks its candidates by the full vectors already (`refineFactor`): the int8 index's 200 read 142 MB cold
+      // and made it no faster than int8. On 200,000 vectors four times the limit kept recall@10 ≥ 0.99 under every
+      // filter (cli-testing `performance/search/lancedb-backend`).
       const first = Math.min(MAX_K, limit * 4)
       for (let k = first; ; k = Math.min(MAX_K, k * 4)) {
-        const candidates = await lance.knn({ ...index, model }, filter, query, k)
+        const candidates = await lance.knn({ ...index, model }, filter, query, k, REFINE)
         if (!candidates) break
         const { results, best } = survivors(candidates)
         if (candidates.length < k || roundedEnough(candidates, best, limit, k > first)) return results
@@ -44,7 +82,7 @@ export const searchVectors = async <T>(
 
 /**
  * `searchVectors` in every partition of `kinds`: each of `accounts`, or every account and 0 (the rows of none). For
- * a search not narrowed to one account; an account with no rows of a kind costs an empty lookup. Every partition's
+ * a search not narrowed to one account; an account with no rows of a kind is passed by (`partitionHeld`). Every partition's
  * results together, for the caller to rank, or `undefined` once one of them must scan.
  */
 export const searchPartitions = async <T>(

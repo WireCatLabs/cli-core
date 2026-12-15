@@ -293,18 +293,23 @@ Only the owner sets it: `config set vector_backend lancedb` downloads the pinned
 or `openai`), then copies every model's vectors into `vectors.lance/` beside the store, one folder per model (columns
 `id`, `kind`, `account`, `chat`, `occurred_at`, `vector`; B-tree indexes on the four filters). From 20,000 rows it
 trains an IVF_PQ index (cosine, one partition per 8,192 rows) and searches every partition (`nprobes` = the partition
-count) with refine factor 100, so the rounded ranking is checked by the full vectors; below that it compares every
+count) with refine factor 20, so the rounded ranking is checked by the full vectors; below that it compares every
 row. There is no LanceDB build for an Intel Mac (darwin-x64): `config set` refuses it there. Everything here stays
 the same with `lancedb`: `embeddings` is the source of truth, the int8 index stays maintained, and the candidates
 go through the same SQL and the same rescoring; only the candidate list comes from the copy. It asks for four times
-the search's limit, not 200: LanceDB reads 100 full vectors per candidate, and on 200,000 vectors four times kept
-recall@10 at 0.99 or more under every filter.
+the search's limit, not 200, and four times more while filters leave too few (up to 4,096): LanceDB reads 20 full
+vectors per candidate. Refine 100 read 859 MB in one cold `search all` on the owner's 1.1 M vectors, 20 read 383 MB
+and kept 0.998 of the exact top 100. A search by meaning in either backend skips a kind and account the int8 index
+holds no rows of, read from sqlite-vec's chunk table (one row per 1,024 vectors of a partition) on every search: 45 of a `search all`'s 83 queries on the owner's store were such. Measured in cli-testing `performance/search/lancedb-settings`.
 
 While `lancedb` is chosen, a trigger on `vector_index_redo` also writes each changed chunk to
 `vector_index_journal` (created on writable opens and dropped when the setting goes back). Each folder's
 `state.json` holds the last journal entry it applied, the journal's id and the index id. A search first replays what
 its folder has not seen, for at most 1.5 s; the upkeep of the MCP server, `serve` and `store migrate` replays the rest,
-compacts a folder once 10,000 rows are unindexed or an hour has passed, and removes versions older than 10 minutes.
+compacts a folder once 10,000 rows are unindexed or an hour has passed, and then removes every version but the latest
+(`state.json` `cleanedAt`; a folder without it gets that cleanup on its next upkeep). Keeping 10 minutes of versions
+left the table from before each compaction beside it: 3.5 of 7.2 GB on the owner's store. A search in another process
+still reading a removed version fails and reads the int8 index.
 One process writes a folder at a time: a lock beside it (`<folder>.lock`, cleared when its process is gone), and a
 process that finds it taken leaves the work to the holder. A search uses the int8 index instead when the copy is
 missing, damaged, being built, behind after its 1.5 s, still untrained at twice the threshold, or when LanceDB cannot

@@ -38,9 +38,10 @@ export const nativeWriterLeaseStore = (layout: NativeWriterLeaseLayout): WriterL
       const name = `${owner.pid}-${owner.nonce}.json`
       const path = join(folder, name)
       // Another writer removes the folder once it is empty, so it can vanish before our marker is in it.
+      // Even `mkdir` can fail so: it finds the folder there, then gone when it checks that it is a folder.
       const marker = async (attempt = 1): Promise<Awaited<ReturnType<typeof open>>> => {
-        await mkdir(folder, { recursive: true })
         try {
+          await mkdir(folder, { recursive: true })
           if ((await lstat(folder)).isSymbolicLink())
             throw new CliError("validation_error", "archive lock directory must not be a symlink")
           await inspection.recover(root, { apply: true, signal })
