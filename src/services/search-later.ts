@@ -224,16 +224,19 @@ export const withLater = async <T extends { ref: string; kind: string }>(
   const found = new Map<string, LaterItem[]>()
   // A group's size is read once, at its best-ranked hit: hits are taken in page order.
   const sizes = new Map<number, Promise<number>>()
+  const shown = new Set(skip)
   for (const { ref } of read) {
     const anchor = anchors.get(ref)
     if (!anchor) continue
     if (first.has(ref)) {
-      found.set(ref, await laterOf(index, anchor, docs, { skip, now, sizes }))
+      const later = await laterOf(index, anchor, docs, { skip, now, sizes })
+      for (const one of later) shown.add(one.ref)
+      found.set(ref, later)
       continue
     }
-    // Past the head a record shows once: a busy chat's hits would otherwise repeat the same reply.
-    const answer = await answerOf(index, anchor, { skip, now, sizes })
-    for (const one of answer) skip.add(one.ref)
+    // Past the head a record shows once on the page: a busy chat's hits would otherwise repeat the same reply.
+    const answer = await answerOf(index, anchor, { skip: shown, now, sizes })
+    for (const one of answer) shown.add(one.ref)
     found.set(ref, answer)
   }
   return items.map((item) => {

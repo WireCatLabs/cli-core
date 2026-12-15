@@ -201,6 +201,16 @@ describe("search all --later", () => {
       const page = await withLater(fakeIndex([...head, question, aside, settled]), [...head, question].map(hit), NOW)
       expect(page[5]?.later?.map(({ ref }) => ref)).toEqual([settled.ref])
     })
+
+    it("does not repeat past the first five a record already shown on the page", async () => {
+      const head = Array.from({ length: 4 }, (_, n) => document(200 + n, -10, `Other record ${n}`))
+      const items = [...head, question, { ...question, ref: "msg:telegram/1/1/9" }]
+      // Five minutes before the reply: the reply is also the next message of this hit's exchange.
+      const again = { ...question, ref: "msg:telegram/1/1/9", at: settled.at - 5 * MINUTE }
+      const page = await withLater(fakeIndex([...head, question, again, settled]), items.map(hit), NOW)
+      expect(page[4]?.later?.map(({ ref }) => ref)).toContain(settled.ref)
+      expect(page[5]?.later).toBeUndefined()
+    })
   })
 
   it("checks only the 20 rarest terms of a hit", async () => {
