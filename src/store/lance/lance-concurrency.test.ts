@@ -136,8 +136,10 @@ describe("several processes writing one store with the LanceDB backend", () => {
     }
     expect(searches).toBeGreaterThan(0)
     const asked = await Promise.allSettled(knn.mock.results.map(({ value }) => value))
-    // A search may find its folder behind and take the SQLite index, but reading it never failed.
-    expect(asked.filter(({ status }) => status === "rejected")).toEqual([])
+    // A search may find its folder behind, or the version it opened removed by a child's cleanup ("Not found"), and
+    // take the SQLite index; every search above still answered. Nothing else may fail.
+    const failed = asked.flatMap((found) => (found.status === "rejected" ? [String(found.reason)] : []))
+    expect(failed.filter((reason) => !/not found/i.test(reason))).toEqual([])
     knn.mockRestore()
     const results = await children
     for (const { code, out, err } of results) {

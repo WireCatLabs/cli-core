@@ -27,13 +27,9 @@ import { holdLance } from "./registry.js"
 const ROWS_PER_PARTITION = 8_192
 /** Below this a folder is searched without a vector index: a flat scan of so few vectors is exact and quick. */
 export const INDEX_FROM = 20_000
-/** Candidates rescored by the full vectors per result; LanceDB's default (none) found 16–44 % of the answer. */
-const REFINE_FACTOR = 100
 const DISTANCE = "cosine"
 /** Unindexed rows a search scans flat before a catch-up folds them into the index. */
 const UNINDEXED_MAX = 10_000
-/** Old versions stay this long, so a search another process started on one is never left without its files. */
-const KEEP_VERSIONS_MS = 10 * 60_000
 const CATCH_UP_BATCH = 5_000
 const BUILD_BATCH = 20_000
 const TABLE = "vectors"
@@ -124,6 +120,8 @@ export interface LanceState {
   partitions: number
   rows: number
   optimizedAt: number
+  /** When every version but the latest was last removed; missing on a folder from before this field, due for one. */
+  cleanedAt?: number
 }
 
 const STATE = "state.json"
@@ -182,6 +180,9 @@ const condition = (filter: IndexFilter) =>
 const untrained = (rows: number, partitions: number) =>
   rows >= INDEX_FROM && (partitions === 0 || rows > partitions * ROWS_PER_PARTITION * 4)
 
+/** A folder whose last compaction's replaced versions may still be on disk: one written before `cleanedAt` existed. */
+const cleanupDue = (state: LanceState) => state.cleanedAt === undefined || state.cleanedAt < state.optimizedAt
+
 const isLocked = (error: unknown) => isCliError(error) && error.details.reason === "file.locked"
 
 export interface LanceStatus {
@@ -195,12 +196,17 @@ export interface LanceStatus {
 }
 
 export interface LanceVectors {
-  /** Candidates as the SQLite index gives them, or undefined when the folder cannot answer for `model` now. */
+  /**
+   * Candidates as the SQLite index gives them, or undefined when the folder cannot answer for `model` now. Once the
+   * folder has a vector index, LanceDB takes `k × refine` candidates by their compressed codes and returns the `k`
+   * nearest of them by the full vectors.
+   */
   knn(
     index: VectorIndex & { model: string },
     filter: IndexFilter,
     query: Float32Array,
     k: number,
+    refine: number,
   ): Promise<Candidate[] | undefined>
   /**
    * Replays the journal into each folder until done or `until`; true once every folder holds it all, false while one
@@ -325,11 +331,22 @@ export const lanceVectorsOver = (database: CacheDatabase, options: LanceOptions)
     return state
   }
 
+  /**
+   * Compacts, folds new rows into the indexes and removes every version but the latest, under the folder's lock. A
+   * cleanup that kept ten minutes of versions left the whole table from before each compaction beside it, doubling the
+   * folder for an hour or more (3.5 of 7.2 GB on a store of 1.1 M vectors). One call still leaves its compaction's
+   * version beside the index update after it, so a second removes it; the cutoff is ahead of the clock because a
+   * version written in the same millisecond is not older than it. A search in another process that opened a removed version gets a rejected query
+   * (checked with LanceDB 0.42.1) and reads the SQLite index instead (`searchVectors`).
+   */
   const optimize = async (table: LanceTable, folder: string, state: LanceState, force: boolean) => {
     const unindexed = state.partitions > 0 ? ((await table.indexStats("vector_idx"))?.numUnindexedRows ?? 0) : 0
-    if (!force && unindexed <= UNINDEXED_MAX && Date.now() - state.optimizedAt < 60 * 60_000) return
-    await table.optimize({ cleanupOlderThan: new Date(Date.now() - KEEP_VERSIONS_MS) })
-    writeState(folder, { ...state, rows: await table.countRows(), optimizedAt: Date.now() })
+    const due = force || cleanupDue(state) || unindexed > UNINDEXED_MAX
+    if (!due && Date.now() - state.optimizedAt < 60 * 60_000) return
+    await table.optimize({ cleanupOlderThan: new Date(Date.now() + 60_000) })
+    await table.optimize({ cleanupOlderThan: new Date(Date.now() + 60_000) })
+    const now = Date.now()
+    writeState(folder, { ...state, rows: await table.countRows(), optimizedAt: now, cleanedAt: now })
   }
 
   /**
@@ -350,7 +367,8 @@ export const lanceVectorsOver = (database: CacheDatabase, options: LanceOptions)
     const folder = modelFolder(store, row.model)
     const before = currentState(row, folder, journal)
     if (!before || before.building !== null) return "stale" as const
-    if (nextEntry(database, row.model, before.applied) === undefined) return "done" as const
+    const tidy = compact && cleanupDue(before)
+    if (!tidy && nextEntry(database, row.model, before.applied) === undefined) return "done" as const
     const lance = await engineOf()
     if (!lance) return "stale" as const
     return locked(folder, async () => {
@@ -374,8 +392,10 @@ export const lanceVectorsOver = (database: CacheDatabase, options: LanceOptions)
       if (wrote) {
         state = { ...state, rows: await table.countRows() }
         writeState(folder, state)
-        if (compact) await optimize(table, folder, state, false)
       }
+      if (compact && wrote) await optimize(table, folder, state, false)
+      // A cleanup alone that fails is tried again next upkeep; it must not stop the other folders' catch-up.
+      else if (compact && cleanupDue(state)) await optimize(table, folder, state, false).catch(() => undefined)
       return "done" as const
     })
   }
@@ -450,7 +470,7 @@ export const lanceVectorsOver = (database: CacheDatabase, options: LanceOptions)
   }
 
   return {
-    knn: async (index, filter, query, k) => {
+    knn: async (index, filter, query, k, refine) => {
       const row = { id: indexIdOf(database, index.model), model: index.model, dims: index.dims }
       if (row.id === undefined) return undefined
       const journal = journalId(database)
@@ -475,7 +495,10 @@ export const lanceVectorsOver = (database: CacheDatabase, options: LanceOptions)
         .where(condition(filter))
         .select(["id", "hash", "_distance"])
         .limit(k)
-      if (state.partitions > 0) search = search.nprobes(state.partitions).refineFactor(REFINE_FACTOR)
+      // Every partition: under an account filter the nearest ones often hold none of its rows, and fewer probes found a
+      // fifth to a half of the answer on the owner's store. It reads the compressed codes once a process, not vectors.
+      if (state.partitions > 0) search = search.nprobes(state.partitions)
+      if (state.partitions > 0 && refine >= 1) search = search.refineFactor(Math.round(refine))
       return (await search.toArray()).map((found) => ({
         id: Number(found.id),
         hash: String(found.hash),
