@@ -6,7 +6,7 @@ import type { QueryExecution, ResolvedNode, ResolvedPredicate } from "../../sear
 import { isStemmed } from "../../search/lucene/resolved.js"
 import { exhausted, outOfTime, QUERY_LIMITS, searchError, sqliteLimit, tooWideTerm } from "../../search/lucene/types.js"
 import { type SqlValue, TIME_LIMIT_FUNCTION, TimeLimitReached } from "../driver.js"
-import { noMessagesOf, outgoingByChats, pageFromCut, prepareScoped, scopedMessages } from "./candidate-cut.js"
+import { noMessagesOf, outgoingByChats, pageFromCut, prepareScoped, scopedContext } from "./candidate-cut.js"
 import { placesOf } from "./context-words.js"
 import { typeCondition, typesCurrent } from "./email-types.js"
 import { emailHitsByPk } from "./emails.js"
@@ -132,7 +132,7 @@ const compileQuery = (context: StoreContext, execution: QueryExecution, boundedA
     const files = attachmentWords(match, start === undefined ? "file" : "any")
     const spoken = forms ? said(node) : undefined
     const named = [files, ...(spoken ? [spoken] : []), { sql: namedSql, params: [match] }]
-    const sets = named.concat(placesOf(execution, corpus, mail, node, scopedMessages(database, corpus)))
+    const sets = named.concat(scopedContext(database, corpus, placesOf(execution, corpus, mail, node)))
     const elsewhere = { sql: sets.map(({ sql }) => sql).join(" UNION "), params: sets.flatMap(({ params }) => params) }
     return {
       ...fragment,

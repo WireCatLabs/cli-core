@@ -48,24 +48,61 @@ const hasIndex = (database: CacheDatabase, index: string): boolean => {
 }
 
 /**
- * `statement` reading the candidates' rows from the scope index instead, when it reads no other column of theirs:
+ * The corpus's rows as `alias`, read from the scope index, when `columns` are all it reads of them; else undefined.
  * SQLite looks a row up by its key, never by an index that starts with it, unless told to.
  */
-export const scoped = (database: CacheDatabase, corpus: Corpus, statement: string): string | undefined => {
+const scopeRows = (database: CacheDatabase, corpus: Corpus, alias: string, columns: string[]): string | undefined => {
   const { table } = corpus.newest
   const scope = SCOPES[table]
+  if (!scope || !hasIndex(database, scope.index) || columns.some((column) => !scope.columns.includes(column)))
+    return undefined
+  return corpus.rows === table
+    ? `${table} ${alias} INDEXED BY ${scope.index}`
+    : `${corpus.rows.replace(`FROM ${table})`, `FROM ${table} INDEXED BY ${scope.index})`)} ${alias}`
+}
+
+/** The columns `statement` reads of the row named `alias`. */
+const columnsOf = (statement: string, alias: string): string[] => [
+  ...new Set([...statement.matchAll(new RegExp(`\\b${alias}\\.(\\w+)`, "g"))].map(([, column]) => column as string)),
+]
+
+const OUTGOING_INDEX = "messages_by_chat_id_outgoing_sender_identity_id"
+const OUTGOING = /\bm\.outgoing = 1\b/g
+/**
+ * `m.outgoing = 1` as one step in the outgoing index, keyed by the chat, sender and id the scope index holds: a
+ * `from:me` search with words otherwise kept the candidates out of the scope index, and its page read the row of
+ * every one of 19,000 to keep 300 (194 MB, 2.4 s cold on the owner's store; from the indexes 55 MB, 0.36 s).
+ */
+const outgoingProbe = `EXISTS (SELECT 1 FROM messages o INDEXED BY ${OUTGOING_INDEX} WHERE o.chat_id = m.chat_id AND o.outgoing = 1 AND o.sender_identity_id IS m.sender_identity_id AND o.rowid = m.id)`
+
+/**
+ * `statement` reading the candidates' rows from the scope index instead, when it reads no other column of theirs
+ * (a messages `outgoing` test is read from its own index).
+ */
+export const scoped = (database: CacheDatabase, corpus: Corpus, statement: string): string | undefined => {
   const joined = `CROSS JOIN ${corpus.rows} m `
-  if (!scope || !statement.includes(joined) || !hasIndex(database, scope.index)) return undefined
+  if (!statement.includes(joined)) return undefined
   // Led by a chat, its messages are found by `chat_id`: the scope index starts with the key and would be read whole.
   if (statement.includes(`FROM ${corpus.threads} c `)) return undefined
-  if ([...statement.matchAll(/\bm\.(\w+)/g)].some(([, column]) => !scope.columns.includes(column as string)))
-    return undefined
-  const rows =
-    corpus.rows === table
-      ? `${table} m INDEXED BY ${scope.index} `
-      : `${corpus.rows.replace(`FROM ${table})`, `FROM ${table} INDEXED BY ${scope.index})`)} m `
-  return statement.replace(joined, `CROSS JOIN ${rows}`)
+  const probed =
+    corpus.rows === "messages" && hasIndex(database, OUTGOING_INDEX)
+      ? statement.replace(OUTGOING, outgoingProbe)
+      : statement
+  const rows = scopeRows(database, corpus, "m", columnsOf(probed, "m"))
+  return rows && probed.replace(joined, `CROSS JOIN ${rows} `)
 }
+
+/**
+ * Context sets (`SELECT r.id FROM <rows> r …`, see `placesOf`), each read from the scope index when it reads only the
+ * index's columns. A row holds its text: read by key, the sender and chat check of every word match cost 39 MB cold
+ * for messages on the owner's store; for mail holding a common word 319 MB, 1.2 s (from the index 72 MB, 0.29 s).
+ */
+export const scopedContext = <Part extends { sql: string }>(database: CacheDatabase, corpus: Corpus, sets: Part[]) =>
+  sets.map((set) => {
+    const from = `FROM ${corpus.rows} r `
+    const rows = set.sql.includes(from) && scopeRows(database, corpus, "r", columnsOf(set.sql, "r"))
+    return rows ? { ...set, sql: set.sql.replace(from, `FROM ${rows} `) } : set
+  })
 
 /**
  * `statement` prepared over the scope index when it reads nothing else of a row. Counting a common word's matches by
@@ -74,16 +111,6 @@ export const scoped = (database: CacheDatabase, corpus: Corpus, statement: strin
 export const prepareScoped = (database: CacheDatabase, corpus: Corpus, statement: string) =>
   database.prepare(scoped(database, corpus, statement) ?? statement)
 
-/**
- * `INDEXED BY` the scope index for a query that reads only its columns of a message, else nothing. A message row
- * holds its text: read by key, the sender and chat check of every word match cost 39 MB cold on the owner's store.
- */
-export const scopedMessages = (database: CacheDatabase, corpus: Corpus): string => {
-  const scope = SCOPES.messages
-  return scope && corpus.rows === "messages" && hasIndex(database, scope.index) ? ` INDEXED BY ${scope.index}` : ""
-}
-
-const OUTGOING_INDEX = "messages_by_chat_id_outgoing_sender_identity_id"
 /**
  * `from` for the keys of a `from:me` filter without words, read by chat and `outgoing`; `from` as it is otherwise.
  * Led by the account index SQLite read every message row to test `outgoing` (865 MB, 9 s cold on the owner's store;

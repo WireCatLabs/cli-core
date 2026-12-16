@@ -232,6 +232,27 @@ describe("help for plain words", () => {
     expect(named.items[0]).toMatchObject({ chatId: "8", id: "4" })
     expect((await search(store, "invoice")).named).toBeUndefined()
 
+    // A search across accounts looks for the named chat in every one of them, not only in the account running.
+    const notes: AccountKey = { provider: "telegram", account: "notes" }
+    // Its own chat 8 shares the dialog's id, so the dialog is searched by its account too.
+    await store.chats.saveChats(notes, [
+      { id: "8", title: "Notes", kind: "group", unreadCount: 0, lastMessageAt: null, participantsCount: null },
+    ])
+    await store.messages.saveMessages(notes, "8", [{ ...message(1, "a note"), chatId: "8" }], { via: "history" })
+    const across = await searchStore(store, notes, { text: "invoice Bobby", limit: 100, source: "all" })
+    expect(across.named).toEqual({ word: "bobby", chatId: "8", title: "Robert Stone" })
+    expect(across.items[0]).toMatchObject({ locator: "msg:telegram/1/8/4" })
+    expect((await searchStore(store, notes, { text: "invoice Bobby", limit: 100 })).named).toBeUndefined()
+    // A messages search of mail accounts reads nothing, and names no chat rather than failing.
+    const mail: AccountKey = { provider: "email", account: "me@example.com" }
+    const none = await searchStore(store, mail, {
+      text: "invoice Bobby",
+      limit: 10,
+      kind: "messages",
+      accounts: [mail],
+    })
+    expect(none.items).toEqual([])
+
     const misspelt = await search(store, "ноксвел")
     expect(misspelt.respelled).toEqual({ ноксвел: ["noxvel"] })
     expect(misspelt.items.map(({ id }) => id)).toEqual(["4"])

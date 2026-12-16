@@ -93,3 +93,28 @@ it("pages a word start as the whole candidate set orders it, past newer rows a p
   expect(uncounted.items).toEqual(first.items)
   expect(uncounted.total).toEqual({ value: 8, relation: "gte" })
 })
+
+it("pages a word start of the owner's own messages as the whole set orders it, the few among many", async () => {
+  const path = join(mkdtempSync(join(tmpdir(), "word-start-mine-")), "messages.db")
+  const store = await openStore({ path })
+  live.push(store)
+  await store.chats.saveChats(MINE, [group("10")])
+  // One in nine is the owner's, so the kept rows never fill a page from the first cut.
+  await store.messages.saveMessages(
+    MINE,
+    "10",
+    Array.from({ length: 270 }, (_, n) => ({
+      ...message(100 + n, "10", Math.floor(n / 3), `${word(n)}${" y".repeat(n % 5)}`),
+      outgoing: n % 9 === 0,
+    })),
+    { via: "history" },
+  )
+  await store.searchIndex.upkeep()
+
+  const all = await searchStore(store, MINE, { text: "ana from:me", kind: "messages", limit: 1000 })
+  expect(all.items).toHaveLength(30)
+  for (const limit of [1, 4, 7, 29, 30]) {
+    const page = await searchStore(store, MINE, { text: "ana from:me", kind: "messages", limit })
+    expect(page.items.map(({ locator }) => locator)).toEqual(all.items.slice(0, limit).map(({ locator }) => locator))
+  }
+})
