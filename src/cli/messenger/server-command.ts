@@ -231,6 +231,24 @@ export const serverCommand = upkeepCommand((messenger: Messenger, options: Serve
         )
         return
       }
+      if (now?.waiting && now.pid !== before?.pid) {
+        say(
+          {
+            profile: unit.profile,
+            started: true,
+            by,
+            pid: now.pid,
+            startedAt: now.startedAt,
+            waiting: now.waiting,
+            log: unit.logPath,
+          },
+          [
+            `Started profile ${unit.profile} (PID ${now.pid}), but the keyring is locked (${now.waiting.reason}): serve waits and connects by itself once it is unlocked (log in to the desktop session), ${how(by, unit)}.`,
+            `Its log: ${app.command} ${unit.profile} server logs`,
+          ],
+        )
+        return
+      }
       const gone = spawned !== undefined ? !alive(spawned) : look > 8 && !(await platform.state(unit)).active
       if (gone) {
         const last = readableLog(by === "unit" ? await platform.logs(unit, 5) : tail(unit.logPath, 5)).trim()

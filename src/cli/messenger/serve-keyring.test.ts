@@ -39,7 +39,10 @@ const serve = async ({
   onFailure = () => {},
   onListening = () => {},
   backoff = () => 1,
+  dropsAt,
 }: {
+  /** The attempt whose connection listens and then loses the keyring. */
+  dropsAt?: number
   env: NodeJS.ProcessEnv
   failures: Error[]
   signal: AbortSignal
@@ -64,6 +67,7 @@ const serve = async ({
         close: async () => {},
         watch: async (_onEvent: (event: MessageEvent) => void, stop: AbortSignal, onReady?: () => void) => {
           onReady?.()
+          if (attempt === dropsAt) throw locked()
           onListening()
           await new Promise((resolve) => stop.addEventListener("abort", resolve, { once: true }))
         },
@@ -123,6 +127,26 @@ describe("serve and a locked keyring", () => {
     expect(lockWhileWaiting[1]).toMatchObject({ listeningAt: expect.any(String) })
     expect(lockWhileWaiting[1]).not.toHaveProperty("waiting")
     expectRegisteredEvents(stderr, CORE_LOG_EVENTS)
+    expect(existsSync(lock)).toBe(false)
+  })
+
+  it("waits too when the keyring is lost after it listened, and listens again", async () => {
+    const { env, lock } = setup()
+    const stop = new AbortController()
+
+    const { code, records, attempts } = await serve({
+      env,
+      failures: [],
+      dropsAt: 1,
+      signal: stop.signal,
+      onListening: () => {
+        setTimeout(() => stop.abort(), 5)
+      },
+    })
+
+    expect(code).toBe(0)
+    expect(attempts).toBe(2)
+    expect(codes(records)).toEqual(["listening", "keyring_waiting", "keyring_unlocked", "listening"])
     expect(existsSync(lock)).toBe(false)
   })
 

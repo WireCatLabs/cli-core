@@ -298,6 +298,14 @@ export const serveCommand = (messenger: Messenger): Command => {
         }
         if (locked) {
           await catchingUp.stop()
+          // Lost after it had listened: no client runs through a serve that cannot connect, and the store is not current.
+          await relaying
+          await relay?.close()
+          relaying = undefined
+          if (current) {
+            clearInterval(current)
+            current = undefined
+          }
           if (stopping() || !(await keyring.wait()) || stopping()) break
           listening = new AbortController()
           members = newMembers()

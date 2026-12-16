@@ -64,7 +64,7 @@ const machine = (
   {
     answers = {},
     serve = "listens",
-  }: { answers?: Record<string, Partial<Ran>>; serve?: "listens" | "dies" | "silent" } = {},
+  }: { answers?: Record<string, Partial<Ran>>; serve?: "listens" | "dies" | "silent" | "waiting" } = {},
 ) => {
   const ran: string[][] = []
   const spawned: { argv: string[]; env: NodeJS.ProcessEnv; child: ChildProcess }[] = []
@@ -90,6 +90,7 @@ const machine = (
             pid: child.pid,
             startedAt,
             ...(serve === "listens" ? { listeningAt: startedAt } : {}),
+            ...(serve === "waiting" ? { waiting: { reason: "credentials.unreachable", since: startedAt } } : {}),
           },
         )
       }
@@ -176,6 +177,20 @@ describe("server without a unit", () => {
       running: true,
       connected: false,
     })
+  })
+
+  it("start answers at once when serve waits for a locked keyring, and says so", async () => {
+    const { env } = setup()
+    const { system, spawned } = machine("linux", { serve: "waiting" })
+
+    const started = await call(["start", "--json"], env, system)
+
+    expect(started.code).toBe(0)
+    expect(started.answer).toMatchObject({
+      started: true,
+      waiting: { reason: "credentials.unreachable", since: expect.any(String) },
+    })
+    spawned[0]?.child.kill("SIGTERM")
   })
 
   it("status says a serve is waiting for the keyring, not starting", async () => {
