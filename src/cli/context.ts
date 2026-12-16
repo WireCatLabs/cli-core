@@ -79,6 +79,8 @@ export interface BaseEnvironment {
   outdated?: { everyMs?: number; packageRoot?: string }
   /** A test's hook into `serve`: how often its compact check runs, the clock it reads and whether the machine is idle. */
   compact?: { everyMs?: number; now?: () => Date; idle?: () => boolean }
+  /** A test's hook into `serve`: how long it waits before its next look at a locked keyring, by attempt. */
+  keyringBackoff?: (attempt: number) => number
   /** Set by an MCP server on a command it runs for an agent (`runCommandForAgent`). */
   agent?: AgentRun
   /** Set by `run()`: the words it was given, which a run keeps as `record_input` says (`maskArgv`). */

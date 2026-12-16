@@ -178,6 +178,21 @@ describe("server without a unit", () => {
     })
   })
 
+  it("status says a serve is waiting for the keyring, not starting", async () => {
+    const { env } = setup()
+    const waiting = { reason: "credentials.unreachable", since: "2026-12-14T21:34:11.000Z" }
+    hold(env, { pid: process.pid, startedAt: "2026-12-14T21:34:10.000Z", waiting })
+
+    expect((await call(["status", "--json"], env, machine("linux").system)).answer).toMatchObject({
+      running: true,
+      connected: false,
+      waiting,
+    })
+    expect((await call(["status"], env, machine("linux").system, true)).text).toContain(
+      "Waiting for the keyring for profile default",
+    )
+  })
+
   it("**stop leaves alone a serve it did not start** — and a PID that now belongs to somebody else", async () => {
     const { env } = setup()
     const stranger = sleeper()

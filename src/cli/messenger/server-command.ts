@@ -44,6 +44,8 @@ export interface Running {
   connected: boolean
   connectedAt?: string
   version?: string
+  /** Up but not connected: the keyring is locked, and it looks again by itself. */
+  waiting?: { reason: string; since: string }
   /** The server says a command that needed it started it (max); `start` takes its place. */
   byCommand?: boolean
 }
@@ -91,6 +93,7 @@ const lockProcess =
         connected: held.listeningAt !== undefined,
         ...(held.listeningAt ? { connectedAt: held.listeningAt } : {}),
         ...(held.version ? { version: held.version } : {}),
+        ...(held.waiting && held.listeningAt === undefined ? { waiting: held.waiting } : {}),
       }
     },
     launch: (args, env) => {
@@ -349,6 +352,7 @@ export const serverCommand = upkeepCommand((messenger: Messenger, options: Serve
                 startedAt: held.startedAt,
                 connected: held.connected,
                 ...(held.connectedAt ? { connectedAt: held.connectedAt } : {}),
+                ...(held.waiting ? { waiting: held.waiting } : {}),
                 by,
               }
             : {}),
@@ -368,7 +372,9 @@ export const serverCommand = upkeepCommand((messenger: Messenger, options: Serve
           held
             ? held.connected
               ? `Serving profile ${unit.profile} since ${clock(held.startedAt)} (PID ${held.pid}), connected${held.connectedAt ? ` since ${clock(held.connectedAt)}` : ""}, ${how(by ?? "hand", unit)}.`
-              : `Starting profile ${unit.profile} since ${clock(held.startedAt)} (PID ${held.pid}) — not connected yet, ${how(by ?? "hand", unit)}.`
+              : held.waiting
+                ? `Waiting for the keyring for profile ${unit.profile} since ${clock(held.waiting.since)} (PID ${held.pid}, ${held.waiting.reason}) — unlock it (log in to the desktop session) and serve connects by itself, ${how(by ?? "hand", unit)}.`
+                : `Starting profile ${unit.profile} since ${clock(held.startedAt)} (PID ${held.pid}) — not connected yet, ${how(by ?? "hand", unit)}.`
             : `Not serving profile ${unit.profile}.${currentAt ? ` The store was current at ${clock(currentAt)}.` : ""}${isInstalled && gaveUp === undefined && state.detail?.startsWith("failed") ? ` The unit failed — \`${app.command} ${unit.profile} server logs\`.` : ""}`,
           ...(gaveUp === exitCodeFor("authentication_error")
             ? [
