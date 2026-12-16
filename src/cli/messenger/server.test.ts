@@ -64,7 +64,7 @@ const machine = (
   {
     answers = {},
     serve = "listens",
-  }: { answers?: Record<string, Partial<Ran>>; serve?: "listens" | "dies" | "silent" } = {},
+  }: { answers?: Record<string, Partial<Ran>>; serve?: "listens" | "dies" | "silent" | "waiting" } = {},
 ) => {
   const ran: string[][] = []
   const spawned: { argv: string[]; env: NodeJS.ProcessEnv; child: ChildProcess }[] = []
@@ -90,6 +90,7 @@ const machine = (
             pid: child.pid,
             startedAt,
             ...(serve === "listens" ? { listeningAt: startedAt } : {}),
+            ...(serve === "waiting" ? { waiting: { reason: "credentials.unreachable", since: startedAt } } : {}),
           },
         )
       }
@@ -176,6 +177,35 @@ describe("server without a unit", () => {
       running: true,
       connected: false,
     })
+  })
+
+  it("start answers at once when serve waits for a locked keyring, and says so", async () => {
+    const { env } = setup()
+    const { system, spawned } = machine("linux", { serve: "waiting" })
+
+    const started = await call(["start", "--json"], env, system)
+
+    expect(started.code).toBe(0)
+    expect(started.answer).toMatchObject({
+      started: true,
+      waiting: { reason: "credentials.unreachable", since: expect.any(String) },
+    })
+    spawned[0]?.child.kill("SIGTERM")
+  })
+
+  it("status says a serve is waiting for the keyring, not starting", async () => {
+    const { env } = setup()
+    const waiting = { reason: "credentials.unreachable", since: "2026-12-14T21:34:11.000Z" }
+    hold(env, { pid: process.pid, startedAt: "2026-12-14T21:34:10.000Z", waiting })
+
+    expect((await call(["status", "--json"], env, machine("linux").system)).answer).toMatchObject({
+      running: true,
+      connected: false,
+      waiting,
+    })
+    expect((await call(["status"], env, machine("linux").system, true)).text).toContain(
+      "Waiting for the keyring for profile default",
+    )
   })
 
   it("**stop leaves alone a serve it did not start** — and a PID that now belongs to somebody else", async () => {

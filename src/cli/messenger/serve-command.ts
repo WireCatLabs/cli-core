@@ -31,6 +31,7 @@ import { type Messenger, type MessengerContext, messengerContext } from "./conte
 import { messengerEventStore } from "./event-store.js"
 import { START_SYNC_PER_CHAT, startSync } from "./serve-catch-up.js"
 import { compactSchedule } from "./serve-compact.js"
+import { isLockedKeyring, keyringWait } from "./serve-keyring.js"
 import { memberFetches } from "./serve-members.js"
 import { noticeFor, recordDiagnostics, type ServeNotice } from "./serve-notice.js"
 import { outdatedReason, ownPackageRoot, watchOutdated } from "./serve-outdated.js"
@@ -88,6 +89,7 @@ export const serveCommand = (messenger: Messenger): Command => {
       const listening = { pid: process.pid, startedAt, version, listeningAt: new Date().toISOString() }
       announced ??= emitQuietly(eventStore, { ...where, type: "server.started", data: { version } })
       holdLock(path, listening)
+      keyring.connected()
       stamp()
       current ??= setInterval(stamp, CURRENT_EVERY_MS).unref()
       note({
@@ -111,7 +113,13 @@ export const serveCommand = (messenger: Messenger): Command => {
       messenger.resolveSettings(this.optsWithGlobals(), { env: context.env }),
     )
     const tasks = tasking(context, warn)
-    const { handled, startSyncDelayMs, outdated: outdatedHook, compact: compactHook } = environmentOf(this)
+    const {
+      handled,
+      startSyncDelayMs,
+      outdated: outdatedHook,
+      compact: compactHook,
+      keyringBackoff,
+    } = environmentOf(this)
     const count = (event: MessageEvent) => {
       counts[event.event] = (counts[event.event] ?? 0) + 1
       if (event.event === "message") {
@@ -193,7 +201,7 @@ export const serveCommand = (messenger: Messenger): Command => {
         ...(startSyncDelayMs === undefined ? {} : { delayMs: startSyncDelayMs }),
       })
     let catchingUp = newCatchingUp(startedAt)
-    const firstCatchUp = catchingUp
+    let firstCatchUp = catchingUp
     const newStems = () =>
       stemFills({
         withStore: (work) => context.withStore((store) => work(store), { name: "serve stems" }),
@@ -210,6 +218,8 @@ export const serveCommand = (messenger: Messenger): Command => {
       done.stems.indexed += stems.summary().indexed
     }
     let listening = new AbortController()
+    // Ends a wait for the keyring at once: a stop or a newer install must not wait out the pause.
+    const resting = new AbortController()
     let outdated: string | undefined
     const compacting = compactSchedule({
       store: storePath(context.env),
@@ -236,6 +246,7 @@ export const serveCommand = (messenger: Messenger): Command => {
       onOutdated: (reason) => {
         outdated = reason
         listening.abort()
+        resting.abort()
       },
       ...(outdatedHook?.everyMs === undefined ? {} : { everyMs: outdatedHook.everyMs }),
     })
@@ -245,19 +256,32 @@ export const serveCommand = (messenger: Messenger): Command => {
     let stopAsked = false
     const asked = () => {
       stopAsked = true
+      resting.abort()
     }
     const stopping = () => stopAsked || outdated !== undefined || signal?.aborted === true
+    signal?.addEventListener("abort", asked, { once: true })
+    const keyring = keyringWait({
+      warn,
+      note,
+      stop: resting.signal,
+      onWaiting: (waiting) => holdLock(path, { pid: process.pid, startedAt, version, waiting }),
+      ...(keyringBackoff ? { backoff: keyringBackoff } : {}),
+    })
+    let everConnected = false
+    let roundFrom = startedAt
     process.on("SIGINT", asked)
     process.on("SIGTERM", asked)
     try {
       compacting.start()
       for (;;) {
+        let locked = false
         try {
           await listenUntilStopped(this, context, relay?.messenger ?? messenger, count, {
             stop: listening,
             catchUp: true,
             onReady,
             connected: (open) => {
+              everConnected = true
               connection = open
               rules.connected(open)
               members.start()
@@ -265,8 +289,30 @@ export const serveCommand = (messenger: Messenger): Command => {
               if (messenger.history !== "store" && typeof open.chats === "function") catchingUp.start()
             },
           })
+        } catch (error) {
+          // Any other failure ends serve as before: a revoked login or a bad session is not fixed by waiting.
+          if (!isLockedKeyring(error)) throw error
+          locked = true
         } finally {
           await endRound()
+        }
+        if (locked) {
+          await catchingUp.stop()
+          // Lost after it had listened: no client runs through a serve that cannot connect, and the store is not current.
+          await relaying
+          await relay?.close()
+          relaying = undefined
+          if (current) {
+            clearInterval(current)
+            current = undefined
+          }
+          if (stopping() || !(await keyring.wait()) || stopping()) break
+          listening = new AbortController()
+          members = newMembers()
+          stems = newStems()
+          catchingUp = newCatchingUp(roundFrom)
+          if (!everConnected) firstCatchUp = catchingUp
+          continue
         }
         if (!compacting.requested() || stopping()) break
         // Every connection this process has to the store is closed before the file is swapped, and the relay, which
@@ -278,13 +324,13 @@ export const serveCommand = (messenger: Messenger): Command => {
         await rules.settled()
         await tasks.settled()
         await catchingUp.stop()
-        const from = new Date().toISOString()
+        roundFrom = new Date().toISOString()
         await compacting.run()
         if (stopping()) break
         listening = new AbortController()
         members = newMembers()
         stems = newStems()
-        catchingUp = newCatchingUp(from)
+        catchingUp = newCatchingUp(roundFrom)
       }
     } catch (error) {
       stoppedBy = error
@@ -292,6 +338,7 @@ export const serveCommand = (messenger: Messenger): Command => {
     } finally {
       process.off("SIGINT", asked)
       process.off("SIGTERM", asked)
+      signal?.removeEventListener("abort", asked)
       compacting.stop()
       if (current) {
         clearInterval(current)

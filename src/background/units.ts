@@ -154,7 +154,8 @@ export const systemd = (app: AppIdentity, system: ServerSystem, env: NodeJS.Proc
         "",
         "[Install]",
         // Not graphical-session.target: a desktop without systemd's session targets, or a machine reached only
-        // over ssh, would never start it. A keyring still locked at boot ends serve with a code that restarts.
+        // over ssh, would never start it. serve stays up through a keyring still locked at boot and connects once
+        // it opens: restarting on it tripped the start limit within 10 minutes.
         "WantedBy=default.target",
         "",
       ].join("\n"),

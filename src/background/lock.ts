@@ -14,6 +14,8 @@ export interface Lock {
   version?: string
   /** Set once serve runs commands for clients on its connection — a messenger with `connection: "exclusive"`. */
   relay?: RelayAddress
+  /** Set while serve stays up but cannot connect because the keyring is locked; it looks again by itself. */
+  waiting?: { reason: string; since: string }
 }
 
 export const lockPath = (app: AppIdentity, profile: string, env: NodeJS.ProcessEnv) =>
