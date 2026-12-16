@@ -4,6 +4,7 @@ import { STOP_WORDS } from "../search/task-similarity.js"
 import { normalize } from "../store/normalize.js"
 import type { AccountKey, MessageStore } from "../store/store.js"
 import type { Saved } from "./message-resolution.js"
+import type { SearchQuery } from "./messages.js"
 import { prepareLucene } from "./messages-search.js"
 
 /** Fewer uses than this in one private chat is no evidence of a name. */
@@ -36,19 +37,33 @@ export const namedChat = async (
   store: MessageStore,
   account: AccountKey,
   messenger: Saved,
-  accounts: AccountKey[] | undefined,
+  /**
+   * The accounts the search itself reads, as it named them: `search all` names them by `source: "all"`, and without it
+   * only the account running (wcat's own notes) was read, so a messenger chat could never be named.
+   */
+  scope: Pick<SearchQuery, "accounts" | "source" | "kind">,
   words: string[],
   timeLimitMs?: number,
 ): Promise<NamedChat | undefined> => {
+  const { accounts, source, kind } = scope
   for (const word of words) {
     if (word.length < 3 || /^\p{N}+$/u.test(word)) continue
-    const { execution } = await prepareLucene(
+    const { execution, scopeAccounts } = await prepareLucene(
       store,
       account,
       // Quoted, a word is its forms without the longer words it begins: a name, not every word starting like it.
-      { text: `"${word}"`, ...(accounts ? { accounts } : {}), ...(timeLimitMs ? { timeLimitMs } : {}), limit: SAMPLE },
+      {
+        text: `"${word}"`,
+        ...(accounts ? { accounts } : {}),
+        ...(source === undefined ? {} : { source }),
+        ...(kind ? { kind } : {}),
+        ...(timeLimitMs ? { timeLimitMs } : {}),
+        limit: SAMPLE,
+      },
       messenger,
     )
+    // Mail accounts only, a messages search reads nothing, and the search itself answers an empty page.
+    if (!scopeAccounts.length) return undefined
     const groups = (await store.queries.countQuery(execution, "chat")).sort((a, b) => b.count - a.count)
     const total = groups.reduce((sum, { count }) => sum + count, 0)
     const dialogs: (NamedChat & { count: number })[] = []

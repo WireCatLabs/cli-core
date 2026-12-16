@@ -451,7 +451,7 @@ export const embeddingsSearch = (deps: ServiceDeps): Pick<EmbeddingsService, "se
         await deps.store(),
         await deps.account(),
         deps.messenger,
-        found.accounts,
+        { accounts: found.accounts },
         queryWords(query),
       ).catch((error: unknown) => {
         if (isQueryLimit(error)) return undefined

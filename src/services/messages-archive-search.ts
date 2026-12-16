@@ -80,7 +80,8 @@ export const searchStore = async (
       ? await page({
           ...request,
           text: plainQuery(without(helped.text ?? typed, named.word) || typed),
-          chat: named.chatId,
+          // With its account: across accounts a bare id may name another account's chat too.
+          chat: `${named.source.provider}/${named.source.account}/${named.chatId}`,
         })
       : undefined
   const shown = new Set(inside?.items.map(({ locator }) => locator))
@@ -155,12 +156,10 @@ const helpPlainWords = async (store: MessageStore, account: AccountKey, request:
     )
   const named =
     request.chat === undefined && bare === text && request.kind !== "mail"
-      ? await namedChat(store, account, messenger, request.accounts, words, request.timeLimitMs).catch(
-          (error: unknown) => {
-            if (isQueryLimit(error)) return undefined
-            throw error
-          },
-        )
+      ? await namedChat(store, account, messenger, request, words, request.timeLimitMs).catch((error: unknown) => {
+          if (isQueryLimit(error)) return undefined
+          throw error
+        })
       : undefined
   return { text: helped, respelled: respellings, named }
 }
