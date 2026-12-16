@@ -315,7 +315,7 @@ const nearestPassages = async (
   const model = textModel(await meaningModel(store, env), env)
   const key = vectorModelKey(model)
   const ready: StoredAccount[] = []
-  // One embedded passage is enough to rank by meaning; counting every one read 20–26 MB, 0.3–0.5 s cold.
+  // One embedded passage is enough to rank by meaning; counting every one took up to 1.1 s and 32 MB cold.
   for (const one of accounts)
     if (await store.meetingVectors.anyEmbedded({ accountId: one.id, model: key })) ready.push(one)
     else skipped.set(one.id, `no meeting has vectors of ${model.id} yet, so only words were matched`)

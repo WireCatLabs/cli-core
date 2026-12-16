@@ -6,7 +6,7 @@ import type { QueryExecution, ResolvedPredicate } from "../search/lucene/resolve
 import { createStemmer } from "../search/stem.js"
 import type { SqlValue } from "./driver.js"
 import { migrate } from "./migrations.js"
-import { countQuery, withQuerySelection } from "./sqlite/lucene.js"
+import { countQuery, queryMessagePks, withQuerySelection } from "./sqlite/lucene.js"
 import { openSqlite, type StoreContext } from "./sqlite/open.js"
 
 vi.mock("../search/lucene/types.js", async (original) => {
@@ -44,6 +44,35 @@ const opened = async (path = ":memory:") => {
         (3,1,2,'same',1,'alpha',0,'history',0),(4,2,3,'same',1,'alpha',0,'history',0);
   `)
   return context
+}
+/** `context` recording each statement holding `marker` that runs, and the plan lines of their message rows. */
+const recorded = (context: StoreContext, marker: string) => {
+  const seen: { sql: string; params: SqlValue[] }[] = []
+  const recording = {
+    ...context,
+    database: {
+      ...context.database,
+      prepare: (sql: string) => {
+        const statement = context.database.prepare(sql)
+        return {
+          ...statement,
+          all: (...params: SqlValue[]) => {
+            if (sql.includes(marker)) seen.push({ sql, params })
+            return statement.all(...params)
+          },
+        }
+      },
+    },
+  } as StoreContext
+  const plans = () =>
+    seen.map(({ sql, params }) =>
+      context.database
+        .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+        .all(...params)
+        .map(({ detail }) => String(detail))
+        .filter((line) => / m\b/.test(line)),
+    )
+  return { recording, plans }
 }
 const keys = (context: StoreContext, execution: QueryExecution) =>
   withQuerySelection(context, execution, (selection) =>
@@ -156,34 +185,22 @@ describe("a compiled ranking selection", () => {
     context.database.exec(
       "INSERT INTO message_words (rowid, normalized_text) VALUES (1, 'alpha'), (3, 'alpha'), (4, 'alpha')",
     )
-    const grouped: { sql: string; params: unknown[] }[] = []
-    const recording = {
-      ...context,
-      database: {
-        ...context.database,
-        prepare: (sql: string) => {
-          const statement = context.database.prepare(sql)
-          return {
-            ...statement,
-            all: (...params: Parameters<typeof statement.all>) => {
-              if (sql.includes("GROUP BY")) grouped.push({ sql, params })
-              return statement.all(...params)
-            },
-          }
-        },
-      },
-    } as StoreContext
+    const { recording, plans } = recorded(context, "GROUP BY")
     const execution = { ...query(leaf("text", "alpha")), stemmer: createStemmer() }
     // Only the searchable chat of the account asked about: the hidden chat and the other account's room are left out.
     expect(await countQuery(recording, execution, "chat")).toMatchObject([{ id: "room", count: 1 }])
-    const [counted] = grouped
-    const plan = context.database
-      .prepare(`EXPLAIN QUERY PLAN ${counted?.sql}`)
-      .all(...((counted?.params ?? []) as SqlValue[]))
-      .map(({ detail }) => String(detail))
-    expect(plan.filter((line) => / m\b/.test(line))).toEqual([
-      expect.stringMatching(/^SEARCH m USING COVERING INDEX messages_by_id_scope \(id=\?/),
-    ])
+    expect(plans()).toEqual([[expect.stringMatching(/^SEARCH m USING COVERING INDEX messages_by_id_scope \(id=\?/)]])
+  })
+
+  it("finds a named chat's messages by chat, not through the scope index whole", async () => {
+    const context = await opened()
+    const execution = { ...query(all()), chat: { account, chatId: "room" } }
+    const counting = recorded(context, "GROUP BY")
+    expect(await countQuery(counting.recording, execution, "chat")).toMatchObject([{ id: "room", count: 2 }])
+    const listing = recorded(context, "SELECT m.id AS id")
+    expect(await queryMessagePks(listing.recording, execution)).toEqual([1, 2])
+    for (const plan of [...counting.plans(), ...listing.plans()])
+      expect(plan).toEqual([expect.stringMatching(/^SEARCH m USING .*\(chat_id=\?/)])
   })
 
   it("applies an explicit chat before collecting filename keys", async () => {

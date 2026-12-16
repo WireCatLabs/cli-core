@@ -56,6 +56,8 @@ export const scoped = (database: CacheDatabase, corpus: Corpus, statement: strin
   const scope = SCOPES[table]
   const joined = `CROSS JOIN ${corpus.rows} m `
   if (!scope || !statement.includes(joined) || !hasIndex(database, scope.index)) return undefined
+  // Led by a chat, its messages are found by `chat_id`: the scope index starts with the key and would be read whole.
+  if (statement.includes(`FROM ${corpus.threads} c `)) return undefined
   if ([...statement.matchAll(/\bm\.(\w+)/g)].some(([, column]) => !scope.columns.includes(column as string)))
     return undefined
   const rows =
