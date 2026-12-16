@@ -1,3 +1,9 @@
+### Added
+
+- **`Running.waiting` and `BaseEnvironment.keyringBackoff`.** A `server status` probe answers `waiting: { reason, since }`
+  for a serve that is up but waits for a locked keyring; `keyringBackoff` is a test's hook into how long serve waits
+  between looks.
+
 ### Fixed
 
 - **`serve` waits for a locked keyring instead of exiting.** A keyring locked at boot or after a screen lock ended
