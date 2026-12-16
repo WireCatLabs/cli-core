@@ -308,6 +308,7 @@ BaseEnvironment · interface · everyMs?: number;
 BaseEnvironment · interface · now?: () => Date;
 BaseEnvironment · interface · idle?: () => boolean;
 BaseEnvironment · interface · };
+BaseEnvironment · interface · keyringBackoff?: (attempt: number) => number;
 BaseEnvironment · interface · agent?: AgentRun;
 BaseEnvironment · interface · argv?: readonly string[];
 BaseEnvironment · interface · untilStopped?: () => AbortSignal;
@@ -2446,6 +2447,10 @@ Running · interface · startedAt: string;
 Running · interface · connected: boolean;
 Running · interface · connectedAt?: string;
 Running · interface · version?: string;
+Running · interface · waiting?: {
+Running · interface · reason: string;
+Running · interface · since: string;
+Running · interface · };
 Running · interface · byCommand?: boolean;
 Running · interface · }
 RunsLong · interface · export interface RunsLong {
