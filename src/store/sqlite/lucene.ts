@@ -6,7 +6,7 @@ import type { QueryExecution, ResolvedNode, ResolvedPredicate } from "../../sear
 import { isStemmed } from "../../search/lucene/resolved.js"
 import { exhausted, outOfTime, QUERY_LIMITS, searchError, sqliteLimit, tooWideTerm } from "../../search/lucene/types.js"
 import { type SqlValue, TIME_LIMIT_FUNCTION, TimeLimitReached } from "../driver.js"
-import { noMessagesOf, outgoingByChats, pageFromCut, scoped, scopedMessages } from "./candidate-cut.js"
+import { noMessagesOf, outgoingByChats, pageFromCut, prepareScoped, scopedMessages } from "./candidate-cut.js"
 import { placesOf } from "./context-words.js"
 import { typeCondition, typesCurrent } from "./email-types.js"
 import { emailHitsByPk } from "./emails.js"
@@ -66,9 +66,7 @@ export const matchingPks = (context: StoreContext, execution: QueryExecution, ca
     if (leaves.some(({ test }) => test)) return undefined
     if (noMessagesOf(database, corpus, execution.accounts)) return []
     const statement = `${withRanking}SELECT m.id ${outgoingByChats(database, corpus, from, leaves)} WHERE ${where.sql} LIMIT ?`
-    const rows = database
-      .prepare(scoped(database, corpus, statement) ?? statement)
-      .all(...ranked.params, ...where.params, cap + 1)
+    const rows = prepareScoped(database, corpus, statement).all(...ranked.params, ...where.params, cap + 1)
     check()
     return rows.map(({ id }) => Number(id))
   }, execution.timeLimitMs)
@@ -439,8 +437,8 @@ const compileQuery = (context: StoreContext, execution: QueryExecution, boundedA
   }
   const grouped = (by: QueryGrouping, sql: string, params: SqlValue[], source: string, prefix = ""): QueryGroup[] => {
     const group = GROUPS[by]
-    return database
-      .prepare(`${prefix}SELECT ${group.select}, count(*) AS count ${source} WHERE ${sql} GROUP BY ${group.key}`)
+    const statement = `${prefix}SELECT ${group.select}, count(*) AS count ${source} WHERE ${sql} GROUP BY ${group.key}`
+    return prepareScoped(database, corpus, statement)
       .all(...params)
       .map((row) => ({
         ...(row.provider == null ? {} : { provider: String(row.provider), account: String(row.account) }),
@@ -614,9 +612,8 @@ const runCompiled = async (
   } = compiled
   if (noMessagesOf(database, corpus, execution.accounts)) return by ? [] : { items: [], hasMore: false }
   if (by === "pks" && leaves.every(({ test }) => !test)) {
-    const rows = database
-      .prepare(`${withRanking}SELECT m.id AS id ${from} WHERE ${where.sql}`)
-      .all(...ranked.params, ...where.params)
+    const statement = `${withRanking}SELECT m.id AS id ${from} WHERE ${where.sql}`
+    const rows = prepareScoped(database, corpus, statement).all(...ranked.params, ...where.params)
     await new Promise<void>((resolve) => setImmediate(resolve))
     check()
     return rows.map(({ id }) => Number(id))

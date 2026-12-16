@@ -120,11 +120,16 @@ const tieIdentities = (few: boolean): Record<PersonTie, string> => {
   return {
     chat: chatPeople(DIALOG_TIES, few, true),
     "small-group": chatPeople(`c.kind = 'group' AND ${GROUP_SIZE} <= ${SMALL_GROUP_MEMBERS}`, few),
-    // NEED-2342 A: the owner wrote to them; mail they sent, a newsletter included, is no tie.
-    mail: among(
-      "SELECT r.identity_id FROM emails e JOIN email_recipients r ON r.email_id = e.id " +
-        "WHERE e.outgoing = 1 AND e.deleted_at IS NULL AND e.draft IS NOT 1 AND r.identity_id IS NOT NULL",
-    ),
+    // NEED-2342 A: the owner wrote to them; mail they sent, a newsletter included, is no tie. For a few people, asked
+    // through each identity's recipient rows: the list of every outgoing mail's recipients reads every mail row,
+    // 623 MB and 2.3 s cold on the owner's store, whoever is asked about.
+    mail: few
+      ? "EXISTS (SELECT 1 FROM email_recipients r JOIN emails e ON e.id = r.email_id WHERE r.identity_id = " +
+        "l.identity_id AND e.outgoing = 1 AND e.deleted_at IS NULL AND e.draft IS NOT 1)"
+      : among(
+          "SELECT r.identity_id FROM emails e JOIN email_recipients r ON r.email_id = e.id " +
+            "WHERE e.outgoing = 1 AND e.deleted_at IS NULL AND e.draft IS NOT 1 AND r.identity_id IS NOT NULL",
+        ),
     meeting: among(
       "SELECT identity_id FROM meeting_participants UNION ALL " +
         "SELECT identity_id FROM calendar_entry_participants WHERE resource = 0 AND identity_id IS NOT NULL",
@@ -161,6 +166,7 @@ const ORDER: readonly ShownBecause[] = [...ALWAYS_SHOWN, ...PERSON_TIES]
  * `people` narrows it to those. On 40,000 identities and 400,000 messages about 130 ms for everyone, 1 ms for a page.
  */
 export const shownReasons = (database: CacheDatabase, people?: readonly number[]): Map<number, ShownBecause[]> => {
+  if (people?.length === 0) return new Map()
   const found = new Map<number, Set<ShownBecause>>()
   const scoped = people !== undefined
   const sql = scoped

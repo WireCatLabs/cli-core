@@ -108,6 +108,8 @@ export interface SearchQuery {
    * no count of every hit; `total` is then only what the page shows.
    */
   quick?: boolean
+  /** `false` counts no hit past the page, for a caller that reads no `total` (`search all`); `total` is the page's. */
+  countTotal?: false
   /** Only the newest this many messages or mails, by when they were stored: a 1–2 letter quick search. */
   newestRows?: number
   /** Rank by the stems' bm25 alone, not the hits holding a word as typed first (`QueryExecution.stemsOnly`). */

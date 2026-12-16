@@ -56,6 +56,8 @@ export const scoped = (database: CacheDatabase, corpus: Corpus, statement: strin
   const scope = SCOPES[table]
   const joined = `CROSS JOIN ${corpus.rows} m `
   if (!scope || !statement.includes(joined) || !hasIndex(database, scope.index)) return undefined
+  // Led by a chat, its messages are found by `chat_id`: the scope index starts with the key and would be read whole.
+  if (statement.includes(`FROM ${corpus.threads} c `)) return undefined
   if ([...statement.matchAll(/\bm\.(\w+)/g)].some(([, column]) => !scope.columns.includes(column as string)))
     return undefined
   const rows =
@@ -64,6 +66,13 @@ export const scoped = (database: CacheDatabase, corpus: Corpus, statement: strin
       : `${corpus.rows.replace(`FROM ${table})`, `FROM ${table} INDEXED BY ${scope.index})`)} m `
   return statement.replace(joined, `CROSS JOIN ${rows}`)
 }
+
+/**
+ * `statement` prepared over the scope index when it reads nothing else of a row. Counting a common word's matches by
+ * chat read 75 MB of message rows, 1.2–2.2 s cold on the owner's store; from the index, 3–27 MB.
+ */
+export const prepareScoped = (database: CacheDatabase, corpus: Corpus, statement: string) =>
+  database.prepare(scoped(database, corpus, statement) ?? statement)
 
 /**
  * `INDEXED BY` the scope index for a query that reads only its columns of a message, else nothing. A message row

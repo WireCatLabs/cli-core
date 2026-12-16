@@ -35,6 +35,7 @@ describe("meeting transcript vectors", () => {
       const missing = await store.meetingVectors.chunksToEmbed("invented-model", { accountId, limit: 1 })
       expect(missing.hasMore).toBe(true)
       const all = await store.meetingVectors.chunksToEmbed("invented-model", { accountId, limit: 100 })
+      expect(await store.meetingVectors.anyEmbedded({ accountId, model: "invented-model" })).toBe(false)
       await store.vectors.saveVectors(
         "invented-model",
         2,
@@ -44,6 +45,8 @@ describe("meeting transcript vectors", () => {
         chunks: all.items.length,
         embedded: all.items.length,
       })
+      expect(await store.meetingVectors.anyEmbedded({ accountId, model: "invented-model" })).toBe(true)
+      expect(await store.meetingVectors.anyEmbedded({ accountId: foreignId, model: "invented-model" })).toBe(false)
       const first = await store.meetingVectors.nearest("invented-model", new Float32Array([1, 0]), {
         accountId,
         limit: 10,

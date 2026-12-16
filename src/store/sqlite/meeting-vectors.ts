@@ -60,6 +60,8 @@ export interface MeetingVectors {
     nextChunkId?: number
   }>
   status(input: Scope & { model: string }): Promise<{ chunks: number; embedded: number }>
+  /** Whether any live passage has a vector of `model`: the one step of `status` a search needs. */
+  anyEmbedded(input: Scope & { model: string }): Promise<boolean>
   /**
    * The `limit` passages nearest to `query` among every vector of `model` in the selected meetings, up to
    * `maxChunks` of them: one ranking over the whole selection, with text read only for the passages kept.
@@ -569,5 +571,16 @@ export const meetingVectorsOver = (context: StoreContext): MeetingVectors => ({
       )
       .get(input.model, input.accountId)
     return { chunks: Number(row?.chunks ?? 0), embedded: Number(row?.embedded ?? 0) }
+  },
+  async anyEmbedded(input) {
+    scope(input)
+    modelOf(input.model)
+    return (
+      context.database
+        .prepare(
+          `SELECT 1 ${LIVE} AND EXISTS (SELECT 1 FROM embeddings e WHERE e.model=? AND e.content_hash=k.content_hash) LIMIT 1`,
+        )
+        .get(input.accountId, input.model) !== undefined
+    )
   },
 })
