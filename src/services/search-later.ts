@@ -13,8 +13,15 @@ export interface LaterItem {
   excerpt: string
 }
 
-/** Only the first hits get later records: an agent answers from the top of the page. */
-export const LATER_HITS = 5
+/**
+ * Every hit of a first page gets later records. In a chat the hit is often the question and the answer comes a few
+ * messages after it, sharing no word with what the user typed. On the owner's real questions (cli-testing
+ * performance/search/real-search-bench) answers followed hits ranked 7 to 16, so the first 5 were not enough.
+ */
+export const LATER_HITS = 20
+/** An answer came 1 to 9 messages after its question in the bench; 5 reached most of them at 2.6 times the tokens. */
+export const NEXT_IN_CHAT = 5
+/** Records sharing rare terms, or the newest of a thread or title, are few: more were mostly the same matter again. */
 export const LATER_ITEMS = 2
 const LATER_DAYS = 30
 /** A term in at most this many records names one thing (a place, a booking), not a topic. */
@@ -81,21 +88,24 @@ const SMALL_GROUP = 10
 const SIZE_WINDOW = 20
 
 /**
- * Whether the next message of the hit's chat goes with it. In a private chat or a small group it does. In a big group
+ * Whether a next message of the hit's chat goes with it. In a private chat or a small group it does. In a big group
  * or a channel the next message is mostly someone else's post (an advert under a job post), so only a reply to the hit,
  * its sender going on, or the owner's message stays: every answer the benchmarks found only in a later line passed it
- * (cli-testing performance/memory/stale-facts/later-gate). A row the store gave no such facts stays.
+ * (cli-testing performance/memory/stale-facts/later-gate). The sender going on and the owner count only while no
+ * other post came between: past one, the owner's message answers that post, not the hit. A row the store gave no such
+ * facts stays.
  */
 const goesWith = async (
   index: LaterIndex,
   anchor: LaterRow,
   next: LaterRow,
-  sizes: Map<number, Promise<number>>,
+  { sizes, unbroken }: { sizes: Map<number, Promise<number>>; unbroken: boolean },
 ): Promise<boolean> => {
   const hit = anchor.said
   const said = next.said
   if (!hit || !said) return true
-  if (said.own || said.replyTo === hit.message || (said.sender !== undefined && said.sender === hit.sender)) return true
+  if (said.replyTo === hit.message) return true
+  if (unbroken && (said.own || (said.sender !== undefined && said.sender === hit.sender))) return true
   if (said.chat === "private") return true
   if (said.chat !== "group" || anchor.chat === undefined) return false
   if (said.members !== undefined) return said.members <= SMALL_GROUP
@@ -105,9 +115,9 @@ const goesWith = async (
 }
 
 /**
- * The later records of one hit, oldest first: at most one next message in its chat that goes with it, and records
- * sharing two rare terms with it, or one held by at most two records. One words lookup and one chat lookup at most, and one
- * size lookup per group of the page.
+ * The later records of one hit, oldest first: those of its next `NEXT_IN_CHAT` messages in its chat that go with it,
+ * and up to `LATER_ITEMS` of the newest of its thread or title and records sharing two rare terms with it, or one held
+ * by at most two records. One words lookup and one chat lookup at most, and one size lookup per group of the page.
  */
 const laterOf = async (
   index: LaterIndex,
@@ -127,21 +137,32 @@ const laterOf = async (
     ? await index.newer({ terms: [...rare.keys()], ...window, limit: skip.size + CANDIDATES })
     : []
   const inChat =
-    anchor.chat === undefined ? [] : await index.nextInChat({ chat: anchor.chat, ...window, limit: skip.size + 1 })
+    anchor.chat === undefined
+      ? []
+      : await index.nextInChat({ chat: anchor.chat, ...window, limit: skip.size + NEXT_IN_CHAT })
   const related = (row: LaterRow) => {
     const shared = [...laterTerms(row.text)].filter((term) => rare.has(term))
     return shared.length >= 2 || shared.some((term) => (rare.get(term) ?? 0) <= RAREST_DOCS)
   }
-  const next = inChat.find((row) => !skip.has(row.ref))
-  const rows = new Map(byWords.filter((row) => !skip.has(row.ref) && related(row)).map((row) => [row.ref, row]))
-  if (next && (await goesWith(index, anchor, next, sizes))) rows.set(next.ref, next)
-  const same = await newestOfSame(index, anchor, now)
-  const kept = [...rows.values()].sort((a, b) => a.at - b.at)
-  const picked =
-    same && !skip.has(same.ref)
-      ? [same, ...kept.filter(({ ref }) => ref !== same.ref).slice(0, LATER_ITEMS - 1)]
-      : kept.slice(0, LATER_ITEMS)
-  return picked
+  const found = await newestOfSame(index, anchor, now)
+  const same = found && !skip.has(found.ref) ? [found] : []
+  const words = byWords
+    .filter((row) => !skip.has(row.ref) && row.ref !== found?.ref && related(row))
+    .sort((a, b) => a.at - b.at)
+    .slice(0, LATER_ITEMS - same.length)
+  const chat: LaterRow[] = []
+  // A message already shown is not shown again and not counted, but a post of another sender still breaks the run.
+  let unbroken = true
+  let read = 0
+  for (const next of inChat) {
+    if (read === NEXT_IN_CHAT) break
+    const goes = await goesWith(index, anchor, next, { sizes, unbroken })
+    unbroken &&= goes
+    if (skip.has(next.ref)) continue
+    read += 1
+    if (goes) chat.push(next)
+  }
+  return [...new Map([...same, ...words, ...chat].map((row) => [row.ref, row])).values()]
     .sort((a, b) => a.at - b.at)
     .map((row) => ({
       ref: row.ref,
@@ -151,7 +172,7 @@ const laterOf = async (
     }))
 }
 
-/** The page with `later` on each of its first hits that has any; the rest unchanged. */
+/** The page with `later` on each of its first `LATER_HITS` hits that has any; the rest unchanged. */
 export const withLater = async <T extends { ref: string; kind: string }>(
   index: LaterIndex,
   items: readonly T[],
@@ -166,11 +187,16 @@ export const withLater = async <T extends { ref: string; kind: string }>(
     RARE_DOCS + 1,
   )
   const found = new Map<string, LaterItem[]>()
-  // A group's size is read once, at its best-ranked hit: hits are taken in page order.
+  // A group's size is read once, at its best-ranked hit: hits are taken in page order. A record shows once, under
+  // the best-ranked hit it follows: hits of one chat sit close together and would repeat each other's answers.
   const sizes = new Map<number, Promise<number>>()
+  const shown = new Set(skip)
   for (const { ref } of first) {
     const anchor = anchors.get(ref)
-    if (anchor) found.set(ref, await laterOf(index, anchor, docs, { skip, now, sizes }))
+    if (!anchor) continue
+    const later = await laterOf(index, anchor, docs, { skip: shown, now, sizes })
+    for (const item of later) shown.add(item.ref)
+    found.set(ref, later)
   }
   return items.map((item) => {
     const later = found.get(item.ref)

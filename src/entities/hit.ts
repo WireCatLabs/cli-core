@@ -122,8 +122,9 @@ export const hit = v.strictObject({
         v.strictObject({ ref: reference, kind: v.picklist(["message", "document"]), timestamp: time, excerpt: text }),
       ),
     ),
-    "On one of the first hits unless turned off or under a quick search: records written after it that may change " +
-      "what it says, oldest first.",
+    "On one of a page's first 20 hits unless turned off or under a quick search: records written after it that may " +
+      "change or answer what it says (those of its chat's next 5 messages that go with it, the newest of its thread " +
+      "or title, and records sharing its rare words), oldest first. A record shows once, under the first hit it follows.",
   ),
   also: about(
     v.optional(

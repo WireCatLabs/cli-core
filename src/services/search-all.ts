@@ -170,8 +170,8 @@ export interface SearchAllRecordItem {
   /** A document's: the meeting it is the transcript, recording or notes of (`meeting:<account>/<meeting>`). */
   meeting?: string
   /**
-   * Unless `later` is false or the search is `quick`, on one of the first hits: records written after it that may
-   * change what it says.
+   * Unless `later` is false or the search is `quick`, on one of the page's first 20 hits: records written after it
+   * that may change or answer what it says.
    */
   later?: LaterItem[]
 }
@@ -323,8 +323,8 @@ export interface SearchAllRequest {
   /** False leaves out what each account holds: the word-by-word lookups of a search that found nothing. */
   periods?: false
   /**
-   * Each of the first hits gets the records written after it that may correct it: a rebooking, a cancellation. On
-   * unless false; never under `quick`.
+   * Each of the page's first 20 hits gets the records written after it that may correct or answer it: a rebooking, a
+   * cancellation, the reply a few messages on. On unless false; never under `quick`.
    */
   later?: boolean
   /** Set when the caller's limit is the default: the page holds at least `DEFAULT_PAGE_HITS`, in rank order. */
