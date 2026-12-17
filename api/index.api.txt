@@ -91,7 +91,7 @@ After · type · id: Id;
 After · type · } | {
 After · type · time: number;
 After · type · };
-Agent · type · export type Agent = (typeof AGENTS)[number];
+Agent · type · export type Agent = (typeof SETUP_AGENTS)[number];
 AgentCli · type · export type AgentCli = Pick<AppIdentity, "command" | "appName" | "envPrefix">;
 AgentInput · type · export type AgentInput = (schedule: Schedule, run: (argv: string[]) => Promise<string>) => Promise<string | undefined>;
 AgentLink · type · export type AgentLink = {
@@ -133,6 +133,11 @@ AgentRun · interface · settled?: (work: Promise<void>) => void;
 AgentRun · interface · background?: boolean;
 AgentRun · interface · started?: (runId: string | undefined) => void;
 AgentRun · interface · }
+AgentSkill · interface · export interface AgentSkill {
+AgentSkill · interface · written: string[];
+AgentSkill · interface · hermes?: HermesInstall;
+AgentSkill · interface · skipped?: string;
+AgentSkill · interface · }
 AnswerOutput · interface · export interface AnswerOutput {
 AnswerOutput · interface · renderer: Renderer;
 AnswerOutput · interface · format: RenderFormat;
@@ -2460,6 +2465,7 @@ RunsLong · interface · option?: `--${string}`;
 RunsLong · interface · limitMs?: number;
 RunsLong · interface · }
 SCHEDULE_SETTINGS · const · export declare const SCHEDULE_SETTINGS: readonly DeclaredSetting[];
+SETUP_AGENTS · const · export declare const SETUP_AGENTS: readonly ["none", "codex", "cursor", "claude", "gemini", "hermes", "all"];
 SavedRunSettings · interface · export interface SavedRunSettings {
 SavedRunSettings · interface · record?: boolean | undefined;
 SavedRunSettings · interface · keepRunsForDays?: number | undefined;
@@ -3169,7 +3175,11 @@ agentFor · const · format: RenderFormat;
 agentFor · const · stdin: NodeJS.ReadableStream & {
 agentFor · const · isTTY?: boolean;
 agentFor · const · };
-agentFor · const · }, given: Agent | undefined, pad: number, prompt?: Pick<SecretInput, "input" | "output" | "signal">) => Promise<Agent>;
+agentFor · const · }, given: Agent | undefined, pad: number, prompt?: Pick<SecretInput, "input" | "output" | "signal"> & {
+agentFor · const · command?: string;
+agentFor · const · agents?: readonly Agent[];
+agentFor · const · }) => Promise<Agent>;
+agentHint · const · export declare const agentHint: (command: string, agents?: readonly Agent[]) => readonly string[];
 agentOf · const · export declare const agentOf: (env: NodeJS.ProcessEnv) => RunAgent | undefined;
 allHitItems · const · export declare const allHitItems: (found: Pick<SearchAllFound, "items" | "also">) => HitItem[];
 answerEntity · const · export declare const answerEntity: (command: Command, name: string, schema: v.GenericSchema, options?: {
@@ -4501,6 +4511,10 @@ indexAfterSync · const · budgetMs?: number;
 indexAfterSync · const · signal?: AbortSignal;
 indexAfterSync · const · }) => Promise<SearchUpkeep>;
 inputPolicy · const · export declare const inputPolicy: (input: NodeJS.ReadableStream) => InputPolicy;
+installAgentSkill · const · export declare const installAgentSkill: (app: SkillApp, skill: URL, agent: Agent, { env, run }: {
+installAgentSkill · const · env: Readonly<Record<string, string | undefined>>;
+installAgentSkill · const · run?: RunProgram;
+installAgentSkill · const · }) => AgentSkill;
 isBody · const · export declare const isBody: (value: unknown) => value is Body;
 isFolderProvider · const · export declare const isFolderProvider: (provider: string) => boolean;
 isStoreChange · const · export declare const isStoreChange: (command: Command) => boolean;
