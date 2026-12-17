@@ -86,11 +86,38 @@ describe("search all --later", () => {
     expect(first?.later?.map(({ ref }) => ref)).toEqual([answer.ref])
   })
 
-  it("takes at most one message of the chat that shares no rare term", async () => {
-    const asked = message("1", 0, "Lunch at Xiangyu on Friday?")
-    const rows = [asked, message("2", 1, "ok"), message("3", 2, "sounds good")]
+  it("takes up to five next messages of the chat, an answer a few messages after the question", async () => {
+    const asked = message("1", 0, "How much did the domain cost in the end?")
+    const replies = ["let me check", "the invoice", "found it", "it was 990", "plus the renewal", "and the DNS"]
+    const rows = [asked, ...replies.map((text, n) => message(String(n + 2), n + 1, text))]
     const [first] = await withLater(fakeIndex(rows), [hit(asked)], NOW)
-    expect(first?.later).toHaveLength(1)
+    expect(first?.later?.map(({ excerpt }) => excerpt)).toEqual(replies.slice(0, 5))
+  })
+
+  it("keeps in a big group a reply at any distance, and the same sender only until another post comes", async () => {
+    const big = (id: string, days: number, text: string, sender: string, replyTo?: string): LaterRow => ({
+      ...message(id, days, text, 7),
+      said: { message: id, sender, own: false, chat: "group", members: 500, ...(replyTo ? { replyTo } : {}) },
+    })
+    const asked = big("1", 0, "Which cheap VPS in Asia do you use?", "ann")
+    const rows = [
+      asked,
+      big("2", 0.05, "Asia mostly, for latency", "ann"),
+      big("3", 0.1, "Selling a sofa in Valencia", "bob"),
+      big("4", 0.2, "Contabo Singapore, 5 euro", "cat", "1"),
+      big("5", 0.3, "Anyone at the meetup tonight?", "dan"),
+      big("6", 0.4, "Who wants my old router?", "ann"),
+    ]
+    const [first] = await withLater(fakeIndex(rows), [hit(asked)], NOW)
+    expect(first?.later?.map(({ ref }) => ref)).toEqual([rows[1]?.ref, rows[3]?.ref])
+  })
+
+  it("shows a record once, under the best-ranked hit it follows", async () => {
+    const asked = message("1", 0, "Where do we meet on Saturday?")
+    const again = message("2", 1, "And what time?")
+    const answer = message("3", 2, "Main gate at 10")
+    const found = await withLater(fakeIndex([asked, again, answer]), [hit(asked), hit(again)], NOW)
+    expect(found.map((item) => item.later?.map(({ ref }) => ref))).toEqual([[answer.ref], undefined])
   })
 
   it("leaves out common words, records past 30 days or past now, and records already on the page", async () => {
@@ -104,24 +131,33 @@ describe("search all --later", () => {
     expect(first?.later).toBeUndefined()
   })
 
-  it("gives at most two, only to the first five hits, and none to a meeting", async () => {
-    const rows = Array.from({ length: 6 }, (_, n) => document(n + 1, n * 40, `Parking space B${n}17 assigned`))
-    const later = rows.map((_, n) => document(50 + n * 3, n * 40 + 1, `B${n}17 swapped`))
+  it("gives later records to the first twenty hits of a page, and none to a meeting", async () => {
+    const rows = Array.from({ length: 21 }, (_, n) => document(n + 1, n * 10, `Parking space B${n}17 assigned`))
+    const later = rows.map((_, n) => document(100 + n, n * 10 + 1, `B${n}17 swapped`))
     const meeting = { ref: "meeting:1/2", kind: "meeting" }
     const items = [meeting, ...rows.map(hit)]
     const found = await withLater(fakeIndex([...rows, ...later]), items, NOW)
+    // The meeting takes one of the 20 places: the 19th document is the last with later records.
     expect(found[0]).toEqual(meeting)
-    expect(found.slice(1, 5).every((item) => "later" in item && item.later?.length === 1)).toBe(true)
-    expect(found[5]).not.toHaveProperty("later")
+    expect(found.slice(1, 20).every((item) => "later" in item && item.later?.length === 1)).toBe(true)
+    expect(found[20]).not.toHaveProperty("later")
   })
 
-  it("stops at two later records", async () => {
+  it("stops at two records sharing rare terms", async () => {
     const booked = document(1, 0, "Trail race Yuelu with Yunfei")
     const again = ["Yunfei, Yuelu", "Trail race tomorrow", "Yunfei trail"].map((text, n) =>
       document(2 + n, 1 + n, text),
     )
     const [first] = await withLater(fakeIndex([booked, ...again, ...busy]), [hit(booked)], NOW)
     expect(first?.later?.map(({ ref }) => ref)).toEqual(["document:2", "document:3"])
+  })
+
+  it("keeps the next messages of the chat apart from the records sharing rare terms", async () => {
+    const asked = message("1", 0, "Trail race Yuelu with Yunfei?")
+    const sooner = ["Yunfei, Yuelu", "Yuelu with Yunfei"].map((text, n) => document(50 + n, 0.1 + n * 0.1, text))
+    const chat = Array.from({ length: 7 }, (_, n) => message(String(n + 2), n + 1, `reply ${n}`))
+    const [first] = await withLater(fakeIndex([asked, ...sooner, ...chat, ...busy]), [hit(asked)], NOW)
+    expect(first?.later?.map(({ ref }) => ref)).toEqual([...sooner, ...chat.slice(0, 5)].map(({ ref }) => ref))
   })
 
   it("needs two shared terms when the one shared is held by three records", async () => {

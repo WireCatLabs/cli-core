@@ -99,6 +99,7 @@ describe("search all --later on a store", () => {
   it("drops the advert that follows a job post in a group, and keeps a reply, the sender's own and the owner's", async () => {
     const store = await seeded()
     const hits = [ref("jobs", "1"), ref("jobs", "3"), ref("jobs", "5"), ref("jobs", "7"), ref("ann", "1")]
+    // The owner's "I can do it" answers job post 7: other posts came between it and posts 1, 3 and 5.
     expect(await laterOf(store, hits)).toEqual([
       [],
       [ref("jobs", "4")],
@@ -115,7 +116,10 @@ describe("search all --later on a store", () => {
 
   it("sizes a group with no member count by the senders of its last 20 messages up to the hit", async () => {
     const store = await seeded()
-    expect(await laterOf(store, [ref("club", "1"), ref("market", "31")])).toEqual([[ref("club", "2")], []])
+    expect(await laterOf(store, [ref("club", "1"), ref("market", "31")])).toEqual([
+      [ref("club", "2"), ref("club", "3")],
+      [],
+    ])
   })
 
   it("counts the records holding a word up to the cap, and names no word no record holds", async () => {
