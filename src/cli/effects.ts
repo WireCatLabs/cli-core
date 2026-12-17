@@ -366,6 +366,7 @@ const WRITES_UNDER_OWN_KEY = new WeakSet<Command>()
  * happen: serve listens and keeps what arrives here, and an automatic reply is sent only while `replies.send` is
  * `allow`. A `readonly` level, the owner's write switch included, lets it run and still stops each send (owner,
  * 2026-12-17). Its effects still say it writes, so `deny` on its key and the read-only lock judge it as before.
+ * @experimental
  */
 export const writesOnlyUnderOwnKey = <T extends Command>(command: T): T => {
   WRITES_UNDER_OWN_KEY.add(command)

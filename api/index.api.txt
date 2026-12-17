@@ -5084,7 +5084,6 @@ withTimeLimit · const · export declare const withTimeLimit: <T>(ms: number, ru
 writeNewFile · const · export declare const writeNewFile: (path: string, content: string) => Promise<void>;
 writesFileAt · const · export declare const writesFileAt: <T extends Command>(command: T, ...names: string[]) => T;
 writesNewFileOnlyWith · const · export declare const writesNewFileOnlyWith: <T extends Command>(command: T, option: string) => T;
-writesOnlyUnderOwnKey · const · export declare const writesOnlyUnderOwnKey: <T extends Command>(command: T) => T;
 writesOwnerFiles · const · export declare const writesOwnerFiles: <T extends Command>(command: T) => T;
 writesRows · const · export declare const writesRows: (app: Pick<AppIdentity, "command">, env: NodeJS.ProcessEnv) => {
 writesRows · const · setting: string;
