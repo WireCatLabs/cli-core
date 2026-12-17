@@ -261,6 +261,7 @@ BaseContext · interface · run: <T>(body: (events: EventSink) => Promise<T>, op
 BaseContext · interface · unbounded?: boolean;
 BaseContext · interface · name?: string;
 BaseContext · interface · announces?: boolean;
+BaseContext · interface · keepsFailure?: (error: unknown) => boolean;
 BaseContext · interface · }) => Promise<T>;
 BaseContext · interface · track: (closeable: Closeable) => void;
 BaseContext · interface · }
@@ -744,6 +745,7 @@ ConnectOptions · interface · catchUp?: boolean;
 ConnectOptions · interface · events?: EventSink;
 ConnectOptions · interface · stored?: StoredMessages;
 ConnectOptions · interface · announces?: boolean;
+ConnectOptions · interface · keepsFailure?: (error: unknown) => boolean;
 ConnectOptions · interface · }
 Contact · interface · export interface Contact {
 Contact · interface · alias?: string | null;
@@ -3981,6 +3983,7 @@ botContext · const · run: <T>(body: (events: import("../index.js").EventSink) 
 botContext · const · unbounded?: boolean;
 botContext · const · name?: string;
 botContext · const · announces?: boolean;
+botContext · const · keepsFailure?: (error: unknown) => boolean;
 botContext · const · }) => Promise<T>;
 botContext · const · track: (closeable: import("../deadline.js").Closeable) => void;
 botContext · const · profile: string;

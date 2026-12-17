@@ -316,10 +316,12 @@ export interface BaseContext {
    * `name` names the run when one command runs many — each MCP tool call is its own run.
    * `announces: false` keeps a short run before the long work from being the one an agent is told started
    * (`AgentRun.started`): the next run is.
+   * `keepsFailure` false leaves a failure unkept: serve's next look at a locked keyring, already recorded once. A run
+   * `--record` keeps is kept still: the owner asked for every run.
    */
   run: <T>(
     body: (events: EventSink) => Promise<T>,
-    options?: { unbounded?: boolean; name?: string; announces?: boolean },
+    options?: { unbounded?: boolean; name?: string; announces?: boolean; keepsFailure?: (error: unknown) => boolean },
   ) => Promise<T>
   track: (closeable: Closeable) => void
 }
@@ -357,7 +359,7 @@ export const baseContext = (command: Command, resolveSettings: Resolve): BaseCon
     env,
     ...(environment.keyring ? { keyring: environment.keyring } : {}),
     // The deadline inside the record, so a timeout finishes the run as failed rather than leaving it running.
-    run: (body, { unbounded = false, name, announces = true } = {}) => {
+    run: (body, { unbounded = false, name, announces = true, keepsFailure } = {}) => {
       if (!environment.app)
         return withAbort(environment.commandSignal, () =>
           withDeadline(unbounded ? undefined : settings.commandTimeoutMs, closeables, () => body(() => {})),
@@ -388,6 +390,7 @@ export const baseContext = (command: Command, resolveSettings: Resolve): BaseCon
             persistent: metaOf(command).lifetime === "persistent",
           }),
           keepFailed: settings.keepFailedRuns,
+          ...(keepsFailure ? { keepsFailure } : {}),
           trace: settings.trace,
           keepDays: settings.keepRunsForDays,
           ...(settings.keepSuccessfulRunsForDays === undefined

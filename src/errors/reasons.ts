@@ -396,6 +396,11 @@ const OTHERS: Entry[] = [
     "configuration_error",
     "the store or the installed version is newer than this serve; it stopped so its unit starts the installed one",
   ],
+  [
+    "serve.no-session-bus",
+    "configuration_error",
+    "serve started with no session bus, so no unlock lets it reach the keyring; start it through its unit",
+  ],
   validation("evidence.quote-length", "a quote from the evidence is empty or over 500 characters"),
   validation("evidence.quote-not-found", "the cited source does not say the quoted words"),
   validation("evidence.row-too-large", "one evidence row is over its size limit"),

@@ -9,11 +9,18 @@ import { describe, expect, it } from "vitest"
 import type { MessageEvent } from "../../domain/models.js"
 import type { MessengerAdapter } from "../../ports/messenger.js"
 import { CORE_LOG_EVENTS } from "../../runs/log-events.js"
+import { listRuns, runsDirFor } from "../../runs/run.js"
 import { run } from "../program.js"
 import { settingsFor } from "../settings.js"
 import type { Messenger } from "./context.js"
 import { serveCommand } from "./serve-command.js"
-import { isLockedKeyring, KEYRING_LONGEST_WAIT_MS, keyringBackoff } from "./serve-keyring.js"
+import {
+  isLockedKeyring,
+  KEYRING_LONGEST_WAIT_MS,
+  keyringBackoff,
+  keyringOutOfReach,
+  sessionBusGap,
+} from "./serve-keyring.js"
 
 const app = { command: "chat", appName: "chat-cli", envPrefix: "CHAT", description: "A test", version: "1.0.0" }
 
@@ -22,7 +29,13 @@ const setup = () => {
   return {
     root,
     lock: join(root, "state", "serve", "default.lock"),
-    env: { CHAT_PROFILE: "default", CHAT_STATE_DIR: join(root, "state"), MESSAGING_STORE: join(root, "m.db") },
+    env: {
+      CHAT_PROFILE: "default",
+      CHAT_STATE_DIR: join(root, "state"),
+      MESSAGING_STORE: join(root, "m.db"),
+      // A session bus that is there, so a locked keyring is what serve waits on; no test reaches it.
+      DBUS_SESSION_BUS_ADDRESS: `unix:path=${join(root, "bus")}`,
+    } as NodeJS.ProcessEnv,
   }
 }
 
@@ -169,6 +182,88 @@ describe("serve and a locked keyring", () => {
     expect(existsSync(lock)).toBe(false)
   })
 
+  it("keeps a new wait's first failure after it connected, and any other failure while it waits", async () => {
+    const dropped = setup()
+    const stop = new AbortController()
+    const again = await serve({
+      env: dropped.env,
+      failures: [locked(), locked()],
+      dropsAt: 3,
+      signal: stop.signal,
+      onListening: () => {
+        setTimeout(() => stop.abort(), 5)
+      },
+    })
+    expect(again.code).toBe(0)
+    expect(listRuns(runsDirFor(app, dropped.env)).filter((one) => one.status === "failed")).toHaveLength(2)
+
+    const revoked = setup()
+    const ended = await serve({
+      env: revoked.env,
+      failures: [locked(), locked(), new CliError("authentication_error", "ended", { reason: "login.revoked" })],
+      signal: new AbortController().signal,
+    })
+    expect(ended.code).not.toBe(0)
+    expect(listRuns(runsDirFor(app, revoked.env)).filter((one) => one.status === "failed")).toHaveLength(2)
+  })
+
+  it("waits when the bus goes away after it connected: it comes back at the next login", async () => {
+    const { env } = setup()
+    const stop = new AbortController()
+
+    const { code, records } = await serve({
+      env: { ...env, DBUS_SESSION_BUS_ADDRESS: undefined, XDG_RUNTIME_DIR: undefined },
+      failures: [],
+      dropsAt: 1,
+      signal: stop.signal,
+      onListening: () => {
+        setTimeout(() => stop.abort(), 5)
+      },
+    })
+
+    expect(code).toBe(0)
+    expect(codes(records)).toEqual(["listening", "keyring_waiting", "keyring_unlocked", "listening"])
+  })
+
+  it("keeps one failed run for a waiting period, not one for each look", async () => {
+    const { env } = setup()
+    const stop = new AbortController()
+
+    const { code, attempts } = await serve({
+      env,
+      failures: [locked(), locked(), locked()],
+      signal: stop.signal,
+      onListening: () => {
+        setTimeout(() => stop.abort(), 5)
+      },
+    })
+
+    expect(code).toBe(0)
+    expect(attempts).toBe(4)
+    const failed = listRuns(runsDirFor(app, env)).filter((one) => one.status === "failed")
+    expect(failed).toHaveLength(1)
+  })
+
+  // Elsewhere the keyring is not reached over a session bus; `sessionBusGap` below covers every platform.
+  it.runIf(process.platform === "linux")("ends at once, saying why, when it runs with no session bus", async () => {
+    const { env, lock } = setup()
+    const noBus = { ...env, DBUS_SESSION_BUS_ADDRESS: undefined, XDG_RUNTIME_DIR: undefined }
+
+    const { code, attempts, records, stderr } = await serve({
+      env: noBus,
+      failures: [locked(), locked()],
+      signal: new AbortController().signal,
+    })
+
+    expect(code).not.toBe(0)
+    expect(attempts).toBe(1)
+    expect(codes(records)).not.toContain("keyring_waiting")
+    const error = JSON.parse(stderr.find((line) => line.includes('"error"')) ?? "{}").error
+    expect(error).toMatchObject({ code: "configuration_error", reason: "serve.no-session-bus" })
+    expect(error.message).toContain("XDG_RUNTIME_DIR")
+    expect(existsSync(lock)).toBe(false)
+  })
+
   it("still fails on a login that is not valid, without waiting", async () => {
     const { env, lock } = setup()
 
@@ -214,6 +309,22 @@ describe("keyringBackoff", () => {
       KEYRING_LONGEST_WAIT_MS,
       KEYRING_LONGEST_WAIT_MS,
     ])
+  })
+
+  it("tells a missing or disabled session bus from a locked keyring, on Linux only", () => {
+    const linux = { platform: "linux" as const, exists: (path: string) => path === "/run/user/1000/bus" }
+    expect(sessionBusGap({ XDG_RUNTIME_DIR: "/run/user/1000" }, linux)).toBeUndefined()
+    expect(sessionBusGap({ DBUS_SESSION_BUS_ADDRESS: "unix:path=/tmp/bus" }, linux)).toBeUndefined()
+    expect(sessionBusGap({}, linux)).toBe("no_session_bus")
+    expect(sessionBusGap({ XDG_RUNTIME_DIR: "/run/user/1001" }, linux)).toBe("no_session_bus")
+    expect(sessionBusGap({ DBUS_SESSION_BUS_ADDRESS: "disabled:", XDG_RUNTIME_DIR: "/run/user/1000" }, linux)).toBe(
+      "session_bus_disabled",
+    )
+    expect(sessionBusGap({}, { platform: "darwin" })).toBeUndefined()
+    expect(keyringOutOfReach("chat", {}, { platform: "darwin" })).toBeUndefined()
+    expect(keyringOutOfReach("chat", { XDG_RUNTIME_DIR: "/run/user/1001" }, linux)?.message).toContain(
+      "/run/user/1001/bus does not exist",
+    )
   })
 
   it("knows a locked keyring from other failures", () => {

@@ -74,6 +74,8 @@ export interface ConnectOptions {
   stored?: StoredMessages
   /** `withMessenger` only: `false` when the long work runs after this connection, in a run of its own (`run`). */
   announces?: boolean
+  /** `withMessenger` only: false leaves the run's failure unkept (`BaseContext.run`). */
+  keepsFailure?: (error: unknown) => boolean
 }
 
 /** One store handle, opened on first use and closed once, shared by a connection's saves and its lookups. */
@@ -858,7 +860,7 @@ export const messengerContext = (
     ...(environmentOf(command).recognizer ? { recognizer: environmentOf(command).recognizer } : {}),
     engineInstall: engineInstall(command),
     guard,
-    withMessenger: (work, { announces, ...options } = {}) =>
+    withMessenger: (work, { announces, keepsFailure, ...options } = {}) =>
       signedInOrStored(
         () =>
           base.run(
@@ -875,7 +877,11 @@ export const messengerContext = (
                 await close()
               }
             },
-            { unbounded: options.listen === true, ...(announces === undefined ? {} : { announces }) },
+            {
+              unbounded: options.listen === true,
+              ...(announces === undefined ? {} : { announces }),
+              ...(keepsFailure ? { keepsFailure } : {}),
+            },
           ),
         false,
       ),
