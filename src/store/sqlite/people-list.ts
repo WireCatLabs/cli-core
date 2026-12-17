@@ -597,6 +597,12 @@ const KIND_RULES = "11"
 const RULES_KEY = "people.kind_rules"
 /** Past this many people to work out, one pass over everyone beats a lookup per person. */
 const WHOLE_PASS = 20_000
+/**
+ * People one read of the kind pass works out at most. The pass holds every fact of the people it reads at once: all
+ * 131,000 of a synthetic store in one read kept 340 MB of heap and lifted the process by 420 MB; 5,000 a read kept
+ * 53 MB and lifted it by 220 MB, in 11 s instead of 6 s (cli-testing `performance/store/serve-memory`).
+ */
+export const PASS_CHUNK = 5_000
 /** People one write keeps at most: storing a kind is one row each. */
 export const PERSONS_PER_WRITE = 500
 /**
@@ -745,8 +751,11 @@ const keepInParts = (database: CacheDatabase, worked: Worked[], holders: DomainH
  * On a store other processes write to all the time, a read of the whole pass is outdated before its first write. Then
  * each write works out and keeps a few people under the lock, which always gets through: a short hold each.
  */
+const staleCount = (database: CacheDatabase): number =>
+  Number(database.prepare("SELECT count(*) AS n FROM persons WHERE kind IS NULL").get()?.n)
+
 const keepUnderLock = (database: CacheDatabase): boolean => {
-  const most = Number(database.prepare("SELECT count(*) AS n FROM persons WHERE kind IS NULL").get()?.n)
+  const most = staleCount(database)
   for (let slice = 0; slice < most; slice++) {
     if (slice > 0) letWaitersIn()
     const more = writeBatch(database, () => {
@@ -784,12 +793,12 @@ const partsOf = (worked: readonly Worked[]): Worked[][] => {
 
 /**
  * Works out and keeps the kind, name order and counts of every person whose stored ones the triggers cleared.
- * The work reads the whole store and runs without the write lock; what it found is kept in short writes, so an import
- * that leaves tens of thousands of people to work out never holds the lock for seconds. A read that another process's
- * write outdates before anything is kept gives way to small slices worked out under the lock. Answers whether every
- * stored one is current.
+ * The work reads the whole store and runs without the write lock, `chunk` people per read; what it found is kept in
+ * short writes, so an import that leaves tens of thousands of people to work out never holds the lock for seconds. A
+ * read that another process's write outdates before anything is kept gives way to small slices worked out under the
+ * lock. Answers whether every stored one is current.
  */
-export const storeKinds = (database: CacheDatabase): boolean => {
+export const storeKinds = (database: CacheDatabase, { chunk = PASS_CHUNK }: { chunk?: number } = {}): boolean => {
   if (isQueryOnly(database)) return current(database)
   assertOutsideWrite(database)
   // A 1.0 build keeps the kinds of the people it sorts onto a bot, so nothing else would bring their bot here.
@@ -800,16 +809,19 @@ export const storeKinds = (database: CacheDatabase): boolean => {
   if (rulesOf(database) !== KIND_RULES) forgetKinds(database)
   const back = read(database, () => botsBack(database))
   if (back.length > 0) writeBatch(database, () => ruleBotsBack(database, back, Date.now()))
-  for (let attempt = 0; attempt < TRIES; attempt++) {
+  // A chunk kept whole takes its people out of the stale ones; the bound only stops a store that never settles.
+  const chunks = Math.ceil(staleCount(database) / chunk) + TRIES
+  for (let attempt = 0, round = 0; attempt < TRIES && round < chunks; round++) {
     const before = dataVersion(database)
     const found = read(database, () => {
-      const worked = workOut(database)
+      const worked = workOut(database, chunk)
       return worked === undefined ? undefined : { worked, holders: holdersOf(database) }
     })
     if (found === undefined) return true
     const { kept, all } = keepInParts(database, found.worked, found.holders, before)
-    if (all) return true
+    if (all) continue
     if (kept === 0) break
+    attempt++
   }
   return keepUnderLock(database)
 }
