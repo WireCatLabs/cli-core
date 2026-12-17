@@ -5,7 +5,7 @@ import { PassThrough } from "node:stream"
 import { pathToFileURL } from "node:url"
 import { CliError, type RenderFormat } from "@wirecat/cli-base"
 import { describe, expect, it } from "vitest"
-import { AGENTS, agentFor, installAgentSkill, screenFor } from "./setup-screen.js"
+import { AGENTS, agentFor, installAgentSkill, SETUP_AGENTS, screenFor } from "./setup-screen.js"
 
 const contextFor = (format: RenderFormat) => {
   const diagnostic: string[] = []
@@ -88,7 +88,8 @@ describe("agentFor", () => {
     output.on("data", (chunk: Buffer) => {
       shown += chunk.toString()
     })
-    await agentFor({ format: "pretty", stdin: input }, undefined, 2, { input, output, command: "tg" })
+    const agents = SETUP_AGENTS
+    await agentFor({ format: "pretty", stdin: input }, undefined, 2, { input, output, command: "tg", agents })
     expect(shown).toContain(
       "  A skill is the instructions your AI agent reads to use tg. codex, cursor and gemini share ~/.agents/skills,\n" +
         "  claude reads ~/.claude/skills, all writes both. hermes also adds ~/.agents/skills to Hermes's settings (all does not).\n",
@@ -96,9 +97,22 @@ describe("agentFor", () => {
     expect(shown).toContain("  Agent [codex/cursor/claude/gemini/hermes/all/none] (none): ")
   })
 
-  it("reads hermes at a terminal", async () => {
+  it("**offers hermes only to a CLI that asks for it**, with the hint to match", async () => {
     const { input, output } = terminal("hermes")
-    expect(await agentFor({ format: "pretty", stdin: input }, undefined, 0, { input, output })).toBe("hermes")
+    let shown = ""
+    output.on("data", (chunk: Buffer) => {
+      shown += chunk.toString()
+    })
+    const failure = await agentFor({ format: "pretty", stdin: input }, undefined, 0, { input, output }).catch(
+      (error: unknown) => error,
+    )
+    expect(failure).toBeInstanceOf(CliError)
+    expect(shown).toContain("claude reads ~/.claude/skills, and all writes both.\n")
+    expect(shown).toContain("Agent [codex/cursor/claude/gemini/all/none] (none): ")
+    const asked = terminal("hermes")
+    expect(
+      await agentFor({ format: "pretty", stdin: asked.input }, undefined, 0, { ...asked, agents: SETUP_AGENTS }),
+    ).toBe("hermes")
   })
 
   it("refuses an unknown agent and names the choices", async () => {

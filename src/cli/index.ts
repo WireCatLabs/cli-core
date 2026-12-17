@@ -811,6 +811,7 @@ export {
   agentFor,
   agentHint,
   installAgentSkill,
+  SETUP_AGENTS,
   screenFor,
 } from "./setup-screen.js"
 export {
