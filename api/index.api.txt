@@ -133,6 +133,11 @@ AgentRun · interface · settled?: (work: Promise<void>) => void;
 AgentRun · interface · background?: boolean;
 AgentRun · interface · started?: (runId: string | undefined) => void;
 AgentRun · interface · }
+AgentSkill · interface · export interface AgentSkill {
+AgentSkill · interface · written: string[];
+AgentSkill · interface · hermes?: HermesInstall;
+AgentSkill · interface · skipped?: string;
+AgentSkill · interface · }
 AnswerOutput · interface · export interface AnswerOutput {
 AnswerOutput · interface · renderer: Renderer;
 AnswerOutput · interface · format: RenderFormat;
@@ -2460,6 +2465,7 @@ RunsLong · interface · option?: `--${string}`;
 RunsLong · interface · limitMs?: number;
 RunsLong · interface · }
 SCHEDULE_SETTINGS · const · export declare const SCHEDULE_SETTINGS: readonly DeclaredSetting[];
+SETUP_AGENTS · const · export declare const SETUP_AGENTS: readonly ["none", "codex", "cursor", "claude", "gemini", "hermes", "all"];
 SavedRunSettings · interface · export interface SavedRunSettings {
 SavedRunSettings · interface · record?: boolean | undefined;
 SavedRunSettings · interface · keepRunsForDays?: number | undefined;
@@ -2839,6 +2845,7 @@ Setup · interface · readonly app: AppIdentity;
 Setup · interface · readonly document: SetupDocument;
 Setup · interface · readonly definition: SetupDefinition;
 Setup · interface · }
+SetupAgent · type · export type SetupAgent = (typeof SETUP_AGENTS)[number];
 SetupAsset · interface · export interface Asset {
 SetupAsset · interface · file: string;
 SetupAsset · interface · width?: number;
@@ -3170,6 +3177,7 @@ agentFor · const · stdin: NodeJS.ReadableStream & {
 agentFor · const · isTTY?: boolean;
 agentFor · const · };
 agentFor · const · }, given: Agent | undefined, pad: number, prompt?: Pick<SecretInput, "input" | "output" | "signal">) => Promise<Agent>;
+agentHint · const · export declare const agentHint: (command: string, agents?: readonly SetupAgent[]) => readonly string[];
 agentOf · const · export declare const agentOf: (env: NodeJS.ProcessEnv) => RunAgent | undefined;
 allHitItems · const · export declare const allHitItems: (found: Pick<SearchAllFound, "items" | "also">) => HitItem[];
 answerEntity · const · export declare const answerEntity: (command: Command, name: string, schema: v.GenericSchema, options?: {
@@ -3961,6 +3969,15 @@ appUpdate · const · runUpdate: (argv: string[], environment?: UpdateEnvironmen
 appUpdate · const · updateNotice: (argv: readonly string[], { tty, environment, env }?: NoticeOptions) => Promise<string | undefined>;
 appUpdate · const · };
 asFirstWord · const · export declare const asFirstWord: (profile: string) => string;
+askSetupAgent · const · export declare const askSetupAgent: <A extends SetupAgent = Agent>(context: {
+askSetupAgent · const · format: RenderFormat;
+askSetupAgent · const · stdin: NodeJS.ReadableStream & {
+askSetupAgent · const · isTTY?: boolean;
+askSetupAgent · const · };
+askSetupAgent · const · }, given: A | undefined, pad: number, prompt?: Pick<SecretInput, "input" | "output" | "signal"> & {
+askSetupAgent · const · command?: string;
+askSetupAgent · const · agents?: readonly A[];
+askSetupAgent · const · }) => Promise<A>;
 atTerminal · const · export declare const atTerminal: (input: NodeJS.ReadableStream & {
 atTerminal · const · isTTY?: boolean;
 atTerminal · const · }) => boolean;
@@ -4501,6 +4518,10 @@ indexAfterSync · const · budgetMs?: number;
 indexAfterSync · const · signal?: AbortSignal;
 indexAfterSync · const · }) => Promise<SearchUpkeep>;
 inputPolicy · const · export declare const inputPolicy: (input: NodeJS.ReadableStream) => InputPolicy;
+installAgentSkill · const · export declare const installAgentSkill: (app: SkillApp, skill: URL, agent: SetupAgent, { env, run }: {
+installAgentSkill · const · env: Readonly<Record<string, string | undefined>>;
+installAgentSkill · const · run?: RunProgram;
+installAgentSkill · const · }) => AgentSkill;
 isBody · const · export declare const isBody: (value: unknown) => value is Body;
 isFolderProvider · const · export declare const isFolderProvider: (provider: string) => boolean;
 isStoreChange · const · export declare const isStoreChange: (command: Command) => boolean;

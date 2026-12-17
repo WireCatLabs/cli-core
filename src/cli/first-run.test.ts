@@ -13,17 +13,24 @@ const place = () => {
 
 const run = (env: NodeJS.ProcessEnv, answers: string[], extra: Partial<FirstRun> = {}) => {
   const said: string[] = []
+  const prompts: string[] = []
   const installs: string[][] = []
   const done = askSetupQuestions({
     command: "tg",
     env,
-    io: { ask: async () => answers.shift() ?? "", say: (text) => said.push(text) },
+    io: {
+      ask: async (prompt) => {
+        prompts.push(prompt)
+        return answers.shift() ?? ""
+      },
+      say: (text) => said.push(text),
+    },
     installed: (command) => command === "max",
     installer: "npm",
     install: (argv) => installs.push(argv) > 0,
     ...extra,
   })
-  return { done, said, installs }
+  return { done, said, prompts, installs }
 }
 
 const stemmers = async (env: NodeJS.ProcessEnv) => {
@@ -103,8 +110,20 @@ describe("the questions every WireCat tool shares", () => {
     const env = place()
     const asked = run(env, ["7", "2", "", ""])
     await asked.done
-    expect(asked.said).toContain("Choose numbers from 1 to 3, separated by commas.")
+    expect(asked.said).toContain("Choose numbers from 1 to 3, separated by commas or spaces.")
     expect(await stemmers(env)).toEqual({ cyrillic: "none", latin: "english" })
+  })
+
+  it("**says how to pick several languages**, and takes them by commas or spaces", async () => {
+    const env = place()
+    const asked = run(env, ["1 2", "", ""])
+    await asked.done
+    expect(asked.said).toContain(
+      "Pick one or more: numbers separated by commas or spaces, as in 1,2. Enter keeps the ticked ones.",
+    )
+    expect(asked.prompts[0]).toBe("Numbers (2,3): ")
+    expect(asked.prompts[1]).toBe("Numbers to install, separated by commas or spaces (none): ")
+    expect(await stemmers(env)).toEqual({ cyrillic: "russian", latin: "english" })
   })
 
   it("**changes a store in use only after the owner agrees to rebuild its word forms**", async () => {
