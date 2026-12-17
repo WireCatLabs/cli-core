@@ -26,9 +26,10 @@ import { pathToFileURL } from "node:url"
  * loaded in its own process, `--no-rerank` and cli-base 3.8.2. 2026-12-17: 12.213 MB with serve's wait for a
  * locked keyring, its end with no session bus and one failed run per wait, then 12.216 MB with setup's agent hint,
  * `askSetupAgent` and `installAgentSkill` (Hermes through cli-base's own installer), then 12.217 MB with the later
- * lane's titles read once a search.
+ * lane's titles read once a search, then 12.226 MB with a document dated by its own lines in a `date:` window and a
+ * hit's `text_length`.
  */
-export const ENTRY_BYTES = { index: 12_218_000, start: 200_000 }
+export const ENTRY_BYTES = { index: 12_227_000, start: 200_000 }
 
 const HOOK = (bundle: string) => `import { registerHooks } from "node:module"
 let bytes = 0
