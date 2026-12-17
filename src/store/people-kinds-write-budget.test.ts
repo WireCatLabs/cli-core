@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, expect, it } from "vitest"
 import { openCache } from "./open.js"
-import { PERSONS_PER_WRITE } from "./sqlite/people-list.js"
+import { PERSONS_PER_WRITE, storeKinds } from "./sqlite/people-list.js"
 import { type WriteSeen, watchWrites } from "./sqlite/transaction.js"
 import { openStore } from "./store.js"
 
@@ -140,6 +140,32 @@ it("keeps every kind when another process writes after each write of the pass", 
   expect(database.prepare("SELECT count(*) AS n FROM persons WHERE kind IS NULL").get()?.n).toBe(0)
   expect(writes.some((write) => write.caller.startsWith("keepUnderLock"))).toBe(true)
 })
+
+it("works out no more than a chunk of people per read, and keeps every kind", async () => {
+  const CHUNK = 400
+  const { store, database } = await storeWithPeople(CHUNK * 3 + 50)
+  await store.people.list({ limit: 1, kind: "all" })
+  const stale = Number(database.prepare("UPDATE persons SET kind = NULL").run().changes)
+  const read: number[] = []
+  const prepare = database.prepare.bind(database)
+  database.prepare = (sql) => {
+    const statement = prepare(sql)
+    if (!/FROM persons p WHERE kind IS NULL/.test(sql)) return statement
+    return { ...statement, all: (...parameters) => tap(statement.all(...parameters)) }
+  }
+  const tap = <T extends unknown[]>(rows: T): T => {
+    read.push(rows.length)
+    return rows
+  }
+  try {
+    expect(storeKinds(database, { chunk: CHUNK })).toBe(true)
+  } finally {
+    database.prepare = prepare
+  }
+  expect(Math.max(...read)).toBe(CHUNK)
+  expect(read.reduce((sum, n) => sum + n, 0)).toBe(stale)
+  expect(database.prepare("SELECT count(*) AS n FROM persons WHERE kind IS NULL").get()?.n).toBe(0)
+}, 60_000)
 
 // What share of the pass holds the lock depends on the machine, so this runs only with WRITE_BUDGET_TIME=1.
 it.runIf(process.env.WRITE_BUDGET_TIME === "1")(
