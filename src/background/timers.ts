@@ -4,7 +4,7 @@ import { CliError, writeSecurely } from "@wirecat/cli-base"
 import { type AppIdentity, storeKeyOf } from "../ports/app.js"
 import type { Schedule } from "./schedules.js"
 import type { ServerSystem } from "./system.js"
-import { alertOnFailure } from "./units.js"
+import { alertOnFailure, systemdQuote } from "./units.js"
 import { describeWhen, localStamp, onCalendar, type Slot, slotsOf, WEEKDAYS, type When, WINDOWS_DAYS } from "./when.js"
 
 /** How one operating system starts `argv` at the schedule's times. Every timer runs the same thing: `<cli> schedule exec <file>`. */
@@ -14,16 +14,18 @@ export interface Timer {
   /** Where the timer lives, for the owner to look at. */
   where: (name: string) => string
   /**
-   * The words the installed timer starts, or `undefined` when none is installed. Absent where reading it costs a
-   * program start (Task Scheduler): it is asked on every command.
+   * The words the installed timer starts and whether it sets PATH, or `undefined` when none is installed. Absent where
+   * reading it costs a program start (Task Scheduler): it is asked on every command.
    */
-  installed?: (name: string) => string[] | undefined
-  /** Makes the installed timer start `argv`, keeping its times, and keeping it stopped when the owner stopped it. */
-  repoint?: (name: string, argv: string[]) => Promise<void>
+  installed?: (name: string) => { argv: string[]; path: boolean } | undefined
+  /**
+   * Makes the installed timer start `argv` with the schedule's PATH, keeping its times and any PATH it already sets,
+   * and keeping it stopped when the owner stopped it.
+   */
+  repoint?: (schedule: Schedule, argv: string[]) => Promise<void>
 }
 
-const systemdQuote = (value: string) =>
-  `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("%", "%%").replaceAll("$", "$$$$")}"`
+const execStart = (argv: string[]) => `ExecStart=${argv.map((word) => systemdQuote(word, { command: true })).join(" ")}`
 
 const systemdWords = (line: string) =>
   [...line.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(([, word = ""]) =>
@@ -33,6 +35,29 @@ const systemdWords = (line: string) =>
 const xml = (value: string) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
 
 const unxml = (value: string) => value.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&")
+
+/**
+ * The program a timer starts may be an installer's link (npm's under mise or nvm) whose `#!/usr/bin/env node` finds Node
+ * on PATH, and neither systemd nor launchd gives a timer the owner's PATH: the run failed with 127 before any of the
+ * CLI's code ran. The schedule saved the owner's PATH, in stable links, when it was made.
+ */
+const searchPath = (schedule: Schedule): string | undefined => schedule.environment.PATH || undefined
+
+const systemdPath = (schedule: Schedule) => {
+  const path = searchPath(schedule)
+  return path ? [`Environment=${systemdQuote(`PATH=${path}`)}`] : []
+}
+
+const SYSTEMD_PATH = /^Environment="PATH=/m
+
+const launchdPath = (schedule: Schedule) => {
+  const path = searchPath(schedule)
+  return path
+    ? ["  <key>EnvironmentVariables</key>", "  <dict>", `    <key>PATH</key><string>${xml(path)}</string>`, "  </dict>"]
+    : []
+}
+
+const LAUNCHD_PATH = /<key>EnvironmentVariables<\/key>\s*<dict>[\s\S]*?<key>PATH<\/key>/
 
 const readText = (path: string) => {
   try {
@@ -69,7 +94,8 @@ export const systemdTimer = (app: AppIdentity, system: ServerSystem, env: NodeJS
           "",
           "[Service]",
           "Type=oneshot",
-          `ExecStart=${argv.map(systemdQuote).join(" ")}`,
+          execStart(argv),
+          ...systemdPath(schedule),
           "",
         ].join("\n"),
         0o644,
@@ -103,16 +129,18 @@ export const systemdTimer = (app: AppIdentity, system: ServerSystem, env: NodeJS
       await checked(system, env, ["systemctl", "--user", "daemon-reload"])
     },
     installed: (name) => {
-      const line = EXEC_START.exec(readText(join(folder, `${unit(name)}.service`)) ?? "")?.[0]
-      return line === undefined ? undefined : systemdWords(line)
+      const text = readText(join(folder, `${unit(name)}.service`)) ?? ""
+      const line = EXEC_START.exec(text)?.[0]
+      return line === undefined ? undefined : { argv: systemdWords(line), path: SYSTEMD_PATH.test(text) }
     },
-    repoint: async (name, argv) => {
-      const path = join(folder, `${unit(name)}.service`)
+    repoint: async (schedule, argv) => {
+      const path = join(folder, `${unit(schedule.name)}.service`)
       const text = readText(path)
       if (text === undefined || !EXEC_START.test(text)) return
+      const program = [execStart(argv), ...(SYSTEMD_PATH.test(text) ? [] : systemdPath(schedule))].join("\n")
       writeSecurely(
         path,
-        text.replace(EXEC_START, () => `ExecStart=${argv.map(systemdQuote).join(" ")}`),
+        text.replace(EXEC_START, () => program),
         0o644,
       )
       // No enable or start: a timer the owner stopped stays stopped.
@@ -168,6 +196,7 @@ export const launchdTimer = (app: AppIdentity, system: ServerSystem, env: NodeJS
           "  <array>",
           ...argv.map((word) => `    <string>${xml(word)}</string>`),
           "  </array>",
+          ...launchdPath(schedule),
           ...calendar(schedule.when),
           "</dict>",
           "</plist>",
@@ -182,20 +211,33 @@ export const launchdTimer = (app: AppIdentity, system: ServerSystem, env: NodeJS
       rmSync(plist(name), { force: true })
     },
     installed: (name) => {
-      const block = PROGRAM_ARGUMENTS.exec(readText(plist(name)) ?? "")?.[2]
+      const text = readText(plist(name)) ?? ""
+      const block = PROGRAM_ARGUMENTS.exec(text)?.[2]
       return block === undefined
         ? undefined
-        : [...block.matchAll(/<string>([\s\S]*?)<\/string>/g)].map(([, word = ""]) => unxml(word))
+        : {
+            argv: [...block.matchAll(/<string>([\s\S]*?)<\/string>/g)].map(([, word = ""]) => unxml(word)),
+            path: LAUNCHD_PATH.test(text),
+          }
     },
-    repoint: async (name, argv) => {
+    repoint: async (schedule, argv) => {
+      const { name } = schedule
       const text = readText(plist(name))
       if (text === undefined || !PROGRAM_ARGUMENTS.test(text)) return
       const words = argv.map((word) => `\n    <string>${xml(word)}</string>`).join("")
+      const path = LAUNCHD_PATH.test(text)
+        ? ""
+        : launchdPath(schedule)
+            .map((line) => `\n${line}`)
+            .join("")
       // launchd reads a plist when it loads it; one the owner unloaded stays unloaded.
       const loaded = await checked(system, env, ["launchctl", "bootout", `${domain}/${label(name)}`], true)
       writeSecurely(
         plist(name),
-        text.replace(PROGRAM_ARGUMENTS, (_, open: string, _old: string, close: string) => `${open}${words}${close}`),
+        text.replace(
+          PROGRAM_ARGUMENTS,
+          (_, open: string, _old: string, close: string) => `${open}${words}${close}${path}`,
+        ),
         0o644,
       )
       if (loaded.code === 0) await checked(system, env, ["launchctl", "bootstrap", domain, plist(name)])

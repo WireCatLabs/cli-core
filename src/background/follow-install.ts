@@ -11,9 +11,11 @@ export interface Repointed {
   /** A schedule's name, or a serve unit's file name. */
   name: string
   kind?: "serve"
-  /** The program words the timer started, which no longer exist. */
+  /** The program words the timer started: gone, or kept when only PATH was added. */
   from: string[]
   to: string[]
+  /** Only PATH was added: the program exists, but it is a link that finds Node on PATH and the timer set none. */
+  pathOnly?: true
 }
 
 const real = (path: string) => {
@@ -29,9 +31,10 @@ const real = (path: string) => {
  * script by absolute path; a move to another installer (nvm's npm to pnpm, say) deletes that script, and the timer
  * then fails before any of the CLI's code runs, so it cannot record the failure or mend itself.
  *
- * Any command runs this, so it changes only the program words: the file and the seal the timer passes stay, so a
- * schedule file edited since it was saved still does not run. It touches only a timer that exists and is broken, and
- * only from a global install: a checkout or `npx` would point it at a folder that goes away.
+ * Any command runs this, so it changes only the program words and PATH: the file and the seal the timer passes stay, so
+ * a schedule file edited since it was saved still does not run. It touches only a timer that exists and is broken, and
+ * only from a global install: a checkout or `npx` would point it at a folder that goes away. A timer written before
+ * timers carried PATH, starting an installer's link, is broken too: the link finds Node on PATH, which the timer lacks.
  */
 export const followInstall = async (
   app: AppIdentity,
@@ -46,13 +49,17 @@ export const followInstall = async (
   const done: Repointed[] = []
   for (const schedule of listSchedules(state)) {
     if (schedule.paused) continue
-    const argv = installed(schedule.name)
+    const timer = installed(schedule.name)
+    const argv = timer?.argv
     const at = argv?.indexOf("exec") ?? -1
     if (!argv || at < 1 || argv[at - 1] !== "schedule" || argv[at + 1] !== scheduleFile(state, schedule.name)) continue
     const from = argv.slice(0, at - 1)
-    if (from.length === 0 || from.every((word) => existsSync(word))) continue
-    await repoint(schedule.name, [...system.entry, ...argv.slice(at - 1)])
-    done.push({ name: schedule.name, from, to: system.entry })
+    if (from.length === 0) continue
+    const gone = !from.every((word) => existsSync(word))
+    if (!gone && (from.length > 1 || timer?.path || !schedule.environment.PATH)) continue
+    const to = gone ? system.entry : from
+    await repoint(schedule, [...to, ...argv.slice(at - 1)])
+    done.push({ name: schedule.name, from, to, ...(gone ? {} : { pathOnly: true as const }) })
   }
   return done
 }
@@ -158,9 +165,10 @@ export const followInstallNotice = async (
     ]
     return moved.length
       ? moved
-          .map(
-            ({ name, kind, from, to }) =>
-              `${app.command}: ${kind === "serve" ? "serve unit" : "schedule"} ${name} started ${from.join(" ")}, which is gone; it now starts ${to.join(" ")}`,
+          .map(({ name, kind, from, to, pathOnly }) =>
+            pathOnly
+              ? `${app.command}: schedule ${name} starts ${from.join(" ")}, which finds Node on PATH; its timer now sets PATH`
+              : `${app.command}: ${kind === "serve" ? "serve unit" : "schedule"} ${name} started ${from.join(" ")}, which is gone; it now starts ${to.join(" ")}`,
           )
           .join("\n")
       : undefined
