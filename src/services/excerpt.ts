@@ -284,12 +284,13 @@ export const datedLinesOf = (text: string, window: DayWindow): { lines: string[]
 }
 
 /**
- * The lines of a long record dated inside `window`, in their order: those holding more of the query's words first
- * when not all fit, and how many more are dated inside it. `undefined` when the record is short or no line is dated
- * inside, so the usual excerpt stands. `periodWords`, the question's words that named the period: `undefined` unless a
- * dated line holds another word of the query, so dated lines that hold none do not hide the passage the search
- * matched. Once one does, every dated line stands: a list question needs each row of the period, also one worded unlike
- * the question (1 of a Sheet's 2 rows of the quarter showed on the Drive bench, 2026-12-17).
+ * The lines of a long record dated inside `window`, up to `DATED_EXCERPT_CHARS`: those holding more of the query's
+ * words first, then the rest in the record's order, and how many more are dated inside it when not all fit.
+ * `undefined` when the record is short or no line is dated inside, so the usual excerpt stands. `periodWords`, the
+ * question's words that named the period: `undefined` unless a dated line holds another word of the query, so dated
+ * lines that hold none do not hide the passage the search matched. Once one does, every dated line stands: a list
+ * question needs each row of the period, also one worded unlike the question (1 of a Sheet's 2 rows of the quarter
+ * showed on the Drive bench, 2026-12-17).
  */
 export const datedExcerpt = (
   text: string,
@@ -306,10 +307,11 @@ export const datedExcerpt = (
   // ("August" in a minutes' dated heading) is an asked word here.
   const naming = contentStems(periodWords?.join(" ") ?? "")
   const worded = new Set([...wanted].filter((stem) => /\p{L}/u.test(stem) && !naming.has(stem)))
-  if (periodWords && !inside.some((at) => stemsIn(lines[at] ?? "", worded).size > 0)) return undefined
-  const byWords = [...inside].sort(
-    (a, b) => stemsIn(lines[b] ?? "", worded).size - stemsIn(lines[a] ?? "", worded).size,
-  )
+  const asked = new Map(inside.map((at) => [at, stemsIn(lines[at] ?? "", worded).size]))
+  if (periodWords && ![...asked.values()].some((count) => count > 0)) return undefined
+  // More asked words first, then the record's order: also the order they are shown in, so the row a question names
+  // leads and the period's other rows follow it.
+  const byWords = [...inside].sort((a, b) => (asked.get(b) ?? 0) - (asked.get(a) ?? 0) || a - b)
   const chosen: number[] = []
   let size = 0
   for (const at of byWords) {
@@ -322,7 +324,6 @@ export const datedExcerpt = (
     chosen.push(at)
     size += line.length + 3
   }
-  chosen.sort((a, b) => a - b)
   const shown = chosen
     .map((at, index) => {
       const whole = lines[at] ?? ""
