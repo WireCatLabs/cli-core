@@ -43,6 +43,7 @@ import {
   withMeetingDocuments,
 } from "./search-all-meetings.js"
 import { newerFirst } from "./search-all-newer.js"
+import { noteLaneItem } from "./search-all-notes.js"
 import { eventBelow, OWN_HITS, ownLane, pageOf, withDirections, withOwnSlots } from "./search-all-page.js"
 import { type HeldPeriods, heldPeriodsOf, type PeriodRead, periodRead } from "./search-all-periods.js"
 import {
@@ -169,6 +170,10 @@ export interface SearchAllRecordItem {
   sourceRecord?: BusinessSource
   /** A document's: the meeting it is the transcript, recording or notes of (`meeting:<account>/<meeting>`). */
   meeting?: string
+  /** A note's or a document's whole text in characters, when `text` is only a part of it. */
+  textLength?: number
+  /** A note's or a document's lines dated inside the query's `date:` or its words' period: it ranks as inside. */
+  datedInside?: number
   /**
    * Unless `later` is false or the search is `quick`, on one of the page's first 20 hits: records written after it
    * that may change or answer what it says.
@@ -713,24 +718,12 @@ export const searchAll = async (
             ...(discover ? { discover: true } : {}),
             ...(request.timezone === undefined ? {} : { timezone: request.timezone }),
             ...(request.env === undefined ? {} : { env: request.env }),
+            ...(period ? { period: { from: period.from, to: period.to } } : {}),
           })
           hasMore ||= found.hasMore
           notes = quickly(found.by, found.meaning_skipped)
           for (const hit of found.items) if (hit.meaning_score !== undefined) cosines.set(hit.ref, hit.meaning_score)
-          lists.push(
-            found.items.map((hit) => ({
-              kind: hit.kind ?? "note",
-              ref: hit.ref,
-              provider: hit.provider ?? "notes",
-              account: hit.account ?? hit.folder_id ?? INTERNAL_NOTES,
-              ...(hit.url ? { url: hit.url } : {}),
-              title: hit.title,
-              timestamp: hit.updated_at,
-              text: hit.excerpt,
-              ...(hit.author === undefined ? {} : { from: { name: hit.author, ref: null } }),
-              foundBy: hit.found_by,
-            })),
-          )
+          lists.push(found.items.map(noteLaneItem))
           const read = chosen ?? [
             ...[
               INTERNAL_NOTES,

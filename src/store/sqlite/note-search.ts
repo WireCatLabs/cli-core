@@ -1,5 +1,6 @@
 import { CliError } from "@wirecat/cli-base"
 import { tagOf } from "../../domain/tags.js"
+import { type DayWindow, holdsDayInside, yearMarks } from "../../search/content-dates.js"
 import { fuseRanked } from "../../search/fusion.js"
 import {
   type Automaton,
@@ -126,6 +127,11 @@ export interface Corpus {
   inAccounts?: (ids: string) => Fragment
   /** The tagged rows; a document is also labelled through its folder or a subfolder of it. */
   tagged?: (tag: string) => Fragment
+  /**
+   * The table whose rows' own lines date them too (`content-dates.ts`): a bounded `date:` keeps a row whose last change
+   * is outside it when a line inside it is dated within. An event is dated by its start alone.
+   */
+  datedLines?: "documents" | "notes"
 }
 
 const CORPORA: Corpus[] = [
@@ -138,6 +144,7 @@ const CORPORA: Corpus[] = [
     },
     words: "document_words",
     stems: "document_stems",
+    datedLines: "documents",
     // A folder (a Drive folder, a Notion workspace or database) is a catalog entry, not a document to open.
     live: "n.kind <> 'folder' AND coalesce(json_extract(n.metadata, '$.catalog.active'), 1)=1",
     inAccounts: (ids) => bound("n.folder_id IN (SELECT CAST(value AS INTEGER) FROM json_each(?))", ids),
@@ -159,6 +166,7 @@ const CORPORA: Corpus[] = [
     view: "(SELECT id, NULL AS folder_id, NULL AS path, title, body AS text, NULL AS metadata, updated_at AS at, deleted_at FROM notes)",
     words: "note_words",
     stems: "note_stems",
+    datedLines: "notes",
     tagged: (tag) =>
       bound(
         "n.id IN (SELECT g.taggable_id FROM taggings g JOIN resolved_tags t ON t.id=g.tag_id WHERE t.name = ? AND g.taggable_type = 'note')",
@@ -266,6 +274,49 @@ export const matchingNoteRefs = (
   return { refs: rows.slice(0, query.limit).map(({ type, id }) => `${type}:${id}`), hasMore: rows.length > query.limit }
 }
 
+/**
+ * The rows dated inside the window by a line of their own, by id. SQL picks the rows holding a year of the window as
+ * text, then their dates are read: 0.2–0.35 s for a quarter or a year on the owner's 1,534 documents (20.7 M
+ * characters, read-only, 2026-12-17). One search asks it several times over, so the answer is kept until the table
+ * changes.
+ */
+const datedRowIds = (
+  database: CacheDatabase,
+  corpus: Corpus,
+  table: "documents" | "notes",
+  window: DayWindow,
+  check: () => void,
+): number[] => {
+  // Never a column after the body: reading `updated_at` would walk every body's overflow pages.
+  const stamp = database
+    .prepare(
+      `SELECT count(*) AS c, max(id) AS i, (SELECT data_version FROM pragma_data_version) AS v, total_changes() AS t FROM ${table}`,
+    )
+    .get()
+  const key = `${corpus.type} ${window.from} ${window.to} ${stamp?.c} ${stamp?.i} ${stamp?.v} ${stamp?.t}`
+  const kept = datedCache.get(database)
+  const known = kept?.get(key)
+  if (known) return known
+  const marks = yearMarks(window)
+  const rows = database
+    .prepare(
+      `SELECT n.id, n.text FROM ${corpus.view} n WHERE n.deleted_at IS NULL AND (${marks.map(() => "instr(n.text, ?) > 0").join(" OR ")})`,
+    )
+    .all(...marks)
+  const ids = rows.flatMap((row) => {
+    check()
+    return holdsDayInside(String(row.text ?? ""), window) ? [Number(row.id)] : []
+  })
+  // A few windows a process: the last search's, and the period page's own.
+  const cache = kept ?? new Map<string, number[]>()
+  if (cache.size >= 8) cache.clear()
+  cache.set(key, ids)
+  datedCache.set(database, cache)
+  return ids
+}
+
+const datedCache = new WeakMap<CacheDatabase, Map<string, number[]>>()
+
 export const searchCorpus = (context: StoreContext, query: CorpusQuery, corpus: Corpus): CorpusRow[] => {
   const { database } = context
   const wordMatch = (match: string): Fragment => ({
@@ -294,7 +345,7 @@ export const searchCorpus = (context: StoreContext, query: CorpusQuery, corpus: 
       .all()
       .map((row) => ({ id: Number(row.id), title: normalize(String(row.title)) })))
 
-  const leaf = (node: ResolvedPredicate): Fragment => {
+  const leaf = (node: ResolvedPredicate, negated: boolean): Fragment => {
     const { field, operator, value } = node
     if (!corpus.fields.includes(field))
       searchError(
@@ -395,25 +446,40 @@ export const searchCorpus = (context: StoreContext, query: CorpusQuery, corpus: 
     if (field === "date") {
       const range = node.resolution?.date
       if (!range) searchError("query.invalid-ast", node.span)
-      return combine(
+      const own = combine(
         [
           ...(range.lower === undefined ? [] : [bound(`n.at ${range.lower_inclusive ? ">=" : ">"} ?`, range.lower)]),
           ...(range.upper === undefined ? [] : [bound(`n.at ${range.upper_inclusive ? "<=" : "<"} ?`, range.upper)]),
         ],
         "AND",
       )
+      // A row edited after the window whose own lines are dated inside it: a Sheet of a quarter's payments, edited
+      // later. Never under a NOT, which reads the row's own date alone: `-date:[Q3]` must not drop that Sheet.
+      const window = node.resolution?.days
+      if (!window || !corpus.datedLines || negated || range.upper === undefined) return own
+      const ids = datedRowIds(database, corpus, corpus.datedLines, window, check)
+      if (!ids.length) return own
+      const later = bound(
+        `n.at ${range.upper_inclusive ? ">" : ">="} ? AND n.id IN (SELECT value FROM json_each(?))`,
+        range.upper,
+        JSON.stringify(ids),
+      )
+      return combine([own, later], "OR")
     }
     return bound([corpus.noun, corpus.nouns ?? `${corpus.noun}s`].includes(value.toLowerCase()) ? "1" : "0")
   }
 
-  const compile = (node: ResolvedNode): Fragment => {
+  const compile = (node: ResolvedNode, negated = false): Fragment => {
     if (node.kind === "predicate") {
-      const fragment = leaf(node)
+      const fragment = leaf(node, negated)
       const wrapped = { ...fragment, sql: `(${fragment.sql})` }
       fragments.set(node, wrapped)
       return wrapped
     }
-    const parts = node.clauses.map(({ occur, node }) => ({ occur, part: compile(node) }))
+    const parts = node.clauses.map(({ occur, node }) => ({
+      occur,
+      part: compile(node, negated !== (occur === "must_not")),
+    }))
     const must = parts.filter(({ occur }) => occur === "must").map(({ part }) => part)
     const should = parts.filter(({ occur }) => occur === "should").map(({ part }) => part)
     const not = parts

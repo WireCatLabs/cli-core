@@ -306,8 +306,10 @@ const PERIOD_BOOST = 0.015
  */
 export const insidePeriodFirst = (ordered: SearchAllItem[], period: Period | undefined): SearchAllItem[] => {
   if (!period) return ordered
-  const inside = ({ timestamp }: SearchAllItem) => {
-    const at = timestamp === null ? Number.NaN : Date.parse(timestamp)
+  // A document whose lines are dated inside the period (a Sheet's rows) is inside it, whenever it was last edited.
+  const inside = (item: SearchAllItem) => {
+    if (item.kind !== "meeting" && item.datedInside) return true
+    const at = item.timestamp === null ? Number.NaN : Date.parse(item.timestamp)
     return at >= period.from && at < period.to
   }
   return ordered
