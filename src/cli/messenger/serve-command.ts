@@ -23,7 +23,7 @@ import { storePath } from "../../store/path.js"
 import { sharedConfigPath } from "../../store/shared-config.js"
 import { emitQuietly, failureData, isExpiredSignIn, syncEvents } from "../../system-events/emit.js"
 import { environmentOf } from "../context.js"
-import { REMOTE_WRITE } from "../effects.js"
+import { REMOTE_WRITE, writesOnlyUnderOwnKey } from "../effects.js"
 import { itemOf, renderAnswer } from "../envelope.js"
 import type { Settings } from "../settings.js"
 import { recalledAccount } from "./accounts.js"
@@ -49,12 +49,14 @@ const CURRENT_EVERY_MS = 60_000
  * taken over. Started by a person, a service unit or `server start` — never by itself.
  */
 export const serveCommand = (messenger: Messenger): Command => {
-  const command = annotate(new Command("serve"), {
-    output: { entity: "serve_summary" },
-    effects: REMOTE_WRITE,
-    lifetime: "persistent",
-    examples: [`${messenger.app.command} personal serve`],
-  }).description("keep the local store current until stopped — what a systemd or launchd unit runs")
+  const command = writesOnlyUnderOwnKey(
+    annotate(new Command("serve"), {
+      output: { entity: "serve_summary" },
+      effects: REMOTE_WRITE,
+      lifetime: "persistent",
+      examples: [`${messenger.app.command} personal serve`],
+    }),
+  ).description("keep the local store current until stopped — what a systemd or launchd unit runs")
 
   command.action(async function (this: Command) {
     const relay =

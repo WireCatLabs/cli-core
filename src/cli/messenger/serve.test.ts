@@ -207,7 +207,12 @@ describe("serve with reply rules", () => {
       writeFileSync(join(config, "config.json"), JSON.stringify({ profiles: { default: { permissions } } }))
   }
 
-  const serving = async (env: NodeJS.ProcessEnv, own: Partial<Messenger> = {}, whileListening = () => {}) => {
+  const serving = async (
+    env: NodeJS.ProcessEnv,
+    own: Partial<Messenger> = {},
+    whileListening = () => {},
+    profile: string[] = [],
+  ) => {
     rememberAccount(app, "default", "500", env)
     const sent: { chatId: string; text: string }[] = []
     const now = new Date(Date.now() + 1000).toISOString()
@@ -240,8 +245,8 @@ describe("serve with reply rules", () => {
     const stop = new AbortController()
     let handled = 0
     const streams = captureStreams()
-    await run(
-      ["serve", "--json"],
+    const code = await run(
+      [...profile, "serve", "--json"],
       { app, commands: () => [serveCommand(messenger)] },
       {
         streams,
@@ -256,8 +261,8 @@ describe("serve with reply rules", () => {
       },
     )
     const answer = JSON.parse(streams.stdout[0] ?? "{}").item
-    v.parse(ENTITIES.serve_summary, answer)
-    return { sent, answer, stderr: streams.stderr }
+    if (code === 0) v.parse(ENTITIES.serve_summary, answer)
+    return { code, sent, answer, stderr: streams.stderr }
   }
 
   it("**answers only the allowed person, and the send journal names the rule**", async () => {
@@ -335,6 +340,60 @@ describe("serve with reply rules", () => {
 
     expect(sent).toEqual([])
     expect(answer.replies.skipped).toMatchObject({ [NOT_ALLOWED]: 1 })
+  })
+
+  // serve only listens and keeps what arrives on this computer; what it would send is judged as `replies.send`.
+  describe("with WireCat writes off (owner, 2026-12-17)", () => {
+    const writesOff = (env: NodeJS.ProcessEnv, setup: object, permissions: object) => {
+      rulesFor(env, permissions)
+      const shared = env.WIRECAT_CONFIG_DIR ?? ""
+      mkdirSync(shared, { recursive: true })
+      writeFileSync(join(shared, "config.json"), JSON.stringify({ setup }))
+    }
+
+    for (const [name, switches] of [
+      ["for every tool", { permissions: "readonly" }],
+      ["for this tool", { writes_off: ["chat"] }],
+    ] as const)
+      it(`**starts and keeps what arrives, and sends no reply**, ${name}`, async () => {
+        const { root, env } = setup()
+        const withConfig = { ...env, CHAT_CONFIG_DIR: join(root, "config"), WIRECAT_CONFIG_DIR: join(root, "shared") }
+        writesOff(withConfig, switches, { "replies.send": "allow" })
+
+        const { code, sent, answer, stderr } = await serving(withConfig, {}, () => {}, ["default"])
+
+        expect(stderr.join("\n")).not.toMatch(/permission/)
+        expect(code).toBe(0)
+        expect(answer.kept).toMatchObject({ message: 2 })
+        expect(sent).toEqual([])
+        expect(answer.replies.skipped).toMatchObject({ [NOT_ALLOWED]: 1 })
+      })
+
+    it("starts where the profile's own level for messages is readonly", async () => {
+      const { root, env } = setup()
+      const withConfig = { ...env, CHAT_CONFIG_DIR: join(root, "config"), WIRECAT_CONFIG_DIR: join(root, "shared") }
+      writesOff(withConfig, {}, { messages: "readonly" })
+
+      const { code, answer, stderr } = await serving(withConfig, {}, () => {}, ["default"])
+
+      expect(stderr.join("\n")).not.toMatch(/permission/)
+      expect(code).toBe(0)
+      expect(answer.kept).toMatchObject({ message: 2 })
+    })
+
+    it("still refuses serve where the profile denies messages", async () => {
+      const { root, env } = setup()
+      const withConfig = { ...env, CHAT_CONFIG_DIR: join(root, "config"), WIRECAT_CONFIG_DIR: join(root, "shared") }
+      writesOff(withConfig, { permissions: "readonly" }, { messages: "deny" })
+
+      const { code, stderr } = await serving(withConfig, {}, () => {}, ["default"])
+
+      expect(code).toBe(5)
+      expect(JSON.parse(stderr.at(-1) ?? "{}").error).toMatchObject({
+        code: "permission_error",
+        details: { permission: "messages" },
+      })
+    })
   })
 
   it("**sends an enabled rule's reply at the built-in level** (owner, 2026-11-14)", async () => {

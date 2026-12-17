@@ -443,6 +443,7 @@ export {
   storeChangeRefusal,
   writesFileOnlyWith,
   writesNewFileOnlyWith,
+  writesOnlyUnderOwnKey,
   writesOwnerFiles,
 } from "./effects.js"
 export { type CliEntry, type EntryContext, type EntryIo, openBrowser, startCli } from "./entry.js"
