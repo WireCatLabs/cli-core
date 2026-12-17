@@ -24,9 +24,10 @@ import { pathToFileURL } from "node:url"
  * 2026-12-14: 12.177 MB with `store compact`, serve's weekly compact and the `store_compact` setting, then 12.196 MB
  * with every search by meaning through the int8 index, then 12.203 MB with `search all`'s reranker on by default,
  * loaded in its own process, `--no-rerank` and cli-base 3.8.2. 2026-12-17: 12.213 MB with serve's wait for a
- * locked keyring, its end with no session bus and one failed run per wait.
+ * locked keyring, its end with no session bus and one failed run per wait, then 12.215 MB with the later lane's
+ * titles read once a search.
  */
-export const ENTRY_BYTES = { index: 12_214_000, start: 200_000 }
+export const ENTRY_BYTES = { index: 12_216_000, start: 200_000 }
 
 const HOOK = (bundle: string) => `import { registerHooks } from "node:module"
 let bytes = 0
