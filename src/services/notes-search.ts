@@ -1,5 +1,5 @@
 import { CliError, type KeyringStore } from "@wirecat/cli-base"
-import { dateRange, parseLucene, type QueryNode, timezoneOf } from "@wirecat/cli-base/query"
+import { parseLucene, type QueryNode, timezoneOf } from "@wirecat/cli-base/query"
 import { type Deadline, deadlineMargin } from "../background/budget.js"
 import { INTERNAL_NOTES, isImportedProvider } from "../domain/providers.js"
 import { normalizeTag } from "../domain/tags.js"
@@ -33,8 +33,9 @@ import type { AccountKey, EnrichmentSubject, MessageStore, StoredAccount } from 
 import { openPictureEmbedderFor } from "./document-pictures.js"
 import { documentSource, noteAuthor } from "./document-source.js"
 import { type EnrichOptions, type EnrichRun, enrichRecords } from "./enrichment.js"
-import { noteExcerpt, notePassage } from "./excerpt.js"
+import { datedExcerpt, datedLinesOf, noteExcerpt, notePassage, shownWhole } from "./excerpt.js"
 import { meaningModel, retireMovedVectors } from "./meaning-model.js"
+import { dateResolution, excerptWindow } from "./notes-dates.js"
 import { equalTitleFirst, plainQueryText, plainQueryWords, titleLane, withTitleHits } from "./notes-title-tier.js"
 import { PICTURE_FLOOR, plainWords } from "./pictures.js"
 import { groupLockOf, listContextOf } from "./search-kind.js"
@@ -82,19 +83,7 @@ const resolvedQuery = async (
     if (node.kind === "boolean")
       return { ...node, clauses: node.clauses.map(({ occur, node }) => ({ occur, node: resolve(node) })) }
     if (node.field !== "date") return node
-    return {
-      ...node,
-      resolution: {
-        date: dateRange(
-          node.value,
-          node.operator === "range" ? (node.upper ?? "*") : node.value,
-          node.operator === "range" ? node.lower_inclusive === true : true,
-          node.operator === "range" ? node.upper_inclusive === true : true,
-          zone,
-          node.span,
-        ),
-      },
-    }
+    return { ...node, resolution: dateResolution(node, zone) }
   }
   const stemmers = hasStems(ast.root) ? await store.searchIndex.stemmers() : undefined
   if (stemmers === null)
@@ -428,8 +417,12 @@ export interface FoundNote {
   updated_at: string
   /** Who wrote it, from its front matter's `author:`. */
   author?: string
-  /** The whole note when short; else the first line holding a query word, a short one with the lines after it. */
+  /** The whole note when short; else its lines dated in the period asked, or the line holding a query word. */
   excerpt: string
+  /** The whole text's length in characters, when the excerpt is only a part of it. */
+  text_length?: number
+  /** Lines dated inside the query's `date:` window or the period asked (a Sheet's rows), when any are. */
+  dated_inside?: number
   links: { to: Link["to"]; target_text: Link["targetText"]; kind: Link["kind"]; anchor: Link["anchor"] }[]
   /** Which halves of the search found it. */
   found_by: ("title" | "words" | "meaning")[]
@@ -494,6 +487,8 @@ export interface NotesQuery extends Pick<NotesSearchRequest, "timezone" | "timeL
   pictureLimit?: number
   /** An open picture embedder, for tests and callers that keep one; opened and closed here when absent. */
   pictureEmbedder?: PictureEmbedder
+  /** The period the words name, `[from, to)` ms: without a `date:`, a long note's excerpt shows its lines dated in it. */
+  period?: { from: number; to: number }
 }
 
 /** Where in the note's indexed text (title, then text) its best chunk by meaning stands. */
@@ -731,6 +726,7 @@ export const searchNotes = async (
     pictures: withPictures = false,
     pictureLimit = 5,
     pictureEmbedder,
+    period,
   }: NotesQuery = {},
 ): Promise<NotesFound> => {
   query = plainQuery(query)
@@ -851,6 +847,7 @@ export const searchNotes = async (
     [...titled.hits.map(({ ref }) => ref), ...(meaningRefs ?? [])],
     meaningComplete,
   )
+  const days = excerptWindow(narrowing, timezoneOf(timezone), period)
   const hits: FoundNote[] = []
   const counts = new Map<string, LinkedRecord>()
   const accounts = await store.accounts.storedAccounts()
@@ -862,6 +859,7 @@ export const searchNotes = async (
       kind,
       anchor,
     }))
+    const dated = days ? datedLinesOf(note.text, days).inside.length : 0
     hits.push({
       ref,
       source: note.source,
@@ -876,9 +874,13 @@ export const searchNotes = async (
       ),
       updated_at: at,
       ...noteAuthor(note),
-      excerpt: passage
-        ? notePassage(note, passage, words, { byWords: foundBy.includes("words") })
-        : noteExcerpt(note.text, words),
+      excerpt:
+        (days && datedExcerpt(note.text, days, words, { withWords: days.named })) ??
+        (passage
+          ? notePassage(note, passage, words, { byWords: foundBy.includes("words") })
+          : noteExcerpt(note.text, words)),
+      ...(shownWhole(note.text) ? {} : { text_length: Array.from(note.text).length }),
+      ...(dated ? { dated_inside: dated } : {}),
       links,
       found_by: foundBy,
       ...(cosines.has(ref) ? { meaning_score: cosines.get(ref) as number } : {}),

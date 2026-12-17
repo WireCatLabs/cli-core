@@ -119,6 +119,25 @@ describe("compactText", () => {
     expect(compactText(body, hit, { ...zone, textChars: 0 })).toContain(`Отменили, ${"я".repeat(210)}\n`)
   })
 
+  it("draws a single record under its row as one line: a hit's read command", () => {
+    const hit: RowShape = {
+      columns: [{ field: "ref" }],
+      text: ["excerpt"],
+      under: { field: "read", row: { columns: [{ field: "command" }], text: ["why"] } },
+    }
+    const body = list([
+      {
+        ref: "document:25",
+        excerpt: "Row 41: Date: 2026-07-01",
+        read: { command: "wcat show document:25", why: "the excerpt is 24 of 6,375 characters" },
+      },
+    ])
+    expect(compactText(body, hit, zone).split("\n")).toEqual([
+      "document:25 · Row 41: Date: 2026-07-01",
+      "  read: wcat show document:25 · the excerpt is 24 of 6,375 characters",
+    ])
+  })
+
   it("prints whole refs when the rows come from different chats", () => {
     const text = compactText(
       list([

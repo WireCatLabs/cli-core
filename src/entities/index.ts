@@ -568,6 +568,8 @@ const DECLARED = {
       "found_by",
       "links",
     ]).entries,
+    text_length: hit.entries.text_length,
+    dated_inside: hit.entries.dated_inside,
     untrusted,
   }),
   hit,

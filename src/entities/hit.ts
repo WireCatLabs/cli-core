@@ -115,6 +115,19 @@ export const hit = v.strictObject({
     "A business hit's record in the import that made it; absent for one the owner or an agent wrote.",
   ),
   meeting: about(v.optional(reference), "A document's: the meeting it is the transcript, recording or notes of."),
+  text_length: about(
+    v.optional(count),
+    "A note's or a document's whole text in characters, when the excerpt is only a part of it.",
+  ),
+  dated_inside: about(
+    v.optional(count),
+    "A note's or a document's lines (a Sheet's rows) dated inside the query's `date:` or the period its words name; " +
+      "the excerpt shows those lines.",
+  ),
+  read: about(
+    v.optional(v.strictObject({ command: text, why: text })),
+    "A note or a document whose excerpt is a part of it: the command that reads its whole text, and what is left.",
+  ),
   attachments: about(v.optional(v.array(hitFile)), "A message's files; absent when it has none."),
   later: about(
     v.optional(

@@ -480,6 +480,8 @@ export const allHitItem = (item: SearchAllItem): HitItem =>
               },
         attachments: item.attachments === undefined ? undefined : nonEmpty(item.attachments),
         meeting: item.meeting,
+        text_length: item.textLength,
+        dated_inside: item.datedInside,
         later: item.later,
         // The other side's name in `direction` is the chat's title, which they chose.
         untrusted:

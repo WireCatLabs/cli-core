@@ -1,5 +1,6 @@
 import type { DateRange, Occur, Predicate, QueryNode, Span } from "@wirecat/cli-base/query"
 import type { AccountKey } from "../../store/store.js"
+import type { DayWindow } from "../content-dates.js"
 import type { Stemmer } from "../stem.js"
 
 export type ResolvedPredicate = Predicate & {
@@ -10,6 +11,8 @@ export type ResolvedPredicate = Predicate & {
     sender?: { provider: string; id: string }
     outgoing?: boolean
     date?: DateRange
+    /** A bounded `date:` as local days, for a document's own dated lines; none when open or too long. */
+    days?: DayWindow
     source?: string
     /**
      * Where else a bare word may be found for a message that holds another query word in its own text: its chat's

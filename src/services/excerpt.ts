@@ -1,4 +1,5 @@
 import { withoutFrontMatter } from "../documents/front-matter.js"
+import { type DayWindow, linesInside } from "../search/content-dates.js"
 import { isFunctionWord } from "../search/question-plan.js"
 import { createStemmer, type Stemmer } from "../search/stem.js"
 import { noteIndexText } from "../store/index.js"
@@ -108,6 +109,9 @@ const noteLines = (text: string): { lines: string[]; flat: string } => {
   const lines = body.length ? body : all
   return { lines, flat: lines.join(" ").replace(SPACES, " ").trim() }
 }
+
+/** Whether a note hit's excerpt is the whole note, as `noteExcerpt` and `notePassage` keep a short one. */
+export const shownWhole = (text: string): boolean => noteLines(text).flat.length <= WHOLE_HIT_CHARS
 
 /** A note hit's excerpt: the whole note when short; else the line holding the query's words, with what follows it. */
 export const noteExcerpt = (text: string, query: string): string => {
@@ -263,6 +267,67 @@ export const notePassage = (
   const before = start > head && !inner.startsWith("…") ? "…" : ""
   const after = range.end < indexed.length && !inner.endsWith("…") ? "…" : ""
   return `${before}${inner}${after}`
+}
+
+/**
+ * A long record's lines dated inside the asked period, up to this many characters: a Sheet's rows of that quarter
+ * instead of its first rows (0 of 2 such rows showed in the Drive pilot, 2026-12-17). Under wcat's 1,200 per hit.
+ */
+export const DATED_EXCERPT_CHARS = 1000
+
+/** A record's lines, front matter left out, and the indexes of those with text that are dated inside `window`. */
+export const datedLinesOf = (text: string, window: DayWindow): { lines: string[]; inside: number[] } => {
+  const lines = withoutFrontMatter(text)
+    .split("\n")
+    .map((line) => line.replace(SPACES, " ").trim())
+  return { lines, inside: linesInside(lines, window).filter((at) => lines[at] !== "") }
+}
+
+/**
+ * The lines of a long record dated inside `window`, in their order: those holding more of the query's words first
+ * when not all fit, and how many more are dated inside it. `undefined` when the record is short or no line is dated
+ * inside, so the usual excerpt stands. `withWords`: only lines that hold a word of the query, for a period read from
+ * the question's words, where a dated line holding none of them would hide the passage the search matched.
+ */
+export const datedExcerpt = (
+  text: string,
+  window: DayWindow,
+  query: string,
+  { withWords = false }: { withWords?: boolean } = {},
+): string | undefined => {
+  if (noteLines(text).flat.length <= WHOLE_HIT_CHARS) return undefined
+  const wanted = contentStems(query)
+  const dated = datedLinesOf(text, window)
+  const { lines } = dated
+  // A number is no asked word here: the year that named the period stands in every line dated inside it.
+  const worded = new Set([...wanted].filter((stem) => /\p{L}/u.test(stem)))
+  const inside = withWords ? dated.inside.filter((at) => stemsIn(lines[at] ?? "", worded).size > 0) : dated.inside
+  if (!inside.length) return undefined
+  const byWords = [...inside].sort(
+    (a, b) => stemsIn(lines[b] ?? "", wanted).size - stemsIn(lines[a] ?? "", wanted).size,
+  )
+  const chosen: number[] = []
+  let size = 0
+  for (const at of byWords) {
+    const line = lines[at] ?? ""
+    if (size + line.length + 3 > DATED_EXCERPT_CHARS) {
+      if (chosen.length) continue
+      chosen.push(at)
+      break
+    }
+    chosen.push(at)
+    size += line.length + 3
+  }
+  chosen.sort((a, b) => a - b)
+  const shown = chosen
+    .map((at, index) => {
+      const line = (lines[at] ?? "").slice(0, DATED_EXCERPT_CHARS)
+      const previous = chosen[index - 1]
+      return index === 0 ? `${at > 0 ? "… " : ""}${line}` : `${previous === at - 1 ? "" : "… "}${line}`
+    })
+    .join(" ")
+  const left = inside.length - chosen.length
+  return left > 0 ? `${shown} …(+${left} more lines dated ${window.from}…${window.to})` : shown
 }
 
 /** A hit with its excerpt, taken from where the words were found; the text of that place is not passed on. */
