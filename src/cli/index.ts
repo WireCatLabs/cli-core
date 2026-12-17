@@ -443,6 +443,7 @@ export {
   storeChangeRefusal,
   writesFileOnlyWith,
   writesNewFileOnlyWith,
+  writesOnlyUnderOwnKey,
   writesOwnerFiles,
 } from "./effects.js"
 export { type CliEntry, type EntryContext, type EntryIo, openBrowser, startCli } from "./entry.js"
@@ -803,7 +804,18 @@ export {
   setupPermissionCeiling,
   setupWritesSwitches,
 } from "./setup-answers.js"
-export { AGENTS, type Agent, agentFor, screenFor } from "./setup-screen.js"
+export {
+  AGENTS,
+  type Agent,
+  type AgentSkill,
+  agentFor,
+  agentHint,
+  askSetupAgent,
+  installAgentSkill,
+  SETUP_AGENTS,
+  type SetupAgent,
+  screenFor,
+} from "./setup-screen.js"
 export {
   accountCommand,
   addMeetingBatchCommand,

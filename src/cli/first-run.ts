@@ -96,7 +96,7 @@ const choose = async (io: FirstRunIo, prompt: string, count: number, chosen: num
       .map(Number)
     if (numbers.every((number) => Number.isInteger(number) && number >= 1 && number <= count))
       return [...new Set(numbers)].sort((a, b) => a - b)
-    io.say(`Choose numbers from 1 to ${count}, separated by commas.`)
+    io.say(`Choose numbers from 1 to ${count}, separated by commas or spaces.`)
   }
   return chosen
 }
@@ -150,6 +150,7 @@ const askLanguages = async ({ command, env, io, contentLanguages }: FirstRun) =>
     LANGUAGES.forEach(({ name, label }, at) => {
       io.say(`  ${at + 1}. ${label}${ticked.includes(name) ? " ✓" : ""}`)
     })
+    io.say("Pick one or more: numbers separated by commas or spaces, as in 1,2. Enter keeps the ticked ones.")
     const chosen = await choose(io, `Numbers (${numbers.join(",")}): `, LANGUAGES.length, numbers)
     const next = stemmersOf(chosen.map((number) => (LANGUAGES[number - 1] as (typeof LANGUAGES)[number]).name))
     const before = saved ?? DEFAULT_STEMMERS
@@ -195,7 +196,7 @@ const askTools = async (run: FirstRun) => {
     io.say(`  ${at < 0 ? "✓ " : `${at + 1}.`} ${tool.command} — ${tool.does}`)
   }
   if (!missing.length) return
-  const chosen = await choose(io, "Numbers to install (none): ", missing.length, [])
+  const chosen = await choose(io, "Numbers to install, separated by commas or spaces (none): ", missing.length, [])
   const installer = run.installer ?? installerHere()
   for (const number of chosen) {
     const tool = missing[number - 1] as (typeof missing)[number]

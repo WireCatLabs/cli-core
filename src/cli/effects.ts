@@ -356,7 +356,21 @@ export const changesSource = (command: Command): boolean => {
   if (!effects || destroysNow(command)) return true
   if (changesAuthority(command) && !WITHIN_LIMITS.has(command)) return true
   if (OTHER_SERVICE.has(command)) return !PROCESSING.has(command)
-  return effects.remote === "write"
+  return effects.remote === "write" && !WRITES_UNDER_OWN_KEY.has(command)
+}
+
+const WRITES_UNDER_OWN_KEY = new WeakSet<Command>()
+
+/**
+ * Marks a command whose only changes of the source are sends judged one by one under a key of their own, when they
+ * happen: serve listens and keeps what arrives here, and an automatic reply is sent only while `replies.send` is
+ * `allow`. A `readonly` level, the owner's write switch included, lets it run and still stops each send (owner,
+ * 2026-12-17). Its effects still say it writes, so `deny` on its key and the read-only lock judge it as before.
+ * @experimental
+ */
+export const writesOnlyUnderOwnKey = <T extends Command>(command: T): T => {
+  WRITES_UNDER_OWN_KEY.add(command)
+  return command
 }
 
 /** `changesSource` by command path under `root`; an unknown path does. */
