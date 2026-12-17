@@ -5,7 +5,7 @@ import { PassThrough } from "node:stream"
 import { pathToFileURL } from "node:url"
 import { CliError, type RenderFormat } from "@wirecat/cli-base"
 import { describe, expect, it } from "vitest"
-import { AGENTS, agentFor, installAgentSkill, SETUP_AGENTS, screenFor } from "./setup-screen.js"
+import { AGENTS, agentFor, askSetupAgent, installAgentSkill, SETUP_AGENTS, screenFor } from "./setup-screen.js"
 
 const contextFor = (format: RenderFormat) => {
   const diagnostic: string[] = []
@@ -89,7 +89,7 @@ describe("agentFor", () => {
       shown += chunk.toString()
     })
     const agents = SETUP_AGENTS
-    await agentFor({ format: "pretty", stdin: input }, undefined, 2, { input, output, command: "tg", agents })
+    await askSetupAgent({ format: "pretty", stdin: input }, undefined, 2, { input, output, command: "tg", agents })
     expect(shown).toContain(
       "  A skill is the instructions your AI agent reads to use tg. codex, cursor and gemini share ~/.agents/skills,\n" +
         "  claude reads ~/.claude/skills, all writes both. hermes also adds ~/.agents/skills to Hermes's settings (all does not).\n",
@@ -111,7 +111,7 @@ describe("agentFor", () => {
     expect(shown).toContain("Agent [codex/cursor/claude/gemini/all/none] (none): ")
     const asked = terminal("hermes")
     expect(
-      await agentFor({ format: "pretty", stdin: asked.input }, undefined, 0, { ...asked, agents: SETUP_AGENTS }),
+      await askSetupAgent({ format: "pretty", stdin: asked.input }, undefined, 0, { ...asked, agents: SETUP_AGENTS }),
     ).toBe("hermes")
   })
 

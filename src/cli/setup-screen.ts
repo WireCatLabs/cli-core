@@ -14,14 +14,15 @@ import { inputPolicy } from "./input-policy.js"
 export const AGENTS = ["none", "codex", "cursor", "claude", "gemini", "all"] as const
 /** Every answer, for a CLI whose setup installs through `installAgentSkill`: pass it to `agentFor` and `--agent`. */
 export const SETUP_AGENTS = ["none", "codex", "cursor", "claude", "gemini", "hermes", "all"] as const
-export type Agent = (typeof SETUP_AGENTS)[number]
+export type Agent = (typeof AGENTS)[number]
+export type SetupAgent = (typeof SETUP_AGENTS)[number]
 
 /**
  * What the agent question means, said before it: the answer picks a folder, not one program, so one answer covers
  * every agent that reads that folder. `all` leaves Hermes out, as `skill install --for all` does: it changes Hermes's
  * own settings.
  */
-export const agentHint = (command: string, agents: readonly Agent[] = SETUP_AGENTS): readonly string[] => [
+export const agentHint = (command: string, agents: readonly SetupAgent[] = SETUP_AGENTS): readonly string[] => [
   `A skill is the instructions your AI agent reads to use ${command}. codex, cursor and gemini share ~/.agents/skills,`,
   agents.includes("hermes")
     ? "claude reads ~/.claude/skills, all writes both. hermes also adds ~/.agents/skills to Hermes's settings (all does not)."
@@ -44,7 +45,7 @@ export interface AgentSkill {
 export const installAgentSkill = (
   app: SkillApp,
   skill: URL,
-  agent: Agent,
+  agent: SetupAgent,
   { env, run }: { env: Readonly<Record<string, string | undefined>>; run?: RunProgram },
 ): AgentSkill => {
   if (agent === "none") return { written: [] }
@@ -90,11 +91,23 @@ export const agentFor = async (
   context: { format: RenderFormat; stdin: NodeJS.ReadableStream & { isTTY?: boolean } },
   given: Agent | undefined,
   pad: number,
-  prompt: Pick<SecretInput, "input" | "output" | "signal"> & { command?: string; agents?: readonly Agent[] } = {},
-): Promise<Agent> => {
+  prompt: Pick<SecretInput, "input" | "output" | "signal"> = {},
+): Promise<Agent> => askSetupAgent(context, given, pad, prompt)
+
+/**
+ * `agentFor` with the CLI's `command` in the hint, and `agents` to offer: `SETUP_AGENTS` adds `hermes`, for a CLI
+ * that installs through `installAgentSkill`. Answers only one of those offered.
+ */
+export const askSetupAgent = async <A extends SetupAgent = Agent>(
+  context: { format: RenderFormat; stdin: NodeJS.ReadableStream & { isTTY?: boolean } },
+  given: A | undefined,
+  pad: number,
+  prompt: Pick<SecretInput, "input" | "output" | "signal"> & { command?: string; agents?: readonly A[] } = {},
+): Promise<A> => {
   if (given) return given
-  if (context.format !== "pretty" || !context.stdin.isTTY || inputPolicy(context.stdin).noInput) return "none"
-  const { command = "this tool", agents = AGENTS, ...input } = prompt
+  const none = "none" as A
+  if (context.format !== "pretty" || !context.stdin.isTTY || inputPolicy(context.stdin).noInput) return none
+  const { command = "this tool", agents = AGENTS as readonly SetupAgent[] as readonly A[], ...input } = prompt
   const margin = " ".repeat(pad)
   const choices = [...agents.filter((agent) => agent !== "none"), "none"].join("/")
   ;(input.output ?? process.stderr).write(

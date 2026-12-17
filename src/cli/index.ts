@@ -810,8 +810,10 @@ export {
   type AgentSkill,
   agentFor,
   agentHint,
+  askSetupAgent,
   installAgentSkill,
   SETUP_AGENTS,
+  type SetupAgent,
   screenFor,
 } from "./setup-screen.js"
 export {

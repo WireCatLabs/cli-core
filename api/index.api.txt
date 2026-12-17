@@ -91,7 +91,7 @@ After · type · id: Id;
 After · type · } | {
 After · type · time: number;
 After · type · };
-Agent · type · export type Agent = (typeof SETUP_AGENTS)[number];
+Agent · type · export type Agent = (typeof AGENTS)[number];
 AgentCli · type · export type AgentCli = Pick<AppIdentity, "command" | "appName" | "envPrefix">;
 AgentInput · type · export type AgentInput = (schedule: Schedule, run: (argv: string[]) => Promise<string>) => Promise<string | undefined>;
 AgentLink · type · export type AgentLink = {
@@ -2845,6 +2845,7 @@ Setup · interface · readonly app: AppIdentity;
 Setup · interface · readonly document: SetupDocument;
 Setup · interface · readonly definition: SetupDefinition;
 Setup · interface · }
+SetupAgent · type · export type SetupAgent = (typeof SETUP_AGENTS)[number];
 SetupAsset · interface · export interface Asset {
 SetupAsset · interface · file: string;
 SetupAsset · interface · width?: number;
@@ -3175,11 +3176,8 @@ agentFor · const · format: RenderFormat;
 agentFor · const · stdin: NodeJS.ReadableStream & {
 agentFor · const · isTTY?: boolean;
 agentFor · const · };
-agentFor · const · }, given: Agent | undefined, pad: number, prompt?: Pick<SecretInput, "input" | "output" | "signal"> & {
-agentFor · const · command?: string;
-agentFor · const · agents?: readonly Agent[];
-agentFor · const · }) => Promise<Agent>;
-agentHint · const · export declare const agentHint: (command: string, agents?: readonly Agent[]) => readonly string[];
+agentFor · const · }, given: Agent | undefined, pad: number, prompt?: Pick<SecretInput, "input" | "output" | "signal">) => Promise<Agent>;
+agentHint · const · export declare const agentHint: (command: string, agents?: readonly SetupAgent[]) => readonly string[];
 agentOf · const · export declare const agentOf: (env: NodeJS.ProcessEnv) => RunAgent | undefined;
 allHitItems · const · export declare const allHitItems: (found: Pick<SearchAllFound, "items" | "also">) => HitItem[];
 answerEntity · const · export declare const answerEntity: (command: Command, name: string, schema: v.GenericSchema, options?: {
@@ -3971,6 +3969,15 @@ appUpdate · const · runUpdate: (argv: string[], environment?: UpdateEnvironmen
 appUpdate · const · updateNotice: (argv: readonly string[], { tty, environment, env }?: NoticeOptions) => Promise<string | undefined>;
 appUpdate · const · };
 asFirstWord · const · export declare const asFirstWord: (profile: string) => string;
+askSetupAgent · const · export declare const askSetupAgent: <A extends SetupAgent = Agent>(context: {
+askSetupAgent · const · format: RenderFormat;
+askSetupAgent · const · stdin: NodeJS.ReadableStream & {
+askSetupAgent · const · isTTY?: boolean;
+askSetupAgent · const · };
+askSetupAgent · const · }, given: A | undefined, pad: number, prompt?: Pick<SecretInput, "input" | "output" | "signal"> & {
+askSetupAgent · const · command?: string;
+askSetupAgent · const · agents?: readonly A[];
+askSetupAgent · const · }) => Promise<A>;
 atTerminal · const · export declare const atTerminal: (input: NodeJS.ReadableStream & {
 atTerminal · const · isTTY?: boolean;
 atTerminal · const · }) => boolean;
@@ -4511,7 +4518,7 @@ indexAfterSync · const · budgetMs?: number;
 indexAfterSync · const · signal?: AbortSignal;
 indexAfterSync · const · }) => Promise<SearchUpkeep>;
 inputPolicy · const · export declare const inputPolicy: (input: NodeJS.ReadableStream) => InputPolicy;
-installAgentSkill · const · export declare const installAgentSkill: (app: SkillApp, skill: URL, agent: Agent, { env, run }: {
+installAgentSkill · const · export declare const installAgentSkill: (app: SkillApp, skill: URL, agent: SetupAgent, { env, run }: {
 installAgentSkill · const · env: Readonly<Record<string, string | undefined>>;
 installAgentSkill · const · run?: RunProgram;
 installAgentSkill · const · }) => AgentSkill;
