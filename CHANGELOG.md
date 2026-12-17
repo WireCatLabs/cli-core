@@ -5,6 +5,36 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.22.11 — 17.12.2026
+
+### Added
+
+- **`writesOnlyUnderOwnKey`** (experimental) marks a command whose only changes of the service are sends judged one
+  by one under a key of their own, so a `readonly` level lets it run. A CLI with a serve of its own (max-cli's) marks
+  it, as cli-core's `serve` is.
+- **A CLI's setup can install the skill for Hermes.** `installAgentSkill` installs the skill for any setup answer:
+  `codex`, `cursor` and `gemini` write `~/.agents/skills`, `claude` writes `~/.claude/skills`, `all` writes both, and
+  `hermes` writes `~/.agents/skills` and lists it in Hermes's `skills.external_dirs` (or copies it into
+  `$HERMES_HOME/skills`), as `skill install --for hermes` does. Hermes reads only its own folder unless told otherwise,
+  so `codex` never reached it. With Hermes not installed, `hermes` writes nothing and answers why in `skipped`, so a
+  setup does not fail after its sign-in. A CLI offers `hermes` by asking with `askSetupAgent` and `SETUP_AGENTS`
+  (type `SetupAgent`), giving the same list to its `--agent` choices, and installing through `installAgentSkill`.
+  `AGENTS` and `agentFor` stay without `hermes`, so a CLI that maps the answers to folders by hand never sends `hermes`
+  where Hermes does not look.
+
+### Fixed
+
+- **`serve` runs with WireCat writes off.** After `setup` was answered "no" to changes (`writes.all off`), or with
+  `writes off` for one tool, `serve` exited 5 with `permission.ceiling` on `messages`, so a server set up read-only
+  never kept new messages, while `messages sync` did. serve only listens and keeps what arrives on this computer, so a
+  `readonly` level now lets it run, the owner's switch included. An automatic reply is still sent only while
+  `replies.send` is `allow`, so the switch keeps stopping every one, and `deny messages` still stops serve.
+- **The setup questions say how to answer them.** The agent question now says what a skill is (the instructions the
+  agent reads to use the tool) and which folder each answer writes, so one answer covering Codex, Cursor and Gemini no
+  longer reads like a limit; `askSetupAgent` names the CLI's `command` in it (`agentFor` says "this tool"). The
+  language question says that several numbers are separated by commas or spaces and that Enter keeps the ticked ones;
+  the tools question says the same. Found on a fresh Ubuntu server, where `1,2` was a guess.
+
 ## 3.22.10 — 17.12.2026
 
 ### Fixed
