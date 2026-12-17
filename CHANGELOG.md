@@ -5,6 +5,22 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.22.12 — 17.12.2026
+
+### Fixed
+
+- **`search all` no longer reads every document body to find a newer copy of a titled document.** For each of the
+  page's first 20 hits that is a document with a title of 3 or more words, `later` looked for the newest document
+  under the same title by reading every document written since. That read walked each document's whole body, 20
+  times a page: 0.44 s warm and 0.6 s cold on 1,534 documents, 7.5 s warm and 8.3 s cold at 46,000. Titles are now
+  read once a search, without the bodies, and only the documents under the hit's title are opened: 6 ms warm and
+  75 ms cold, 0.19 s and 2.1 s at 46,000. The answers are the same on all 1,534 titled documents of a real store.
+- **The people pass works out at most 5,000 people per read.** After new kind rules or a large import, `serve`'s first
+  upkeep worked out every person at once: on a synthetic store of 131,000 people that held 340 MB of heap and lifted
+  `serve` from 139 MB to 506 MB of anonymous memory, a high mark a busy serve kept. It now reads them in chunks: the
+  same store lifts it to 284 MB, and the pass takes about 11 s instead of 6 s. `storeKinds` takes the chunk size as
+  an option ([cli-testing `performance/store/serve-memory`](https://github.com/WireCatLabs/cli-testing/tree/main/performance/store/serve-memory)).
+
 ## 3.22.11 — 17.12.2026
 
 ### Added
