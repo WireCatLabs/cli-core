@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import { allHitItem } from "../cli/messenger/search-answers.js"
 import { type MessageStore, openStore } from "../store/store.js"
+import { datedExcerpt } from "./excerpt.js"
 import { searchAll } from "./search-all.js"
 
 // A synthetic Sheet of payments, edited in October after the quarter its rows record.
@@ -267,5 +268,37 @@ describe("a document dated by its own lines", () => {
     expect(Number(tail?.[1])).toBe(300 - shown)
     // Under wcat's 1,200 characters a hit, so the tail is never cut off.
     expect(item.excerpt.length).toBeLessThanOrEqual(1100)
+  })
+})
+
+describe("the excerpt of a record's lines dated in a period", () => {
+  const QUARTER = { from: "2026-07-01", to: "2026-09-30" }
+  const filler = Array.from({ length: 40 }, (_, n) => `background line ${n} about the office move`)
+
+  it("gives a line dated by its heading that day, as it may stand apart from the heading", () => {
+    const minutes = [
+      "Synthetic minutes",
+      ...filler,
+      "## 2026-08-12",
+      "- reviewed the office lease",
+      "- Acme payment agreed for the site",
+    ].join("\n")
+    const shown = datedExcerpt(minutes, QUARTER, "Acme payment in the third quarter", { periodWords: [] })
+    expect(shown?.startsWith("… [2026-08-12] - Acme payment agreed for the site")).toBe(true)
+    expect(shown).toContain("## 2026-08-12")
+    expect(shown).toContain("[2026-08-12] - reviewed the office lease")
+  })
+
+  it("cuts a line longer than the excerpt around the asked words", () => {
+    const long = `2026-08-12 ${"long preamble words ".repeat(80)}the Acme payment arrived ${"tail ".repeat(60)}`
+    const shown = datedExcerpt([...filler, long].join("\n"), QUARTER, "Acme payment") ?? ""
+    expect(shown).toContain("Acme payment arrived")
+    expect(shown.length).toBeLessThanOrEqual(1100)
+  })
+
+  it("keeps the record's order under a date: window with no asked word in the lines", () => {
+    const rows = ["2026-07-02 first", "2026-08-02 second", "2026-09-02 third"]
+    const shown = datedExcerpt([...filler, ...rows].join("\n"), QUARTER, "date:[2026-07-01 TO 2026-09-30]") ?? ""
+    expect(shown).toBe(`… ${rows.join(" ")}`)
   })
 })

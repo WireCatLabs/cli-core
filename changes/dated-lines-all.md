@@ -7,4 +7,5 @@
   then the rest in the record's order. The month or other words that named the period do not count as asked words, so
   minutes with a dated heading such as "August planning" still show the passage the search matched. The rows shown are
   capped at 1,000 characters: when they do not all fit, the excerpt ends with how many are left and says to read the
-  whole record, and a line longer than that ends with "…".
+  whole record. A line longer than that is cut around the asked words, and a line dated only by the heading above it
+  starts with that day in brackets, as it may now stand apart from its heading.

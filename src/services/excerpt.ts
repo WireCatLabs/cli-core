@@ -1,5 +1,5 @@
 import { withoutFrontMatter } from "../documents/front-matter.js"
-import { type DayWindow, linesInside } from "../search/content-dates.js"
+import { type DayWindow, datedLines, lineDays, linesInside } from "../search/content-dates.js"
 import { isFunctionWord } from "../search/question-plan.js"
 import { createStemmer, type Stemmer } from "../search/stem.js"
 import { noteIndexText } from "../store/index.js"
@@ -312,23 +312,30 @@ export const datedExcerpt = (
   // More asked words first, then the record's order: also the order they are shown in, so the row a question names
   // leads and the period's other rows follow it.
   const byWords = [...inside].sort((a, b) => (asked.get(b) ?? 0) - (asked.get(a) ?? 0) || a - b)
-  const chosen: number[] = []
+  const days = datedLines(lines)
+  const shownLine = (at: number): string => {
+    const whole = lines[at] ?? ""
+    // A line dated by the heading above it carries that day: out of the record's order it may stand apart from it.
+    const day = lineDays(whole).length ? undefined : days[at]?.find((one) => one >= window.from && one <= window.to)
+    // A line longer than the excerpt is cut around the asked words, which may stand past its start.
+    const text = whole.length > DATED_EXCERPT_CHARS ? excerpt(whole, query, DATED_EXCERPT_CHARS) : whole
+    return day ? `[${day}] ${text}` : text
+  }
+  const chosen: { at: number; line: string }[] = []
   let size = 0
   for (const at of byWords) {
-    const line = lines[at] ?? ""
+    const line = shownLine(at)
     if (size + line.length + 3 > DATED_EXCERPT_CHARS) {
       if (chosen.length) continue
-      chosen.push(at)
+      chosen.push({ at, line })
       break
     }
-    chosen.push(at)
+    chosen.push({ at, line })
     size += line.length + 3
   }
   const shown = chosen
-    .map((at, index) => {
-      const whole = lines[at] ?? ""
-      const line = whole.length > DATED_EXCERPT_CHARS ? `${whole.slice(0, DATED_EXCERPT_CHARS)}…` : whole
-      const previous = chosen[index - 1]
+    .map(({ at, line }, index) => {
+      const previous = chosen[index - 1]?.at
       return index === 0 ? `${at > 0 ? "… " : ""}${line}` : `${previous === at - 1 ? "" : "… "}${line}`
     })
     .join(" ")

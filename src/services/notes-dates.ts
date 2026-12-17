@@ -45,6 +45,7 @@ export const excerptWindow = (
   if (loose) return undefined
   if (!windows.length) {
     const named = period ? periodWindowOf(period, zone) : undefined
+    // A period read from words keeps the gate on asked words even when a caller does not pass those words.
     return named && { ...named, named: period?.named ?? [] }
   }
   const from = windows.map((one) => one.from).reduce((a, b) => (a > b ? a : b))
