@@ -690,6 +690,58 @@ describe.runIf(posix)("a timer whose install moved", () => {
     )
     expect(ran.map(({ argv }) => argv[1])).toEqual(["bootout", "bootstrap"])
   })
+
+  // npm under mise: the timer starts npm's link, `#!/usr/bin/env node`, and systemd's PATH has no Node (exit 127).
+  const miseLink = (home: string) => {
+    const node = join(home, ".local", "share", "mise", "installs", "node", "24", "bin")
+    const link = join(node, "chat")
+    mkdirSync(node, { recursive: true })
+    writeFileSync(link, "")
+    const script = join(dirname(node), "lib", "node_modules", "chat", "dist", "chat.js")
+    return { link, path: node, running: { node: join(node, "node"), script } }
+  }
+
+  it("**gives a timer that starts an installer's link the schedule's PATH**, on systemd and launchd", async () => {
+    const { env } = setup()
+    const { link, path } = miseLink(env.HOME)
+    const pathed = { ...env, PATH: [path, env.PATH].join(delimiter) }
+
+    await call(["command", "sync", "--every", "30m", "--", "sync"], pathed, machine("linux", [link]).system)
+    const file = scheduleFile(env.CHAT_STATE_DIR, "sync")
+    expect(readFileSync(join(env.XDG_CONFIG_HOME, "systemd", "user", "chat-schedule-sync.service"), "utf8")).toMatch(
+      new RegExp(
+        `^ExecStart="${link}" "schedule" "exec" "${file}" "[0-9a-f]{64}"\\nEnvironment="PATH=${pathed.PATH}"$`,
+        "m",
+      ),
+    )
+
+    await call(["command", "sync", "--every", "30m", "--", "sync"], pathed, machine("darwin", [link]).system)
+    expect(readFileSync(join(env.HOME, "Library", "LaunchAgents", "chat-cli.schedule.sync.plist"), "utf8")).toContain(
+      `  </array>\n  <key>EnvironmentVariables</key>\n  <dict>\n    <key>PATH</key><string>${pathed.PATH}</string>\n  </dict>\n`,
+    )
+  })
+
+  it("**adds PATH to a systemd unit written without it**, keeping its program and seal, once", async () => {
+    const { env } = setup()
+    const { link, path, running } = miseLink(env.HOME)
+    const pathed = { ...env, PATH: [path, env.PATH].join(delimiter) }
+    await call(["command", "sync", "--every", "30m", "--", "sync"], pathed, machine("linux", [link]).system)
+    const service = join(env.XDG_CONFIG_HOME, "systemd", "user", "chat-schedule-sync.service")
+    const fixed = readFileSync(service, "utf8")
+    writeFileSync(service, fixed.replace(/^Environment="PATH=.*\n/m, ""))
+
+    const { system, ran } = machine("linux", [link])
+    const listed = await call(["list"], pathed, { ...system, running })
+
+    expect(readFileSync(service, "utf8")).toBe(fixed)
+    expect(ran.map(({ argv }) => argv.join(" "))).toEqual(["systemctl --user daemon-reload"])
+    expect(listed.err).toContain(
+      `chat: schedule sync starts ${link}, which finds Node on PATH; its timer now sets PATH`,
+    )
+
+    await call(["list"], pathed, { ...system, running })
+    expect(ran).toHaveLength(1)
+  })
 })
 
 describe.runIf(posix)("schedule under the read-only lock", () => {
