@@ -256,6 +256,13 @@ describe("command effects", () => {
     expect(changesSource(reachesOtherService(annotate(new Command("deliver"), { effects: FETCH })))).toBe(true)
     expect(changesSource(processesElsewhere(annotate(new Command("embed"), { effects: REMOTE_WRITE })))).toBe(false)
     expect(changesSource(new Command("undeclared"))).toBe(true)
+    // serve's only write to the service is an automatic reply, judged as `replies.send` when it is sent.
+    expect(
+      commands
+        .filter(({ command }) => metaOf(command).effects?.remote === "write" && !changesSource(command))
+        .filter(({ command }) => !isOtherServiceCall(command))
+        .map(({ path }) => path),
+    ).toEqual(["serve"])
   })
 
   it("let through every task write the follow-ups skill makes on a timer, but the owner's tasks reject", () => {
