@@ -27,6 +27,8 @@ export interface RecordingOptions {
   record: boolean
   /** Keep the run if it fails, even though `record` is off. */
   keepFailed: boolean
+  /** Asked at the failure, when `keepFailed` would keep it: false leaves it unkept, as a retry already recorded once. */
+  keepsFailure?: (error: unknown) => boolean
   trace: boolean
   /** Diagnostics follow the data stream: text for a person, one JSON object per line otherwise. */
   format: RenderFormat
@@ -184,7 +186,7 @@ export const startRecording = (options: RecordingOptions): Recording => {
         version: options.app.version,
         runId,
       })
-      const failed = run ?? (held ? keep(open({ startedAt })) : undefined)
+      const failed = run ?? (held && (options.keepsFailure?.(thrown) ?? true) ? keep(open({ startedAt })) : undefined)
       if (failed) {
         if (!isCliFailure(error)) failed.logger.error(crashOf(error))
         cap.close(failed)

@@ -1428,7 +1428,7 @@ separately as `serve_summary`.
    | `log` | where its log is |
    | `unit` | `{ name, path, installed, loaded, active, detail }` |
    | `stale` | `{ pid, started_at }` — a lock or socket file was left by a server that is gone |
-   | `waiting` | `{ reason, since }` — running but not connected because the keyring is locked (`credentials.unreachable`); it looks again by itself, 30 s doubling to 5 min, and connects once the keyring opens |
+   | `waiting` | `{ reason, since }` — running but not connected because the keyring is locked (`credentials.unreachable`); it looks again by itself, 30 s doubling to 5 min, and connects once the keyring opens. It keeps one failed run for the whole wait, not one per look. A serve with no session bus on Linux (`DBUS_SESSION_BUS_ADDRESS` unset and no `$XDG_RUNTIME_DIR/bus`, or the bus `disabled:`) does not wait, since no unlock would help: it ends with `serve.no-session-bus` |
    | `current_at` | when a serve last had the store current: on connect, every minute while it runs, and as it stops; kept after it stops. Absent before the first serve |
 
    Starting and stopping in the background is `server start` and `server stop` only; `serve` is

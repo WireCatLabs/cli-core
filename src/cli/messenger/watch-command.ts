@@ -115,8 +115,10 @@ export const listenUntilStopped = async (
     catchUp = false,
     onReady = () => context.renderer.note("listening — Ctrl-C to stop"),
     connected,
+    keepsFailure,
   }: {
     stop: AbortController
+    keepsFailure?: (error: unknown) => boolean
     pipe?: boolean
     catchUp?: boolean
     onReady?: () => void
@@ -159,7 +161,7 @@ export const listenUntilStopped = async (
           connection.feed?.(() => {}, stop.signal).catch(failing),
         ])
       },
-      { listen: true, ...(catchUp ? { catchUp } : {}) },
+      { listen: true, ...(catchUp ? { catchUp } : {}), ...(keepsFailure ? { keepsFailure } : {}) },
     )
   } finally {
     if (timer) clearTimeout(timer)

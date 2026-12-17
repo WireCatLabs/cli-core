@@ -31,7 +31,7 @@ import { type Messenger, type MessengerContext, messengerContext } from "./conte
 import { messengerEventStore } from "./event-store.js"
 import { START_SYNC_PER_CHAT, startSync } from "./serve-catch-up.js"
 import { compactSchedule } from "./serve-compact.js"
-import { isLockedKeyring, keyringWait } from "./serve-keyring.js"
+import { isLockedKeyring, keyringOutOfReach, keyringWait } from "./serve-keyring.js"
 import { memberFetches } from "./serve-members.js"
 import { noticeFor, recordDiagnostics, type ServeNotice } from "./serve-notice.js"
 import { outdatedReason, ownPackageRoot, watchOutdated } from "./serve-outdated.js"
@@ -275,11 +275,14 @@ export const serveCommand = (messenger: Messenger): Command => {
       compacting.start()
       for (;;) {
         let locked = false
+        let lockedBy: unknown
         try {
           await listenUntilStopped(this, context, relay?.messenger ?? messenger, count, {
             stop: listening,
             catchUp: true,
             onReady,
+            // One failed run per waiting period, not one for each look (288 a day at the 5-minute cap).
+            keepsFailure: (error) => !(isLockedKeyring(error) && keyring.waiting()),
             connected: (open) => {
               everConnected = true
               connection = open
@@ -292,6 +295,12 @@ export const serveCommand = (messenger: Messenger): Command => {
         } catch (error) {
           // Any other failure ends serve as before: a revoked login or a bad session is not fixed by waiting.
           if (!isLockedKeyring(error)) throw error
+          // Started with no session bus, an unlock never helps: say so and end, rather than wait for one. Only at the
+          // start: a bus folder gone later (a logout with no linger) comes back at the next login, so that one waits.
+          const outOfReach =
+            everConnected || keyring.waiting() ? undefined : keyringOutOfReach(messenger.app.command, context.env)
+          if (outOfReach) throw outOfReach
+          lockedBy = error
           locked = true
         } finally {
           await endRound()
@@ -306,7 +315,7 @@ export const serveCommand = (messenger: Messenger): Command => {
             clearInterval(current)
             current = undefined
           }
-          if (stopping() || !(await keyring.wait()) || stopping()) break
+          if (stopping() || !(await keyring.wait(lockedBy)) || stopping()) break
           listening = new AbortController()
           members = newMembers()
           stems = newStems()

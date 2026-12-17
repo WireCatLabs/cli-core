@@ -631,6 +631,13 @@ export {
 } from "./messenger/search-answers.js"
 export { SEARCHES_QUERY } from "./messenger/searches-command.js"
 export { servingProfiles } from "./messenger/serve-command.js"
+export {
+  isLockedKeyring,
+  type KeyringWaiting,
+  keyringBackoff,
+  keyringOutOfReach,
+  keyringWait,
+} from "./messenger/serve-keyring.js"
 export { DAY_MS, FIRST_FETCH_MS, type MemberFetches, memberFetches } from "./messenger/serve-members.js"
 export { OUTDATED_CHECK_MS, outdatedReason, ownPackageRoot, watchOutdated } from "./messenger/serve-outdated.js"
 export { STEMS_EVERY_MS, STEMS_SLICE_MS, type StemFills, stemFills } from "./messenger/serve-stems.js"
