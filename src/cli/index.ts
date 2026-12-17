@@ -804,7 +804,15 @@ export {
   setupPermissionCeiling,
   setupWritesSwitches,
 } from "./setup-answers.js"
-export { AGENTS, type Agent, agentFor, screenFor } from "./setup-screen.js"
+export {
+  AGENTS,
+  type Agent,
+  type AgentSkill,
+  agentFor,
+  agentHint,
+  installAgentSkill,
+  screenFor,
+} from "./setup-screen.js"
 export {
   accountCommand,
   addMeetingBatchCommand,

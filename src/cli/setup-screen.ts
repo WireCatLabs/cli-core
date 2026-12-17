@@ -1,9 +1,60 @@
 import { CliError, indent, type Renderer, type RenderFormat, type Streams } from "@wirecat/cli-base"
+import {
+  type HermesInstall,
+  installHermesSkill,
+  installSkill,
+  type RunProgram,
+  type SkillApp,
+  type SkillTarget,
+} from "@wirecat/cli-base/skill"
 import { readSecret, type SecretInput } from "../terminal/prompt.js"
 import { inputPolicy } from "./input-policy.js"
 
-export const AGENTS = ["none", "codex", "cursor", "claude", "gemini", "all"] as const
+export const AGENTS = ["none", "codex", "cursor", "claude", "gemini", "hermes", "all"] as const
 export type Agent = (typeof AGENTS)[number]
+
+/**
+ * What the agent question means, said before it: the answer picks a folder, not one program, so one answer covers
+ * every agent that reads that folder. `all` leaves Hermes out, as `skill install --for all` does: it changes Hermes's
+ * own settings.
+ */
+export const agentHint = (command: string): readonly string[] => [
+  `A skill is the instructions your AI agent reads to use ${command}. codex, cursor and gemini share ~/.agents/skills,`,
+  "claude reads ~/.claude/skills, all writes both. hermes also adds ~/.agents/skills to Hermes's settings (all does not).",
+]
+
+export interface AgentSkill {
+  written: string[]
+  /** How Hermes reads the skill, for `hermes`. */
+  hermes?: HermesInstall
+  /** Why nothing was written for `hermes`: Hermes is not installed here. Setup goes on; `skill install` adds it later. */
+  skipped?: string
+}
+
+/**
+ * Installs the skill where `agent` reads it — the one mapping from a setup answer to folders, so every CLI's setup
+ * writes the same places. `hermes` goes through Hermes's own settings, and is skipped with a reason, not failed, when
+ * Hermes is not installed: setup runs it after the sign-in, which must not look failed.
+ */
+export const installAgentSkill = (
+  app: SkillApp,
+  skill: URL,
+  agent: Agent,
+  { env, run }: { env: Readonly<Record<string, string | undefined>>; run?: RunProgram },
+): AgentSkill => {
+  if (agent === "none") return { written: [] }
+  if (agent === "hermes") {
+    try {
+      return installHermesSkill(app, skill, run ? { env, run } : { env })
+    } catch (error) {
+      if (error instanceof CliError && error.code === "not_found") return { written: [], skipped: error.message }
+      throw error
+    }
+  }
+  const targets: readonly SkillTarget[] =
+    agent === "all" ? ["claude", "agents"] : [agent === "claude" ? "claude" : "agents"]
+  return { written: installSkill(app, skill, { targets, env }) }
+}
 
 const DETAIL = 6
 
@@ -34,14 +85,22 @@ export const agentFor = async (
   context: { format: RenderFormat; stdin: NodeJS.ReadableStream & { isTTY?: boolean } },
   given: Agent | undefined,
   pad: number,
-  prompt: Pick<SecretInput, "input" | "output" | "signal"> = {},
+  prompt: Pick<SecretInput, "input" | "output" | "signal"> & { command?: string } = {},
 ): Promise<Agent> => {
   if (given) return given
   if (context.format !== "pretty" || !context.stdin.isTTY || inputPolicy(context.stdin).noInput) return "none"
+  const { command = "this tool", ...input } = prompt
+  const margin = " ".repeat(pad)
+  const choices = [...AGENTS.filter((agent) => agent !== "none"), "none"].join("/")
+  ;(input.output ?? process.stderr).write(
+    agentHint(command)
+      .map((line) => `${margin}${line}\n`)
+      .join(""),
+  )
   const answer =
     (
-      await readSecret(`${" ".repeat(pad)}Agent [codex/cursor/claude/gemini/all/none] (none): `, {
-        ...prompt,
+      await readSecret(`${margin}Agent [${choices}] (none): `, {
+        ...input,
         echo: true,
       })
     )

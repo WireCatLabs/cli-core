@@ -1,0 +1,18 @@
+### Added
+
+- **Setup can install the skill for Hermes.** `hermes` joins the setup answers (`AGENTS`), and `installAgentSkill`
+  installs the skill for any answer: `codex`, `cursor` and `gemini` write `~/.agents/skills`, `claude` writes
+  `~/.claude/skills`, `all` writes both, and `hermes` writes `~/.agents/skills` and lists it in Hermes's
+  `skills.external_dirs` (or copies it into `$HERMES_HOME/skills`), as `skill install --for hermes` does. Hermes reads
+  only its own folder unless told otherwise, so `codex` never reached it. With Hermes not installed, `hermes` writes
+  nothing and answers why in `skipped`, so a setup does not fail after its sign-in. A CLI that maps the answers to
+  folders by hand sends `hermes` to `~/.agents/skills` only, where Hermes does not look: tg, max, wa and wcat switch
+  to `installAgentSkill` when they take this version.
+
+### Fixed
+
+- **The setup questions say how to answer them.** The agent question now says what a skill is (the instructions the
+  agent reads to use the tool) and which folder each answer writes, so one answer covering Codex, Cursor and Gemini no
+  longer reads like a limit. The language question says that several numbers are separated by commas or spaces and
+  that Enter keeps the ticked ones; the tools question says the same. Found on a fresh Ubuntu server, where `1,2` was
+  a guess.
