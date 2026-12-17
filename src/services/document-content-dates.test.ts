@@ -144,6 +144,21 @@ describe("a document dated by its own lines", () => {
     expect(hit?.text).toContain("auditor asked")
   })
 
+  it("keeps the matched passage when only the month that named the period stands in a dated line", async () => {
+    const { store, save } = await seeded()
+    const minutes = [
+      "Synthetic minutes",
+      "2026-08-03 August planning",
+      ...Array.from({ length: 40 }, (_, n) => `item ${n} about the office move`),
+      "the auditor asked about the retainer invoices",
+    ].join("\n")
+    const doc = (await save("minutes.md", "Minutes", minutes)).note
+    await store.searchIndex.upkeep()
+    const found = await search(store, "what did the auditor ask about invoices in August 2026?", false)
+    const hit = found.items.find(({ ref }) => ref === doc.ref)
+    expect(hit?.text).toContain("auditor asked")
+  })
+
   it("shows the rows of a period the question's words name, and ranks the Sheet inside it", async () => {
     const { store, sheet, other } = await seeded()
     // Without a period the plan ranks above the Sheet.
@@ -155,5 +170,64 @@ describe("a document dated by its own lines", () => {
     expect(item.dated_inside).toBe(3)
     for (const amount of [700, 800, 900]) expect(item.excerpt).toContain(`Amount: ${amount} `)
     expect(allHitItem(found.items[1] as (typeof found.items)[number]).dated_inside).toBeUndefined()
+  })
+
+  it("shows every row of a named period once one of them holds an asked word, those rows first", async () => {
+    const { store, save } = await seeded()
+    // A list question needs each row of the period, also one worded unlike the question (the Drive bench's Sheet,
+    // 2026-12-17: one of its 2 rows of the quarter showed).
+    const ledger = [
+      "# Tab 1",
+      ...Array.from({ length: 40 }, (_, n) => `Row ${n + 1}: 2026-0${1 + (n % 5)}-1${n % 9}; filler entry ${n}; 1${n}`),
+      "Row 41: 2026-07-05; Westwind payment for the site; 700",
+      "Row 42: 2026-08-20; transfer from the client, not yet passed on; 800",
+    ].join("\n")
+    const doc = (await save("ledger.md", "Westwind ledger", ledger)).note
+    await store.searchIndex.upkeep()
+    const found = await search(store, "what Westwind payments came in July to September 2026?", false)
+    const hit = found.items.find(({ ref }) => ref === doc.ref)
+    if (!hit) throw new Error("the ledger is not on the page")
+    const item = allHitItem(hit)
+    expect(item.dated_inside).toBe(2)
+    expect(item.excerpt).toContain("Westwind payment for the site; 700")
+    expect(item.excerpt).toContain("not yet passed on; 800")
+  })
+
+  it("keeps the rows holding the asked words when a named period's rows do not all fit", async () => {
+    const { store, save } = await seeded()
+    const ledger = [
+      "# Tab 1",
+      ...Array.from(
+        { length: 30 },
+        (_, n) =>
+          `Row ${n + 1}: 2026-08-${String(n + 1).padStart(2, "0")}; ${n >= 24 && n <= 26 ? `Southwind payment ${n}` : `office supplies and other costs ${n}`}; 1${n}`,
+      ),
+    ].join("\n")
+    const doc = (await save("south.md", "Ledger", ledger)).note
+    await store.searchIndex.upkeep()
+    const found = await search(store, "what Southwind payments came in August 2026?", false)
+    const hit = found.items.find(({ ref }) => ref === doc.ref)
+    if (!hit) throw new Error("the ledger is not on the page")
+    const item = allHitItem(hit)
+    expect(item.dated_inside).toBe(30)
+    for (const n of [24, 25, 26]) expect(item.excerpt).toContain(`Southwind payment ${n};`)
+    expect(item.excerpt).toMatch(/more lines dated 2026-08-01…2026-08-31: read the whole record\)$/)
+  })
+
+  it("names how many rows of the window are left when they do not all fit, and how to read them", async () => {
+    const { store, save } = await seeded()
+    const many = [
+      "# Tab 1",
+      ...Array.from({ length: 30 }, (_, n) => row(n + 1, `2026-08-${String(n + 1).padStart(2, "0")}`, "Eastwind", n)),
+    ].join("\n")
+    const doc = (await save("many.md", "Eastwind ledger", many)).note
+    await store.searchIndex.upkeep()
+    const found = await search(store, "Eastwind payment date:[2026-07-01 TO 2026-09-30]")
+    const hit = found.items.find(({ ref }) => ref === doc.ref)
+    if (!hit) throw new Error("the ledger is not on the page")
+    const item = allHitItem(hit)
+    expect(item.dated_inside).toBe(30)
+    expect(item.excerpt).toMatch(/…\(\+\d+ more lines dated 2026-07-01…2026-09-30: read the whole record\)$/)
+    expect(item.excerpt.length).toBeLessThanOrEqual(1100)
   })
 })
