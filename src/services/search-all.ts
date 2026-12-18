@@ -718,7 +718,7 @@ export const searchAll = async (
             ...(discover ? { discover: true } : {}),
             ...(request.timezone === undefined ? {} : { timezone: request.timezone }),
             ...(request.env === undefined ? {} : { env: request.env }),
-            ...(period ? { period: { from: period.from, to: period.to } } : {}),
+            ...(period ? { period } : {}),
           })
           hasMore ||= found.hasMore
           notes = quickly(found.by, found.meaning_skipped)

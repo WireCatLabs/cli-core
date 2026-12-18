@@ -488,7 +488,7 @@ export interface NotesQuery extends Pick<NotesSearchRequest, "timezone" | "timeL
   /** An open picture embedder, for tests and callers that keep one; opened and closed here when absent. */
   pictureEmbedder?: PictureEmbedder
   /** The period the words name, `[from, to)` ms: without a `date:`, a long note's excerpt shows its lines dated in it. */
-  period?: { from: number; to: number }
+  period?: { from: number; to: number; named?: string[] }
 }
 
 /** Where in the note's indexed text (title, then text) its best chunk by meaning stands. */
@@ -875,7 +875,7 @@ export const searchNotes = async (
       updated_at: at,
       ...noteAuthor(note),
       excerpt:
-        (days && datedExcerpt(note.text, days, words, { withWords: days.named })) ??
+        (days && datedExcerpt(note.text, days, words, days.named && { periodWords: days.named })) ??
         (passage
           ? notePassage(note, passage, words, { byWords: foundBy.includes("words") })
           : noteExcerpt(note.text, words)),

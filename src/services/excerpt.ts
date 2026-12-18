@@ -1,5 +1,5 @@
 import { withoutFrontMatter } from "../documents/front-matter.js"
-import { type DayWindow, linesInside } from "../search/content-dates.js"
+import { type DayWindow, datedLines, lineDays, linesInside } from "../search/content-dates.js"
 import { isFunctionWord } from "../search/question-plan.js"
 import { createStemmer, type Stemmer } from "../search/stem.js"
 import { noteIndexText } from "../store/index.js"
@@ -284,50 +284,63 @@ export const datedLinesOf = (text: string, window: DayWindow): { lines: string[]
 }
 
 /**
- * The lines of a long record dated inside `window`, in their order: those holding more of the query's words first
- * when not all fit, and how many more are dated inside it. `undefined` when the record is short or no line is dated
- * inside, so the usual excerpt stands. `withWords`: only lines that hold a word of the query, for a period read from
- * the question's words, where a dated line holding none of them would hide the passage the search matched.
+ * The lines of a long record dated inside `window`, up to `DATED_EXCERPT_CHARS`: those holding more of the query's
+ * words first, then the rest in the record's order, and how many more are dated inside it when not all fit.
+ * `undefined` when the record is short or no line is dated inside, so the usual excerpt stands. `periodWords`, the
+ * question's words that named the period: `undefined` unless a dated line holds another word of the query, so dated
+ * lines that hold none do not hide the passage the search matched. Once one does, every dated line stands: a list
+ * question needs each row of the period, also one worded unlike the question (1 of a Sheet's 2 rows of the quarter
+ * showed on the Drive bench, 2026-12-17).
  */
 export const datedExcerpt = (
   text: string,
   window: DayWindow,
   query: string,
-  { withWords = false }: { withWords?: boolean } = {},
+  { periodWords }: { periodWords?: readonly string[] } = {},
 ): string | undefined => {
   if (noteLines(text).flat.length <= WHOLE_HIT_CHARS) return undefined
   const wanted = contentStems(query)
   const dated = datedLinesOf(text, window)
-  const { lines } = dated
-  // A number is no asked word here: the year that named the period stands in every line dated inside it.
-  const worded = new Set([...wanted].filter((stem) => /\p{L}/u.test(stem)))
-  const inside = withWords ? dated.inside.filter((at) => stemsIn(lines[at] ?? "", worded).size > 0) : dated.inside
+  const { lines, inside } = dated
   if (!inside.length) return undefined
-  const byWords = [...inside].sort(
-    (a, b) => stemsIn(lines[b] ?? "", wanted).size - stemsIn(lines[a] ?? "", wanted).size,
-  )
-  const chosen: number[] = []
+  // Neither a number (the period's year stands in every line dated inside it) nor the month that named the period
+  // ("August" in a minutes' dated heading) is an asked word here.
+  const naming = contentStems(periodWords?.join(" ") ?? "")
+  const worded = new Set([...wanted].filter((stem) => /\p{L}/u.test(stem) && !naming.has(stem)))
+  const asked = new Map(inside.map((at) => [at, stemsIn(lines[at] ?? "", worded).size]))
+  if (periodWords && ![...asked.values()].some((count) => count > 0)) return undefined
+  // More asked words first, then the record's order: also the order they are shown in, so the row a question names
+  // leads and the period's other rows follow it.
+  const byWords = [...inside].sort((a, b) => (asked.get(b) ?? 0) - (asked.get(a) ?? 0) || a - b)
+  const days = datedLines(lines)
+  const shownLine = (at: number): string => {
+    const whole = lines[at] ?? ""
+    // A line dated by the heading above it carries that day: out of the record's order it may stand apart from it.
+    const day = lineDays(whole).length ? undefined : days[at]?.find((one) => one >= window.from && one <= window.to)
+    // A line longer than the excerpt is cut around the asked words, which may stand past its start.
+    const text = whole.length > DATED_EXCERPT_CHARS ? excerpt(whole, query, DATED_EXCERPT_CHARS) : whole
+    return day ? `[${day}] ${text}` : text
+  }
+  const chosen: { at: number; line: string }[] = []
   let size = 0
   for (const at of byWords) {
-    const line = lines[at] ?? ""
+    const line = shownLine(at)
     if (size + line.length + 3 > DATED_EXCERPT_CHARS) {
       if (chosen.length) continue
-      chosen.push(at)
+      chosen.push({ at, line })
       break
     }
-    chosen.push(at)
+    chosen.push({ at, line })
     size += line.length + 3
   }
-  chosen.sort((a, b) => a - b)
   const shown = chosen
-    .map((at, index) => {
-      const line = (lines[at] ?? "").slice(0, DATED_EXCERPT_CHARS)
-      const previous = chosen[index - 1]
+    .map(({ at, line }, index) => {
+      const previous = chosen[index - 1]?.at
       return index === 0 ? `${at > 0 ? "… " : ""}${line}` : `${previous === at - 1 ? "" : "… "}${line}`
     })
     .join(" ")
   const left = inside.length - chosen.length
-  return left > 0 ? `${shown} …(+${left} more lines dated ${window.from}…${window.to})` : shown
+  return left > 0 ? `${shown} …(+${left} more lines dated ${window.from}…${window.to}: read the whole record)` : shown
 }
 
 /** A hit with its excerpt, taken from where the words were found; the text of that place is not passed on. */
