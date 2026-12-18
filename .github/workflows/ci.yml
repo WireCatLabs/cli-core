@@ -22,7 +22,7 @@ permissions:
 
 jobs:
   ci:
-    uses: WireCatLabs/cli-base/.github/workflows/node-ci.yml@518799b41976fc305320258a5b81ea225b862d10 # main after cli-base#729: the secrets input
+    uses: WireCatLabs/cli-base/.github/workflows/node-ci.yml@76be2f54a66fd00ba7555b067e9d5cbaea348b45 # main after cli-base#729: the secrets input
     with:
       # security.yml's `security / secrets` scans the whole history on every pull request and in the merge queue, and
       # the release's checks do too (WC-CI-3, NEED-2 on #3386).
