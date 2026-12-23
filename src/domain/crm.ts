@@ -15,6 +15,8 @@ export interface CrmStage {
   /** Any numbers; the store keeps the order they give. */
   position: number
   outcome: StageOutcome
+  /** The CRM retired it: a deal may still stand there, and a close never moves one to it. */
+  archived?: boolean
 }
 
 export interface CrmPipeline {

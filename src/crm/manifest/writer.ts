@@ -371,12 +371,12 @@ export const crmWriterFromManifest = (input: unknown, options: CrmManifestWriter
     return readBack(kind, externalId, written)
   }
 
-  /** The item's own pipeline's first stage with that outcome, as HubSpot closes a deal. */
+  /** The item's own pipeline's first stage with that outcome still in use, as HubSpot closes a deal. */
   const closingStage = async (kind: DealKind, externalId: string, outcome: "won" | "lost") => {
     const item = await options.source().record(kind, externalId)
     if (!item) throw new CliError("not_found", `${service} has no ${kind} ${externalId}`, { sent: false })
     const pipeline = (await options.source().pipelines(kind)).find((one) => one.externalId === item.pipeline)
-    const stage = pipeline?.stages.find((one) => one.outcome === outcome)
+    const stage = pipeline?.stages.find((one) => one.outcome === outcome && !one.archived)
     if (!stage) throw refused(`the ${kind}'s pipeline ${item.pipeline} has no ${outcome} stage in ${service}`)
     return stage.externalId
   }

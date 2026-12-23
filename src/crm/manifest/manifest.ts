@@ -113,6 +113,8 @@ export interface CrmManifestPipelines {
     /** With `each` `.`: the stage's pipeline, by which the stages are grouped; absent, they are all one pipeline. */
     pipeline?: string
     map: { externalId: CrmRule; name: CrmRule; position?: CrmRule }
+    /** Where the stage says it is retired: `is_archived`. */
+    archived?: string
     /** Which stages are won or lost by one field; any other is open. A rule a field cannot say is a function. */
     outcome:
       | { path: string; won?: readonly string[]; lost?: readonly string[] }
@@ -315,6 +317,7 @@ const pipelines = v.strictObject({
     each: v.union([v.literal("."), path]),
     pipeline: v.optional(path),
     map: v.strictObject({ externalId: rule, name: rule, position: v.optional(rule) }),
+    archived: v.optional(path),
     outcome: v.union([
       v.strictObject({ path, won: v.optional(v.array(v.string())), lost: v.optional(v.array(v.string())) }),
       v.strictObject({ value: v.picklist(STAGE_OUTCOMES) }),
