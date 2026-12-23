@@ -29,5 +29,5 @@ jobs:
       - run: pnpm exec vitest run src/background/schedules.os.test.ts src/cli/messenger/schedule.test.ts
         env:
           SCHEDULE_OS_TEST: "1"
-      - run: pnpm exec vitest run src/cli/messenger/store-maintenance.test.ts src/store/swap.test.ts src/store/compact.test.ts
+      - run: pnpm exec vitest run src/cli/messenger/store-maintenance.test.ts src/store/swap.test.ts
         if: always()

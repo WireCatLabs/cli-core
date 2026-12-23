@@ -7,7 +7,7 @@ import {
   type SqlValue,
   TIME_LIMIT_FUNCTION,
 } from "../driver.js"
-import { dropNul } from "../nul.js"
+import { dropNul } from "../drop-nul.js"
 import { refuseOwnerStoreInTests } from "../path.js"
 import { loadVectorExtension, vectorExtension } from "../vector-extension.js"
 
