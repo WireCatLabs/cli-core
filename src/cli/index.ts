@@ -83,6 +83,7 @@ export type {
   ChatDeletion,
   ChatFolders,
   ChatReading,
+  ChatsPage,
   ContactBook,
   Download,
   ForumControl,
