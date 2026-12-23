@@ -217,8 +217,12 @@ export interface BotWebhookIntake {
   webhookHandshake(request: BotWebhookRequest): BotWebhookAnswer | undefined
   /** Whether a delivery comes from the messenger: its signature over the raw body, compared in constant time. */
   webhookAuthentic(request: BotWebhookRequest): boolean
-  /** The delivery's events, each with the update it came in, so a redelivery is recognised. Throws on a body it cannot read. */
-  webhookEvents(request: BotWebhookRequest): BotEvent[]
+  /**
+   * The delivery's events, each with the update it came in, so a redelivery is recognised. Called after the delivery
+   * before it was kept. Throws `invalid_response` on a body it cannot read; any other failure makes the messenger send
+   * the delivery again.
+   */
+  webhookEvents(request: BotWebhookRequest): BotEvent[] | Promise<BotEvent[]>
 }
 
 /** A secret beside the token that the messenger's bot needs, kept the same way — a webhook's signing key. */
@@ -294,6 +298,11 @@ export interface BotMessenger {
   name?: string
   /** The admin rights `--can` offers; every shared one when unset. */
   adminRights?: readonly AdminRight[]
+  /**
+   * Set when `user:<id>` is a chat itself, kept in the store: the messenger names some people by a user id alone, with
+   * no other chat id. Unset, `user:<id>` is only an address to send to.
+   */
+  userChats?: boolean
   /** Whether `bot webhooks set --append` keeps the other addresses; a messenger with one address has no `--add`. */
   manyWebhooks?: boolean
   /** Secrets beside the token, each set with `bot auth set --secret <name>`; none when unset. */
