@@ -404,8 +404,13 @@ export const tasksCommand = (messenger: Messenger): Command => {
       refuseLocalWrite(context, messenger.app.command, "tasks.link")
       const { chat = [], kind = "related-to" } = this.opts<{ chat?: string[]; kind?: TaskLinkOptionKind }>()
       if (targets.length === 0 && chat.length === 0) throw new CliError("validation_error", "give a target or --chat")
+      const author = actorOf(this)
       const linked = await context.withServices((services) =>
-        services.tasks.link(id, { references: targets, chats: chat }, { kind, by: writerOf(this) }),
+        services.tasks.link(
+          id,
+          { references: targets, chats: chat },
+          { kind, by: writerOf(this), ...(author === "owner" ? {} : { agent: author }) },
+        ),
       )
       renderAnswer(this, context, itemOf(snakeKeys(linked)), () =>
         "relations" in linked

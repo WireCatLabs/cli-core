@@ -56,6 +56,31 @@ it("keeps agent membership proposed until an owner reviews its fingerprint, and 
     accepted.link,
   ])
 })
+it("lets a named agent link a meeting or confirm a proposal, and keeps the link as the agent's", async () => {
+  const { store, meeting, project } = await fixture()
+  const planner = { bot: "planner" }
+  const proposed = await store.knowledge.linkMeetingProject(key, meeting, project, { by: "agent" })
+  expect(proposed.link).toMatchObject({ confirmed: false, author: null })
+  await expect(store.knowledge.linkMeetingProject(key, meeting, project, { by: planner })).rejects.toMatchObject({
+    code: "validation_error",
+  })
+  expect(
+    await store.knowledge.linkMeetingProject(key, meeting, project, {
+      by: planner,
+      expectedFingerprint: proposed.link.fingerprint,
+    }),
+  ).toMatchObject({ changed: true, link: { confirmed: true, author: "planner" } })
+  const second = await store.knowledge.addProject({ name: "Lighthouse Example", key: "LIGH" })
+  expect(await store.knowledge.linkMeetingProject(key, meeting, second.id, { by: planner })).toMatchObject({
+    changed: true,
+    link: { confirmed: true, author: "planner" },
+  })
+  const third = await store.knowledge.addProject({ name: "Pier Example", key: "PIER" })
+  expect((await store.knowledge.linkMeetingProject(key, meeting, third.id)).link.author).toBe("owner")
+  await expect(store.knowledge.linkMeetingProject(key, meeting, third.id, { by: { bot: " " } })).rejects.toMatchObject({
+    code: "validation_error",
+  })
+})
 it("refuses foreign/deleted meetings and deleted projects without creating links", async () => {
   const { store, path, meeting, project } = await fixture()
   await expect(store.knowledge.linkMeetingProject(other, meeting, project)).rejects.toMatchObject({ code: "not_found" })

@@ -313,12 +313,13 @@ export interface TasksService {
   /**
    * Links a task to stored things (`msg:`, `chat:`, `person:`, `document:`…) or, for what the store does
    * not hold, to the text as written — a URL, a message not saved yet. After a `msg:` target, `review` counts the
-   * pairs the duplicate check sent to `tasks duplicates list`.
+   * pairs the duplicate check sent to `tasks duplicates list`. `agent` names the agent that links two tasks; the
+   * link is its own.
    */
   link(
     id: string,
     targets: { references?: readonly string[]; chats?: readonly string[] },
-    options: { kind: TaskLinkOptionKind; by: TaskOrigin },
+    options: { kind: TaskLinkOptionKind; by: TaskOrigin; agent?: string },
   ): Promise<(TaskCard & { review?: number }) | { relations: TaskRelation[] }>
   /** An owner project's task (`HRB-12`) belongs to no messenger account; any other task must be this account's. */
   show(id: string): Promise<TaskCard>
@@ -674,7 +675,7 @@ export const tasksService = (deps: ServiceDeps, categories?: readonly TaskCatego
       return planOf(store, id, plan, by)
     },
 
-    link: async (id, { references = [], chats = [] }, { kind, by }) => {
+    link: async (id, { references = [], chats = [] }, { kind, by, agent }) => {
       const written = references.map((one) => one.trim()).filter(Boolean)
       const relationKind = (TASK_RELATION_KINDS as readonly string[]).includes(kind)
       const store = await deps.store()
@@ -700,9 +701,8 @@ export const tasksService = (deps: ServiceDeps, categories?: readonly TaskCatego
           )
         if (!relationKind)
           throw new CliError("validation_error", `a task: target takes --kind ${TASK_RELATION_KINDS.join(", ")}`)
-        if (by !== "owner")
-          throw new CliError("permission_error", "an agent proposes task relationships; only the owner applies them")
-        for (const target of tasks) await store.tasks.linkTask(id, target, kind as TaskRelationKind, "owner")
+        const author = agent === undefined && by === "owner" ? "owner" : { bot: agent ?? by }
+        for (const target of tasks) await store.tasks.linkTask(id, target, kind as TaskRelationKind, author)
         return { relations: await store.tasks.taskRelations(id) }
       }
       if (!(TASK_LINK_KINDS as readonly string[]).includes(kind))
