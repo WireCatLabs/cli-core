@@ -64,8 +64,8 @@ const differs = (held: string | number | null, given: string | number | undefine
 /**
  * Before an edited message's files are written over the held ones by position: a position that now holds another file
  * forgets the old one, with where it was saved and what was read from it, and positions past the end go. Files are told
- * apart by what both copies say. Two copies of one edit may measure a picture differently, so its dimensions count only
- * in a `newer` edit. An empty list says nothing: an edit event may carry only the text.
+ * apart by what both copies say. Two copies of one edit may measure a picture differently, so its size and dimensions
+ * count only in a `newer` edit. An empty list says nothing: an edit event may carry only the text.
  */
 export const forgetReplacedFiles = (
   database: CacheDatabase,
@@ -82,7 +82,7 @@ export const forgetReplacedFiles = (
     else if (
       file.kind !== next.kind ||
       differs(file.name, next.name) ||
-      differs(file.size, next.size) ||
+      ((newer || file.kind !== "photo") && differs(file.size, next.size)) ||
       (newer && (differs(file.width, next.width) || differs(file.height, next.height)))
     )
       replaced.push(file.id)
