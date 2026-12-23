@@ -617,6 +617,7 @@ export {
   type ReportContext as DoctorReportContext,
   reportFileName as doctorReportFileName,
 } from "./messenger/report.js"
+export { saveMessageEvent } from "./messenger/save-message-event.js"
 export {
   allAnswer,
   allHitItem,
@@ -649,7 +650,7 @@ export {
   type StoreOwner,
   storeSummary,
 } from "./messenger/store-maintenance-command.js"
-export { type Saving, saveMessageEvent, stored } from "./messenger/stored.js"
+export { type Saving, stored } from "./messenger/stored.js"
 export { dateOrNone } from "./messenger/tasks-command.js"
 export { MODEL_CATALOGUE_QUERY, type ModelCatalogueOptions } from "./model-catalogue-command.js"
 export { writeNewFile } from "./new-file.js"

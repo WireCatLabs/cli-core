@@ -32,9 +32,9 @@ import { pathToFileURL } from "node:url"
  * with deletions that come before their message, and messages read by time, topic or as comments saved, then 12.245 MB
  * with the owner's reaction and a group's new title saved, results of made writes, bot updates held until recorded,
  * serve's longer shutdown, one takeover of stale locks and the causes a schedule's run now keeps, then
- * 12.255 MB with the store's half of the correctness audit.
+ * 12.264 MB with the store's half of the correctness audit and the meeting, tracker, list and file text fixes.
  */
-export const ENTRY_BYTES = { index: 12_255_000, start: 200_000 }
+export const ENTRY_BYTES = { index: 12_264_000, start: 200_000 }
 
 const HOOK = (bundle: string) => `import { registerHooks } from "node:module"
 let bytes = 0
