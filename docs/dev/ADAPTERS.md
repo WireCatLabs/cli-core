@@ -203,7 +203,9 @@ saves unhides a chat. Bot tokens (`<bot id>:<secret>`) in any message's text or 
 stays left through a save that leaves membership out, such as a community notice. Any page of your adapter's `chats`
 rejoins the chats it names, since the messenger lists only chats the account is in; a complete one also marks the
 rest left. A client that saves its chat list itself calls `rejoinChats` with any part of it and `markChatsLeft`
-with a complete one. An adapter that learns of a rejoin any other way, from a push or a lookup, such as the owner
+with a complete one. When your `chats` leaves out chats the owner is still in or can read, such as archived ones,
+answer `omits` with the ids you know of (`[]` when you know none): the page then marks nothing left. Without it such a
+chat reads as left, and `store clear --left` deletes its history. An adapter that learns of a rejoin any other way, from a push or a lookup, such as the owner
 added back to a group, sends `membershipState: "member"` with the chat: it takes off the "left" mark and keeps any
 other state, such as "archived". `null` would clear that too. Leave `membershipState` out when the push does not say
 whether the owner is in the chat. Your adapter's own `leave` and `join` need neither: after a `leave` that

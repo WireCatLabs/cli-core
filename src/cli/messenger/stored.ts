@@ -1,4 +1,4 @@
-import { CliError } from "@wirecat/cli-base"
+import { CliError, isCliError } from "@wirecat/cli-base"
 import type { Chat, ChatEvent, Id, Message, MessageEvent, Page, PersonReaction, PollVote } from "../../domain/models.js"
 import { chatReferenceOf, ensureAccount } from "../../domain/ref-arguments.js"
 import {
@@ -15,6 +15,7 @@ import { codeOf } from "../../sends/guarded.js"
 import { type HistoryLimits, type HistorySkip, limitBatch } from "../../services/history-limits.js"
 import { chatIdIn, profilesOnAccount } from "../../services/message-resolution.js"
 import type { AccountKey, DeletionScope, IngestedVia, MessageStore } from "../../store/store.js"
+import { saveListedChats } from "./listed-chats.js"
 
 const REKEY_PACING = { lockMs: 50, pauseMs: 25 }
 
@@ -523,15 +524,12 @@ export const stored = (
     ...(chats
       ? {
           chats: async (window) => {
-            const page = await chats.call(messenger, window)
+            const { omits, ...page } = await chats.call(messenger, window)
             // Only a page that names every chat says the others were left; an empty one is a hiccup.
             const complete = window.offset === 0 && !page.hasMore && page.items.length > 0
-            await save("chats.list", async (opened) => {
-              await opened.chats.saveChats(account, page.items)
-              const ids = page.items.map((chat) => chat.id)
-              if (complete) await opened.chats.markChatsLeft(account, ids)
-              else await opened.chats.rejoinChats(account, ids)
-            })
+            await save("chats.list", (opened) =>
+              saveListedChats(opened, account, { items: page.items, ...(omits ? { omits } : {}) }, complete),
+            )
             return page
           },
         }
@@ -733,8 +731,16 @@ export const stored = (
     ...(messenger.delete
       ? {
           delete: async (chatId, messageIds, options) => {
-            await capability(messenger, "delete", "delete")(chatId, messageIds, options)
-            await save("messages.delete", (opened) => opened.messages.markDeleted(account, messageIds, { chatId }))
+            const forget = (ids: Id[]) =>
+              save("messages.delete", (opened) => opened.messages.markDeleted(account, ids, { chatId }))
+            try {
+              await capability(messenger, "delete", "delete")(chatId, messageIds, options)
+            } catch (error) {
+              const gone = isCliError(error) ? error.details.deleted : undefined
+              if (Array.isArray(gone) && gone.length > 0) await forget(gone.map(String))
+              throw error
+            }
+            await forget(messageIds)
           },
         }
       : {}),

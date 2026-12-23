@@ -2663,7 +2663,7 @@ ServerReads · interface · export interface ServerReads {
 ServerReads · interface · chats(window: {
 ServerReads · interface · limit?: number;
 ServerReads · interface · offset: number;
-ServerReads · interface · }): Promise<Page<Chat>>;
+ServerReads · interface · }): Promise<ChatsPage>;
 ServerReads · interface · history(chat: string, window: {
 ServerReads · interface · limit: number;
 ServerReads · interface · before?: string;
