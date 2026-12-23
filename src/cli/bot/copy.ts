@@ -3,6 +3,7 @@ import type { Chat, Message, Provider } from "../../domain/models.js"
 import { isBotProvider } from "../../search/query.js"
 import type { AccountKey, IngestedVia, MessageStore, PersonFacts } from "../../store/index.js"
 import { openStore } from "../../store/index.js"
+import { saveMessageEvent } from "../messenger/stored.js"
 import type { BotEvent } from "./port.js"
 
 const CHAT_ID = /^-?\d+$/
@@ -11,6 +12,10 @@ const USER_CHAT = /^user:[\w.]+$/
 /** Whether the store keeps a chat under `id`: a chat id, and `user:<id>` only where that is the chat (`BotMessenger.userChats`). */
 export const isStoredChat = (id: string, userChats: boolean | undefined): boolean =>
   CHAT_ID.test(id) || (userChats === true && USER_CHAT.test(id))
+
+const CHANGES = ["reaction", "person_reaction", "vote", "star", "delivery", "chat_event"] as const
+type Change = Extract<BotEvent, { event: (typeof CHANGES)[number] }>
+const isChange = (event: BotEvent): event is Change => (CHANGES as readonly string[]).includes(event.event)
 
 /** The reason, never the path — a home directory is nobody else's business. */
 const reasonOf = (error: unknown): string => {
@@ -85,6 +90,15 @@ export const botCopy = (provider: Provider, { userChats }: { userChats?: boolean
     forget: async (botId: string, chatId: string, messageIds: string[], warn: (message: string) => void) => {
       if (!isStoredChat(chatId, userChats) || messageIds.length === 0) return true
       return quietly((store) => store.messages.markDeleted(accountOf(botId), messageIds, { chatId }), warn)
+    },
+
+    /** Reactions, votes, stars, receipts and chat events; one about a message the copy does not hold is no failure. */
+    keepChanges: async (botId: string, events: readonly BotEvent[], warn: (message: string) => void) => {
+      const changes = events.filter(isChange).filter((event) => isStoredChat(event.chatId, userChats))
+      if (changes.length === 0) return true
+      return quietly(async (store) => {
+        for (const event of changes) await saveMessageEvent(store, accountOf(botId), event)
+      }, warn)
     },
 
     /**

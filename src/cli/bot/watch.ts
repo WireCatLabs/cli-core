@@ -56,13 +56,18 @@ const noticeLine = (notice: BotNotice, title: (chatId: string | null) => string)
       return `${notice.event}${who(notice.person)} in ${title(notice.chatId)}\n`
     case "started":
       return `bot started${who(notice.person)}\n`
-    case "other":
-      return `${notice.type} in ${title(notice.chatId)}\n`
+    case "other": {
+      const about = notice.messageId ? ` on message ${notice.messageId}` : ""
+      const why = (notice.errors ?? []).map(({ code, title: name, details }) =>
+        [code, name, details].filter((part) => part !== null).join(" — "),
+      )
+      return `${notice.type} in ${title(notice.chatId)}${about}${why.length > 0 ? `: ${why.join("; ")}` : ""}\n`
+    }
   }
 }
 
 /**
- * Keeps a batch before it is printed: the messages in the copy, the button presses for `callbacks
+ * Keeps a batch before it is printed: the messages and what happened to them in the copy, the button presses for `callbacks
  * answer`, and what the CLI keeps itself. `false` holds the cursor, so the batch comes again.
  */
 const keep = async (
@@ -83,6 +88,7 @@ const keep = async (
     )
       return false
   }
+  if (!(await context.copy.keepChanges(botId, events, warn))) return false
   try {
     new PressLog(botFiles(bot.app, context.profile, context.env).presses).add(
       events.flatMap((event) =>
