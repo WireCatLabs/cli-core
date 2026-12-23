@@ -3,12 +3,16 @@ import { formatLocator } from "../../domain/locator.js"
 import type { Id } from "../../domain/models.js"
 import type { AccountKey } from "../types.js"
 import { purgeChats, revisedBy, stricterPrivacy } from "./chats.js"
+import { historyStartKey } from "./completeness.js"
 import { pointerPairs } from "./entity-types.js"
 import { evidenceSignature, resignEvidence, storedEvidenceMetadata } from "./evidence-signature.js"
 import { tombstone, writeDerivedReactions } from "./messages.js"
 import { targetKey } from "./notes.js"
 import type { StoreContext } from "./open.js"
+import { markRange, ranges } from "./ranges.js"
+import { syncStateOf, writeState } from "./sync.js"
 import { write } from "./transaction.js"
+import { purgeVectorsOf } from "./vectors.js"
 
 export interface ChatRekey {
   outcome: "renamed" | "merged" | "unchanged"
@@ -116,6 +120,54 @@ const foldOpenStays = (context: StoreContext, kept: number, gone: number): void 
   }
 }
 
+/**
+ * Two copies of one message become one text: the later edit's, with the other text kept as a revision. Without a later
+ * edit in the absorbed copy the kept text stands, and evidence that cites it is signed again, since it did not change.
+ */
+const textMerger = (context: StoreContext) => {
+  const { database, now } = context
+  const read = database.prepare("SELECT text, edited_at FROM messages WHERE id = ?")
+  const revise = database.prepare(
+    `INSERT INTO message_revisions (message_id, text, edited_at, created_at) SELECT ?, ?, ?, ?
+       WHERE NOT EXISTS (SELECT 1 FROM message_revisions WHERE message_id = ? AND text = ?)`,
+  )
+  const keepText = (kept: number, { text, edited_at }: Row): void => {
+    revise.run(kept, String(text), time(edited_at), now(), kept, String(text))
+  }
+  const edited = database.prepare("UPDATE messages SET edited_at = ? WHERE id = ?")
+  const take = database.prepare(
+    `UPDATE messages SET (text, normalized_text, normalizer_version, edited_at, mentions) =
+       (SELECT text, normalized_text, normalizer_version, edited_at, mentions FROM messages WHERE id = ?) WHERE id = ?`,
+  )
+  const cited = database.prepare(
+    "SELECT id, metadata FROM links WHERE kind = 'evidence' AND to_type = 'message' AND to_id = ?",
+  )
+  return (gone: number, kept: number): void => {
+    const [absorbed, held] = [read.get(gone), read.get(kept)]
+    if (!absorbed || !held) return
+    const later = (time(absorbed.edited_at) ?? 0) > (time(held.edited_at) ?? 0)
+    const same = absorbed.text === held.text
+    if (same && !later) return
+    if (!same && later) {
+      keepText(kept, held)
+      take.run(gone, kept)
+      purgeVectorsOf(context, kept)
+      return
+    }
+    const source = { type: "message", id: kept } as const
+    const before = evidenceSignature(database, source)
+    if (same) edited.run(time(absorbed.edited_at), kept)
+    else keepText(kept, absorbed)
+    const after = evidenceSignature(database, source)
+    for (const link of cited.all(kept)) {
+      const metadata = storedEvidenceMetadata(link.metadata)
+      if (metadata?.sig !== before.sig) continue
+      const cited_rev = metadata.cited_rev === before.rev ? after.rev : metadata.cited_rev
+      resignEvidence(database, Number(link.id), after, now(), { ...metadata, cited_rev })
+    }
+  }
+}
+
 /** Moves what the chat stored under the new id holds into the kept one, then purges it. */
 const absorb = (context: StoreContext, kept: number, gone: number): Omit<ChatRekey, "outcome"> => {
   const { database } = context
@@ -126,6 +178,7 @@ const absorb = (context: StoreContext, kept: number, gone: number): Omit<ChatRek
     .all(kept, gone)
     .map((row) => ({ gone: Number(row.gone), kept: Number(row.kept), deleted: Boolean(row.deleted) }))
   const moveMessagePointers = pointerMover(context, "message")
+  const mergeText = textMerger(context)
   const threads = database.prepare("UPDATE messages SET thread_root_id = ? WHERE thread_root_id = ?")
   // Without a time on either star, the kept copy's word stands and the absorbed one only fills a gap.
   const star = database.prepare(
@@ -146,7 +199,7 @@ const absorb = (context: StoreContext, kept: number, gone: number): Omit<ChatRek
     if (pair.deleted) {
       tombstone(context, pair.gone)
       tombstone(context, pair.kept)
-    }
+    } else mergeText(pair.gone, pair.kept)
     for (const link of links) link.run(pair.kept, pair.gone)
     moveMessagePointers(pair.gone, pair.kept)
   }
@@ -203,6 +256,7 @@ const absorb = (context: StoreContext, kept: number, gone: number): Omit<ChatRek
     .all(kept) as { id: string }[])
     writeDerivedReactions(context, kept, id)
   database.prepare("UPDATE chats SET parent_chat_id = ? WHERE parent_chat_id = ?").run(kept, gone)
+  for (const { from, to } of ranges(context, gone)) markRange(context, kept, from, to)
   pointerMover(context, "chat")(gone, kept)
   purgeChats(context, [gone])
   database
@@ -221,6 +275,13 @@ const time = (value: unknown): number | null => (typeof value === "number" ? val
 const latest = (a: unknown, b: unknown): number | null => {
   const [one, other] = [time(a), time(b)]
   return one === null ? other : other === null ? one : Math.max(one, other)
+}
+
+/** Each copy was read back to its own first message, so the merged chat starts at the earlier one. */
+const earliestStart = (context: StoreContext, accountKey: number, from: Id, to: Id): void => {
+  const starts = [from, to].map((id) => syncStateOf(context, accountKey, historyStartKey(id))?.value)
+  if (starts[0] === undefined || !starts.every((start) => Number.isSafeInteger(Number(start)))) return
+  writeState(context, accountKey, historyStartKey(from), String(Math.min(...starts.map(Number))))
 }
 
 type Row = NonNullable<ReturnType<typeof chatRow>>
@@ -289,6 +350,7 @@ const moveChat = (
       throw new CliError("validation_error", `a ${String(old.kind)} and a ${String(twin.kind)} are not one chat`)
     const strict = stricterPrivacy(context, accountKey, privacyOf(old), privacyOf(twin))
     moved = absorb(context, kept, Number(twin.id))
+    earliestStart(context, accountKey, from, to)
     const fields = MESSENGER_FIELDS.map((field) => `${field} = coalesce(?, ${field})`).join(", ")
     context.database
       .prepare(
