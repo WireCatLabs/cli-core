@@ -483,6 +483,127 @@ describe("serve's catch-up on start", () => {
   })
 })
 
+describe("serve's catch-up over a gap a later message hides", () => {
+  const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
+  const message = (id: number, minutes: number, chatId = "7"): MessageHit => ({
+    ...hit,
+    id: String(id),
+    chatId,
+    timestamp: minutesAgo(minutes),
+  })
+  const account = { provider: "chat", account: "500" }
+  type Held = { chat: string; messages: MessageHit[]; read?: [number, number] }
+
+  const caughtUp = async (server: Record<string, MessageHit[]>, held: Held[], pushed: MessageHit[] = []) => {
+    const { env } = setup()
+    const before = await openStore({ path: env.MESSAGING_STORE })
+    for (const { chat, messages, read } of held) {
+      await before.messages.saveMessages(account, chat, messages, { via: "update" })
+      if (read) await before.sync.markRange(account, chat, ...read)
+    }
+    await before.close()
+    const asked: string[] = []
+    const adapter = {
+      self: () => "500",
+      close: async () => {},
+      chats: async () => ({
+        items: Object.entries(server).map(([id, [newest]]) => ({
+          id,
+          title: id,
+          kind: "group",
+          unreadCount: 0,
+          lastMessageAt: newest?.timestamp ?? null,
+          participantsCount: 3,
+        })),
+        hasMore: false,
+      }),
+      history: async (chat: string, window: { limit: number; before?: string }) => {
+        asked.push(chat)
+        const older = (server[chat] ?? []).filter(({ id }) => Number(id) < Number(window.before ?? Infinity))
+        return { items: older.slice(0, window.limit), hasMore: older.length > window.limit }
+      },
+      watch: async (onEvent: (event: MessageEvent) => void, stop: AbortSignal, onReady?: () => void) => {
+        onReady?.()
+        for (const one of pushed) onEvent({ event: "message", message: one })
+        await new Promise((resolve) => stop.addEventListener("abort", resolve, { once: true }))
+      },
+    } as unknown as MessengerAdapter
+    const messenger: Messenger = {
+      app,
+      provider: "chat",
+      resolveSettings: settingsFor(app).resolveSettings,
+      connect: async () => adapter,
+      chatArgument: "a chat",
+    }
+    const stop = new AbortController()
+    setTimeout(() => stop.abort(), 600)
+    const code = await run(
+      ["serve", "--json"],
+      { app, commands: () => [serveCommand(messenger)] },
+      { streams: captureStreams(), tty: false, env, signal: stop.signal, startSyncDelayMs: 100 },
+    )
+    expect(code).toBe(0)
+    const after = await openStore({ path: env.MESSAGING_STORE })
+    try {
+      const ids = async (chat: string) =>
+        (await after.messages.messages(account, chat, { limit: 100 })).items.map(({ id }) => Number(id)).sort()
+      return {
+        asked,
+        held: Object.fromEntries(await Promise.all(Object.keys(server).map(async (c) => [c, await ids(c)]))),
+      }
+    } finally {
+      await after.close()
+    }
+  }
+  const old = message(1, 8 * 24 * 60)
+  const night = [message(4, 200), message(3, 400), message(2, 600), old]
+
+  it("**reads the night a `watch` run before it hides** (BUG-3038)", async () => {
+    const { held } = await caughtUp({ "7": [message(5, 30), ...night] }, [
+      { chat: "7", messages: [old, message(5, 30)], read: [1, 1] },
+    ])
+
+    expect(held["7"]).toEqual([1, 2, 3, 4, 5])
+  })
+
+  it("reads a message whose save failed before a later one was saved", async () => {
+    const { held } = await caughtUp({ "7": night }, [
+      { chat: "7", messages: [old, message(2, 600), message(4, 200)], read: [1, 2] },
+    ])
+
+    expect(held["7"]).toEqual([1, 2, 3, 4])
+  })
+
+  it("reads the gap under the recent messages the provider's own catch-up pushes", async () => {
+    const { held } = await caughtUp({ "7": night }, [{ chat: "7", messages: [old], read: [1, 1] }], [message(4, 200)])
+
+    expect(held["7"]).toEqual([1, 2, 3, 4])
+  })
+
+  it("reads a chat never held although another chat holds something newer", async () => {
+    const other = [message(12, 300, "8"), message(11, 500, "8")]
+    const { held } = await caughtUp({ "7": [message(5, 30)], "8": other }, [{ chat: "7", messages: [message(5, 30)] }])
+
+    expect(held["8"]).toEqual([11, 12])
+  })
+
+  it("goes on with a gap an earlier pass left between two stretches it read", async () => {
+    const { asked, held } = await caughtUp({ "7": night }, [
+      { chat: "7", messages: [old, message(4, 200)], read: [1, 1] },
+      { chat: "7", messages: [], read: [4, 4] },
+    ])
+
+    expect(held["7"]).toEqual([1, 2, 3, 4])
+    expect(asked).toEqual(["7"])
+  })
+
+  it("asks nothing of a chat read to its newest message", async () => {
+    const { asked } = await caughtUp({ "7": night }, [{ chat: "7", messages: night, read: [1, 4] }])
+
+    expect(asked).toEqual([])
+  })
+})
+
 describe("serve on an outdated build (BUG-643)", () => {
   it("**exits 3 once another build moves the store past what it may write**", async () => {
     const { env } = setup()

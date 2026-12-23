@@ -14,7 +14,7 @@ import { repliesStatePathFor } from "../../replies/state.js"
 import type { Warn } from "../../runs/events.js"
 import { levelFor } from "../../sends/permissions.js"
 import { newSendId } from "../../sends/send-id.js"
-import { FETCHING } from "../../services/archive.js"
+import { FETCHING, heldUntil } from "../../services/archive.js"
 import { onlineDeps } from "../../services/deps.js"
 import { servicesFor } from "../../services/index.js"
 import { patiently } from "../../services/patience.js"
@@ -162,16 +162,19 @@ export const serveCommand = (messenger: Messenger): Command => {
             if (!page.hasMore || page.items.length === 0) return all
           }
         },
-        newestHeld: (chatId) =>
+        held: (chatId, floorMs) =>
           context.withStore(
             async (store, account) => {
-              // What this serve stored itself would hide the gap before it.
-              const [newest] = await store.messages.messagesWindow(account, chatId, {
+              // What this serve stored itself does not make an empty store a filled one.
+              const [before] = await store.messages.messagesWindow(account, chatId, {
                 at: from,
                 before: 1,
                 after: 0,
               })
-              return newest ? Date.parse(newest.timestamp) : undefined
+              return {
+                any: before !== undefined,
+                until: await heldUntil(store, account, chatId, floorMs, fetching),
+              }
             },
             { name: "serve catch-up" },
           ),

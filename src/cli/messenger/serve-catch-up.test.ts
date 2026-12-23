@@ -26,7 +26,10 @@ const passOver = (
   const warnings: ServeNotice[] = []
   const sync = startSync({
     chats: async () => listed,
-    newestHeld: async (chatId) => (held[chatId] === undefined ? undefined : at(held[chatId])),
+    held: async (chatId) => ({
+      any: held[chatId] !== undefined,
+      until: held[chatId] === undefined ? undefined : at(held[chatId]),
+    }),
     fetch,
     note: (notice) => notes.push(notice),
     warn: (notice) => warnings.push(notice),
@@ -38,7 +41,7 @@ const passOver = (
 }
 
 describe("serve's catch-up on start", () => {
-  it("reads back each chat that moved to its newest held message, a chat never held to the newest held anywhere", async () => {
+  it("reads each chat with news back to where it is held without a gap, one never read through the window", async () => {
     const asked: [string, string][] = []
     const { sync, notes } = passOver(
       [
@@ -62,10 +65,11 @@ describe("serve's catch-up on start", () => {
     await sync.stop()
 
     expect(asked).toEqual([
-      ["new", "2026-11-01T08:00:00.000Z"],
-      ["behind", "2026-11-01T06:00:00.000Z"],
+      ["new", "2026-10-26T12:00:00.000Z"],
+      ["behind", "2026-11-01T06:00:00.001Z"],
+      ["quiet", "2026-10-26T12:00:00.000Z"],
     ])
-    expect(sync.summary()).toEqual({ chats: 2, fetched: 6, failed: 0, stopped: false })
+    expect(sync.summary()).toEqual({ chats: 3, fetched: 9, failed: 0, stopped: false })
     expect(notes.map(({ code }) => code)).toEqual(["start_sync"])
   })
 
