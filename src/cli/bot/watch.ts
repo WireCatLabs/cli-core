@@ -8,6 +8,7 @@ import { environmentOf } from "../context.js"
 import { FETCH } from "../effects.js"
 import { withoutProviderRefs } from "../provider-refs.js"
 import { type BotContext, botContext, online } from "./context.js"
+import { isStoredChat } from "./copy.js"
 import { botExamples } from "./examples.js"
 import { botCan, botIdOf } from "./messages.js"
 import type { BotEvent, BotMessenger, BotNotice } from "./port.js"
@@ -21,7 +22,6 @@ const FIRST_RETRY_MS = 1_000
 const LONGEST_RETRY_MS = 60_000
 /** Waiting cannot help these: the token, the profile's rules or the request itself is wrong. */
 const FINAL = new Set(["authentication_error", "permission_error", "validation_error", "configuration_error"])
-const CHAT_ID = /^-?\d+$/
 
 const pause = (ms: number, signal: AbortSignal) =>
   new Promise<void>((resolve) => {
@@ -56,13 +56,18 @@ const noticeLine = (notice: BotNotice, title: (chatId: string | null) => string)
       return `${notice.event}${who(notice.person)} in ${title(notice.chatId)}\n`
     case "started":
       return `bot started${who(notice.person)}\n`
-    case "other":
-      return `${notice.type} in ${title(notice.chatId)}\n`
+    case "other": {
+      const about = notice.messageId ? ` on message ${notice.messageId}` : ""
+      const why = (notice.errors ?? []).map(({ code, title: name, details }) =>
+        [code, name, details].filter((part) => part !== null).join(" — "),
+      )
+      return `${notice.type} in ${title(notice.chatId)}${about}${why.length > 0 ? `: ${why.join("; ")}` : ""}\n`
+    }
   }
 }
 
 /**
- * Keeps a batch before it is printed: the messages in the copy, the button presses for `callbacks
+ * Keeps a batch before it is printed: the messages and what happened to them in the copy, the button presses for `callbacks
  * answer`, and what the CLI keeps itself. `false` holds the cursor, so the batch comes again.
  */
 const keep = async (
@@ -83,6 +88,7 @@ const keep = async (
     )
       return false
   }
+  if (!(await context.copy.keepChanges(botId, events, warn))) return false
   try {
     new PressLog(botFiles(bot.app, context.profile, context.env).presses).add(
       events.flatMap((event) =>
@@ -103,7 +109,8 @@ const keep = async (
  * `bot watch`: what happens in the bot's chats, as it arrives, until Ctrl-C or `--timeout` — both a
  * normal end. Each batch is kept before it is printed, and the cursor moves only after that: an end
  * at any moment never loses a batch. An update the messenger names by id is recorded and skipped when it
- * comes again after being handled; one without an id may print twice. A read: it changes nothing anyone sees.
+ * comes again after being handled; one without an id may print twice. When the store cannot record an
+ * update, it is printed once and the cursor waits until it can. A read: it changes nothing anyone sees.
  * With `--public-url` the messenger pushes each batch to a local receiver behind the owner's tunnel
  * instead, and a batch is acknowledged only once kept, so the messenger sends again what was not.
  */
@@ -205,17 +212,29 @@ export const botWatchCommand = (bot: BotMessenger): Command =>
           async (events) => {
             const adapter = await context.authenticated({ events, stop: stop.signal })
             const warn = context.renderer.warn
+            // An event the store could not record is printed now and comes again: this is how it prints once.
+            const printed = new Set<string>()
+            const keyOf = (event: BotEvent) => event.update?.id ?? JSON.stringify(event)
             /** Keeps, prints and settles one batch; `false` when it was not kept and must come again. */
             const take = async (botId: string, batch: BotEvent[]): Promise<boolean> => {
               const handled = await context.copy.received(botId, batch, warn)
+              if (!handled) {
+                for (const event of batch) {
+                  if (!printed.has(keyOf(event))) print(event)
+                  printed.add(keyOf(event))
+                }
+                return false
+              }
               const fresh = batch.filter((event) => !(event.update && handled.has(event.update.id)))
               if (fresh.length > 0 && !(await keep(this, context, bot, botId, fresh, adapter.senders?.()))) {
                 await context.copy.settle(botId, fresh, "not_kept", warn)
                 return false
               }
-              for (const event of fresh) print(event)
+              for (const event of fresh) if (!printed.delete(keyOf(event))) print(event)
               await context.copy.settle(botId, fresh, null, warn)
-              const seen = [...new Set(batch.flatMap((event) => chatOf(event) ?? []))].filter((id) => CHAT_ID.test(id))
+              const seen = [...new Set(batch.flatMap((event) => chatOf(event) ?? []))].filter((id) =>
+                isStoredChat(id, bot.userChats),
+              )
               if (seen.length > 0) context.registry.observe(seen.map((id) => ({ id })))
               return true
             }

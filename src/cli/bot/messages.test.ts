@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Readable } from "node:stream"
-import { captureStreams, memoryKeyring } from "@wirecat/cli-base"
+import { CliError, captureStreams, memoryKeyring } from "@wirecat/cli-base"
 import { itemEnvelopeSchema } from "@wirecat/cli-base/standards"
 import * as v from "valibot"
 import { beforeEach, describe, expect, it } from "vitest"
@@ -121,11 +121,11 @@ const bot: BotMessenger = {
     new BotTokenStore({ app, profile, env: {}, configDir: join(root, "config"), keyring }),
 }
 
-const call = async (argv: string[], stdin = "") => {
+const call = async (argv: string[], stdin = "", messenger = bot) => {
   const streams = captureStreams()
   const code = await run(
     argv,
-    { app, commands: () => [botCommand(bot)] },
+    { app, commands: () => [botCommand(messenger)] },
     { streams, tty: false, env, stdin: Object.assign(Readable.from([stdin]), { isTTY: false }) },
   )
   const answer = streams.stdout[0] ? JSON.parse(streams.stdout[0]) : undefined
@@ -174,6 +174,18 @@ describe("bot messages send", () => {
     expect(sent).toMatchObject([{ chat: "user:7", text: "big", options: { formatting: [expect.any(Object)] } }])
 
     expect((await call(["sales", "bot", "messages", "send", "-100", "x", "--md", "--html"])).code).toBe(2)
+  })
+
+  it("**sends to a person by a user id with letters** only where `user:<id>` is a chat, and keeps the message there", async () => {
+    const chat = "user:US.13491208655302741918"
+    adapter = { ...adapterFor(), send: async (ref, text) => message(ref, "s-1", text) }
+    const typed = ["sales", "bot", "messages", "send", chat, "hi"]
+    expect((await call(typed)).code).not.toBe(0)
+    expect((await call(typed, "", { ...bot, userChats: true })).code).toBe(0)
+    const page = await botCopy("chat-bot").read((store) =>
+      store.messages.messages({ provider: "chat-bot", account: botId }, chat, { limit: 5 }),
+    )
+    expect(page.items.map(({ id }) => id)).toEqual(["s-1"])
   })
 
   it("**sends inline buttons in one row**, and refuses data over 64 bytes or a malformed button before anything goes", async () => {
@@ -253,6 +265,20 @@ describe("bot messages edit, delete, pin", () => {
     expect(deleted.answer.item).toMatchObject({ chat_id: "-100", deleted: ["100"] })
     expect(calls).toEqual(["delete -100 100"])
     expect((await call(["sales", "bot", "messages", "show", "Team", "100", "--offline", "--json"])).code).toBe(6)
+  })
+
+  it("**forgets the messages that went when a delete stops part way**, and still fails", async () => {
+    await call(["sales", "bot", "messages", "send", "Team", "went"])
+    await call(["sales", "bot", "messages", "send", "Team", "stayed"])
+    adapter.delete = async () => {
+      throw new CliError("permission_error", "deleted 1 of 2 messages (100), then refused", { deleted: ["100"] })
+    }
+
+    const stopped = await call(["sales", "bot", "messages", "delete", "Team", "100", "101", "--json"])
+    expect(stopped.code).not.toBe(0)
+    expect(stopped.stderr).toContain("deleted 1 of 2 messages")
+    expect((await call(["sales", "bot", "messages", "show", "Team", "100", "--offline", "--json"])).code).toBe(6)
+    expect((await call(["sales", "bot", "messages", "show", "Team", "101", "--offline", "--json"])).code).toBe(0)
   })
 
   it("pins quietly unless --notify, unpins, and says which bot cannot edit", async () => {

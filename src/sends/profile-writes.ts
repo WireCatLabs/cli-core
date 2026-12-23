@@ -108,26 +108,17 @@ export const profileWrite = async <T>(write: ProfileWrite, act: (confirmed: Perm
   const extra = write.extra ?? []
   try {
     const confirmed = askedKeys(writes, builtIn, [key, ...extra])
-    const done = await guardedWrite(
+    return await guardedWrite(
       profileWriteGuard(writes, ask, builtIn, extra),
       { chatId: null, kind: "edit", key, operationId },
-      async () => {
-        try {
-          return { record: await act(confirmed), unread: null }
-        } catch (error) {
-          if (isCliError(error) && error.details.sent === true) return { record: null, unread: error }
-          throw error
-        }
-      },
+      () => act(confirmed),
     )
-    if (done.unread)
-      throw new CliError(done.unread.code, `${done.unread.message} — sync to store it, do not write it again`, {
-        ...done.unread.details,
-        operation_id: operationId,
-      })
-    return done.record as T
   } catch (error) {
-    if (!isCliError(error) || error.code !== "outcome_unknown") throw error
+    if (!isCliError(error)) throw error
+    if (error.code !== "outcome_unknown") {
+      if (error.details.sent !== true) throw error
+      throw new CliError(error.code, `${error.message} — sync to store it, do not write it again`, error.details)
+    }
     throw new CliError(
       "outcome_unknown",
       `${error.message} — sync and look at ${write.where} before writing again: a repeat may write it twice`,

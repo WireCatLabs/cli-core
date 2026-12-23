@@ -5,7 +5,7 @@ import { captureStreams } from "@wirecat/cli-base"
 import type { Command } from "commander"
 import * as v from "valibot"
 import { describe, expect, it } from "vitest"
-import { runSchedule, type Schedule, scheduleFile } from "../../background/schedules.js"
+import { lastRun, runSchedule, type Schedule, scheduleFile } from "../../background/schedules.js"
 import type { Ran, ServerSystem } from "../../background/system.js"
 import { scheduledJob, scheduleHarness } from "../../entities/list-results.js"
 import { ancestorValue, lockedByAncestor } from "../../ports/app.js"
@@ -257,6 +257,11 @@ describe.runIf(process.platform !== "win32")("agents a schedule may start", () =
     const sealed = await call("exec", scheduleFile(env.CHAT_STATE_DIR, "brief"), "0".repeat(64))
     expect(sealed.code).not.toBe(0)
     expect(sealed.err).toContain("changed since it was saved")
+    expect(lastRun(scheduleFile(env.CHAT_STATE_DIR, "brief"))).toMatchObject({
+      exitCode: 1,
+      reason: "permission_error (agent.refused)",
+      skipped: { reason: "agent.refused", why: expect.stringContaining("changed since it was saved") },
+    })
   })
 
   it("starts codex only with the owner's acknowledgement, sandboxed with no network and none of its own config", async () => {

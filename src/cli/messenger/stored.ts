@@ -1,5 +1,5 @@
 import { CliError } from "@wirecat/cli-base"
-import type { Chat, ChatEvent, Id, Message, MessageEvent, PersonReaction, PollVote } from "../../domain/models.js"
+import type { Chat, ChatEvent, Id, Message, MessageEvent, Page, PersonReaction, PollVote } from "../../domain/models.js"
 import { chatReferenceOf, ensureAccount } from "../../domain/ref-arguments.js"
 import {
   capability,
@@ -56,6 +56,154 @@ export interface Saving {
   /** The app command and profile, for the warning that names the command listing what the limits left out. */
   command?: string
 }
+
+/** Saved by `stored` below: what. */
+type Saves<What extends string> = ["wrapper", What]
+/** Saved by the service that asks: what, or by which. */
+type CallerSaves<What extends string> = ["caller", What]
+/** Not saved: why the copy lacks nothing by it. */
+type SavesNothing<Why extends string> = ["none", Why]
+
+type EveryMethod<
+  Listed extends Record<keyof MessengerAdapter, Saves<string> | CallerSaves<string> | SavesNothing<string>>,
+> = Listed
+
+/**
+ * What each method of an adapter leaves in the store, or why nothing. A new method does not compile until it is listed
+ * with its answer, and a `Saves` one until `stored` has it.
+ */
+type Saved = EveryMethod<{
+  forumState: Saves<"the group, as the messenger now names it">
+  upgradeForum: Saves<"the group, as the messenger now names it">
+  enableForum: Saves<"the group, as the messenger now names it">
+  me: Saves<"the account's name">
+  chats: Saves<"the chats, and which of them the account left">
+  history: Saves<"the messages">
+  historyAfter: Saves<"the messages">
+  historyBefore: Saves<"the messages">
+  topicHistory: Saves<"the messages">
+  comments: Saves<"the messages, in the channel's discussion group">
+  around: Saves<"the messages, as context">
+  watch: Saves<"each event">
+  listen: Saves<"each event">
+  feed: Saves<"each batch">
+  listenHistory: Saves<"each batch">
+  edit: Saves<"the message as it now stands">
+  createPoll: Saves<"the message that carries the poll">
+  vote: Saves<"the owner's vote">
+  star: Saves<"the owner's star">
+  react: Saves<"the owner's reaction">
+  forward: Saves<"the copy">
+  updateGroup: Saves<"the group's title">
+  delete: Saves<"the messages' deletion">
+  send: Saves<"the message, unless it waits for a later time">
+  sendScheduled: Saves<"the messages, under their new ids">
+  historyFrom: CallerSaves<"contacts messages saves them">
+  searchMessages: CallerSaves<"the server search saves its hits">
+  threadReplies: CallerSaves<"messages sync saves each batch">
+  rootReplies: CallerSaves<"messages sync saves each batch">
+  fetchCounters: CallerSaves<"the counters service saves them">
+  members: CallerSaves<"chats members fetch saves the member list">
+  addressBook: CallerSaves<"contacts sync saves it">
+  profile: CallerSaves<"contacts show saves the name and the phone">
+  group: CallerSaves<"chats metadata saves the title and description">
+  markRead: CallerSaves<"the chat's unread count is set to 0">
+  join: CallerSaves<"the chat's membership is recorded">
+  leave: CallerSaves<"the chat's membership is recorded">
+  download: CallerSaves<"the file's path is saved with its attachment">
+  transcribe: CallerSaves<"the text is saved with the message">
+  self: SavesNothing<"asks the messenger nothing">
+  newSendId: SavesNothing<"asks the messenger nothing">
+  close: SavesNothing<"asks the messenger nothing">
+  formatMarkdown: SavesNothing<"changes nothing and answers no record">
+  formatHtml: SavesNothing<"changes nothing and answers no record">
+  storedChats: SavesNothing<"changes nothing and answers no record">
+  validateThread: SavesNothing<"changes nothing and answers no record">
+  resolve: SavesNothing<"a chat found by name has no unread count or last message, and would erase the stored ones">
+  chat: SavesNothing<"a card's member list is not known to be whole">
+  contact: SavesNothing<"a card's member list is not known to be whole">
+  logout: SavesNothing<"the copy stays for offline reading">
+  inspect: SavesNothing<"only says where a link or a post leads">
+  botByLink: SavesNothing<"only says where a link or a post leads">
+  permalink: SavesNothing<"only says where a link or a post leads">
+  discussionOf: SavesNothing<"only says where a link or a post leads">
+  topics: SavesNothing<"the store keeps no topics, only their messages">
+  topic: SavesNothing<"the store keeps no topics, only their messages">
+  createTopic: SavesNothing<"the store keeps no topics, only their messages">
+  editTopic: SavesNothing<"the store keeps no topics, only their messages">
+  orderPinnedTopics: SavesNothing<"the store keeps no topics, only their messages">
+  topicIcons: SavesNothing<"the store keeps no topics, only their messages">
+  deleteTopic: SavesNothing<"names no message it deleted; watch and sync bring the deletions">
+  pin: SavesNothing<"the store keeps no message pins">
+  unpin: SavesNothing<"the store keeps no message pins">
+  reactors: SavesNothing<"a page of people is not the whole list, and the message's totals would come from it">
+  pollVoters: SavesNothing<"a page of people is not the whole list, and the message's totals would come from it">
+  markTopicRead: SavesNothing<"the store counts unread by chat, not by topic">
+  unreadChats: SavesNothing<"inbox and review read it fresh each time; the chat list saves the chats">
+  threadRootsIn: SavesNothing<"answers ids for messages sync to read">
+  recentThreadRoots: SavesNothing<"answers ids for messages sync to read">
+  buttons: SavesNothing<"the keyboard comes with its message">
+  pressButton: SavesNothing<"the keyboard comes with its message">
+  poll: SavesNothing<"the poll comes with its message; history and watch bring its new state">
+  closePoll: SavesNothing<"the poll comes with its message; history and watch bring its new state">
+  sendAsIdentities: SavesNothing<"asked before each send, never searched">
+  savedSender: SavesNothing<"asked before each send, never searched">
+  createInviteLink: SavesNothing<"an invite link lets anyone in, so it is not kept">
+  inviteLinks: SavesNothing<"an invite link lets anyone in, so it is not kept">
+  revokeInviteLink: SavesNothing<"an invite link lets anyone in, so it is not kept">
+  updateInviteLink: SavesNothing<"an invite link lets anyone in, so it is not kept">
+  resetInviteLink: SavesNothing<"an invite link lets anyone in, so it is not kept">
+  joinRequests: SavesNothing<"people who are not members yet; the member list brings those let in">
+  answerJoinRequest: SavesNothing<"people who are not members yet; the member list brings those let in">
+  answerAllJoinRequests: SavesNothing<"people who are not members yet; the member list brings those let in">
+  saveDraft: SavesNothing<"the store keeps no drafts of the messenger">
+  scheduled: SavesNothing<"not history yet, and sent under another id">
+  editScheduled: SavesNothing<"not history yet, and sent under another id">
+  cancelScheduled: SavesNothing<"not history yet, and sent under another id">
+  admins: SavesNothing<"the store keeps no admin list">
+  addAdmin: SavesNothing<"the store keeps no admin list">
+  removeAdmin: SavesNothing<"the store keeps no admin list">
+  chatEvents: SavesNothing<"the messages they come from are saved by history and watch">
+  addMembers: SavesNothing<"the member list is saved whole or not at all">
+  removeMembers: SavesNothing<"the member list is saved whole or not at all">
+  createGroup: SavesNothing<"the new chat comes with the next chat list">
+  sessions: SavesNothing<"the account's own state, read from the messenger each time">
+  endOtherSessions: SavesNothing<"the account's own state, read from the messenger each time">
+  privacy: SavesNothing<"the account's own state, read from the messenger each time">
+  updatePrivacy: SavesNothing<"the account's own state, read from the messenger each time">
+  health: SavesNothing<"the account's own state, read from the messenger each time">
+  calls: SavesNothing<"the account's own state, read from the messenger each time">
+  updateProfile: SavesNothing<"the next me brings the name">
+  lookup: SavesNothing<"finds a person, whom no chat of the account may hold">
+  people: SavesNothing<"finds a person, whom no chat of the account may hold">
+  photos: SavesNothing<"finds a person, whom no chat of the account may hold">
+  addContact: SavesNothing<"contacts sync takes the address book whole">
+  removeContact: SavesNothing<"contacts sync takes the address book whole">
+  renameContact: SavesNothing<"contacts sync takes the address book whole">
+  importContacts: SavesNothing<"contacts sync takes the address book whole">
+  block: SavesNothing<"the store keeps no block list">
+  unblock: SavesNothing<"the store keeps no block list">
+  media: SavesNothing<"not measured to carry all of a message's attachments, and a part would overwrite the stored ones by position">
+  stickerSets: SavesNothing<"the store keeps no stickers">
+  stickers: SavesNothing<"the store keeps no stickers">
+  deleteChat: SavesNothing<"removes them at the messenger only; the owner's copy stays searchable">
+  clearHistory: SavesNothing<"removes them at the messenger only; the owner's copy stays searchable">
+  startBot: SavesNothing<"the bot's answer arrives as a message">
+  botApp: SavesNothing<"the address signs the owner in, so it is not kept">
+  mute: SavesNothing<"the next chat list brings the chat's state">
+  archiveChat: SavesNothing<"the next chat list brings the chat's state">
+  pinChat: SavesNothing<"the next chat list brings the chat's state">
+  markChatUnread: SavesNothing<"the next chat list brings the chat's state">
+  folders: SavesNothing<"read from the messenger each time">
+  createFolder: SavesNothing<"read from the messenger each time">
+  updateFolder: SavesNothing<"read from the messenger each time">
+  deleteFolder: SavesNothing<"read from the messenger each time">
+  orderFolders: SavesNothing<"read from the messenger each time">
+  joinFolder: SavesNothing<"read from the messenger each time">
+  officialChatStats: SavesNothing<"the messenger computes them on each call">
+}>
+
+type SavedHere = { [K in keyof Saved]: Saved[K] extends Saves<string> ? K : never }[keyof Saved]
 
 /**
  * The adapter, with what each read answers written to the store. **A failed write never fails the
@@ -154,7 +302,20 @@ export const stored = (
     return saving.finally(() => pending?.delete(saving))
   }
 
-  const { chats, history, around, people } = messenger
+  /** Under the chat the messages name, never the one asked for: a channel post's comments are in its discussion group. */
+  const savedPage = async (operation: string, read: () => Promise<Page<Message>>): Promise<Page<Message>> => {
+    const seenAt = Date.now()
+    const page = await read()
+    const chatId = page.items[0]?.chatId
+    if (chatId !== undefined) {
+      await save(operation, (opened) =>
+        opened.messages.saveMessages(account, chatId, page.items, { via: "history", seenAt }),
+      )
+    }
+    return page
+  }
+
+  const { chats, history, historyAfter, historyBefore, topicHistory, comments, around, people } = messenger
   /**
    * A chat stored under an id the messenger no longer names it by (WhatsApp: a phone-form chat whose LID it now knows)
    * would take every write by that id, while what the messenger answers lands under the new one. So a stored id still
@@ -266,8 +427,7 @@ export const stored = (
       return saving
     }
   }
-  // A method not listed here saves nothing and passes through; a lane that should save adds its line.
-  const wrapped = throughWrapper(messenger, {
+  const saving = {
     ...(messenger.forumState
       ? {
           forumState: async (chatId: string) => {
@@ -378,17 +538,33 @@ export const stored = (
       : {}),
     ...(history
       ? {
-          history: async (reference, options) => {
-            const seenAt = Date.now()
-            const page = await history.call(messenger, reference, options)
-            const chatId = page.items[0]?.chatId
-            if (chatId !== undefined) {
-              await save("messages.list", (opened) =>
-                opened.messages.saveMessages(account, chatId, page.items, { via: "history", seenAt }),
-              )
-            }
-            return page
-          },
+          history: (reference, options) =>
+            savedPage("messages.list", () => history.call(messenger, reference, options)),
+        }
+      : {}),
+    ...(historyAfter
+      ? {
+          historyAfter: (reference, window) =>
+            savedPage("messages.after", () => historyAfter.call(messenger, reference, window)),
+        }
+      : {}),
+    ...(historyBefore
+      ? {
+          historyBefore: (reference, window) =>
+            savedPage("messages.before", () => historyBefore.call(messenger, reference, window)),
+        }
+      : {}),
+    ...(topicHistory
+      ? {
+          topicHistory: (reference, threadId, window) =>
+            savedPage("messages.topic", () => topicHistory.call(messenger, reference, threadId, window)),
+        }
+      : {}),
+    // Where the history is pushed, the adapter answers comments from this store.
+    ...(comments && !namesFromStore
+      ? {
+          comments: (channelId, postId, window) =>
+            savedPage("messages.comments", () => comments.call(messenger, channelId, postId, window)),
         }
       : {}),
     ...(around
@@ -505,12 +681,51 @@ export const stored = (
           },
         }
       : {}),
+    ...(messenger.react
+      ? {
+          // WhatsApp is not seen to echo a device's own reaction, so no later event would bring it.
+          react: async (chatId, messageId, emoji) => {
+            await capability(messenger, "react", "react to a message")(chatId, messageId, emoji)
+            await save("messages.react", (opened) =>
+              saveOwnReaction(opened, account, chatId, messageId, emoji, namesFromStore !== undefined),
+            )
+          },
+        }
+      : {}),
+    ...(messenger.updateGroup
+      ? {
+          updateGroup: async (chatId, change) => {
+            const card = await capability(messenger, "updateGroup", "change a group")(chatId, change)
+            const { id, kind, title } = card
+            if (title !== null)
+              await save("chats.update", async (opened) =>
+                // The rest of the card is not the chat list's: its unread count and last message may be empty.
+                opened.chats.saveChats(account, [
+                  { id, title, kind: (await opened.chats.chatKind(account, id)) ?? kind },
+                ]),
+              )
+            return card
+          },
+        }
+      : {}),
     ...(messenger.forward
       ? {
           forward: async (fromChatId, messageId, toChatId, options) => {
             const copy = await capability(messenger, "forward", "forward")(fromChatId, messageId, toChatId, options)
             await save("messages.forward", (opened) => saveSent(opened, account, toChatId, copy, { via: "send" }))
             return copy
+          },
+        }
+      : {}),
+    ...(messenger.sendScheduled
+      ? {
+          // The answer is the messages as sent, under the new ids; one still waiting would carry `scheduledFor`.
+          sendScheduled: async (chatId, ids) => {
+            const sent = await capability(messenger, "sendScheduled", "send a scheduled message now")(chatId, ids)
+            await save("messages.scheduled.send", async (opened) => {
+              for (const message of sent) await saveSent(opened, account, chatId, message, { via: "send" })
+            })
+            return sent
           },
         }
       : {}),
@@ -534,7 +749,9 @@ export const stored = (
       }
       return sent
     },
-  })
+  } satisfies MessengerAdapter
+  undefined as unknown as Exclude<SavedHere, keyof typeof saving> satisfies never
+  const wrapped = throughWrapper(messenger, saving)
   const chatOf = async (typed: string): Promise<string> => {
     const named = chatReferenceOf(typed, account.provider)
     if (!named) return typed
@@ -603,6 +820,39 @@ const saveSent = (
   options: { via: IngestedVia; seenAt?: number },
   into: Id = message.chatId || typed,
 ): Promise<void> => opened.messages.saveMessages(account, into, [message], { ...options, typedChatId: typed })
+
+/**
+ * The owner's reaction, or `null` for a take-back. Where the messenger sends each person's (`perPerson`), it is one of
+ * them. Where it sends totals, only the totals change: one person's reaction saved there would replace them.
+ */
+const saveOwnReaction = async (
+  opened: MessageStore,
+  account: AccountKey,
+  chatId: Id,
+  messageId: Id,
+  emoji: string | null,
+  perPerson: boolean,
+): Promise<void> => {
+  if (perPerson)
+    return opened.messages.saveReaction(account, chatId, messageId, {
+      person: { id: account.account, name: null, username: null },
+      own: true,
+      reaction: emoji,
+      reactedAt: new Date().toISOString(),
+    })
+  const message = await opened.messages.message(account, messageId, { chatId })
+  if (!message) return
+  const { counts, mine, total } = message.reactions ?? { counts: [], mine: null, total: 0 }
+  if (mine === emoji) return
+  const next = new Map(counts.map(({ reaction, count }) => [reaction, count]))
+  if (mine !== null) next.set(mine, (next.get(mine) ?? 1) - 1)
+  if (emoji !== null) next.set(emoji, (next.get(emoji) ?? 0) + 1)
+  await opened.messages.saveReactions(account, chatId, messageId, {
+    counts: [...next].filter(([, count]) => count > 0).map(([reaction, count]) => ({ reaction, count })),
+    mine: emoji,
+    total: Math.max(0, total - (mine === null ? 0 : 1)) + (emoji === null ? 0 : 1),
+  })
+}
 
 /**
  * The chat id a name or id names, as the store reads it, and the stored chat when there is one. Neither when the

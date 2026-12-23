@@ -12,6 +12,7 @@ import type { DealKind } from "../domain/deals.js"
 import { currencyOf, minorUnits } from "../domain/money.js"
 import { e164Of } from "../domain/phones.js"
 import { foldName } from "../resolve.js"
+import { afterWrite, type MadeWrite } from "../sends/after-write.js"
 import type { Asker, SendGuard } from "../sends/guard.js"
 import { guardedWrite } from "../sends/guarded.js"
 import type { PermissionKey } from "../sends/permissions.js"
@@ -387,28 +388,17 @@ const written = async <T>(
   act: () => Promise<T>,
 ): Promise<T> => {
   try {
-    // A write the CRM made and could not read back is sent: its journal line says so, and the read's failure follows.
-    const done = await guardedWrite(
-      guardOf(context, extra),
-      { chatId: null, kind: "edit", key, operationId },
-      async () => {
-        try {
-          return { item: await act(), unread: null }
-        } catch (error) {
-          if (isCliError(error) && error.details.sent === true) return { item: null, unread: error }
-          throw error
-        }
-      },
-    )
-    if (done.unread)
-      throw new CliError(
-        done.unread.code,
-        `${done.unread.message} — the CRM made the change; sync to store it, do not write it again`,
-        { ...done.unread.details, operation_id: operationId },
-      )
-    return done.item as T
+    return await guardedWrite(guardOf(context, extra), { chatId: null, kind: "edit", key, operationId }, act)
   } catch (error) {
-    if (!isCliError(error) || error.code !== "outcome_unknown") throw error
+    if (!isCliError(error)) throw error
+    if (error.code !== "outcome_unknown") {
+      if (error.details.sent !== true) throw error
+      throw new CliError(
+        error.code,
+        `${error.message} — the CRM made the change; sync to store it, do not write it again`,
+        error.details,
+      )
+    }
     const name = context.names?.id ?? "--operation-id"
     throw new CliError(
       "outcome_unknown",
@@ -421,34 +411,26 @@ const written = async <T>(
   }
 }
 
-/**
- * The CRM's answer into the store, as a sync would save it. A failure here names the item: the CRM has made the
- * change, and a repeat would make it again.
- */
-const kept = async (context: CrmWriteContext, kind: DealKind, item: CrmItem, operationId: string): Promise<Deal> => {
-  const fail = (why: string, details: Record<string, unknown> = {}) =>
-    new CliError(
-      "invalid_response",
-      `the CRM wrote ${kind} ${item.externalId}, but the local store did not keep it (${why}); sync to store it — ` +
-        "do not write it again",
-      { ...details, operation_id: operationId, external_id: item.externalId, sent: true },
-    )
-  try {
+const madeIn = (kind: CrmKind | "activity", externalId: string, operationId: string, verb = "wrote"): MadeWrite => ({
+  operationId,
+  made: `the CRM ${verb} ${kind} ${externalId}`,
+  details: { external_id: externalId },
+})
+
+/** The CRM's answer into the store, as a sync would save it. */
+const kept = async (context: CrmWriteContext, kind: DealKind, item: CrmItem, operationId: string): Promise<Deal> =>
+  afterWrite(madeIn(kind, item.externalId, operationId), async () => {
     let saved = await context.store.crm.saveItems(context.account, kind, [item])
     if (saved.skipped[0]?.reason === "crm.stage-unknown" && context.source) {
       await context.store.crm.savePipelines(context.account, kind, await context.source().pipelines(kind))
       saved = await context.store.crm.saveItems(context.account, kind, [item])
     }
     const [skipped] = saved.skipped
-    if (skipped) throw fail(skipped.message, { reason: skipped.reason })
+    if (skipped) throw new CliError("invalid_response", skipped.message, { reason: skipped.reason })
     const reference = await context.store.crm.refOf(context.account, kind, item.externalId)
-    if (reference === null) throw fail("it is not found after the save")
-    return await context.store.deals.get(reference)
-  } catch (error) {
-    if (isCliError(error) && error.code === "invalid_response" && error.details.sent === true) throw error
-    throw fail(error instanceof Error ? error.message : String(error), isCliError(error) ? error.details : {})
-  }
-}
+    if (reference === null) throw new Error("it is not found after the save")
+    return context.store.deals.get(reference)
+  })
 
 export interface CrmWritten {
   operationId: string
@@ -565,7 +547,10 @@ export const removeCrmItem = async (
   await written(context, await keysOf(context, kind, "remove", {}), operationId, () =>
     writer.remove(kind, copy.externalId as string, { operationId }),
   )
-  const removed = await context.store.crm.remove(context.account, kind, [copy.externalId as string])
+  const externalId = copy.externalId as string
+  const removed = await afterWrite(madeIn(kind, externalId, operationId, "deleted"), () =>
+    context.store.crm.remove(context.account, kind, [externalId]),
+  )
   return { operationId, ref: copy.ref, removed }
 }
 
@@ -649,23 +634,14 @@ const recordFieldsOf = (kind: CrmRecordKind, input: CrmRecordInput): CrmPersonFi
   return fields
 }
 
-/** The CRM's answer into the store, as a sync saves it; a failure names the record, which the CRM has written. */
+/** The CRM's answer into the store, as a sync saves it. */
 const keptRecord = async (context: CrmWriteContext, kind: CrmRecordKind, record: CrmPerson | CrmOrganization) => {
-  try {
-    const saved =
-      kind === "person"
-        ? await context.store.crm.savePeople(context.account, [record as CrmPerson])
-        : await context.store.crm.saveOrganizations(context.account, [record as CrmOrganization])
-    const [skipped] = saved.skipped
-    if (skipped) throw new Error(skipped.message)
-  } catch (error) {
-    throw new CliError(
-      "invalid_response",
-      `the CRM wrote ${kind} ${record.externalId}, but the local store did not keep it ` +
-        `(${error instanceof Error ? error.message : String(error)}); sync to store it — do not write it again`,
-      { external_id: record.externalId, sent: true },
-    )
-  }
+  const saved =
+    kind === "person"
+      ? await context.store.crm.savePeople(context.account, [record as CrmPerson])
+      : await context.store.crm.saveOrganizations(context.account, [record as CrmOrganization])
+  const [skipped] = saved.skipped
+  if (skipped) throw new Error(skipped.message)
 }
 
 /**
@@ -689,23 +665,19 @@ const writeRecord = async <K extends CrmRecordKind>(
     throw new CliError("configuration_error", "a contact or company write needs the CRM source to tell your clients")
   const rule = foreignContacts(context.source(), undefined)
   const record = await written(context, await keysOf(context, kind, verb, { owner: fields.owner }), operationId, act)
-  const stored = await rule.own(kind, record)
-  let removed: boolean | undefined
-  try {
+  return afterWrite(madeIn(kind, record.externalId, operationId), async () => {
+    const stored = await rule.own(kind, record)
+    let removed: boolean | undefined
     if (stored) await keptRecord(context, kind, record)
     else if (verb === "update") removed = await forgotten(context, kind, record)
-  } catch (error) {
-    if (isCliError(error))
-      throw new CliError(error.code, error.message, { ...error.details, operation_id: operationId })
-    throw error
-  }
-  const [shown] = stored ? [record] : await rule.strip(kind, [record])
-  return {
-    operationId,
-    record: shown as CrmRecordWritten<K>["record"],
-    stored,
-    ...(removed === undefined ? {} : { removed }),
-  }
+    const [shown] = stored ? [record] : await rule.strip(kind, [record])
+    return {
+      operationId,
+      record: shown as CrmRecordWritten<K>["record"],
+      stored,
+      ...(removed === undefined ? {} : { removed }),
+    }
+  })
 }
 
 /** A new contact or company in the CRM, through the guarded path; the CRM's answer is stored as a sync stores it. */
@@ -870,20 +842,19 @@ const activityKeys = async (
   ],
 })
 
-/** The CRM's answer into the store, as a sync saves it; a failure names the activity, which the CRM has written. */
-const keptActivity = async (context: CrmWriteContext, activity: CrmActivity, operationId: string) => {
-  try {
-    if (!(await context.store.crm.activitiesOn(context.account))) return false
-    return (await context.store.crm.saveActivities(context.account, [activity])).saved === 1
-  } catch (error) {
-    throw new CliError(
-      "invalid_response",
-      `the CRM wrote activity ${activity.externalId}, but the local store did not keep it ` +
-        `(${error instanceof Error ? error.message : String(error)}); sync to store it — do not write it again`,
-      { external_id: activity.externalId, operation_id: operationId, sent: true },
-    )
-  }
-}
+/** The CRM's answer into the store, as a sync saves it, and the records it is on. */
+const keptActivity = (
+  context: CrmWriteContext,
+  activity: CrmActivity,
+  operationId: string,
+  known: readonly CrmActivityTarget[],
+): Promise<CrmActivityWritten> =>
+  afterWrite(madeIn("activity", activity.externalId, operationId), async () => {
+    const stored =
+      (await context.store.crm.activitiesOn(context.account)) &&
+      (await context.store.crm.saveActivities(context.account, [activity])).saved === 1
+    return { operationId, activity, stored, on: await answeredTargets(context, activity, known) }
+  })
 
 /** The records the CRM answered it is on; a deal or lead the copy holds by its reference too. */
 const answeredTargets = async (
@@ -947,8 +918,7 @@ export const createCrmActivity = async (
     operationId,
     () => create(draft, { operationId }),
   )
-  const stored = await keptActivity(context, activity, operationId)
-  return { operationId, activity, stored, on: await answeredTargets(context, activity, targets) }
+  return keptActivity(context, activity, operationId, targets)
 }
 
 /** A task marked done in the CRM by its id, as `activities list` prints it; the copy is stored again. */
@@ -971,6 +941,5 @@ export const completeCrmActivity = async (
     operationId,
     () => complete(externalId, { operationId }),
   )
-  const stored = await keptActivity(context, activity, operationId)
-  return { operationId, activity, stored, on: await answeredTargets(context, activity, []) }
+  return keptActivity(context, activity, operationId, [])
 }

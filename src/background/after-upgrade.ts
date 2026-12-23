@@ -5,6 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises"
 import { resolvePaths } from "@wirecat/cli-base"
 import { type HttpLock, httpLaunchFile, mcpHttpMarker, readHttpLaunch, readHttpLock } from "../mcp/http/state.js"
 import type { AppIdentity } from "../ports/app.js"
+import { sameProcess } from "./lock.js"
 import { alive, carries } from "./processes.js"
 import { stablePackagePath } from "./system.js"
 import { readableLog, tail } from "./units.js"
@@ -284,7 +285,8 @@ export const restartMcpServers = async (
   const done: McpServerRestart[] = []
   for (const lockFile of httpLocks(state)) {
     const lock = readHttpLock(lockFile)
-    if (lock && system.alive(lock.pid)) done.push(await restartOne(app.envPrefix, lockFile, lock, env, system))
+    if (lock && system.alive(lock.pid) && sameProcess(lock))
+      done.push(await restartOne(app.envPrefix, lockFile, lock, env, system))
   }
   return done
 }

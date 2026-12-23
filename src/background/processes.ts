@@ -11,6 +11,12 @@ export const alive = (pid: number): boolean => {
   }
 }
 
+/** Whether the process is gone within `looks` looks, a pause apart. Only this says that a stop worked. */
+export const endsWithin = async (pid: number, looks: number, pause: () => Promise<void>): Promise<boolean> => {
+  for (let look = 0; look < looks && alive(pid); look++) await pause()
+  return !alive(pid)
+}
+
 /**
  * Whether `pid` is alive **and** carries `marker` (`NAME=value`) in its environment. A PID is handed
  * out again once its process is gone — after a crash or a reboot a recorded number may belong to
@@ -35,6 +41,23 @@ export const carries = (pid: number, marker: string): boolean => {
     return false
   }
   return false
+}
+
+/**
+ * What tells a process from a later one with its number: this boot, and when in it the process started. `undefined`
+ * where neither can be read cheaply and surely: only Linux has it.
+ */
+export const processIdentity = (pid: number): string | undefined => {
+  if (process.platform !== "linux") return undefined
+  try {
+    const boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim()
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8")
+    // The name, field 2, may hold spaces and brackets; the start time is field 22.
+    const started = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]
+    return started ? `${boot}:${started}` : undefined
+  } catch {
+    return undefined
+  }
 }
 
 /**

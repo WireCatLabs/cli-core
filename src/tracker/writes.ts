@@ -2,6 +2,7 @@ import { CliError, isCliError } from "@wirecat/cli-base"
 import { TRACKER_PRIORITY_LABELS, type TrackerKind, type TrackerRecords, trackerTitleOf } from "../domain/tracker.js"
 import { foldName } from "../resolve.js"
 import { editDistance } from "../search/correct.js"
+import { afterWrite } from "../sends/after-write.js"
 import type { Asker } from "../sends/guard.js"
 import type { PermissionKey } from "../sends/permissions.js"
 import { type ProfileWrites, profileWrite } from "../sends/profile-writes.js"
@@ -472,26 +473,20 @@ const written = async <T>(
   )
 }
 
-/** The tracker's answer into the copy, as a sync saves it; a failure names the record, which the tracker has written. */
+/** The tracker's answer into the copy, as a sync saves it. */
 const kept = async <K extends "issue" | "comment" | "milestone">(
   context: TrackerWriteContext,
   kind: K,
   record: TrackerRecords[K],
   operationId: string,
 ): Promise<TrackerItem<K>> => {
-  try {
+  const made = `the tracker wrote ${kind} ${record.externalId}`
+  return afterWrite({ operationId, made, details: { external_id: record.externalId } }, async () => {
     await context.store.tracker.save(context.account, kind, [record], context.now?.() ?? Date.now())
     const found = await context.store.tracker.get(context.account, kind as TrackerKind, record.externalId)
     if (!found) throw new Error("it is not found after the save")
     return found as TrackerItem<K>
-  } catch (error) {
-    throw new CliError(
-      "invalid_response",
-      `the tracker wrote ${kind} ${record.externalId}, but the local store did not keep it ` +
-        `(${error instanceof Error ? error.message : String(error)}); sync to store it — do not write it again`,
-      { operation_id: operationId, external_id: record.externalId, sent: true },
-    )
-  }
+  })
 }
 
 /** An assignee other than the sign-in's own user checks `issues.assign-others` too (WC-PERM-22). */

@@ -93,6 +93,7 @@ import { assertSharedContracts } from "./shared-contracts.js"
 import { skillSourceOf } from "./skill-command.js"
 import { refreshSkills, skipsSkillRefresh } from "./skill-refresh.js"
 import { commandAt, failureSteps, lineOf, typedCommandPath, withLines } from "./steps.js"
+import { phaseUntilStopped } from "./stop-grace.js"
 import { addStoreMigrate } from "./store-migrate.js"
 import { unknownSubcommand } from "./subcommand-hint.js"
 import { isSignIn, unknownProfile } from "./unknown-profile.js"
@@ -450,7 +451,7 @@ const runOnce = async (typed: string[], definition: ProgramDefinition, options: 
     untilStopped: () => {
       if (phased || finished) return phase.signal
       phased = true
-      phase = new AbortController()
+      phase = phaseUntilStopped()
       phase.signal.addEventListener("abort", endPhase, { once: true })
       startDeadline(undefined)
       if (explicitEnd !== undefined)

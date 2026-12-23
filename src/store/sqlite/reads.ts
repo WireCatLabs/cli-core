@@ -193,7 +193,8 @@ export const messagePage = (
       : context.orm
           .select({ sentAt: messages.sentAt, pk: messages.id })
           .from(messages)
-          .where(and(eq(messages.chatId, chatKey), eq(messages.externalId, anchorId)))
+          // A deletion that came before its message has no send time to page from.
+          .where(and(eq(messages.chatId, chatKey), eq(messages.externalId, anchorId), gt(messages.sentAt, 0)))
           .get()
   if (anchorId !== undefined && !anchor) {
     throw new CliError("not_found", `message ${anchorId} is not in the local copy of this chat`)

@@ -162,6 +162,82 @@ describe("what the writes leave in the store", () => {
   })
 })
 
+describe("what the other reads and a scheduled send leave in the store", () => {
+  const page = { items: [message("51", "the harbour at noon", "9")], hasMore: false }
+  const reads: [string, (adapter: MessengerAdapter) => Promise<unknown> | undefined][] = [
+    ["historyAfter", (adapter) => adapter.historyAfter?.("9", { limit: 5, after: { time: 0 } })],
+    ["historyBefore", (adapter) => adapter.historyBefore?.("9", { limit: 5, time: 1 })],
+    ["topicHistory", (adapter) => adapter.topicHistory?.("9", "3", { limit: 5 })],
+    ["comments", (adapter) => adapter.comments?.("7", "1", { limit: 5 })],
+  ]
+
+  it.each(reads)("%s is saved under the chat its messages name, and claims no stretch as held", async (name, read) => {
+    const { store, found } = await setUp()
+
+    expect(await read(await listening(store, [], { [name]: async () => page }))).toEqual(page)
+
+    expect(await found("harbour")).toEqual(["51"])
+    expect((await store.messages.message(account, "51", { chatId: "9" }))?.text).toBe("the harbour at noon")
+    expect(await store.sync.ranges(account, "9")).toEqual([])
+  })
+
+  it.each(reads)("%s does not bring back a message deleted while it was asking", async (name, read) => {
+    const { store, found } = await setUp()
+    await store.messages.saveMessages(account, "9", page.items, { via: "history" })
+    const wrapped = await listening(store, [], {
+      [name]: async () => {
+        await store.messages.markDeleted(account, ["51"], { chatId: "9" })
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        return page
+      },
+    })
+
+    await read(wrapped)
+
+    expect(await found("harbour")).toEqual([])
+  })
+
+  it.each(reads)("%s that carries less erases nothing the store holds", async (name, read) => {
+    const { store } = await setUp()
+    const full: Message = {
+      ...message("51", "the harbour at noon", "9"),
+      reactions: { counts: [{ reaction: "👍", count: 2 }], mine: null, total: 2 },
+      attachments: [{ kind: "photo", name: "harbour.jpg", providerRef: { fileId: "77" } }],
+      providerMetadata: { views: 10 },
+    }
+    await store.messages.saveMessages(account, "9", [full], { via: "history" })
+
+    await read(await listening(store, [], { [name]: async () => page }))
+
+    expect(await store.messages.message(account, "51", { chatId: "9" })).toMatchObject({
+      reactions: full.reactions,
+      attachments: full.attachments,
+      providerMetadata: full.providerMetadata,
+    })
+  })
+
+  it("comments a pushing messenger read from this store are not saved again", async () => {
+    const { store, found } = await setUp()
+    const wrapped = await listening(store, [], { comments: async () => page }, { namesFromStore: {} })
+
+    await wrapped.comments?.("7", "1", { limit: 5 })
+
+    expect(await found("harbour")).toEqual([])
+  })
+
+  it("scheduled messages sent now are saved under their new ids; one still waiting is not", async () => {
+    const { store, found } = await setUp()
+    const waiting = { ...message("61", "the harbour at dusk", "8"), scheduledFor: "2030-01-01T10:00:00.000Z" }
+    const wrapped = await listening(store, [], {
+      sendScheduled: async () => [message("60", "the harbour at dawn", "8"), waiting],
+    })
+
+    await wrapped.sendScheduled?.("8", ["3", "4"])
+
+    expect(await found("harbour")).toEqual(["60"])
+  })
+})
+
 describe("what a chat list leaves in the store", () => {
   const listing = async (
     pages: { items: string[]; hasMore: boolean },
@@ -491,6 +567,92 @@ describe("people's reactions `watch` hears and a pushed batch carries", () => {
     expect((await totals(store))?.counts).toEqual([{ reaction: "❤️", count: 1 }])
     expect((await totals(store, "41"))?.counts).toEqual([{ reaction: "😮", count: 1 }])
   })
+})
+
+describe("the owner's own reaction in the store", () => {
+  const reactionsOf = async (store: MessageStore) =>
+    (await store.messages.message(account, "1", { chatId: "7" }))?.reactions
+  const reacting = (store: MessageStore, saving: Partial<Saving> = {}, react = async () => {}) =>
+    stored({ self: () => "500", react } as unknown as MessengerAdapter, {
+      account,
+      store: async () => store,
+      warn: () => {},
+      events: () => {},
+      ...saving,
+    })
+
+  it("moves only the owner's part of the totals a messenger gave, and takes it back", async () => {
+    const { store } = await setUp()
+    const others = { counts: [{ reaction: "👍", count: 2 }], mine: null, total: 2 }
+    await store.messages.saveReactions(account, "7", "1", others)
+    const wrapped = reacting(store)
+
+    await wrapped.react?.("7", "1", "👍")
+    expect(await reactionsOf(store)).toEqual({ counts: [{ reaction: "👍", count: 3 }], mine: "👍", total: 3 })
+    await wrapped.react?.("7", "1", "❤️")
+    expect(await reactionsOf(store)).toEqual({
+      counts: [
+        { reaction: "👍", count: 2 },
+        { reaction: "❤️", count: 1 },
+      ],
+      mine: "❤️",
+      total: 3,
+    })
+    await wrapped.react?.("7", "1", null)
+    expect(await reactionsOf(store)).toEqual(others)
+
+    const later = { counts: [{ reaction: "👍", count: 5 }], mine: null, total: 5 }
+    await store.messages.saveReactions(account, "7", "1", later)
+    expect(await reactionsOf(store)).toEqual(later)
+  })
+
+  it("is one person's among the others' where the messenger sends each, once when it is echoed", async () => {
+    const { store } = await setUp()
+    const olga = { person: { id: "9", name: "Olga", username: null }, own: false, reaction: "👍" }
+    await store.messages.saveReaction(account, "7", "1", { ...olga, reactedAt: "2026-09-26T10:05:00.000Z" })
+    await reacting(store, { namesFromStore: {} }).react?.("7", "1", "👍")
+    const both = { counts: [{ reaction: "👍", count: 2 }], mine: "👍", total: 2 }
+    expect(await reactionsOf(store)).toEqual(both)
+    await store.messages.saveReaction(account, "7", "1", {
+      person: { id: "500", name: "Me", username: null },
+      own: true,
+      reaction: "👍",
+      reactedAt: new Date().toISOString(),
+    })
+    expect(await reactionsOf(store)).toEqual(both)
+  })
+
+  it("is not kept when the messenger refused it, nor on a message the store does not hold", async () => {
+    const { store } = await setUp()
+    const refused = reacting(store, {}, async () => Promise.reject(new Error("refused")))
+    await expect(refused.react?.("7", "1", "👍")).rejects.toThrow("refused")
+    expect(await reactionsOf(store)).toBeNull()
+    await reacting(store).react?.("7", "404", "👍")
+    expect(await store.messages.message(account, "404", { chatId: "7" })).toBeUndefined()
+  })
+})
+
+it("a group's new title is in the store at once, and the rest of its row stays", async () => {
+  const { store } = await setUp()
+  const before = { unreadCount: 4, lastMessageAt: "2026-09-26T10:00:00.000Z", participantsCount: 3 }
+  await store.chats.saveChats(account, [{ id: "7", title: "Book club", kind: "group", ...before }])
+  const card = {
+    id: "7",
+    title: "Film club",
+    kind: "group",
+    unreadCount: 0,
+    lastMessageAt: null,
+    participantsCount: null,
+  }
+  const wrapped = stored({ self: () => "500", updateGroup: async () => card } as unknown as MessengerAdapter, {
+    account,
+    store: async () => store,
+    warn: () => {},
+    events: () => {},
+  })
+  expect(await wrapped.updateGroup?.("7", { title: "Film club" })).toEqual(card)
+  const found = (await store.chats.chats(account, {})).items.find(({ id }) => id === "7")
+  expect(found).toMatchObject({ title: "Film club", ...before })
 })
 
 describe("the owner's stars in the store", () => {

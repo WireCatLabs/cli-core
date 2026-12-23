@@ -512,6 +512,29 @@ describe("commands through serve's relay", () => {
     )
   })
 
+  it("**says a write's outcome is unknown when Ctrl-C cuts it off**", async () => {
+    const { env } = setup()
+    const serve = await startServe(env)
+    serve.holdSends()
+    const others = process.listeners("SIGINT")
+    // serve runs in this process too: only the client gets the signal.
+    const interrupt = () => {
+      for (const listener of process.listeners("SIGINT")) if (!others.includes(listener)) listener("SIGINT")
+    }
+
+    const sending = client(["messages", "send", "Book", "hello", "--json"], env)
+    await vi.waitFor(() => expect(new SendJournal(sendsPathFor(app, "default", env)).entries()).toHaveLength(1), {
+      interval: 5,
+    })
+    interrupt()
+
+    const answer = await sending
+    expect(answer.stderr.join("\n")).toContain('"code":"outcome_unknown"')
+    expect(answer.code).not.toBe(0)
+    serve.stop()
+    await serve.done
+  })
+
   it("connects on its own when no serve holds the profile", async () => {
     const { env } = setup()
     const connection = held()

@@ -1,4 +1,4 @@
-import { CliError } from "@wirecat/cli-base"
+import { CliError, isCliError } from "@wirecat/cli-base"
 import { annotate } from "@wirecat/cli-base/commands"
 import { Command } from "commander"
 import { validateFormattedText } from "../../domain/formatting.js"
@@ -17,6 +17,7 @@ import { readAll } from "../messenger/stdin.js"
 import { positiveCount } from "../paging.js"
 import { parseButtons } from "./buttons.js"
 import { type BotContext, botContext } from "./context.js"
+import { isStoredChat } from "./copy.js"
 import { botExamples } from "./examples.js"
 import { BOT_MESSAGES_QUERY, botMessageWindow } from "./list-queries.js"
 import type { BotAdapter, BotMessenger } from "./port.js"
@@ -94,9 +95,9 @@ const marks = (md: boolean | undefined, html: boolean | undefined) => {
   if (md && html) throw new CliError("validation_error", "--md and --html mark up the text two ways; use one")
 }
 
-/** Wrote somewhere real — a numeric chat — so the bot has seen that chat. */
-const seen = (context: BotContext, message: Message) => {
-  if (/^-?\d+$/.test(message.chatId)) context.registry.observe([{ id: message.chatId }])
+/** Wrote somewhere real — a chat the store keeps, not only an address — so the bot has seen that chat. */
+const seen = (bot: BotMessenger, context: BotContext, message: Message) => {
+  if (isStoredChat(message.chatId, bot.userChats)) context.registry.observe([{ id: message.chatId }])
 }
 
 const sendCommand = (bot: BotMessenger): Command =>
@@ -192,7 +193,7 @@ const sendCommand = (bot: BotMessenger): Command =>
             }),
           (sent) => ({ messageId: sent.id }),
         )
-        seen(context, message)
+        seen(bot, context, message)
         if (message.senderId) context.registry.rememberBot(message.senderId)
         const botId = message.senderId ?? (await botIdOf(context, adapter))
         await context.copy.keep(botId, [message], "send", context.renderer.warn, adapter.senders?.())
@@ -338,6 +339,10 @@ const editCommand = (bot: BotMessenger): Command =>
       })
     })
 
+/** What a delete that stopped part way had already deleted, as `BotMessaging.delete` gives it. */
+const goneBefore = (error: unknown): string[] =>
+  isCliError(error) && Array.isArray(error.details.deleted) ? error.details.deleted.map(String) : []
+
 const deleteCommand = (bot: BotMessenger): Command =>
   annotate(new Command("delete"), { effects: REMOTE_WRITE, examples: botExamples(bot, "messages delete Team 101") })
     .description("delete messages in a chat the bot can delete in; it cannot be undone")
@@ -351,12 +356,19 @@ const deleteCommand = (bot: BotMessenger): Command =>
         const adapter = await context.authenticated({ events })
         const remove = botCan(adapter, "delete", bot, "delete messages")
         const operationId = newOperationId()
+        const forget = async (ids: string[]) =>
+          context.copy.forget(await botIdOf(context, adapter), ref, ids, context.renderer.warn)
         await guardedWrite(
           context.guard(),
           { operationId, chatId: ref, kind: "delete", key: "bot.messages.delete", count: messageIds.length },
           () => remove(ref, messageIds),
-        )
-        await context.copy.forget(await botIdOf(context, adapter), ref, messageIds, context.renderer.warn)
+        ).catch(async (error: unknown) => {
+          const gone = goneBefore(error)
+          // The refusal is what the caller must see, even when asking who the bot is fails too.
+          if (gone.length > 0) await forget(gone).catch(() => false)
+          throw error
+        })
+        await forget(messageIds)
         renderAnswer(this, context, itemOf({ operation_id: operationId, chat_id: ref, deleted: messageIds }))
       })
     })

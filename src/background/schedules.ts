@@ -12,7 +12,7 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join, relative } from "node:path"
-import { CliError, CREDENTIALS_UNREACHABLE, errorCodes, writeSecurely } from "@wirecat/cli-base"
+import { CliError, CREDENTIALS_UNREACHABLE, writeSecurely } from "@wirecat/cli-base"
 import { linkConfigOf, linkFor } from "../domain/links.js"
 import { type AppIdentity, envName, mailHolderVariable, readOnlyLockOf } from "../ports/app.js"
 import { withCurrentEnvNames } from "../ports/wirecat-tools.js"
@@ -21,20 +21,34 @@ import { childTrace } from "../runs/scope.js"
 import { storePath } from "../store/path.js"
 import { readSharedSection, sharedConfigPath } from "../store/shared-config.js"
 import { emitQuietly, storeIfHeld } from "../system-events/emit.js"
-import { type Delivery, deliver, type Parcel } from "./deliver.js"
-import { causeOf, gapsView, noticeView, weeklyGapsOf } from "./report/messages.js"
+import { deliver, type Parcel } from "./deliver.js"
 import {
-  type PreparedMessage,
-  prepareMessage,
-  prepareReport,
-  type ReportRun,
-  type StoredTemplates,
-} from "./report/render.js"
+  failureOf,
+  type LastRun,
+  readRun,
+  reasonOf,
+  recordRun,
+  recordSkip,
+  rewriteRun,
+  SKIP_REASONS,
+} from "./last-run.js"
+import { causeOf, gapsView, noticeView, weeklyGapsOf } from "./report/messages.js"
+import { type PreparedMessage, prepareMessage, prepareReport, type StoredTemplates } from "./report/render.js"
 import { isReportAnswer } from "./report/schema.js"
 import type { ServerSystem } from "./system.js"
 import type { Timer } from "./timers.js"
 import type { When } from "./when.js"
 
+export {
+  failureOf,
+  type LastRun,
+  reasonOf,
+  recordRefusal,
+  recordRun,
+  recordSkip,
+  SKIP_REASONS,
+  type SkipReason,
+} from "./last-run.js"
 export { launchdTimer, systemdTimer, type Timer, timerFor, windowsTimer } from "./timers.js"
 export {
   type CalendarWhen,
@@ -192,139 +206,7 @@ const capped = (input: string): string =>
 /** Another CLI a scheduled agent may run by name, as the host declares it: `memo`'s agent runs `mail`. */
 export type AgentCli = Pick<AppIdentity, "command" | "appName" | "envPrefix">
 
-export interface LastRun {
-  at: string
-  exitCode: number
-  /** The run's output file: an agent's report, a command's log. */
-  output: string
-  /** Shared by every command the run started (`TRACEPARENT`), so `runs list` names them. */
-  traceId?: string
-  /** Why a failed run failed, in one line: the error's code and reason id, never its message. */
-  reason?: string
-  /** The `code` of the error the run printed, as run records keep it. */
-  errorCode?: string
-  /** How long the CLI asked to wait before it is tried again (`retry.after_ms` of a `rate_limited` error). */
-  retryAfterMs?: number
-  /** The first failure of the failures in a row, so "failing since" survives every retry. */
-  failingSince?: string
-  /** Failed runs in a row; absent once a run succeeds. */
-  failures?: number
-  /** What the run cost, as the harness reported it; absent when it reports none. */
-  costUsd?: number
-  /** The SHA-256 of a mail-gated agent's input, so a timer can tell the next input is the same one. */
-  inputHash?: string
-  /** The last time the timer did not start it, and why; a run after it clears this. */
-  skipped?: { at: string; why: string; reason?: SkipReason }
-  /** How the result went along each of the schedule's routes; a failed delivery never fails the run. */
-  deliveries?: Delivery[]
-  /** An agent's answer that was a `wirecat.report/1` document: its language, leaks, and what went wrong. */
-  report?: ReportRun
-}
-
-/** Why a timer left a run out, as an id a translation can key on; `why` stays the English sentence. */
 const FAILED_INPUT_TRIES = 3
-
-export const SKIP_REASONS = {
-  costDayCap: "cost.day-cap",
-  mailNone: "mail.none-new",
-  mailBelowThreshold: "mail.below-threshold",
-  mailSameInput: "mail.same-input",
-  recordingsNone: "recordings.none-pending",
-  recordingsSameInput: "recordings.same-input",
-  agentRefused: "agent.refused",
-} as const
-export type SkipReason = (typeof SKIP_REASONS)[keyof typeof SKIP_REASONS]
-
-const REASON_ID = /^[a-z0-9][a-z0-9.-]{0,79}$/
-
-/**
- * Why a failed run failed, from the error object the CLI printed last: its code and reason id. Never the
- * message, which can name a chat or a person; the run's log keeps that. Any other line is another program's
- * text and is not kept either.
- */
-export const failureOf = (
-  stderr: string,
-  exitCode: number,
-): { reason: string; errorCode?: string; retryAfterMs?: number } => {
-  for (const line of stderr.split("\n").reverse()) {
-    try {
-      const { code, reason, retry } =
-        (JSON.parse(line) as { error?: { code?: unknown; reason?: unknown; retry?: { after_ms?: unknown } } }).error ??
-        {}
-      if ((errorCodes as readonly unknown[]).includes(code) && typeof reason === "string" && REASON_ID.test(reason)) {
-        const after = retry?.after_ms
-        return {
-          reason: `${code} (${reason})`,
-          errorCode: code as string,
-          ...(code === "rate_limited" && typeof after === "number" && after > 0 ? { retryAfterMs: after } : {}),
-        }
-      }
-    } catch {}
-  }
-  return { reason: `exit ${exitCode}` }
-}
-
-/** The one-line reason `failureOf` keeps, for a timer that reads a run's stderr itself. */
-export const reasonOf = (stderr: string, exitCode = 1): string => failureOf(stderr, exitCode).reason
-
-const readRun = (path: string): LastRun | undefined => {
-  try {
-    return existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as LastRun) : undefined
-  } catch {
-    return undefined
-  }
-}
-
-/**
- * Writes one run's result to `path`, carrying the failure streak over from the run before. Any CLI's own
- * timer can call this, so `failingNotice` reads every tool's background runs the same way.
- */
-export const recordRun = (
-  path: string,
-  run: {
-    at: string
-    exitCode: number
-    output: string
-    traceId?: string
-    reason?: string
-    errorCode?: string
-    costUsd?: number
-    inputHash?: string
-  },
-): LastRun => {
-  const before = readRun(path)
-  const { reason, errorCode, ...rest } = run
-  const last: LastRun =
-    run.exitCode === 0
-      ? rest
-      : {
-          ...rest,
-          ...(reason === undefined ? {} : { reason }),
-          ...(errorCode === undefined ? {} : { errorCode }),
-          failingSince: before?.exitCode ? (before.failingSince ?? before.at) : run.at,
-          failures: before?.exitCode ? (before.failures ?? 1) + 1 : 1,
-        }
-  writeSecurely(path, `${JSON.stringify(last, null, 2)}\n`, 0o600)
-  return last
-}
-
-const rewriteRun = (path: string, last: LastRun): LastRun => {
-  writeSecurely(path, `${JSON.stringify(last, null, 2)}\n`, 0o600)
-  return last
-}
-
-/** Notes on the last run that the timer left this one out, keeping that run's result. */
-export const recordSkip = (file: string, why: string, reason: SkipReason, at = new Date()): void => {
-  const path = join(file, "..", "last.json")
-  const before = readRun(path)
-  // A timer ticking every few minutes would rewrite the file for the same cause each time.
-  if (!before || before.skipped?.reason === reason) return
-  writeSecurely(
-    path,
-    `${JSON.stringify({ ...before, skipped: { at: at.toISOString(), why, reason } }, null, 2)}\n`,
-    0o600,
-  )
-}
 
 const shortTime = (iso: string) => {
   const at = new Date(iso)
@@ -564,6 +446,7 @@ export const runSchedule = async (
     timer,
     signal,
     killAfterMs = KILL_AFTER_MS,
+    outputGraceMs,
     untilUnlocked = false,
     wait = pause,
     agentRuns = [],
@@ -578,6 +461,7 @@ export const runSchedule = async (
     timer?: Timer
     signal?: AbortSignal
     killAfterMs?: number
+    outputGraceMs?: number
     untilUnlocked?: boolean
     wait?: (ms: number, signal?: AbortSignal) => Promise<void>
     /** The other CLIs an agent may run; each runs under its own read-only lock and knows it runs from a schedule. */
@@ -608,6 +492,7 @@ export const runSchedule = async (
     now,
     signal,
     killAfterMs,
+    outputGraceMs,
     agentRuns,
     agentInput,
     skipRepeatedInput,
@@ -644,6 +529,7 @@ export const runSchedule = async (
       now,
       signal,
       killAfterMs,
+      outputGraceMs,
       agentRuns,
       agentInput,
     })
@@ -658,6 +544,7 @@ export const runSchedule = async (
         now,
         signal,
         killAfterMs,
+        outputGraceMs,
         agentRuns,
         agentInput,
       })
@@ -784,7 +671,10 @@ export const runSchedule = async (
 
   if ("once" in schedule.when) {
     await timer?.remove(schedule.name)
-    rmSync(file, { force: true })
+    // Stopped while it waited to try again, so its work is not done and no timer brings it back: `schedule list` keeps
+    // showing it, and `schedule run` runs it.
+    const waiting = retries && signal?.aborted && (lockedOut(last) || last.errorCode === "rate_limited")
+    if (!waiting) rmSync(file, { force: true })
   }
   return last
 }
@@ -862,6 +752,9 @@ const inputOf = async (
   }
 }
 
+/** How long a run whose program ended waits for output a process it left behind still holds open. */
+const OUTPUT_GRACE_MS = 5_000
+
 /** One run of the schedule's command or agent: its output in `runs/`, its result in `last.json`. */
 export const attemptSchedule = async (
   app: AppIdentity,
@@ -873,6 +766,7 @@ export const attemptSchedule = async (
     now,
     signal,
     killAfterMs,
+    outputGraceMs = OUTPUT_GRACE_MS,
     agentRuns,
     agentInput,
     skipRepeatedInput = false,
@@ -881,6 +775,7 @@ export const attemptSchedule = async (
     now: () => Date
     signal: AbortSignal | undefined
     killAfterMs: number
+    outputGraceMs?: number | undefined
     agentRuns: readonly AgentCli[]
     agentInput: AgentInput | undefined
     skipRepeatedInput?: boolean
@@ -958,10 +853,6 @@ export const attemptSchedule = async (
     const err: Buffer[] = []
     child.stdout.on("data", (chunk: Buffer) => out.push(chunk))
     child.stderr.on("data", (chunk: Buffer) => err.push(chunk))
-    child.on("error", (error) => {
-      err.push(Buffer.from(String(error)))
-      resolve(127)
-    })
     // The child keeps its own deadline; a stop of this run stops the child too, so nothing it does outlives the run.
     let kill: NodeJS.Timeout | undefined
     const stop = () => {
@@ -970,9 +861,16 @@ export const attemptSchedule = async (
     }
     if (signal?.aborted) stop()
     else signal?.addEventListener("abort", stop, { once: true })
-    child.on("close", (code, killedBy) => {
+    let grace: NodeJS.Timeout | undefined
+    let ended = false
+    const finish = (code: number | null, killedBy?: NodeJS.Signals | null) => {
+      if (ended) return
+      ended = true
       signal?.removeEventListener("abort", stop)
-      if (kill) clearTimeout(kill)
+      clearTimeout(kill)
+      clearTimeout(grace)
+      child.stdout.destroy()
+      child.stderr.destroy()
       const printed = !agent && isReportAnswer(Buffer.concat(out).toString("utf8"))
       if (printed) {
         output = join(runs, `${stamp}.md`)
@@ -988,6 +886,16 @@ export const attemptSchedule = async (
         writeFileSync(errors, Buffer.concat([...err, ...("failed" in report ? [report.text] : [])]), { mode: 0o600 })
       const exited = code ?? (killedBy === "SIGKILL" ? 137 : killedBy === "SIGTERM" ? 143 : 1)
       resolve("failed" in report && exited === 0 ? 1 : exited)
+    }
+    child.on("error", (error) => {
+      // A signal that could not be sent is an error of a program that still runs.
+      if (child.pid !== undefined) return
+      err.push(Buffer.from(String(error)))
+      finish(127)
+    })
+    child.on("close", finish)
+    child.on("exit", (code, killedBy) => {
+      grace = setTimeout(() => finish(code, killedBy), outputGraceMs)
     })
   })
   if (agent) rmSync(work, { recursive: true, force: true })

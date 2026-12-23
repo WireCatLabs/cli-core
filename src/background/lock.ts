@@ -1,13 +1,16 @@
 import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { resolvePaths, writeSecurely } from "@wirecat/cli-base"
+import { clearStaleLock } from "../files/stale-lock.js"
 import type { AppIdentity } from "../ports/app.js"
-import { alive } from "./processes.js"
+import { alive, processIdentity } from "./processes.js"
 import type { RelayAddress } from "./relay.js"
 
 export interface Lock {
   pid: number
   startedAt: string
+  /** `processIdentity` of the holder, written with the lock: after a crash or a reboot its PID is handed out again. */
+  process?: string
   /** Set once the connection is open and updates arrive — before it, `serve` is still starting. */
   listeningAt?: string
   /** The CLI version this serve runs: after an update it goes on running the old code until restarted. */
@@ -23,35 +26,65 @@ export const lockPath = (app: AppIdentity, profile: string, env: NodeJS.ProcessE
 
 export const readLock = (path: string): Lock | undefined => {
   try {
-    const lock = JSON.parse(readFileSync(path, "utf8")) as Partial<Lock>
+    return parseLock(readFileSync(path, "utf8"))
+  } catch {
+    return undefined
+  }
+}
+
+const parseLock = (text: string): Lock | undefined => {
+  try {
+    const lock = JSON.parse(text) as Partial<Lock>
     return typeof lock.pid === "number" && typeof lock.startedAt === "string" ? (lock as Lock) : undefined
   } catch {
     return undefined
   }
 }
 
-export const holdLock = (path: string, lock: Lock) => writeSecurely(path, `${JSON.stringify(lock)}\n`, 0o600)
+/** False when the lock's PID now belongs to another process than the one that wrote it; true when nothing shows that. */
+export const sameProcess = (lock: Lock): boolean => {
+  if (lock.process === undefined) return true
+  const now = processIdentity(lock.pid)
+  return now === undefined || now === lock.process
+}
+
+/** Whether the process that wrote the lock still runs. Ask this, never `alive(lock.pid)`. */
+export const holderRuns = (lock: Lock): boolean => alive(lock.pid) && sameProcess(lock)
+
+const lockText = (lock: Lock): string => {
+  const own = lock.pid === process.pid ? processIdentity(lock.pid) : undefined
+  return `${JSON.stringify(own ? { ...lock, process: own } : lock)}\n`
+}
+
+export const holdLock = (path: string, lock: Lock) => writeSecurely(path, lockText(lock), 0o600)
+
+const TAKE_TRIES = 1200
+const RETRY_MS = 5
+const pause = new Int32Array(new SharedArrayBuffer(4))
 
 /**
  * Takes the lock unless a live process holds it, and then answers that holder. The lock appears by
  * `link`, which fails if the file exists, and appears already written: two serves started in the same
- * instant cannot both pass, and none reads a half-written lock as stale.
+ * instant cannot both pass, and none reads a half-written lock as stale. While another process clears a dead
+ * holder's lock this one waits, for at most about 6 s.
  */
 export const takeLock = (path: string, lock: Lock): Lock | undefined => {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
   const draft = `${path}.${lock.pid}.tmp`
-  writeFileSync(draft, `${JSON.stringify(lock)}\n`, { mode: 0o600 })
+  writeFileSync(draft, lockText(lock), { mode: 0o600 })
+  const holderIn = (held: Lock | undefined) => (held && held.pid !== lock.pid && holderRuns(held) ? held : undefined)
   try {
-    for (let attempt = 0; attempt < 5; attempt++) {
+    for (let attempt = 0; attempt < TAKE_TRIES; attempt++) {
+      if (attempt > 1) Atomics.wait(pause, 0, 0, RETRY_MS)
       try {
         linkSync(draft, path)
         return undefined
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
       }
-      const held = readLock(path)
-      if (held && held.pid !== lock.pid && alive(held.pid)) return held
-      rmSync(path, { force: true })
+      const held = holderIn(readLock(path))
+      if (held) return held
+      clearStaleLock(path, (text) => holderIn(parseLock(text)) === undefined)
     }
     throw new Error(`could not take the lock ${path}: it keeps changing`)
   } finally {
@@ -91,6 +124,6 @@ export const servingProfiles = (app: AppIdentity, env: NodeJS.ProcessEnv): strin
     .map((name) => name.slice(0, -".lock".length))
     .filter((profile) => {
       const lock = readLock(lockPath(app, profile, env))
-      return lock !== undefined && alive(lock.pid)
+      return lock !== undefined && holderRuns(lock)
     })
 }

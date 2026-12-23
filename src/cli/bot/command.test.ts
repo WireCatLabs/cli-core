@@ -1,7 +1,7 @@
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { CliError, captureStreams, memoryKeyring } from "@wirecat/cli-base"
+import { brokenKeyring, CliError, captureStreams, type KeyringStore, memoryKeyring } from "@wirecat/cli-base"
 import { beforeEach, describe, expect, it } from "vitest"
 import type { Account } from "../../domain/models.js"
 import { run } from "../program.js"
@@ -63,6 +63,24 @@ beforeEach(() => {
 })
 
 describe("bot auth", () => {
+  it("remove clears the named secrets, then fails when the token may still be in a keyring that does not answer", async () => {
+    const store = (_command: unknown, profile: string, keys: KeyringStore = brokenKeyring()) =>
+      new BotTokenStore({ app, profile, env: {}, configDir: join(root, "config"), keyring: keys })
+    store(undefined, "sales").writeSecret("app-secret", "synthetic")
+    const secret = () => store(undefined, "sales", memoryKeyring()).readSecret("app-secret")
+    expect(secret()?.source).toBe("file")
+    const streams = captureStreams()
+    const withSecret = { ...bot, tokenStore: store, secrets: [{ name: "app-secret", description: "synthetic" }] }
+    const code = await run(
+      ["sales", "bot", "auth", "remove", "--json"],
+      { app, commands: () => [botCommand(withSecret as BotMessenger)] },
+      { streams, tty: false, env },
+    )
+    expect(code).not.toBe(0)
+    expect(streams.stderr.join("")).toContain('"reason":"credentials.unreachable"')
+    expect(secret()).toBeUndefined()
+  })
+
   it("**asks the messenger whose token it is before keeping it**, and keeps nothing it refused", async () => {
     typed = "typo"
     expect((await call(["sales", "bot", "auth", "set", "--json"])).code).toBe(4)

@@ -121,7 +121,7 @@ const READERS = {
       `${select({
         holder: "c.title",
         sender: "coalesce(m.sender_name, i.name)",
-        at: "m.sent_at",
+        at: "nullif(m.sent_at, 0)",
         provider: "a.provider",
         account: "a.external_id",
         deleted: "m.deleted_at",
@@ -151,7 +151,7 @@ const READERS = {
     sql: () =>
       `${select({
         title: "c.title",
-        at: "(SELECT max(sent_at) FROM messages WHERE chat_id = c.id)",
+        at: "(SELECT nullif(max(sent_at), 0) FROM messages WHERE chat_id = c.id)",
         provider: "a.provider",
         account: "a.external_id",
       })} FROM w JOIN accounts a ON a.provider = w.k1 AND a.external_id = w.k2 ` +

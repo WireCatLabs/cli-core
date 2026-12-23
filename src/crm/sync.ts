@@ -19,6 +19,7 @@ import { crmIdentityId } from "../store/sqlite/crm-rows.js"
 import { crmSettingKey } from "../store/sqlite/crm-settings.js"
 import type { MessageStore } from "../store/store.js"
 import type { AccountKey } from "../store/types.js"
+import { ACTIVITIES, ACTIVITY_DAYS, activityCursorOf, restartActivities } from "./activity-cursor.js"
 import { ungroupedHint } from "./group-hint.js"
 import {
   CrmBudgetSpent as BudgetSpent,
@@ -350,25 +351,6 @@ const readUsers = async (run: Run): Promise<BudgetStop | null> => {
   return null
 }
 
-const ACTIVITIES = "crm:activities"
-/** A first read goes this far back: older calls and e-mails rarely matter, and a busy portal holds years of them. */
-const ACTIVITY_DAYS = 90
-
-interface ActivityCursor {
-  since: number
-  page?: string
-  newest: number
-}
-
-const activityCursor = (value: string | undefined): ActivityCursor | undefined => {
-  try {
-    const parsed = value === undefined ? undefined : (JSON.parse(value) as ActivityCursor)
-    return typeof parsed?.since === "number" ? parsed : undefined
-  } catch {
-    return undefined
-  }
-}
-
 /** As the id pass of a kind does, a list that would mark most of the stored activities deleted is held. */
 const removeUnlistedActivities = async (run: Run, options: CrmSyncOptions, seen: string[]) => {
   const { store, account, source } = run
@@ -397,8 +379,8 @@ const readActivities = async (run: Run, options: CrmSyncOptions): Promise<Budget
   if (!source.activities || !(await store.crm.activitiesOn(account))) return null
   const read = { saved: 0, outOfScope: 0, removed: 0, state: "partial" as "partial" | "complete" }
   run.report.activities = read
-  const saved = activityCursor((await store.sync.syncState(account, ACTIVITIES))?.value)
-  const cursor: ActivityCursor = saved ?? { since: run.now - ACTIVITY_DAYS * DAY, newest: 0 }
+  const failed = run.report.synced.some((one) => one.error !== undefined)
+  const cursor = await activityCursorOf(store, account, run.now, failed)
   // Only a round read whole in this run, with no list refused, may show what was deleted: a resumed one lost its start.
   const seen = cursor.page === undefined ? new Set<string>() : undefined
   const gaps = run.gaps.length
@@ -430,7 +412,11 @@ const readActivities = async (run: Run, options: CrmSyncOptions): Promise<Budget
     }
     if (page.listedAll && seen && run.gaps.length === gaps) await removeUnlistedActivities(run, options, [...seen])
     const next = page.cursor != null ? Number(page.cursor) : cursor.newest || cursor.since
-    await store.sync.setSyncState(account, ACTIVITIES, JSON.stringify({ since: next, newest: 0 }))
+    await store.sync.setSyncState(
+      account,
+      ACTIVITIES,
+      JSON.stringify({ since: next, newest: 0, missed: cursor.missed }),
+    )
     read.state = "complete"
     return null
   }
@@ -594,6 +580,7 @@ const syncKind = async (run: Run, kind: CrmKind, options: CrmSyncOptions, result
   if (changed || cursor.narrowing) {
     // The cursor takes the new scope even while held: pages are read under it, so a later wider scope lists in full.
     const widened = changed && before !== null && (ids === null || ids.some((id) => !before.includes(id)))
+    if (widened) await restartActivities(store, account)
     const { narrowing: _done, ...rest } = cursor
     cursor = {
       ...rest,
@@ -817,6 +804,7 @@ export const syncCrm = async (
   const first = cursors.every((cursor) => cursor === undefined)
   const malformed =
     scope.mode === "mine" && setting.mode === "mine" ? setting.also.find((id) => !isCrmUserId(id)) : undefined
+  if (options.rescan) await restartActivities(store, account)
   let stopped: BudgetStop | null = null
   for (const kind of DEAL_KINDS)
     if (!stopped && kinds.includes(kind)) {

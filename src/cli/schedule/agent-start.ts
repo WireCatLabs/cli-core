@@ -5,6 +5,7 @@ import { CliError, CREDENTIAL_STORAGE_ENV, resolvePaths } from "@wirecat/cli-bas
 import {
   type AgentCli,
   type AgentSpec,
+  recordRefusal,
   recordSkip,
   type Schedule,
   SKIP_REASONS,
@@ -130,7 +131,8 @@ export const guardSchedule = (
   const text = readFileSync(file, "utf8")
   const saved = JSON.parse(text) as Schedule
   const refuse = (why: string): never => {
-    recordSkip(file, why, SKIP_REASONS.agentRefused)
+    if (byHand) recordSkip(file, why, SKIP_REASONS.agentRefused)
+    else recordRefusal(file, why, SKIP_REASONS.agentRefused)
     throw new CliError("permission_error", `schedule ${saved.name} does not run: ${why}`, { reason: "agent.refused" })
   }
   if (seal !== undefined && sealOf(text) !== seal)

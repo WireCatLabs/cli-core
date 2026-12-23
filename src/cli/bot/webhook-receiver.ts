@@ -1,3 +1,4 @@
+import { isCliError } from "@wirecat/cli-base"
 import { listen } from "../../http/listen.js"
 import type { BotEvent, BotWebhookIntake, BotWebhookRequest } from "./port.js"
 
@@ -32,8 +33,8 @@ export const receiveWebhooks = async (receiver: WebhookReceiver): Promise<void> 
   const { intake, publicUrl, take, warn } = receiver
   const hosts = [publicUrl.host, ...LOCAL.map((host) => `${host}:${receiver.port}`), ...LOCAL]
   let queue: Promise<unknown> = Promise.resolve()
-  const inTurn = (events: BotEvent[]): Promise<boolean> => {
-    const turn = queue.then(() => take(events))
+  const inTurn = (request: BotWebhookRequest): Promise<boolean> => {
+    const turn = queue.then(async () => take(await intake.webhookEvents(request)))
     queue = turn.catch(() => undefined)
     return turn
   }
@@ -55,15 +56,10 @@ export const receiveWebhooks = async (receiver: WebhookReceiver): Promise<void> 
     }
     if (request.method !== "POST") return answer(405, "method not allowed")
     if (!intake.webhookAuthentic(request)) return answer(401, "signature does not match")
-    let events: BotEvent[]
     try {
-      events = intake.webhookEvents(request)
-    } catch {
-      return answer(400, "unreadable delivery")
-    }
-    try {
-      return (await inTurn(events)) ? answer(200) : answer(503, "not kept")
+      return (await inTurn(request)) ? answer(200) : answer(503, "not kept")
     } catch (error) {
+      if (isCliError(error) && error.code === "invalid_response") return answer(400, "unreadable delivery")
       warn(`a delivery was not kept: ${error instanceof Error ? error.message : String(error)}`)
       return answer(503, "not kept")
     }

@@ -17,6 +17,8 @@ export interface StartSyncSummary {
   fetched: number
   failed: number
   stopped: boolean
+  /** Chats whose gap was longer than `START_SYNC_PER_CHAT`; absent when there was none. */
+  cut?: number
 }
 
 export interface StartSync {
@@ -50,7 +52,7 @@ export const startSync = ({
   chats: (stop: AbortSignal) => Promise<Chat[]>
   /** `any`: a message from before this serve started is held. `until`: `heldUntil` from the window's start. */
   held: (chatId: string, floorMs: number) => Promise<{ any: boolean; until: number | undefined }>
-  fetch: (chatId: string, sinceMs: number, stop: AbortSignal) => Promise<{ fetched: number }>
+  fetch: (chatId: string, sinceMs: number, stop: AbortSignal) => Promise<{ fetched: number; cut?: boolean }>
   note: (notice: ServeNotice) => void
   warn: (notice: ServeNotice) => void
   /** A pass that found chats behind writes `sync.started` and its end; one with nothing to fetch writes none. */
@@ -89,8 +91,18 @@ export const startSync = ({
     for (const { chat, sinceMs } of behind) {
       if (stop.aborted) break
       try {
-        summary.fetched += (await fetch(chat.id, sinceMs, stop)).fetched
+        const { fetched, cut } = await fetch(chat.id, sinceMs, stop)
+        summary.fetched += fetched
         summary.chats += 1
+        if (!cut) continue
+        summary.cut = (summary.cut ?? 0) + 1
+        warn({
+          code: "start_sync_chat_cut",
+          chatId: chat.id,
+          text:
+            `${chat.id} received more than the ${START_SYNC_PER_CHAT} messages a start reads back; the older ones ` +
+            "are still missing — messages sync fetches them",
+        })
       } catch (error) {
         if (stop.aborted) break
         summary.failed += 1
@@ -109,7 +121,10 @@ export const startSync = ({
       code: "start_sync",
       text:
         `caught up ${summary.fetched} message(s) in ${summary.chats} chat(s) with messages since they were last read` +
-        (summary.stopped ? ` — stopped at the time limit, ${behind.length - summary.chats - summary.failed} left` : ""),
+        (summary.stopped
+          ? ` — stopped at the time limit, ${behind.length - summary.chats - summary.failed} left`
+          : "") +
+        (summary.cut ? ` — ${summary.cut} chat(s) not read back in full` : ""),
     })
   }
 

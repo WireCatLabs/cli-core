@@ -14,7 +14,7 @@ import {
 } from "./events.js"
 import { DIAGNOSTIC_LOG_EVENTS } from "./log-events.js"
 import { logAttributes } from "./log-keys.js"
-import { newRunId, type Run, type RunContext, runsDirFor, startRun } from "./run.js"
+import { newRunId, type Run, type RunContext, refuseRealStateInTests, runsDirFor, startRun } from "./run.js"
 import { enclosingTraceId, inRun, type RunScope, traceOf, useAsProcessRun } from "./scope.js"
 
 /** @experimental */
@@ -110,10 +110,21 @@ export const startRecording = (options: RecordingOptions): Recording => {
   const runId = newRunId(startedAt, options.command)
   const traceId = options.traceId ?? enclosingTraceId() ?? traceOf(options.env ?? process.env).traceId
 
+  const runsDir = options.runsDir ?? runsDirFor(options.app, options.env)
+  // What the run did stands whether or not it could be written down: a full disk fails no finished work, and does not
+  // take the place of the error the command failed with.
+  let unwritten = false
+  const warn = (error: unknown) => {
+    if (unwritten) return
+    unwritten = true
+    const warning = `this run is not recorded past this point: ${error instanceof Error ? error.message : String(error)}`
+    streams.diagnostic(options.format === "pretty" ? warning : JSON.stringify({ warning }))
+  }
+
   const { argvIfFailed, ...context } = options.context ?? {}
   const open = (extra: { startedAt?: Date; lazy?: boolean } = {}): Run =>
     startRun({
-      runsDir: options.runsDir ?? runsDirFor(options.app, options.env),
+      runsDir,
       runId,
       command: options.command,
       ...(options.profile === undefined ? {} : { profile: options.profile }),
@@ -123,10 +134,7 @@ export const startRecording = (options: RecordingOptions): Recording => {
       ...(options.context ? { context } : {}),
       // The operation has happened or is under way, and failing the command now invites a retry
       // that sends twice.
-      onError: (error) => {
-        const warning = `this run is not recorded past this point: ${error.message}`
-        streams.diagnostic(options.format === "pretty" ? warning : JSON.stringify({ warning }))
-      },
+      onError: warn,
       ...(options.keepDays === undefined ? {} : { keepDays: options.keepDays }),
       ...(options.keepSuccessDays === undefined ? {} : { keepSuccessDays: options.keepSuccessDays }),
       ...(options.keepStoreDays === undefined ? {} : { keepStoreDays: options.keepStoreDays }),
@@ -135,7 +143,16 @@ export const startRecording = (options: RecordingOptions): Recording => {
       ...extra,
     })
 
-  const run = options.record ? open({ startedAt, lazy: !options.opened }) : undefined
+  const begin = (): Run | undefined => {
+    refuseRealStateInTests(runsDir)
+    try {
+      return open({ startedAt, lazy: !options.opened })
+    } catch (error) {
+      warn(error)
+      return undefined
+    }
+  }
+  const run = options.record ? begin() : undefined
   options.opened?.(run ? runId : undefined)
   // Unrecorded, the newest events are held until the outcome is known, so a failure can still be kept.
   const held: DiagnosticEvent[] | undefined = !run && options.keepFailed ? [] : undefined
@@ -152,7 +169,11 @@ export const startRecording = (options: RecordingOptions): Recording => {
     if (event.event === "store" && event.table !== "system_events") wroteStore = true
     if (options.trace)
       streams.diagnostic(options.format === "pretty" ? renderEvent(event) : JSON.stringify(logAttributes(event)))
-    if (run) cap.log(run, event)
+    try {
+      if (run) cap.log(run, event)
+    } catch (error) {
+      warn(error)
+    }
     if (held) {
       held.push(event)
       if (held.length > HELD_AT_MOST) held.shift()
@@ -169,14 +190,20 @@ export const startRecording = (options: RecordingOptions): Recording => {
     events,
     succeed: async (answer) => {
       const partial = partialOutcome(answer)
-      const kept = run ?? ((partial || wroteStore) && held ? keep(open({ startedAt })) : undefined)
-      if (kept) cap.close(kept)
-      await kept?.finish(partial ? "partial" : "success", {
-        requests: requests(),
-        ...cap.dropped(),
-        ...(partial ? { partial } : {}),
-        ...(!run && !partial && wroteStore ? { keptBecauseStore: true } : {}),
-      })
+      const late = !run && held !== undefined && (partial !== undefined || wroteStore)
+      if (late) refuseRealStateInTests(runsDir)
+      try {
+        const kept = run ?? (late ? keep(open({ startedAt })) : undefined)
+        if (kept) cap.close(kept)
+        await kept?.finish(partial ? "partial" : "success", {
+          requests: requests(),
+          ...cap.dropped(),
+          ...(partial ? { partial } : {}),
+          ...(!run && !partial && wroteStore ? { keptBecauseStore: true } : {}),
+        })
+      } catch (error) {
+        warn(error)
+      }
     },
     fail: async (thrown) => {
       const error = storeBusy(storeDamaged(thrown))
@@ -186,18 +213,24 @@ export const startRecording = (options: RecordingOptions): Recording => {
         version: options.app.version,
         runId,
       })
-      const failed = run ?? (held && (options.keepsFailure?.(thrown) ?? true) ? keep(open({ startedAt })) : undefined)
-      if (failed) {
-        if (!isCliFailure(error)) failed.logger.error(crashOf(error))
-        cap.close(failed)
-        await failed.finish("failed", {
-          requests: requests(),
-          ...cap.dropped(),
-          ...outcomeOf(error),
-          error: errorDetailOf(error, refused),
-          ...(argvIfFailed ? { argv: argvIfFailed } : {}),
-          ...(run ? {} : { keptBecauseFailed: true }),
-        })
+      const late = !run && held !== undefined && (options.keepsFailure?.(thrown) ?? true)
+      if (late) refuseRealStateInTests(runsDir)
+      try {
+        const failed = run ?? (late ? keep(open({ startedAt })) : undefined)
+        if (failed) {
+          if (!isCliFailure(error)) failed.logger.error(crashOf(error))
+          cap.close(failed)
+          await failed.finish("failed", {
+            requests: requests(),
+            ...cap.dropped(),
+            ...outcomeOf(error),
+            error: errorDetailOf(error, refused),
+            ...(argvIfFailed ? { argv: argvIfFailed } : {}),
+            ...(run ? {} : { keptBecauseFailed: true }),
+          })
+        }
+      } catch (unkept) {
+        warn(unkept)
       }
       if (typeof thrown === "object" && thrown !== null) settled.add(thrown)
     },

@@ -8,6 +8,7 @@ import { Command } from "commander"
 import { afterEach, describe, expect, it } from "vitest"
 import { baseContext } from "./context.js"
 import { accountFileFor } from "./messenger/accounts.js"
+import { ProfileTokenStore } from "./profile-token.js"
 import { run } from "./program.js"
 import { hostsFetch } from "./service-api-call.js"
 import type { ServiceApiManifest } from "./service-api-manifest.js"
@@ -79,6 +80,49 @@ const setup = (keyring: KeyringStore = memoryKeyring()) => {
   }
   return { env, cli, checked, modes }
 }
+
+it("session end fails, and says to unlock the keyring, when the token may still be in it", async () => {
+  const memory = memoryKeyring()
+  let locked = false
+  const unlocked = <T>(answer: () => T): T => {
+    if (locked) throw new Error("synthetic: locked")
+    return answer()
+  }
+  const { cli } = setup({
+    get: (service, account) => unlocked(() => memory.get(service, account)),
+    set: (service, account, secret) => unlocked(() => memory.set(service, account, secret)),
+    delete: (service, account) => unlocked(() => memory.delete(service, account)),
+  })
+  await cli(["personal", "session", "start", "--json"], "good-token\n")
+  locked = true
+  const refused = await cli(["personal", "session", "end", "--json"])
+  expect(refused.json).toBeUndefined()
+  expect(refused.code).not.toBe(0)
+  expect(refused.err).toContain('"reason":"credentials.unreachable"')
+  locked = false
+  expect((await cli(["personal", "session", "end", "--json"])).json.item).toEqual({
+    profile: "personal",
+    ended: ["keyring"],
+  })
+  expect((await cli(["personal", "session", "end", "--json"])).json.item).toEqual({ profile: "personal", ended: [] })
+})
+
+it("session end removes a token kept in the file while the keyring does not answer", async () => {
+  const { cli } = setup(brokenKeyring())
+  expect((await cli(["personal", "session", "start", "--json"], "good-token\n")).code).toBe(0)
+  const ended = await cli(["personal", "session", "end", "--json"])
+  expect(ended.code).toBe(0)
+  expect(ended.json.item).toEqual({ profile: "personal", ended: ["file"] })
+})
+
+it("drops an old token after another sign-in where there is no keyring, and only `end` fails there", () => {
+  const { env } = setup()
+  const tokens = new ProfileTokenStore({ app, env, keyring: brokenKeyring() })
+  expect(tokens.remove("personal")).toEqual([])
+  expect(() => tokens.end("personal")).toThrow(
+    expect.objectContaining({ details: expect.objectContaining({ reason: "credentials.unreachable" }) }),
+  )
+})
 
 it("session list names every profile when the keyring cannot be reached", async () => {
   const memory = memoryKeyring()

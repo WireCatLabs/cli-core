@@ -355,7 +355,7 @@ const tokenSessionCommandDefinition = (options: TokenSessionOptions): Command =>
     .action(function (this: Command) {
       refuseUnderReadOnly(this, "session end")
       const { profile, tokens } = contextOf(this)
-      answer(this, { profile, ended: tokens.remove(profile) })
+      answer(this, { profile, ended: tokens.end(profile) })
     })
 
   const list = profileFree(

@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { captureStreams, memoryKeyring } from "@wirecat/cli-base"
-import { beforeEach, describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { Message } from "../../domain/models.js"
 import { openStore } from "../../store/index.js"
 import { run } from "../program.js"
@@ -231,6 +231,58 @@ describe("bot watch", () => {
     expect(watched.stdout).toHaveLength(1)
   }, 10_000)
 
+  it("**keeps a receipt and a person's reaction on the stored message**, and says why a send failed", async () => {
+    const about = { chatId: "-100", chatTitle: null, messageId: "20" }
+    const ann = { id: "42", name: "Ann", username: null }
+    const reacted = (reaction: string | null, reactedAt: string): BotEvent => ({
+      event: "person_reaction",
+      ...about,
+      reaction: { person: ann, own: false, reaction, reactedAt },
+    })
+    pages = [
+      {
+        events: [
+          { event: "message", message: { ...message("20", "ours"), outgoing: true, chatTitle: null } },
+          { event: "delivery", ...about, delivery: "read", at: "2026-10-02T10:01:00.000Z" },
+          { event: "delivery", ...about, messageId: "not-held", delivery: "read", at: "2026-10-02T10:01:00.000Z" },
+          reacted("👍", "2026-10-02T10:02:00.000Z"),
+          {
+            event: "other",
+            type: "status:failed",
+            chatId: "-100",
+            messageId: "21",
+            errors: [{ code: 131047, title: "Re-engagement message", details: "More than 24 hours have passed" }],
+          },
+        ],
+        cursor: "c-20",
+      },
+    ]
+    const stored = async () => {
+      const store = await openStore()
+      try {
+        const key = { provider: "chat-bot", account: "bot1" }
+        const page = await store.messages.messages(key, "-100", { limit: 50 })
+        return { held: page.items, reactors: await store.messages.reactors(key, "-100", "20") }
+      } finally {
+        await store.close()
+      }
+    }
+    const watched = await call(["sales", "bot", "watch", "--events"], botWith(), true)
+
+    expect(polled).toEqual([undefined, "c-20"])
+    expect(watched.stdout.join("")).toContain(
+      "status:failed in Team on message 21: 131047 — Re-engagement message — More than 24 hours have passed",
+    )
+    const kept = await stored()
+    expect(kept.held.find(({ id }) => id === "20")).toMatchObject({ delivery: "read" })
+    expect(kept.reactors).toMatchObject([{ person: { id: "42" }, reaction: "👍" }])
+
+    pages = [{ events: [reacted(null, "2026-10-02T10:03:00.000Z")], cursor: "c-21" }]
+    stop = new AbortController()
+    await call(["sales", "bot", "watch", "--events"], botWith(), true)
+    expect((await stored()).reactors).toEqual([])
+  })
+
   it("**skips an update handled before** when the messenger delivers it again", async () => {
     const page: BotUpdatesPage = {
       events: [
@@ -283,6 +335,40 @@ describe("bot watch", () => {
       expect(update?.handledAt).not.toBeNull()
     } finally {
       await store.close()
+    }
+  }, 10_000)
+
+  it("**holds the cursor while the store cannot record an update**, prints it once, and records it after", async () => {
+    const page: BotUpdatesPage = {
+      events: [{ event: "started", chatId: "-100", person: null, update: { id: "u-11", kind: "bot_started" } }],
+      cursor: "c-11",
+    }
+    pages = [page, page, page]
+    // A folder where the store's file should be: it cannot be opened until the third poll.
+    vi.stubEnv("MESSAGING_STORE", root)
+    const failing = adapter()
+    const watched = await call(
+      ["sales", "bot", "watch", "--events", "--jsonl"],
+      botWith({
+        connect: async () => ({
+          ...failing,
+          updates: async (cursor, options) => {
+            if (polled.length === 2) vi.stubEnv("MESSAGING_STORE", undefined)
+            return (failing.updates as NonNullable<BotAdapter["updates"]>)(cursor, options)
+          },
+        }),
+      }),
+    ).finally(() => vi.stubEnv("MESSAGING_STORE", undefined))
+
+    expect(polled).toEqual([undefined, undefined, undefined, "c-11"])
+    expect(watched.stdout).toHaveLength(1)
+    const opened = await openStore()
+    try {
+      const [update] = opened.botUpdates.recent({ provider: "chat-bot", account: "bot1" })
+      expect(update).toMatchObject({ externalId: "u-11", error: null })
+      expect(update?.handledAt).not.toBeNull()
+    } finally {
+      await opened.close()
     }
   }, 10_000)
 

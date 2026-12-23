@@ -1,6 +1,8 @@
-import { closeSync, mkdirSync, openSync, statSync, unlinkSync } from "node:fs"
+import { randomUUID } from "node:crypto"
+import { closeSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from "node:fs"
 import { dirname } from "node:path"
 import { CliError, realSleep, type SleepLike } from "@wirecat/cli-base"
+import { clearStaleLock } from "../files/stale-lock.js"
 
 const LOCK_WAIT_MS = 5_000
 /** Longer than any holder takes; a lock this old was left by a process that died holding it. */
@@ -16,12 +18,13 @@ const pause = new Int32Array(new SharedArrayBuffer(4))
  */
 export const withFileLock = <T>(path: string, what: string, body: () => T, waitMs = LOCK_WAIT_MS): T => {
   const lock = lockFor(path)
+  const owner = randomUUID()
   const deadline = Date.now() + waitMs
-  while (!taken(lock)) {
+  while (!taken(lock, owner)) {
     if (Date.now() >= deadline) throw lockTimeout(what, waitMs, lock)
     Atomics.wait(pause, 0, 0, RETRY_MS)
   }
-  return holding(lock, body)
+  return holding(lock, owner, body)
 }
 
 /**
@@ -37,12 +40,13 @@ export const withFileLockAsync = async <T>(
   sleep: SleepLike = realSleep,
 ): Promise<T> => {
   const lock = lockFor(path)
+  const owner = randomUUID()
   const deadline = Date.now() + waitMs
-  while (!taken(lock)) {
+  while (!taken(lock, owner)) {
     if (Date.now() >= deadline) throw lockTimeout(what, waitMs, lock)
     await sleep(RETRY_MS)
   }
-  return holding(lock, body)
+  return holding(lock, owner, body)
 }
 
 const lockFor = (path: string): string => {
@@ -50,27 +54,41 @@ const lockFor = (path: string): string => {
   return `${path}.lock`
 }
 
-const taken = (lock: string): boolean => {
-  for (;;) {
-    try {
-      closeSync(openSync(lock, "wx", 0o600))
-      return true
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
-      if (Date.now() - lockTime(lock) <= LOCK_STALE_MS) return false
-      try {
-        unlinkSync(lock)
-      } catch {}
-    }
-  }
+const isStale = (writtenAt: number) => Date.now() - writtenAt > LOCK_STALE_MS
+
+const taken = (lock: string, owner: string): boolean => {
+  if (created(lock, owner)) return true
+  if (!isStale(lockTime(lock))) return false
+  clearStaleLock(lock, (_text, writtenAt) => isStale(writtenAt))
+  return created(lock, owner)
 }
 
-const holding = <T>(lock: string, body: () => T): T => {
+const created = (lock: string, owner: string): boolean => {
+  let file: number
+  try {
+    file = openSync(lock, "wx", 0o600)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
+    return false
+  }
+  try {
+    writeSync(file, owner)
+  } catch (error) {
+    unlinkSync(lock)
+    throw error
+  } finally {
+    closeSync(file)
+  }
+  return true
+}
+
+const holding = <T>(lock: string, owner: string, body: () => T): T => {
   try {
     return body()
   } finally {
     try {
-      unlinkSync(lock)
+      // One that took over 30 s may have lost the lock to another process, whose lock this must not free.
+      if (readFileSync(lock, "utf8") === owner) unlinkSync(lock)
     } catch {}
   }
 }
