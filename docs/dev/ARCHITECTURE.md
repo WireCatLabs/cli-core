@@ -1203,7 +1203,8 @@ has `listen` or `listenHistory` (`PassiveUpdates`), `connected` runs each it has
 without `listen: true` is open: `listen`'s events are saved as `watch`'s are, `listenHistory`'s batches by `feed`'s
 own code (`saveBatches` in `stored.ts`), re-keys first. `close` closes the connection, then stops both and waits
 for them to end, 5 s at most in all, then for the saves, then closes the store. A connection opened with
-`listen: true` is left to its `watch` and `feed`, so nothing is saved twice. A failed listen warns
+`listen: true` is left to its `watch` and `feed`, so nothing is saved twice; `close` starts both listens once those
+ended, so what arrives until the connection is closed is saved too. A failed listen warns
 (`listen_failed`) and never fails the command; it is neither held nor paced, as it only receives. Its run record is a
 `messages.listen` or `history.listen` request and response, the operation its warnings name too; the response counts
 what `listen` handed on by event, as `messages.watch`'s does, and what `listenHistory` handed on as `batches` and each

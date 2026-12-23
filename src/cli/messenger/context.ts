@@ -533,7 +533,8 @@ const waitsOf = (command: Command): ConnectionWaits => {
  *
  * A `history: "store"` messenger with `listen` or `listenHistory` saves what arrives for as long as a connection that
  * does not `watch` is open: what it queued while nothing was connected is delivered once and cannot be fetched again.
- * A connection opened with `listen: true` is left to its `watch` and `feed`, which save the same.
+ * A connection opened with `listen: true` is left to its `watch` and `feed`, which save the same; once they ended,
+ * it saves that way what arrives while it closes.
  */
 export const connected = (
   connection: MessengerAdapter,
@@ -600,13 +601,16 @@ export const connected = (
             ? { historyLimits: settings.historyLimits, command: `${app.command} ${settings.profile}` }
             : {}),
         })
-  const passives =
-    history === "store" && self !== null && !watching
+  const listenPassively = () =>
+    history === "store" && self !== null
       ? passivesOf(saving).map((passive) => listened(passive, events, renderer.warn, closeWaitMs))
       : []
+  let passives = watching ? [] : listenPassively()
   return {
     adapter: saving,
     close: async () => {
+      // `watch` and `feed` have ended, and the messenger still delivers until its connection is closed.
+      if (watching) passives = listenPassively()
       for (const passive of passives) passive.closing()
       try {
         await connection.close()

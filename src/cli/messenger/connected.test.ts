@@ -197,7 +197,9 @@ const passiveFake = (listening: Partial<{ hangs: boolean }> = {}) => {
   const listen = passiveListen<MessageEvent>(listening)
   const adapter = {
     ...arriving,
-    watch: async (handed: (event: MessageEvent) => void) => handed(arrived("1")),
+    watch: async (handed: (event: MessageEvent) => void) => {
+      handed(arrived("1"))
+    },
     listen: listen.listens,
   } as unknown as MessengerAdapter
   return { adapter, ...listen }
@@ -331,12 +333,12 @@ describe("a one-shot command of a messenger whose history is in the store", () =
     const { adapter, close } = opened(fake.adapter, "store", { listen: true })
     await adapter.watch?.(() => {}, new AbortController().signal)
     await tick()
+    expect(fake.listens).not.toHaveBeenCalled()
 
     const closing = close()
     finishWrite()
     await closing
 
-    expect(fake.listens).not.toHaveBeenCalled()
     expect(order).toEqual(["connection closed", "written", "store closed"])
   })
 
@@ -495,12 +497,12 @@ describe("a one-shot command of a messenger whose history is pushed", () => {
     const { adapter, close } = opened(fake.adapter, "store", { listen: true })
     await adapter.feed?.(() => {}, new AbortController().signal)
     await tick()
+    expect(fake.listens).not.toHaveBeenCalled()
 
     const closing = close()
     finishWrite()
     await closing
 
-    expect(fake.listens).not.toHaveBeenCalled()
     expect(order).toEqual(["rekeyed", "chats saved", "connection closed", "written", "store closed"])
   })
 
@@ -538,6 +540,39 @@ describe("a one-shot command of a messenger whose history is pushed", () => {
     await tick()
     await close()
 
+    expect(warnings).toEqual([])
+  })
+
+  it("saves what arrives while a connection that watched closes, after its watch and feed ended", async () => {
+    const messages = passiveFake()
+    const history = historyFake()
+    const { close, warnings, adapter } = opened(
+      {
+        ...messages.adapter,
+        watch: async () => {},
+        feed: async () => {},
+        listenHistory: history.listens,
+        close: async () => {
+          await tick()
+          messages.deliver(arrived("3"))
+          history.deliver({ chats: [{ id: "8", title: "Book club" } as Chat] })
+          order.push("connection closed")
+        },
+      } as unknown as MessengerAdapter,
+      "store",
+      { listen: true },
+    )
+    await adapter.watch?.(() => {}, new AbortController().signal)
+    await adapter.feed?.(() => {}, new AbortController().signal)
+    expect(messages.listens).not.toHaveBeenCalled()
+
+    const closing = close()
+    await tick()
+    await tick()
+    finishWrite()
+    await closing
+
+    expect(order).toEqual(["connection closed", "chats saved", "written", "store closed"])
     expect(warnings).toEqual([])
   })
 

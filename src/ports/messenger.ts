@@ -439,6 +439,10 @@ export interface LiveUpdates {
    * New messages and changes to messages as they arrive, until `signal` aborts. `onReady` once it is
    * actually listening — a caller that sends on "listening" must not race the connection. Only on a
    * connection opened with `{ listen: true }`; a messenger that cannot listen leaves it out.
+   *
+   * The CLI's own `onEvent` returns a promise: `true` once the event is in the local store, `false` when it could not be
+   * written, so a messenger that delivers an event once can keep it until it is saved. A handler that stores nothing
+   * returns nothing. `listen` is handed the same.
    */
   watch(onEvent: (event: MessageEvent) => void, signal: AbortSignal, onReady?: () => void): Promise<void>
 }
@@ -447,7 +451,7 @@ export interface LiveUpdates {
 export interface PassiveUpdates {
   /**
    * What the open connection receives, as `watch` hands it, until `signal` aborts — on a connection opened without
-   * `{ listen: true }`. It only listens: it never connects or waits for the connection, and it hands on what the
+   * `{ listen: true }`, and on one opened with it while it closes, after its `watch` ended. It only listens: it never connects or waits for the connection, and it hands on what the
    * messenger queued while nothing was connected. For a messenger that cannot fetch those again
    * (`history: "store"`), which then saves them for a command that never watches. Resolves once nothing more will
    * be handed on.

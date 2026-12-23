@@ -414,10 +414,11 @@ export const stored = (
             return (
               messenger.watch?.(
                 (event) => {
-                  void save("messages.watch", (opened) =>
+                  const saving = save("messages.watch", (opened) =>
                     saveMessageEvent(opened, account, event, { deletedWithoutChat, countsUnread }),
                   )
                   onEvent(namesFromStore ? titled(event, titles) : event)
+                  return saving
                 },
                 signal,
                 onReady,
@@ -430,10 +431,11 @@ export const stored = (
       ? {
           listen: (onEvent, signal) =>
             messenger.listen?.((event) => {
-              void save("messages.listen", (opened) =>
+              const saving = save("messages.listen", (opened) =>
                 saveMessageEvent(opened, account, event, { deletedWithoutChat, countsUnread }),
               )
               onEvent(event)
+              return saving
             }, signal) ?? Promise.resolve(),
         }
       : {}),
