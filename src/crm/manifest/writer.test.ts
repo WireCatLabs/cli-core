@@ -1,6 +1,7 @@
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { CliError } from "@wirecat/cli-base"
 import type { ManifestOperation, SchemaNode } from "@wirecat/cli-base/codegen"
 import { Command } from "commander"
 import { afterEach, describe, expect, it } from "vitest"
@@ -794,6 +795,34 @@ describe("CRM write commands over a manifest's writes", () => {
       "activities.close",
     ])
     expect(fake.refusals).toEqual([])
+  })
+
+  it("an activity made before the CLI's own function failed is a made write, and one refused is not", async () => {
+    const failing = (after: boolean): CrmManifestActivities => {
+      const failed = async (write: () => Promise<unknown>): Promise<never> => {
+        if (after) await write()
+        throw new CliError("network_error", "the lookup was lost", { retryable: true, sent: false })
+      }
+      return {
+        ...ACTIVITIES,
+        create: (draft, send) => failed(() => ACTIVITIES.create(draft, send)),
+        complete: (id, send) => failed(async () => ACTIVITIES.complete?.(id, send)),
+      }
+    }
+    for (const after of [true, false]) {
+      const { cli, journal, activityCalls } = await setup({}, { activities: failing(after) })
+      const deal = (await cli("deals", "create", "--title", "Example kitchen", "--stage", "name 1")).item.deal as {
+        ref: string
+      }
+      const expected = { code: "network_error", details: { sent: after, retryable: !after } }
+      await expect(
+        cli("activities", "create", "task", "--subject", deal.ref, "--title", "Call back"),
+      ).rejects.toMatchObject(expected)
+      await expect(cli("activities", "close", "n1")).rejects.toMatchObject(expected)
+      expect(activityCalls).toHaveLength(after ? 2 : 0)
+      const outcome = after ? "sent" : "failed"
+      expect(journal().map((one) => one.outcome)).toEqual(["sent", outcome, outcome])
+    }
   })
 
   it("a deny on an activity's api key stops it before anything is sent, and --dry-run names the key", async () => {
