@@ -84,8 +84,11 @@ export class BotTokenStore {
     }
   }
 
+  /** Empty when no token was stored; throws `credentials.unreachable` when the keyring did not answer. */
   remove(): CredentialSource[] {
-    return this.#credentials.remove(this.#account)
+    const removed = this.#credentials.remove(this.#account)
+    if (removed.length === 0) this.#keyringCredentials.read(this.#account)
+    return removed
   }
 
   readSecret(name: string): { secret: string; source: CredentialSource } | undefined {

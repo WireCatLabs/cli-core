@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { memoryKeyring } from "@wirecat/cli-base"
+import { brokenKeyring, type KeyringStore, memoryKeyring } from "@wirecat/cli-base"
 import { beforeEach, describe, expect, it } from "vitest"
 import type { AppIdentity } from "../../ports/app.js"
 import { botFiles, ChatRegistry, registryProfiles } from "./registry.js"
@@ -90,6 +90,20 @@ describe("a bot's token", () => {
     expect(store().readSecret("app-secret")).toEqual({ secret: "second", source: "keyring" })
     const file = join(configDir, "credentials.json")
     expect(existsSync(file) ? readFileSync(file, "utf8") : "").not.toContain("bot:sales")
+  })
+
+  it("fails to remove a token the locked keyring may still hold, also with a token in the environment", () => {
+    const at = (env: NodeJS.ProcessEnv, keyring: KeyringStore = brokenKeyring()) =>
+      new BotTokenStore({ app: TG, profile: "sales", env, configDir, keyring })
+    const unreachable = expect.objectContaining({
+      details: expect.objectContaining({ reason: "credentials.unreachable" }),
+    })
+
+    expect(() => at({}).remove()).toThrow(unreachable)
+    expect(() => at({ TG_BOT_TOKEN: "from-ci" }).remove()).toThrow(unreachable)
+    expect(at({}, memoryKeyring()).remove()).toEqual([])
+    at({}).write("in-the-file")
+    expect(at({}).remove()).toEqual(["file"])
   })
 
   it("stores returned credentials only in the keyring and never falls back or exposes a keyring error", () => {
