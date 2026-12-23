@@ -49,8 +49,20 @@ export interface FileStamp {
 export interface MboxPoint extends FileStamp {
   /** Every email of the file was read: a run cut short by --limit reads it again. */
   complete: boolean
+  /** The start of the window read and the rules its mail was decided under; absent in an older engine's point. */
+  since?: string
+  rules?: string
   updatedAt: string
 }
+
+/** Whether the unchanged file has nothing new for this run: read to the end, from as early on, under the same rules. */
+export const mboxPointCovers = (point: MboxPoint, stamp: FileStamp, since: Date, rules: string): boolean =>
+  point.complete &&
+  point.size === stamp.size &&
+  point.mtimeMs === stamp.mtimeMs &&
+  point.rules === rules &&
+  point.since !== undefined &&
+  Date.parse(point.since) <= since.getTime()
 
 export const rangesOf = (values: Iterable<number>): Ranges => {
   const sorted = [...new Set(values)].sort((a, b) => a - b)

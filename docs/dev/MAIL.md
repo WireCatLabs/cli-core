@@ -235,7 +235,7 @@ All under the account, in `store.sync` (`syncState`, `setSyncState`):
 | Key | Holds |
 |---|---|
 | `mail_resume:<folder>` | a `ResumePoint`: the folder's UIDVALIDITY, the UID ranges done, from when its mail is located (`located`), the hash of the rules they were decided under, the widest full listing and its time, and the widest window ever listed. A later run lists only the UIDs not done, while the point's full listing is under a day old (`FULL_PASS_MS`) and the window is at least `resumeFrom` (5,000) UIDs; a new UIDVALIDITY, other rules or `rescan` list everything again |
-| `mail_resume:mbox` | a `MboxPoint`: the file's size and modification time, and whether every message was read |
+| `mail_resume:mbox` | a `MboxPoint`: the file's size and modification time, the window and rules it was read with, and whether every message was read; the file is read again for a wider window or other rules |
 | `mail_folder_scope` | the mode and folders of the last run; a change skips deletions once |
 | `mail_own_addresses` | the owner's other addresses on the account, lower case: the configured ones and the senders of mail in Sent |
 | `mail_own_configured` | the addresses the last sync was given as the owner's, lower case, so a removed one stops counting |

@@ -23,6 +23,7 @@ import {
   FULL_PASS_MS,
   MBOX_RESUME,
   type MboxPoint,
+  mboxPointCovers,
   mergeRanges,
   parsePoint,
   type Ranges,
@@ -314,7 +315,7 @@ const syncRound = async (
   if (snapshot && source.stamp !== undefined) {
     mboxStamp = await source.stamp()
     const point = fresh ? undefined : parsePoint<MboxPoint>((await store.sync.syncState(key, MBOX_RESUME))?.value)
-    if (point?.complete && point.size === mboxStamp.size && point.mtimeMs === mboxStamp.mtimeMs) mboxPoint = point
+    if (point !== undefined && mboxPointCovers(point, mboxStamp, since, ruleSet)) mboxPoint = point
   }
   let capped = false
   let overMax = 0
@@ -939,6 +940,8 @@ const syncRound = async (
     const point: MboxPoint = {
       ...mboxStamp,
       complete: !full && unreadable.length === 0,
+      since: since.toISOString(),
+      rules: ruleSet,
       updatedAt: new Date(now()).toISOString(),
     }
     await store.sync.setSyncState(key, MBOX_RESUME, JSON.stringify(point))
