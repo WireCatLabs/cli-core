@@ -292,6 +292,16 @@ export interface EventStore {
    */
   removeEntries(calendarId: number, externalIds: string[], now: number): Promise<number>
   /**
+   * An entry the provider moved to another calendar: `externalId` cancelled on the one, as `removeEntries` does, and
+   * `entry` saved on the other, in one transaction, so a failure never leaves the event on neither.
+   */
+  moveEntry(
+    from: number,
+    externalId: string,
+    to: { calendarId: number; entry: EntryInput },
+    now: number,
+  ): Promise<StoredEntry>
+  /**
    * After a full list: entries not seen since `seenBefore` get `deleted_at`. A full list holds only what falls in the
    * window, so only entries `entryInWindow` puts there count. Events, series and links stay. `keep` names entries the
    * source still has but could not read: they and a kept series' slots are not marked. `dryRun` marks nothing and

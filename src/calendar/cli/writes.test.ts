@@ -514,7 +514,10 @@ describe("calendar write commands", () => {
     }
     const failed = await cli(...create, ...at).catch((error) => error)
     const id = failed.details.operation_id as string
-    expect(failed).toMatchObject({ code: "provider_unavailable", details: { reason: "store.locked", id } })
+    expect(failed).toMatchObject({
+      code: "invalid_response",
+      details: { reason: "store.locked", id, sent: true, retryable: false },
+    })
     expect(failed.message).toContain(`--operation-id ${id}`)
     await cli(...create, ...at, "--operation-id", id)
     expect(writer.held("primary").filter(({ externalId }) => externalId === id)).toHaveLength(1)

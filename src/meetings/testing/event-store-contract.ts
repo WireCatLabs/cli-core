@@ -282,6 +282,20 @@ export const eventStoreContract = (make: () => EventStoreFixture | Promise<Event
       assert.equal(occurrence?.entries[0]?.deletedAt, null)
       assert.equal(await store.removeEntries(calendar, ["p"], CONTRACT_NOW + 1), 0)
     }),
+    test("a moved entry leaves one calendar and joins its event on the other; one that cannot be saved stays", async (fixture) => {
+      const { store, calendar } = fixture
+      const other = await second(fixture, "other")
+      const input = single("m1", later, { icalUid: "m1@example.com" })
+      const [before] = await store.saveEntries(calendar, [input], 2)
+      const broken = { ...input, startsAt: later, endsAt: later - 1 }
+      await assert.rejects(store.moveEntry(calendar, "m1", { calendarId: other, entry: broken }, 3))
+      assert.equal((await store.entry(calendar, "m1"))?.status, "confirmed")
+      assert.equal(await store.entry(other, "m1"), null)
+      const moved = await store.moveEntry(calendar, "m1", { calendarId: other, entry: input }, 4)
+      assert.deepEqual([moved.calendarId, moved.eventId], [other, before?.eventId])
+      assert.equal((await store.entry(calendar, "m1"))?.status, "cancelled")
+      assert.equal((await store.event(before?.eventId as number))?.event.status, "confirmed")
+    }),
     test("a forgotten calendar goes with its entries and the events only it held; a shared event keeps the other copy", async (fixture) => {
       const { store, calendar, accountId } = fixture
       const feed = await second(fixture, "ics:example")

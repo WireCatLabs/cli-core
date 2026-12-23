@@ -1,6 +1,7 @@
 import { statSync } from "node:fs"
 import { CliError, isCliError } from "@wirecat/cli-base"
 import type { ContentPost } from "../domain/content.js"
+import { afterWrite } from "../sends/after-write.js"
 import type { Asker, SendGuard } from "../sends/guard.js"
 import { guardedWrite } from "../sends/guarded.js"
 import type { PermissionKey } from "../sends/permissions.js"
@@ -147,26 +148,23 @@ const copyOf = async (context: Copy, externalId: string): Promise<ContentItem<"p
 }
 
 /** The source's answer into the copy; what it replaced stays as a revision. */
-const kept = async (
-  context: Copy,
-  post: ContentPost,
-  operationId: string,
-  next = "sync to store it",
-): Promise<ContentWritten> => {
-  try {
-    await context.store.content.save(context.account, "post", [post], context.now?.() ?? Date.now(), {
-      reason: "write",
-    })
-  } catch (error) {
-    throw new CliError(
-      "invalid_response",
-      `the source wrote post ${post.externalId}, but the local store did not keep it ` +
-        `(${error instanceof Error ? error.message : String(error)}); ${next} — do not write it again`,
-      { operation_id: operationId, external_id: post.externalId, sent: true },
-    )
-  }
-  return { operationId, post }
-}
+const kept = (context: Copy, post: ContentPost, operationId: string, next?: string): Promise<ContentWritten> =>
+  afterWrite(
+    { operationId, made: `the source wrote post ${post.externalId}`, next, details: { external_id: post.externalId } },
+    async () => {
+      const now = context.now?.() ?? Date.now()
+      await context.store.content.save(context.account, "post", [post], now, { reason: "write" })
+      return { operationId, post }
+    },
+  )
+
+const markedDeleted = (context: Copy, externalId: string, operationId: string): Promise<void> =>
+  afterWrite(
+    { operationId, made: `the source deleted post ${externalId}`, details: { external_id: externalId } },
+    async () => {
+      await context.store.content.markDeleted(context.account, "post", externalId, context.now?.() ?? Date.now())
+    },
+  )
 
 const blank = (fields: ContentFields) => Object.values(fields).every((one) => one === undefined)
 
@@ -287,7 +285,7 @@ export const deletePost = async (
       }),
   )
   if (post && !options.force) return { ...(await kept(context, post, operationId)), deleted: false }
-  await context.store.content.markDeleted(context.account, "post", externalId, context.now?.() ?? Date.now())
+  await markedDeleted(context, externalId, operationId)
   return { operationId, post: null, deleted: true }
 }
 
@@ -404,7 +402,7 @@ export const publishNow = async (
         }
       }),
   )
-  return kept(context, post, operationId, "the post is out; posts delete cannot find it here")
+  return kept(context, post, operationId, "the post is out — do not write it again; posts delete cannot find it here")
 }
 
 /**
@@ -432,6 +430,6 @@ export const removePost = async (
     (confirmed) => context.writes.publisher.remove(externalId, { operationId, confirmed }),
     "run posts delete again: a post already gone answers as deleted",
   )
-  await context.store.content.markDeleted(context.account, "post", externalId, context.now?.() ?? Date.now())
+  await markedDeleted(context, externalId, operationId)
   return { operationId, deleted: true }
 }
