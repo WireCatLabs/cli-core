@@ -226,6 +226,43 @@ describe("account remove", () => {
     expect(await storeState(given.env)).toEqual({ accounts: ["500", "600"], profiles: ["personal", "work"] })
   })
 
+  it("**keeps or deletes the profile's further accounts with it**, and names each the store holds", async () => {
+    const given = await setup()
+    const meetings = (account: string) => ({ provider: "example-meetings", account })
+    const store = await openStore({ env: given.env })
+    for (const account of ["500", "600"]) await store.accounts.saveAccount(meetings(account), { name: account })
+    await store.close()
+    const removal: AccountRemoval = {
+      ...removalOf(given),
+      otherAccounts: ({ account }) => [meetings(account), { provider: "example-unused", account }],
+    }
+    const remove = (...flags: string[]) => call(["personal", "--json", "account", "remove", ...flags], given, removal)
+    const entry = { kind: "store", target: "example-meetings:500" }
+    const heldMeetings = async () => {
+      const opened = await openStore({ env: given.env })
+      try {
+        return (await opened.accounts.accounts())
+          .filter(({ provider }) => provider === "example-meetings")
+          .map(({ account }) => account)
+          .sort()
+      } finally {
+        await opened.close()
+      }
+    }
+
+    const dry = await remove("--delete-data", "--dry-run")
+    expect(dry.item.removed).toContainEqual(entry)
+    expect(JSON.stringify(dry.item)).not.toContain("example-unused")
+    const keeping = await remove("--keep-data", "--dry-run")
+    expect(keeping.item.kept).toContainEqual(expect.objectContaining(entry))
+    expect(await heldMeetings()).toEqual(["500", "600"])
+
+    const deleted = await remove("--delete-data", "--yes")
+    expect(deleted.code).toBe(0)
+    expect(deleted.item.removed).toContainEqual(entry)
+    expect(await heldMeetings()).toEqual(["600"])
+  })
+
   it("**deletes only this account's rows in a file the accounts share**, and names it either way", async () => {
     const given = await setup()
     const path = join(given.root, "found.json")
