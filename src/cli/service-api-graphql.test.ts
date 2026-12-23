@@ -213,6 +213,25 @@ it("a write that errors[] does not show as undone is outcome_unknown; its flags 
   expect(events.join("")).toContain("mutation/issueCreate")
 })
 
+it("a write answered success: false is a failure, though the answer has no errors[] and may name the row", async () => {
+  const { cli } = setup({
+    issueCreate: ({ variables }) => ({
+      data: { success: (variables.input as { title: string }).title === "made", issue: { id: "a" } },
+    }),
+  })
+  const create = (title: string) =>
+    cli(["work", "api", "issue-create", "--input", JSON.stringify({ title, teamId: "t1" }), "--json"])
+  const refused = await create("refused")
+  expect(refused.code).not.toBe(0)
+  expect(refused.json).toBeUndefined()
+  expect(refused.error).toMatchObject({
+    code: "provider_error",
+    reason: "provider.unsuccessful",
+    retry: { safe: false },
+  })
+  expect((await create("made")).json.item.result).toMatchObject({ success: true })
+})
+
 it("a flag of the wrong type or an undeclared variable is refused before anything is sent", async () => {
   const { cli, fake } = setup()
   for (const bad of ["many", "0x10", "1e1"])

@@ -223,6 +223,7 @@ const OTHERS: Entry[] = [
   ],
   ["profile.not-synced", "not_found", "the profile has no local copy yet; sync it first"],
   ["provider.failed", "provider_error", "a read from the provider failed"],
+  ["provider.unsuccessful", "provider_error", "the provider answered that it did not make the change"],
   ["identity.none", "not_found", "the provider shows no accounts on a document"],
   validation("folder.not-a-folder", "what was named is not a folder the account can read"),
   ["folder.not-chosen", "not_found", "the folder is not among the chosen folders"],
