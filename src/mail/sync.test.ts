@@ -8,7 +8,7 @@ import { runBudget } from "../background/budget.js"
 import { formatLocator } from "../domain/locator.js"
 import { type MessageStore, openStore } from "../store/index.js"
 import { GMAIL_ALL_MAIL } from "./folders.js"
-import { type ResumePoint, resumeKey } from "./resume.js"
+import { MBOX_RESUME, type ResumePoint, resumeKey } from "./resume.js"
 import type { MailRule } from "./rules.js"
 import type { MailSource } from "./source.js"
 import { type MailSyncOptions, MBOX_ROUND, syncMail } from "./sync.js"
@@ -575,12 +575,13 @@ describe("syncMail with the owner's rules", () => {
     held: ReturnType<typeof archive>,
     rules?: MailRule[],
     max?: number,
+    since = new Date(0),
   ) =>
     importMail({
       store: await store(env),
       source: fakeArchiveSource(held),
       account: { address: ME, mode: "mbox", ...(rules ? { rules } : {}) },
-      since: new Date(0),
+      since,
       now: () => NOW,
       ...(max === undefined ? {} : { max }),
     })
@@ -641,6 +642,38 @@ describe("syncMail with the owner's rules", () => {
     held.mails.push(old("8002"))
     held.stamp = { size: 2, mtimeMs: 2 }
     expect(await fromArchive(env, held)).toMatchObject({ listed: 2, saved: 1, alreadyStored: 1 })
+  })
+
+  it("reads an unchanged archive again for a wider window, but not for a narrower one", async () => {
+    const { env } = setup([])
+    const held = archive(old("8001"), { ...old("8002"), receivedAt: "2015-07-24T10:00:00Z" })
+    const from = (since: string) => fromArchive(env, held, undefined, undefined, new Date(since))
+
+    expect(await from("2020-01-01")).toMatchObject({ listed: 1, saved: 1, complete: true })
+    expect(await from("2010-01-01")).toMatchObject({ listed: 2, saved: 1, alreadyStored: 1 })
+    expect(await from("2010-01-01")).toMatchObject({ listed: 0 })
+    expect(await from("2020-01-01")).toMatchObject({ listed: 0 })
+    expect(await from("2010-01-01")).toMatchObject({ listed: 0 })
+  })
+
+  it("reads an unchanged archive again when the rules changed", async () => {
+    const { env } = setup([])
+    const held = archive(old("8002", [null, "news@shop.example"]))
+
+    expect(await fromArchive(env, held, rules)).toMatchObject({ saved: 0, skipped: 1 })
+    expect(await fromArchive(env, held)).toMatchObject({ saved: 1 })
+  })
+
+  it("reads an archive once more after an engine that kept no window in its point", async () => {
+    const { env } = setup([])
+    const held = archive(old("8001"))
+    await fromArchive(env, held)
+    const point = JSON.parse((await (await store(env)).sync.syncState(KEY, MBOX_RESUME))?.value ?? "{}")
+    const { since: _since, rules: _rules, ...before } = point
+    await (await store(env)).sync.setSyncState(KEY, MBOX_RESUME, JSON.stringify(before))
+
+    expect(await fromArchive(env, held)).toMatchObject({ listed: 1, alreadyStored: 1 })
+    expect(await fromArchive(env, held)).toMatchObject({ listed: 0 })
   })
 })
 
