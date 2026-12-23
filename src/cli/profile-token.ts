@@ -137,9 +137,14 @@ export class ProfileTokenStore {
     return { token, secret: this.#held(profile).secrets[name] }
   }
 
-  /** The token and every named secret: the whole entry, as `session end` wants. */
+  /**
+   * The token and every named secret: the whole entry, as `session end` wants. An empty list means there was none; a
+   * keyring that did not answer throws `credentials.unreachable`, since the token may still be in it.
+   */
   remove(profile: string): CredentialSource[] {
-    return this.#credentials.remove(accountOf(profile))
+    const removed = this.#credentials.remove(accountOf(profile))
+    if (removed.length === 0) this.#stored.read(accountOf(profile))
+    return removed
   }
 
   /** A named secret: `<PREFIX>_TOKEN_<NAME>`, then the profile's entry. */

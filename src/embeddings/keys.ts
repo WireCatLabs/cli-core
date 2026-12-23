@@ -19,11 +19,11 @@ export const endpointKeyName = (baseUrl: string): string => {
  */
 export const embeddingKeys = (app: AppIdentity, env: NodeJS.ProcessEnv = process.env, keyring?: KeyringStore) => {
   const where = { appName: app.appName, prefix: app.envPrefix, env }
-  const credentials = (provider: string) =>
+  const credentials = (provider: string, envVar = true) =>
     new Credentials({
       configDir: resolvePaths(where).config,
       service: app.appName,
-      ...(["openai", "anthropic"].includes(provider)
+      ...(envVar && ["openai", "anthropic"].includes(provider)
         ? { envVar: envName(app, `${provider.toUpperCase()}_API_KEY`) }
         : {}),
       isolated: pathsAreOverridden(where),
@@ -45,6 +45,12 @@ export const embeddingKeys = (app: AppIdentity, env: NodeJS.ProcessEnv = process
     readPlain: (provider: string): string | undefined => credentials(provider).read(provider)?.secret,
     write: (provider: string, key: string): CredentialSource =>
       credentials(provider).write(account(provider), key, { signIn: true }),
-    remove: (provider: string): CredentialSource[] => credentials(provider).remove(account(provider)),
+    /** Empty when no key was stored; throws `credentials.unreachable` when the keyring did not answer. */
+    remove: (provider: string): CredentialSource[] => {
+      const stored = credentials(provider, false)
+      const removed = stored.remove(account(provider))
+      if (removed.length === 0) stored.read(account(provider))
+      return removed
+    },
   }
 }
