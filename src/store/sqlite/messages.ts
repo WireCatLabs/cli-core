@@ -13,6 +13,7 @@ import type {
 } from "../../domain/models.js"
 import type { CacheDatabase, CacheStatement } from "../driver.js"
 import { NORMALIZER_VERSION, normalize } from "../normalize.js"
+import { withoutNul } from "../nul.js"
 import type { AccountKey, DeletionScope } from "../types.js"
 import { withoutBotTokensIn } from "./bot-tokens.js"
 import { applyCounterObservations } from "./counters.js"
@@ -173,7 +174,8 @@ export const upsertMessage = (
   seenAt?: number,
 ): boolean => {
   const { orm, now } = context
-  const message = withoutBotTokensIn(received)
+  // As the driver stores it: compared with the stored text below, a NUL would make every read look like an edit.
+  const message = withoutBotTokensIn({ ...received, text: withoutNul(received.text) })
   const statements = statementsOf(orm)
   const sender =
     message.senderId === null || message.senderIsChat

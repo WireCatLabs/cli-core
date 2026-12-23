@@ -194,7 +194,7 @@ export const crmRowsOver = (context: StoreContext) => {
     const gone = database.prepare("UPDATE pipeline_stages SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL")
     for (const row of held) {
       const kept = row.external_id != null && listed.has(String(row.external_id))
-      if (kept) rename.run(`\u0000${row.id}`, Number(row.id))
+      if (kept) rename.run(`\u0001${row.id}`, Number(row.id))
       else if (taken.has(String(row.name_folded)))
         rename.run(`${row.name_folded} (${row.external_id ?? row.id})`, Number(row.id))
       if (!kept) gone.run(at, Number(row.id))
