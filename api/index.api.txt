@@ -4015,6 +4015,7 @@ botContext · const · accountOf: (botId: string) => import("../../store/types.j
 botContext · const · keep: (botId: string, messages: readonly import("../../index.js").Message[], via: import("../../store/types.js").IngestedVia, warn: (message: string) => void, senders?: readonly import("../../store/types.js").PersonFacts[]) => Promise<boolean>;
 botContext · const · keepChat: (botId: string, chat: import("../../index.js").Chat, warn: (message: string) => void) => Promise<void>;
 botContext · const · forget: (botId: string, chatId: string, messageIds: string[], warn: (message: string) => void) => Promise<boolean>;
+botContext · const · keepChanges: (botId: string, events: readonly import("./port.js").BotEvent[], warn: (message: string) => void) => Promise<boolean>;
 botContext · const · received: (botId: string, events: readonly import("./port.js").BotEvent[], warn: (message: string) => void) => Promise<Set<string>>;
 botContext · const · settle: (botId: string, events: readonly import("./port.js").BotEvent[], error: string | null, warn: (message: string) => void) => Promise<void>;
 botContext · const · read: <T>(read: (store: import("../../store/message-store.js").MessageStore) => Promise<T>) => Promise<T>;
@@ -4032,6 +4033,7 @@ botCopy · const · accountOf: (botId: string) => AccountKey;
 botCopy · const · keep: (botId: string, messages: readonly Message[], via: IngestedVia, warn: (message: string) => void, senders?: readonly PersonFacts[]) => Promise<boolean>;
 botCopy · const · keepChat: (botId: string, chat: Chat, warn: (message: string) => void) => Promise<void>;
 botCopy · const · forget: (botId: string, chatId: string, messageIds: string[], warn: (message: string) => void) => Promise<boolean>;
+botCopy · const · keepChanges: (botId: string, events: readonly BotEvent[], warn: (message: string) => void) => Promise<boolean>;
 botCopy · const · received: (botId: string, events: readonly BotEvent[], warn: (message: string) => void) => Promise<Set<string>>;
 botCopy · const · settle: (botId: string, events: readonly BotEvent[], error: string | null, warn: (message: string) => void) => Promise<void>;
 botCopy · const · read: <T>(read: (store: MessageStore) => Promise<T>) => Promise<T>;
