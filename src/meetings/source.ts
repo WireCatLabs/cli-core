@@ -75,9 +75,10 @@ export interface MeetingSource {
   readonly transcriptFormat?: string
   /**
    * How far back each sync looks before its cursor, in integer milliseconds up to 31 days: a provider that lists a
-   * meeting only once it has ended, or adds its recording later, sets it. 0 when absent; `--lookback-days` widens it.
+   * meeting only once it has ended, or adds its recording later, needs more than 0, or a meeting that runs during a sync is in no later one.
+   * `--lookback-days` widens it.
    */
-  readonly overlapMs?: number
+  readonly overlapMs: number
   /**
    * False for a source that knows a meeting's day but not its hours, such as meeting notes from mail: its meetings
    * link to an event the owner already has and never make one. True when absent.

@@ -958,6 +958,7 @@ table. "Not" lists the words a term replaces. How `cli-dev lint` runs over a CLI
 | `skill-description-wcat` | medium | skill | a CLI that joins wcat names wcat in its skill's description, which the agent picks a skill by (WC-GUIDE-4) |
 | `help-first-screen-size` | medium | command | `<cli> --help` is at most 2,048 bytes and 30 lines (WC-GUIDE-7) |
 | `help-command-size` | medium | command | a command's `--help`, estimated from the commands document, is at most 4,096 bytes and 80 lines (WC-GUIDE-8) |
+| `unregistered-reason` | medium | command | every reason a CliError is raised with is registered, or it is replaced by its code's own (WC-OUT-15) |
 
 <!-- lint rules: end -->
 

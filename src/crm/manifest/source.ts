@@ -599,6 +599,7 @@ const toPipeline = (
           outcome: hook
             ? hook(stage, raw, outcomeOf(spec.stages.outcome, stage, raw))
             : outcomeOf(spec.stages.outcome, stage, raw),
+          ...(spec.stages.archived !== undefined && at(stage, spec.stages.archived) === true ? { archived: true } : {}),
         },
       ]
     }),

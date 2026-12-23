@@ -7,6 +7,7 @@ import {
   type SqlValue,
   TIME_LIMIT_FUNCTION,
 } from "../driver.js"
+import { dropNul } from "../drop-nul.js"
 import { refuseOwnerStoreInTests } from "../path.js"
 import { loadVectorExtension, vectorExtension } from "../vector-extension.js"
 
@@ -44,7 +45,7 @@ const safeRowids = (client: DatabaseSync): DatabaseSync => {
 export const nodeClient = async (path: string, { readOnly = false }: { readOnly?: boolean } = {}) => {
   refuseOwnerStoreInTests(path)
   const extension = await vectorExtension()
-  const client = safeRowids(new DatabaseSync(path, { readOnly, allowExtension: true }))
+  const client = dropNul(safeRowids(new DatabaseSync(path, { readOnly, allowExtension: true })), ["prepare"])
   try {
     loadVectorExtension(client, extension)
     return client

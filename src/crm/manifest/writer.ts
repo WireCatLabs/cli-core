@@ -4,6 +4,7 @@ import { type ServiceApiCall, type ServiceApiCallOptions, serviceApiSend } from 
 import type { ServiceApiManifest } from "../../cli/service-api-manifest.js"
 import type { CrmActivity, CrmKind, CrmRecords } from "../../domain/crm.js"
 import { DEAL_KINDS, type DealKind } from "../../domain/deals.js"
+import { madeDetails } from "../../sends/after-write.js"
 import type { PermissionKey } from "../../sends/permissions.js"
 import { fullName, id, isRaw, text } from "../values.js"
 import {
@@ -371,24 +372,51 @@ export const crmWriterFromManifest = (input: unknown, options: CrmManifestWriter
     return readBack(kind, externalId, written)
   }
 
-  /** The item's own pipeline's first stage with that outcome, as HubSpot closes a deal. */
+  /** The item's own pipeline's first stage with that outcome still in use, as HubSpot closes a deal. */
   const closingStage = async (kind: DealKind, externalId: string, outcome: "won" | "lost") => {
     const item = await options.source().record(kind, externalId)
     if (!item) throw new CliError("not_found", `${service} has no ${kind} ${externalId}`, { sent: false })
     const pipeline = (await options.source().pipelines(kind)).find((one) => one.externalId === item.pipeline)
-    const stage = pipeline?.stages.find((one) => one.outcome === outcome)
+    const stage = pipeline?.stages.find((one) => one.outcome === outcome && !one.archived)
     if (!stage) throw refused(`the ${kind}'s pipeline ${item.pipeline} has no ${outcome} stage in ${service}`)
     return stage.externalId
   }
 
   const { activities } = options
   const complete = activities?.complete?.bind(activities)
+  const writing = new Set(Object.values(activities?.operations ?? {}))
+  /** Once the service answered the write itself, whatever fails after it in the CLI's function is of a made write. */
+  const writeActivity = async (operationId: string, write: (send: ServiceApiCall) => Promise<CrmActivity>) => {
+    let made = false
+    try {
+      return await write(async (operation, input) => {
+        const answer = await send(operation, input)
+        made ||= writing.has(operation)
+        return answer
+      })
+    } catch (error) {
+      if (!made) throw error
+      throw new CliError(
+        isCliError(error) ? error.code : "invalid_response",
+        error instanceof Error ? error.message : String(error),
+        madeDetails(error, operationId),
+      )
+    }
+  }
   return {
     provider: manifest.provider,
     capabilities,
-    ...(activities ? { createActivity: (draft: CrmActivityDraft) => activities.create(draft, send) } : {}),
+    ...(activities
+      ? {
+          createActivity: (draft: CrmActivityDraft, { operationId }: CrmWriteOptions) =>
+            writeActivity(operationId, (watched) => activities.create(draft, watched)),
+        }
+      : {}),
     ...(complete && capabilities.activities?.includes("task")
-      ? { completeActivity: (externalId: string) => complete(externalId, send) }
+      ? {
+          completeActivity: (externalId: string, { operationId }: CrmWriteOptions) =>
+            writeActivity(operationId, (watched) => complete(externalId, watched)),
+        }
       : {}),
     async create(kind, draft, written) {
       const one = specOf(kind, "create")

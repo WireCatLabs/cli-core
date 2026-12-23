@@ -1,4 +1,4 @@
-import { CliError } from "@wirecat/cli-base"
+import { CliError, isCliError } from "@wirecat/cli-base"
 import type { Chat, ChatEvent, Id, Message, MessageEvent, Page, PersonReaction, PollVote } from "../../domain/models.js"
 import { chatReferenceOf, ensureAccount } from "../../domain/ref-arguments.js"
 import {
@@ -15,6 +15,8 @@ import { codeOf } from "../../sends/guarded.js"
 import { type HistoryLimits, type HistorySkip, limitBatch } from "../../services/history-limits.js"
 import { chatIdIn, profilesOnAccount } from "../../services/message-resolution.js"
 import type { AccountKey, DeletionScope, IngestedVia, MessageStore } from "../../store/store.js"
+import { saveListedChats } from "./listed-chats.js"
+import { saveMessageEvent } from "./save-message-event.js"
 
 const REKEY_PACING = { lockMs: 50, pauseMs: 25 }
 
@@ -303,14 +305,19 @@ export const stored = (
   }
 
   /** Under the chat the messages name, never the one asked for: a channel post's comments are in its discussion group. */
-  const savedPage = async (operation: string, read: () => Promise<Page<Message>>): Promise<Page<Message>> => {
+  const savedPage = async (
+    operation: string,
+    read: () => Promise<Page<Message>>,
+    saved?: boolean,
+  ): Promise<Page<Message>> => {
     const seenAt = Date.now()
     const page = await read()
     const chatId = page.items[0]?.chatId
     if (chatId !== undefined) {
-      await save(operation, (opened) =>
-        opened.messages.saveMessages(account, chatId, page.items, { via: "history", seenAt }),
-      )
+      // Even when the caller saves the page: `save` records the profile too.
+      await save(operation, async (opened) => {
+        if (saved !== false) await opened.messages.saveMessages(account, chatId, page.items, { via: "history", seenAt })
+      })
     }
     return page
   }
@@ -523,23 +530,20 @@ export const stored = (
     ...(chats
       ? {
           chats: async (window) => {
-            const page = await chats.call(messenger, window)
+            const { omits, ...page } = await chats.call(messenger, window)
             // Only a page that names every chat says the others were left; an empty one is a hiccup.
             const complete = window.offset === 0 && !page.hasMore && page.items.length > 0
-            await save("chats.list", async (opened) => {
-              await opened.chats.saveChats(account, page.items)
-              const ids = page.items.map((chat) => chat.id)
-              if (complete) await opened.chats.markChatsLeft(account, ids)
-              else await opened.chats.rejoinChats(account, ids)
-            })
+            await save("chats.list", (opened) =>
+              saveListedChats(opened, account, { items: page.items, ...(omits ? { omits } : {}) }, complete),
+            )
             return page
           },
         }
       : {}),
     ...(history
       ? {
-          history: (reference, options) =>
-            savedPage("messages.list", () => history.call(messenger, reference, options)),
+          history: (reference, { save: saved, ...options }) =>
+            savedPage("messages.list", () => history.call(messenger, reference, options), saved),
         }
       : {}),
     ...(historyAfter
@@ -733,8 +737,16 @@ export const stored = (
     ...(messenger.delete
       ? {
           delete: async (chatId, messageIds, options) => {
-            await capability(messenger, "delete", "delete")(chatId, messageIds, options)
-            await save("messages.delete", (opened) => opened.messages.markDeleted(account, messageIds, { chatId }))
+            const forget = (ids: Id[]) =>
+              save("messages.delete", (opened) => opened.messages.markDeleted(account, ids, { chatId }))
+            try {
+              await capability(messenger, "delete", "delete")(chatId, messageIds, options)
+            } catch (error) {
+              const gone = isCliError(error) ? error.details.deleted : undefined
+              if (Array.isArray(gone) && gone.length > 0) await forget(gone.map(String))
+              throw error
+            }
+            await forget(messageIds)
           },
         }
       : {}),
@@ -977,66 +989,4 @@ export const fill = async (store: MessageStore, account: AccountKey, batch: Hist
   const changes = new Map<Id, ChatEvent[]>()
   for (const { chatId, change } of batch.events ?? []) changes.set(chatId, [...(changes.get(chatId) ?? []), change])
   for (const [chatId, events] of changes) await store.roster.saveChatEvents(account, chatId, events)
-}
-
-/**
- * Each change as the store keeps it: a message or an edit upserted, a deletion a tombstone, reactions replaced, a
- * voter's vote or a person's reaction replacing their older one, a star set or taken off, a chat event kept once.
- * A CLI whose `serve` is its own calls it for every event it receives; `stored` calls it for `watch` and `listen`.
- *
- * @experimental
- */
-export const saveMessageEvent = async (
-  store: MessageStore,
-  account: AccountKey,
-  event: MessageEvent,
-  { deletedWithoutChat: among, countsUnread = false }: Pick<Saving, "deletedWithoutChat" | "countsUnread"> = {},
-): Promise<void> => {
-  switch (event.event) {
-    case "message":
-    case "edit": {
-      const { chatTitle, ...message } = event.message
-      await store.messages.saveMessages(account, message.chatId, [message], {
-        via: "update",
-        // A messenger may push an old copy again, so a push never counts as read now: it cannot undo a newer edit
-        // or a deletion.
-        seenAt: 0,
-        ...(countsUnread && event.event === "message" ? { countUnread: true } : {}),
-      })
-      return
-    }
-    case "delete":
-      await store.messages.markDeleted(
-        account,
-        [event.messageId],
-        event.chatId === null ? (among ? { among } : {}) : { chatId: event.chatId },
-      )
-      return
-    case "vote":
-      await store.messages.saveVote(account, event.chatId, event.messageId, event.vote)
-      return
-    case "person_reaction":
-      await store.messages.saveReaction(account, event.chatId, event.messageId, event.reaction)
-      return
-    case "star":
-      await store.messages.saveStar(account, event.chatId, event.messageId, event.starred)
-      return
-    case "delivery":
-      await store.messages.saveDelivery(account, event.chatId, event.messageId, event.delivery)
-      return
-    case "chat_event":
-      await store.roster.saveChatEvents(account, event.chatId, [event.change])
-      return
-    case "reaction":
-      await store.messages.saveReactions(
-        account,
-        event.chatId,
-        event.messageId,
-        event.reactions,
-        event.counterObservation ? { observation: event.counterObservation } : {},
-      )
-      return
-    default:
-      event satisfies never
-  }
 }

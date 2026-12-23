@@ -1,5 +1,6 @@
 import type { TranscriptionEngine, TranscriptionEngineDeps } from "./engine.js"
 import type { TranscribeEngineName } from "./engine-names.js"
+import type { TranscriptionRun } from "./transcription-run.js"
 
 /**
  * The engine `wcat models speech set` chose for every tool, `local` when unset: for a host that runs its own local
@@ -14,3 +15,8 @@ export const sharedTranscribeEngine = async (env: NodeJS.ProcessEnv): Promise<Tr
  */
 export const transcriptionEngine = async (deps: TranscriptionEngineDeps): Promise<TranscriptionEngine> =>
   (await import("./engine.js")).transcriptionEngine(deps)
+
+/** The one run of a profile's transcribe command, with the calls that failed before at the end of its queue. */
+export const transcriptionRun = async (
+  ...args: Parameters<typeof import("./transcription-run.js").transcriptionRun>
+): Promise<TranscriptionRun> => (await import("./transcription-run.js")).transcriptionRun(...args)

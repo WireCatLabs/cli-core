@@ -58,6 +58,7 @@ import {
   TITLE_INDEX_TABLES,
   vectorIndexCounts,
 } from "../../store/store.js"
+import { removeParts, STORE_PARTS, swapStore } from "../../store/swap.js"
 import { environmentOf, outputFor } from "../context.js"
 import { destroysLocalData, destroysNothing, grantsAuthority, LOCAL_READ, LOCAL_WRITE } from "../effects.js"
 import { itemOf, renderAnswer, snakeKeys } from "../envelope.js"
@@ -69,6 +70,7 @@ import { upkeepCommand } from "../upkeep.js"
 import { answerOf } from "./ask.js"
 import type { Messenger } from "./context.js"
 import { ENCRYPT_OPTION, passwordOf } from "./password.js"
+import { quiesced } from "./quiesced.js"
 import { servingProfiles } from "./serve-command.js"
 import { compactCommand, refuseWhileServing } from "./store-compact-command.js"
 import { storeTablesCommand } from "./store-tables-command.js"
@@ -786,20 +788,28 @@ const restoreFrom = async (command: Command, owner: StoreOwner, backup: string, 
 
   const stamp = stampNow()
   const kept = existsSync(path) ? `${path}.before-restore-${stamp}` : null
+  const incoming = `${path}.restoring-${stamp}`
+  const copyIn = () => {
+    copyFileSync(backup, incoming, constants.COPYFILE_EXCL)
+    chmodSync(incoming, 0o600)
+  }
   if (kept) {
     const waitMs = environmentOf(command).storeLockWaitMs
-    await quiesce(path, owner, "restore", (message) => renderer.warn(message), waitMs)
-  } else mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-
-  const incoming = `${path}.restoring-${stamp}`
-  copyFileSync(backup, incoming, constants.COPYFILE_EXCL)
-  chmodSync(incoming, 0o600)
-  if (kept) {
-    renameSync(path, kept)
-    for (const suffix of ["-wal", "-shm"])
-      if (existsSync(`${path}${suffix}`)) renameSync(`${path}${suffix}`, `${kept}${suffix}`)
+    const warn = (message: string) => renderer.warn(message)
+    try {
+      await quiesced(path, owner, "restore", warn, waitMs, async () => {
+        copyIn()
+        return () => swapStore(incoming, path, kept)
+      })
+    } catch (error) {
+      rmSync(incoming, { force: true })
+      throw error
+    }
+  } else {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+    copyIn()
+    renameSync(incoming, path)
   }
-  renameSync(incoming, path)
   await noteStoreReplaced(path, { type: "store.restored", tool: owner.app.command, schema: schema.version })
 
   result(command, { path, restoredFrom: given, keptAt: kept, schema: schema.version })
@@ -830,7 +840,7 @@ const rollBackFrom = async (command: Command, owner: StoreOwner, copy: string) =
   const path = storePath(environmentOf(command).env ?? process.env)
   if (!existsSync(path)) throw new CliError("not_found", `no store at ${path} to roll back`)
   const waitMs = environmentOf(command).storeLockWaitMs
-  await quiesce(path, owner, "restore", (message) => renderer.warn(message), waitMs)
+  await quiesced(path, owner, "restore", (message) => renderer.warn(message), waitMs)
   const { database } = await openSqlite(path)
   let rolled: ReturnType<typeof rollBack>
   try {
@@ -881,53 +891,10 @@ const backupSchema = async (backup: string) => {
   return schema
 }
 
-const STORE_LOCK_WAIT_MS = 1_000
-
-/**
- * No other process has the file open, no write is under way, and the write-ahead log is folded in,
- * so the file set aside is whole on its own. In WAL mode SQLite cannot say who has the file open —
- * `EXCLUSIVE` behaves as `IMMEDIATE` — so that is asked of the system.
- */
-const quiesce = async (
-  path: string,
-  owner: StoreOwner,
-  then: string,
-  warn: (message: string) => void,
-  waitMs = STORE_LOCK_WAIT_MS,
-) => {
-  const { command } = owner.app
-  const files = [path, `${path}-wal`, `${path}-shm`]
-    .filter((file) => existsSync(file))
-    .map((file) => realpathSync(file))
-  const holders = holdersOf(files)
-  if (holders === undefined) {
-    warn(`this system cannot say which processes have the store open — restart every running serve and mcp after this`)
-  } else if (holders.length > 0) {
-    throw new CliError(
-      "validation_error",
-      `the store is open in process ${holders.join(", ")} — stop it first (a serve: \`${command} <profile> server stop\`, ` +
-        `or the other CLI's; an mcp: its client), then ${then}`,
-    )
-  }
-  const database = await openCache(path)
-  try {
-    database.exec(`PRAGMA busy_timeout = ${waitMs}`)
-    database.exec("PRAGMA wal_checkpoint(TRUNCATE)")
-    try {
-      database.exec("BEGIN IMMEDIATE")
-    } catch {
-      throw new CliError("validation_error", "a write to the store is under way — try again in a moment")
-    }
-    database.exec("ROLLBACK")
-  } finally {
-    database.close()
-  }
-}
-
 /**
  * For a store this build cannot migrate, or one the owner wants empty: a backup beside it, then an empty
- * store at this build's schema. The backup is made before anything is deleted, and its path is said before
- * the delete. A new file rather than `DELETE FROM` every table: deleted rows would stay readable in free
+ * store at this build's schema. The backup is made before anything is deleted, under the write lock, so a write
+ * is either in it or refused. A new file rather than `DELETE FROM` every table: deleted rows would stay readable in free
  * pages until a VACUUM, and every table comes back in this build's shape.
  */
 const resetCommand = (owner: StoreOwner): Command =>
@@ -959,31 +926,29 @@ const resetCommand = (owner: StoreOwner): Command =>
         if (answer === null) throw new CliError("confirmation_required", `${what} — add --yes to go ahead`)
         if (!/^\s*y(es)?\s*$/i.test(answer)) throw new CliError("cancelled", "cancelled — the store is unchanged")
       }
-      await quiesce(path, owner, "reset", (message) => renderer.warn(message), environmentOf(this).storeLockWaitMs)
-
-      const backup = keep ? `${path}.backup-${stampNow()}` : null
-      let backedUp = null
-      if (backup) {
-        try {
-          await vacuumInto(path, backup)
-        } catch (error) {
-          throw new CliError(
-            "validation_error",
-            `could not back the store up, so it was not reset: ${messageOf(error)}`,
-          )
-        }
-        backedUp = await reading(backup, (database) => {
-          const schema = schemaOf(database).version
-          return {
-            schema,
-            rows: schema > 0 ? { chats: count(database, "chats"), messages: count(database, "messages") } : {},
-          }
+      const stamp = stampNow()
+      const backup = keep ? `${path}.backup-${stamp}` : null
+      let backedUp: Awaited<ReturnType<typeof backUpFor>> | null = null
+      const empty = `${path}.resetting-${stamp}`
+      const { storeLockWaitMs } = environmentOf(this)
+      const warn = (message: string) => renderer.warn(message)
+      let replaced = false
+      try {
+        await quiesced(path, owner, "reset", warn, storeLockWaitMs, async () => {
+          if (backup) backedUp = await backUpFor(path, backup)
+          await (await openStore({ path: empty, command })).close()
+          return () =>
+            swapStore(empty, path, null, (step) => {
+              if (step === "swapped") replaced = true
+            })
         })
-        renderer.note(`backed the store up to ${backup}`)
+      } catch (error) {
+        removeParts(empty)
+        // Once the store is replaced, the backup is the only copy of what it held.
+        if (backup && !replaced) rmSync(backup, { force: true })
+        throw error
       }
-
-      for (const suffix of STORE_PARTS) rmSync(`${path}${suffix}`, { force: true })
-      await (await openStore({ path, command })).close()
+      if (backup) renderer.note(`backed the store up to ${backup}`)
       await noteStoreReplaced(path, { type: "store.reset", tool: command, schema: SPEAKS })
       const schema = await reading(path, (database) => schemaOf(database).version)
 
@@ -995,7 +960,20 @@ const resetCommand = (owner: StoreOwner): Command =>
       )
     })
 
-const STORE_PARTS = ["", "-wal", "-shm"]
+const backUpFor = async (path: string, backup: string) => {
+  try {
+    await vacuumInto(path, backup)
+  } catch (error) {
+    throw new CliError("validation_error", `could not back the store up, so it was not reset: ${messageOf(error)}`)
+  }
+  return reading(backup, (database) => {
+    const schema = schemaOf(database).version
+    return {
+      schema,
+      rows: schema > 0 ? { chats: count(database, "chats"), messages: count(database, "messages") } : {},
+    }
+  })
+}
 
 /**
  * What a reset would delete, read without a write lock so it answers while a sync runs. `in_use` is what the

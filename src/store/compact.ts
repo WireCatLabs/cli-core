@@ -1,12 +1,9 @@
 import {
   existsSync,
-  linkSync,
   readdirSync,
   readFileSync,
   readlinkSync,
   realpathSync,
-  renameSync,
-  rmSync,
   statfsSync,
   statSync,
   writeFileSync,
@@ -18,6 +15,7 @@ import { openCache, openFile } from "./open.js"
 import { storeHolders } from "./recover.js"
 import { readSharedSection, writeSharedSection } from "./shared-config.js"
 import { openSqlite } from "./sqlite/open.js"
+import { removeParts, STORE_PARTS, swapStore } from "./swap.js"
 
 /** In the shared config beside `vector_backend`, so every CLI's `serve` and WireCat Desktop read the same choice. */
 export const COMPACT_SETTING = "store_compact"
@@ -41,8 +39,6 @@ export const COMPACT_EVERY_MS = 7 * 24 * 60 * 60 * 1000
 export const COMPACT_HOURS = [2, 5] as const
 /** The copy has to fit beside the store, plus room for the journal of the writes that follow it. */
 const DISK_MARGIN = (expected: number) => Math.max(64 * 1024 * 1024, Math.ceil(expected * 0.1))
-
-const STORE_PARTS = ["", "-wal", "-shm"]
 
 export const keptPath = (store: string): string => `${store}.pre-compact`
 export const copyPath = (store: string): string => `${store}.compacting`
@@ -258,10 +254,6 @@ const refuseInUse = (path: string, command: string) => {
 const busy = () =>
   new CliError("conflict", "a write to the store is under way — try again in a moment", { reason: "store.busy" })
 
-const removeParts = (base: string) => {
-  for (const suffix of STORE_PARTS) rmSync(`${base}${suffix}`, { force: true })
-}
-
 const sameFile = (a: string, b: string) => {
   const one = statSync(a, { throwIfNoEntry: false })
   const two = statSync(b, { throwIfNoEntry: false })
@@ -298,9 +290,7 @@ export interface CompactOptions {
  * landed before the copy or waits and fails with `store.busy`; and nobody else may have the file open, since a
  * connection opened before the swap would keep writing to the file set aside.
  *
- * The swap never leaves the path empty, where the next open would create a new store: the old file gets a second name
- * first (a hard link), then the copy is renamed over the path in one step, then its journal files move aside. Their
- * journal is empty (checkpointed under the lock), so a run that stops between any two steps leaves a store that opens.
+ * The journal is empty (checkpointed under the lock), so `swapStore` leaves a store that opens wherever it stops.
  */
 export const compactStore = async (
   path: string,
@@ -360,30 +350,13 @@ export const compactStore = async (
       refuseHeldHere(path, own)
 
       removeParts(kept)
-      try {
-        linkSync(path, kept)
-      } catch (error) {
-        throw new CliError(
-          "validation_error",
-          `the store's folder cannot give a file a second name (${messageOf(error)}), which the swap needs — ` +
-            "nothing was changed",
-          { reason: "store.compact-failed" },
-        )
-      }
-      try {
-        renameSync(copy, path)
-      } catch (error) {
-        rmSync(kept)
-        throw error
-      }
+      swapStore(copy, path, kept, (step) => {
+        if (step === "swapped") hooks.swapped?.()
+      })
     } catch (error) {
       removeParts(copy)
       throw error
     }
-    hooks.swapped?.()
-    // The index first: a -shm left without its -wal reads as a lost journal at the next open.
-    for (const suffix of ["-shm", "-wal"])
-      if (existsSync(`${path}${suffix}`)) renameSync(`${path}${suffix}`, `${kept}${suffix}`)
   } finally {
     if (locked) {
       try {

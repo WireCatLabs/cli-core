@@ -248,6 +248,21 @@ describe("Attio's shapes", () => {
     ])
   })
 
+  it("marks the stages the service archived, by the field the manifest names", async () => {
+    const deal = MANIFEST.pipelines?.deal as NonNullable<NonNullable<CrmManifest["pipelines"]>["deal"]>
+    const manifest: CrmManifest = {
+      ...MANIFEST,
+      pipelines: { deal: { ...deal, stages: { ...deal.stages, archived: "is_archived" } } },
+    }
+    expect(crmManifestProblems(manifest, api, definitions)).toEqual([])
+    const row = (id: string, is_archived: boolean) => ({ id: { status_id: id }, title: "Won", is_archived })
+    const { source } = stubbed({ statuses: () => ({ data: [row("s1", true), row("s2", false)] }) }, manifest)
+    const [found] = await source.pipelines("deal")
+    expect(found?.stages.map(({ archived }) => archived)).toEqual([true, undefined])
+    const wrong = { deal: { ...deal, stages: { ...deal.stages, archived: "retired" } } }
+    expect(crmManifestProblems({ ...manifest, pipelines: wrong }, api, definitions)).toHaveLength(1)
+  })
+
   it("groups a flat list of stages by the pipeline each names", async () => {
     const manifest: CrmManifest = {
       ...MANIFEST,

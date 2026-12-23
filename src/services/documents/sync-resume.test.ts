@@ -208,6 +208,35 @@ const untilComplete = async (sync: () => Promise<SyncResult>, most = 100) => {
 }
 
 describe("a sync of a tree larger than one call's bound", () => {
+  it.each(["authentication_error", "rate_limited"] as const)(
+    "**stops at a source that answers %s**, names it once and goes on from there next time",
+    async (code) => {
+      const tree = treeSync(pageTree(2, 2, 1))
+      const source = tree.options.source as DocumentSource
+      const asked: string[] = []
+      let refuses = true
+      const options = {
+        ...tree.options,
+        source: {
+          ...source,
+          content: async (id: string, limit: number) => {
+            asked.push(id)
+            if (refuses && asked.length > 3) throw new CliError(code, "synthetic refusal")
+            return source.content(id, limit)
+          },
+        },
+      }
+
+      const cut = await syncDocuments(options)
+
+      expect(asked).toHaveLength(4)
+      expect(cut).toMatchObject({ saved: 3, complete: false, stopped: code, errors: [{ id: asked[3], code }] })
+      refuses = false
+      const rest = await syncDocuments(options)
+      expect(rest).toMatchObject({ saved: cut.pending, pending: 0, errors: [], complete: true })
+    },
+  )
+
   it("says how many of the files it planned are stored", async () => {
     const tree = treeSync(pageTree(2, 2, 1))
     const lines: string[] = []

@@ -213,6 +213,11 @@ export interface MeetingCrmRecord {
 
 export interface SourceMeeting {
   /**
+   * Why a source could not read this record, by its field names and never their values. The meeting is not saved: it
+   * counts as failed and is asked for again by the next sync, while the rest of the page is saved.
+   */
+  unreadable?: string
+  /**
    * A phone call's fields, which a phone-line source sets so every line shows the same columns: the direction and
    * the other side's number. The participant who took or made it for the owner is the one with the role `manager`.
    */

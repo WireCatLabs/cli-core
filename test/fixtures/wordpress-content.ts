@@ -357,8 +357,10 @@ export const wordpressFake = (options: WordpressFakeOptions = {}) => {
         else row[field] = value
       }
       // WordPress publishes a future post whose date has passed, and dates a published post now.
-      if (row.status === "future" && Date.parse(`${String(row.date_gmt).replace(/Z$/, "")}Z`) <= clock())
-        row.status = "publish"
+      const ahead = Date.parse(`${String(row.date_gmt).replace(/Z$/, "")}Z`) - clock()
+      if (row.status === "future" && ahead <= 0) row.status = "publish"
+      // It schedules one published with a date a minute or more ahead (WordPress 6.9, wp_insert_post).
+      else if (row.status === "publish" && ahead >= 60_000) row.status = "future"
       if (row.status === "publish" && !row.date_gmt) row.date_gmt = gmt(clock())
       if (typeof row.date_gmt === "string") row.date_gmt = row.date_gmt.replace(/Z$/, "")
       stamp(row)

@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
@@ -12,6 +12,7 @@ import {
 import { nearestMessages } from "../sqlite/message-chunks.js"
 import type { StoreContext } from "../sqlite/open.js"
 import { openStoreContext } from "../sqlite/open-store.js"
+import { noteStoreReplaced } from "../sqlite/system-events.js"
 import type { Candidate } from "../sqlite/vector-index.js"
 import { journalId } from "../sqlite/vector-journal.js"
 import { REFINE, searchPartitions, searchVectors } from "../sqlite/vector-search.js"
@@ -175,6 +176,31 @@ describe("the LanceDB vector backend", () => {
     await lanceOf(context.database)?.build()
     expect(await heldRows(path, MODEL)).toEqual(expectedRows(context, MODEL, DIMS))
     expect(existsSync(lanceRoot(path))).toBe(true)
+  })
+
+  it.each([
+    ["store restore", true],
+    ["a copy of the file put back by hand", false],
+  ])("**finds what was saved after %s**, as the SQLite index does", async (_how, noted) => {
+    const path = storeWithBackend("lancedb")
+    let context = await open(path)
+    const vector = unitVectors(DIMS, 11)
+    addMessages(context, { model: MODEL, dims: DIMS, count: 40, vector })
+    await lanceOf(context.database)?.build()
+    context.database.prepare("VACUUM INTO ?").run(`${path}.backup`)
+    addMessages(context, { model: MODEL, dims: DIMS, count: 30, tag: "after-backup", vector })
+    await lanceOf(context.database)?.catchUp()
+    await close(context)
+
+    for (const suffix of ["", "-wal", "-shm"]) rmSync(`${path}${suffix}`, { force: true })
+    renameSync(`${path}.backup`, path)
+    if (noted) await noteStoreReplaced(path, { type: "store.restored", tool: "chat", schema: 1 })
+    context = await open(path)
+    addMessages(context, { model: MODEL, dims: DIMS, count: 5, tag: "after-restore", vector })
+    expect((await lanceOf(context.database)?.status())?.[0]?.state).toBe("missing")
+    await lanceOf(context.database)?.build()
+
+    expect(await heldRows(path, MODEL)).toEqual(expectedRows(context, MODEL, DIMS))
   })
 
   it("**trains an IVF_PQ index** once large enough, and keeps recall against the exact answer", async () => {

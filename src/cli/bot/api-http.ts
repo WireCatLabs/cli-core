@@ -162,7 +162,8 @@ const NOTHING_RAN = new Set<ErrorCode>(["authentication_error", "permission_erro
 /**
  * A GraphQL answer comes with HTTP 200 even when it failed: `errors[]` is the failure, named by the CLI's own
  * `failure`, else by its first `extensions.code`, never by the service's message (WC-SECR-6). A write that failed in
- * any other way, or answered data too, may have landed (WC-LIFE-9). Otherwise the answer is `data.<field>`.
+ * any other way, or answered data too, may have landed (WC-LIFE-9). A write whose payload says `success: false` failed
+ * with no `errors[]`. Otherwise the answer is `data.<field>`.
  */
 const graphqlAnswer = (options: HttpApiSendOptions, operation: ManifestOperation, answer: unknown): unknown => {
   const { binding } = operation
@@ -186,7 +187,14 @@ const graphqlAnswer = (options: HttpApiSendOptions, operation: ManifestOperation
       "invalid_response",
       `${options.service} answered ${operation.command} without data.${binding.field}`,
     )
-  return data[binding.field]
+  const payload = data[binding.field]
+  if (operation.effect !== "read" && (payload as { success?: unknown } | null)?.success === false)
+    throw new CliError(
+      "provider_error",
+      `${options.service} answered success: false to ${operation.command}: it did not make the change`,
+      { reason: "provider.unsuccessful", retryable: false },
+    )
+  return payload
 }
 
 const outcomeUnknown = (service: string): never => {

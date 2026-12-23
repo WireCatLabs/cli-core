@@ -84,6 +84,37 @@ const accountScope = async (path: string, key: AccountKey, scope: string) => {
   }
 }
 
+const REBUILT = "dropped: rebuilt from the merged messages"
+const MERGED: Record<string, string> = {
+  "canonical_auto_tag_claims.chat_id": "moved",
+  "chat_events.chat_id": "moved",
+  "chat_members.chat_id": "moved",
+  "chats.parent_chat_id": "moved",
+  "chunk_messages.first_message_id": REBUILT,
+  "chunk_messages.last_message_id": REBUILT,
+  "conversation_messages.message_id": REBUILT,
+  "conversation_readiness.chat_id": REBUILT,
+  "conversation_state.chat_id": REBUILT,
+  "conversations.chat_id": REBUILT,
+  "conversations.first_message_id": REBUILT,
+  "fetch_leases.chat_id": "dropped: a lease ends on its own",
+  "member_counts.chat_id": "moved",
+  "member_observations.chat_id": "moved",
+  "member_stays.chat_id": "folded",
+  "message_counter_observations.message_id": "dropped: the kept copy's counters stand",
+  "message_links.chat_id": "moved",
+  "message_links.message_id": "moved",
+  "message_links.parent_id": "moved",
+  "message_reactions.chat_id": "folded",
+  "message_revisions.message_id": "dropped: the text the absorbed copy ended with is kept as a revision",
+  "message_transcripts.chat_id": "moved",
+  "message_transcripts.message_id": "moved",
+  "messages.chat_id": "folded",
+  "messages.thread_root_id": "moved",
+  "poll_votes.chat_id": "folded",
+  "sync_ranges.chat_id": "folded",
+}
+
 describe("re-keying a stored chat", () => {
   it("**renames a chat stored only under the old id**, with its messages, tags, cursors and task locators", async () => {
     const path = fresh()
@@ -202,6 +233,126 @@ describe("re-keying a stored chat", () => {
     ])
     expect(await raw(path, "SELECT count(*) AS n FROM messages")).toEqual([{ n: 3 }])
     await store.close()
+  })
+
+  describe("two copies of one message with different texts", () => {
+    const edited = (text: string, chatId: string, editedAt: string | null) => ({
+      ...message("A2", chatId, text),
+      editedAt,
+    })
+    const EARLIER = "2026-10-18T10:05:00.000Z"
+    const LATER = "2026-10-18T10:10:00.000Z"
+
+    const merged = async (phone: Message, lid: Message) => {
+      const path = fresh()
+      const store = await openStore({ path })
+      await store.chats.saveChats(OWNER, [chat(PHONE, null), chat(LID, "Ana")])
+      await store.messages.saveMessages(OWNER, PHONE, [phone], { via: "update" })
+      await store.messages.saveMessages(OWNER, LID, [lid], { via: "update" })
+      const database = await openCache(path)
+      const cite = async (chatId: string) => {
+        const id = Number(
+          database
+            .prepare("SELECT m.id FROM messages m JOIN chats c ON c.id = m.chat_id WHERE c.external_id = ?")
+            .get(chatId)?.id,
+        )
+        await store.memories.add({
+          kind: "summary",
+          body: `cites ${chatId}`,
+          scope: "work",
+          evidence: [referenceOfThing(database, { type: "message", id }) as string],
+          author: "owner",
+          status: "confirmed",
+        })
+      }
+      await cite(PHONE)
+      await store.chats.rekeyChat(OWNER, PHONE, LID)
+      const [held] = (await store.messages.messages(OWNER, LID, { limit: 5 })).items
+      const revisions = await raw(path, "SELECT text, edited_at FROM message_revisions")
+      const [link] = database.prepare("SELECT to_id, metadata FROM links WHERE kind = 'evidence'").all()
+      const current = evidenceSignature(database, { type: "message", id: Number(link?.to_id) }).sig
+      const citedAsIs = storedEvidenceMetadata(link?.metadata)?.sig === current
+      const found = async (text: string) =>
+        (await store.messages.search(text, { limit: 5, account: OWNER })).items.length
+      const counts = [await found("tuesday"), await found("friday")]
+      database.close()
+      await store.close()
+      return { text: held?.text, editedAt: held?.editedAt, revisions, citedAsIs, counts }
+    }
+
+    it("**the absorbed copy's later edit wins**, and the text it replaced is a revision", async () => {
+      expect(await merged(edited("on tuesday", PHONE, EARLIER), edited("on friday", LID, LATER))).toEqual({
+        text: "on friday",
+        editedAt: LATER,
+        revisions: [{ text: "on tuesday", edited_at: Date.parse(EARLIER) }],
+        citedAsIs: false,
+        counts: [0, 1],
+      })
+    })
+
+    it("the kept copy's later edit wins, and evidence that cites it sees no change", async () => {
+      expect(await merged(edited("on friday", PHONE, LATER), edited("on tuesday", LID, null))).toEqual({
+        text: "on friday",
+        editedAt: LATER,
+        revisions: [{ text: "on tuesday", edited_at: null }],
+        citedAsIs: true,
+        counts: [0, 1],
+      })
+    })
+
+    it("one text keeps the later edit time, so an older copy pushed again does not replace it", async () => {
+      expect(await merged(edited("on friday", PHONE, null), edited("on friday", LID, LATER))).toEqual({
+        text: "on friday",
+        editedAt: LATER,
+        revisions: [],
+        citedAsIs: true,
+        counts: [0, 1],
+      })
+    })
+  })
+
+  it("**joins the held stretches of both copies**, so a gap between them stays known", async () => {
+    const store = await openStore({ path: fresh() })
+    await store.chats.saveChats(OWNER, [chat(PHONE, "Ana"), chat(LID, "Ana")])
+    await store.sync.markRange(OWNER, PHONE, 500, 600)
+    await store.sync.markRange(OWNER, LID, 100, 200)
+    await store.sync.setSyncState(OWNER, historyStartKey(LID), "100")
+
+    await store.chats.rekeyChat(OWNER, PHONE, LID)
+
+    expect(await store.sync.ranges(OWNER, LID)).toEqual([
+      { from: 100, to: 200 },
+      { from: 500, to: 600 },
+    ])
+    expect(await store.chats.chatCompleteness(OWNER, [LID])).toMatchObject([{ state: "partial", gaps: true }])
+    await store.close()
+  })
+
+  it("starts the merged chat at the earlier of two first messages", async () => {
+    const store = await openStore({ path: fresh() })
+    await store.chats.saveChats(OWNER, [chat(PHONE, "Ana"), chat(LID, "Ana")])
+    await store.sync.markRange(OWNER, PHONE, 200, 600)
+    await store.sync.setSyncState(OWNER, historyStartKey(PHONE), "200")
+    await store.sync.markRange(OWNER, LID, 100, 300)
+    await store.sync.setSyncState(OWNER, historyStartKey(LID), "100")
+
+    await store.chats.rekeyChat(OWNER, PHONE, LID)
+
+    expect(await store.sync.ranges(OWNER, LID)).toEqual([{ from: 100, to: 600 }])
+    expect(await store.chats.chatCompleteness(OWNER, [LID])).toMatchObject([{ state: "complete" }])
+    await store.close()
+  })
+
+  it("**says for every column that points at a chat or a message what a merge does with it**", async () => {
+    const path = fresh()
+    await (await openStore({ path })).close()
+    const columns = await raw(
+      path,
+      `SELECT m.name || '.' || f."from" AS name FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f
+         WHERE m.type = 'table' AND f."table" IN ('chats', 'messages') ORDER BY name`,
+    )
+    // A new column fails here until `absorb` moves it, folds it, or drops it for a reason.
+    expect(Object.fromEntries(columns.map(({ name }) => [name, MERGED[String(name)]]))).toEqual(MERGED)
   })
 
   it("carries the owner's stars into the merged chat, a twin's star filling only where the kept copy has none", async () => {

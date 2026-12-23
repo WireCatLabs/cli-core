@@ -8,7 +8,15 @@ import { engineFolder, engineRequire, isEngineInstalled } from "../../engines/in
 import { acquireLock } from "../../files/lock.js"
 import { type CacheDatabase, isQueryOnly } from "../driver.js"
 import { type Candidate, type IndexFilter, indexRowsSql, type VectorIndex } from "../sqlite/vector-index.js"
-import { entriesAfter, JOURNAL, journalEnd, journalId, nextEntry, pruneJournal } from "../sqlite/vector-journal.js"
+import {
+  entriesAfter,
+  JOURNAL,
+  journalEnd,
+  journalId,
+  journalReach,
+  nextEntry,
+  pruneJournal,
+} from "../sqlite/vector-journal.js"
 import { LANCE_PIN, lanceRoot } from "../vector-backend.js"
 import { holdLance } from "./registry.js"
 
@@ -328,6 +336,7 @@ export const lanceVectorsOver = (database: CacheDatabase, options: LanceOptions)
   const currentState = (row: IndexRow, folder: string, journal: string) => {
     const state = readState(folder)
     if (!state || state.journal !== journal || state.index !== row.id || state.dims !== row.dims) return undefined
+    if (state.applied > journalReach(database)) return undefined
     return state
   }
 

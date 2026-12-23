@@ -172,13 +172,27 @@ export interface MessengerCore {
  * Reads the messenger answers from its server. A messenger whose history is pushed to it
  * (`Messenger.history: "store"`) leaves them out: the services answer those reads from the store.
  */
+/** @experimental */
+export interface ChatsPage extends Page<Chat> {
+  /**
+   * Set, even to `[]`, when the list leaves chats out, such as archived ones: then a chat it does not name is not
+   * taken for one the owner left. The ids are the chats left out that the adapter knows the owner is still in.
+   */
+  omits?: Id[]
+}
+
 export interface ServerReads {
-  chats(window: { limit?: number; offset: number }): Promise<Page<Chat>>
+  chats(window: { limit?: number; offset: number }): Promise<ChatsPage>
   /**
    * Oldest to newest. `before` is a message id, or whatever the messenger pages by, as typed.
    * `reactions: false` when they are not wanted — `messages sync` — where reading them costs a request.
+   * `save: false` is for the wrapper that saves what a read answers, when the caller saves the page itself; an
+   * adapter never sees it.
    */
-  history(chat: string, window: { limit: number; before?: string; reactions?: false }): Promise<Page<Message>>
+  history(
+    chat: string,
+    window: { limit: number; before?: string; reactions?: false; save?: false },
+  ): Promise<Page<Message>>
   /** One person and the chats this account shares with them, newest first. A chat that is not a person is refused. */
   contact(person: string): Promise<PersonCard>
   /** One message and up to `before` and `after` either side, oldest first; the one asked for carries `anchor`. */
@@ -261,7 +275,10 @@ export interface MessageEditing {
     toChatId: Id,
     options: { sendId: string; silent?: boolean; sendAs?: Id; threadId?: Id },
   ): Promise<Message>
-  /** For the owner only, unless `forEveryone`; neither can be undone. */
+  /**
+   * For the owner only, unless `forEveryone`; neither can be undone. A delete that stops part way fails with a
+   * `CliError` whose `details.deleted` lists the ids already gone, so the copy forgets those too.
+   */
   delete(chatId: Id, messageIds: Id[], options: { forEveryone: boolean }): Promise<void>
 }
 

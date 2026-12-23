@@ -3,7 +3,7 @@ import type { Chat, Message, Provider } from "../../domain/models.js"
 import { isBotProvider } from "../../search/query.js"
 import type { AccountKey, IngestedVia, MessageStore, PersonFacts } from "../../store/index.js"
 import { openStore } from "../../store/index.js"
-import { saveMessageEvent } from "../messenger/stored.js"
+import { saveMessageEvent } from "../messenger/save-message-event.js"
 import type { BotEvent } from "./port.js"
 
 const CHAT_ID = /^-?\d+$/

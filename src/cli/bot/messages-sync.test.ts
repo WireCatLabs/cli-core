@@ -2,8 +2,9 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { captureStreams, memoryKeyring } from "@wirecat/cli-base"
-import { beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Message } from "../../domain/models.js"
+import { openSqlite, openStore } from "../../store/store.js"
 import { run } from "../program.js"
 import { settingsFor } from "../settings.js"
 import { botCommand } from "./command.js"
@@ -78,6 +79,8 @@ beforeEach(() => {
   new BotTokenStore({ app, profile: "sales", env: {}, configDir: join(root, "config"), keyring }).write("t")
 })
 
+afterEach(() => vi.unstubAllEnvs())
+
 describe("bot messages sync", () => {
   it("**fetches newest first, stops at --limit, and the next run carries on to the start**", async () => {
     const first = await call(["messages", "sync", "-100", "--limit", "150", "--page-size", "100", "--json"])
@@ -106,6 +109,43 @@ describe("bot messages sync", () => {
       reason: "ref.wrong-account",
       message: "chat:chat-bot/901/-100 belongs to account 901; profile sales is account 900",
     })
+  })
+
+  it("**a page that was not saved is not held**: the command fails, and the next one fetches it", async () => {
+    vi.stubEnv("MESSAGING_STORE", join(root, "bot.db"))
+    await call(["messages", "sync", "-100", "--limit", "20", "--page-size", "20", "--json"])
+    const { database } = await openSqlite(join(root, "bot.db"))
+    try {
+      database.exec(
+        "CREATE TRIGGER refused BEFORE INSERT ON messages WHEN new.external_id = 'm200' " +
+          "BEGIN SELECT RAISE(ABORT, 'refused'); END",
+      )
+      const failed = await call(["messages", "sync", "-100", "--page-size", "100", "--json"])
+      expect(failed.code).not.toBe(0)
+      database.exec("DROP TRIGGER refused")
+    } finally {
+      database.close()
+    }
+
+    expect((await call(["messages", "sync", "-100", "--json"])).answer.item).toMatchObject({ complete: true })
+    const kept = await call(["messages", "list", "-100", "--limit", "300", "--offline", "--json"])
+    expect(kept.answer.items).toHaveLength(250)
+  })
+
+  it("a message the messenger still returns after a deletion is back, as a sync read it later", async () => {
+    vi.stubEnv("MESSAGING_STORE", join(root, "bot.db"))
+    const sync = ["messages", "sync", "-100", "--limit", "5", "--page-size", "5", "--json"]
+    await call(sync)
+    const store = await openStore({ path: join(root, "bot.db") })
+    try {
+      const account = { provider: "chat-bot", account: "900" }
+      await store.messages.markDeleted(account, ["m249"], { chatId: "-100" })
+      expect(await store.messages.message(account, "m249", { chatId: "-100" })).toBeUndefined()
+      await call(sync)
+      expect(await store.messages.message(account, "m249", { chatId: "-100" })).toMatchObject({ text: "message 249" })
+    } finally {
+      await store.close()
+    }
   })
 
   it("stops at --last and at --since-time, and refuses both together", async () => {

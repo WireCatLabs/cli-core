@@ -185,9 +185,14 @@ export const trackerSourceFromManifest = (input: unknown, options: TrackerManife
       send,
     )
     const items = await mapped(kind, rows, send)
-    return next === undefined
-      ? { items, hasMore: false, cursor: `${new Date(started).toISOString()}#${shape}` }
-      : { items, hasMore: true, nextCursor: `${next}@${started}` }
+    const leftOut = rows.length - items.length
+    return {
+      items,
+      ...(leftOut > 0 ? { leftOut } : {}),
+      ...(next === undefined
+        ? { hasMore: false, cursor: `${new Date(started).toISOString()}#${shape}` }
+        : { hasMore: true, nextCursor: `${next}@${started}` }),
+    }
   }
 
   const readIds = async (kind: TrackerKind, page: string | undefined, context?: TrackerCallContext) => {

@@ -35,7 +35,8 @@ export interface SyncStore {
   release(key: AccountKey, chatId: Id, anchor: string, holder: string): Promise<void>
   /**
    * Records that every message from `from` to `to` (inclusive, by ordering key) is held, merging it
-   * with the stretches it overlaps or touches. Answers the merged stretch.
+   * with the stretches it overlaps or touches. Answers the merged stretch. For a test's fixture: history is saved
+   * with its stretch, by `saveHistoryPage`.
    */
   markRange(key: AccountKey, chatId: Id, from: number, to: number): Promise<Range>
   /** The stretches held completely, oldest first. */

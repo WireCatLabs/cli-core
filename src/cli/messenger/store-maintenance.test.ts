@@ -520,7 +520,7 @@ describe("store backup", () => {
 
     expect(answer).toMatchObject({ path: file, schema: latest, rows: { chats: 2, messages: 2 } })
     expect(await messagesIn(file)).toBe(2)
-    expect(statSync(file).mode & 0o777).toBe(0o600)
+    if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600)
   })
 
   it("never overwrites a file", async () => {
@@ -696,12 +696,66 @@ describe("store reset", () => {
     expect(answer.backup).toMatch(/m\.db\.backup-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z$/)
     expect(stderr.join("\n")).toContain(`backed the store up to ${answer.backup}`)
     expect(await messagesIn(answer.backup)).toBe(2)
-    expect(statSync(answer.backup).mode & 0o777).toBe(0o600)
+    if (process.platform !== "win32") expect(statSync(answer.backup).mode & 0o777).toBe(0o600)
     expect(await messagesIn(path)).toBe(0)
     expect((await positionOf(path)).items.map(({ type, tool, data }) => ({ type, tool, data }))).toEqual([
       { type: "store.reset", tool: "chat", data: { schema: latest } },
     ])
   })
+
+  it.skipIf(process.platform !== "linux")(
+    "**loses no write another process makes while it backs up**: the write is kept, or it fails",
+    async () => {
+      const env = envFor()
+      const path = String(env.MESSAGING_STORE)
+      const database = await seeded(env)
+      // Large enough that the copy takes long enough for the other process to come in the middle.
+      database.exec(
+        `WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i + 1 FROM n WHERE i < 40000)
+         INSERT INTO messages (chat_id, account_id, external_id, sent_at, text, created_at, source, updated_at)
+         SELECT 1, 1, i, ${DAY}, hex(randomblob(500)), 0, 'fetch', 0 FROM n`,
+      )
+      database.close()
+      const writer = spawn(
+        process.execPath,
+        [
+          "-e",
+          `const { readdirSync, statSync } = require("node:fs"), { DatabaseSync } = require("node:sqlite")
+           console.log("ready")
+           const folder = ${JSON.stringify(dirname(path))}
+           const copying = (name) => name.includes(".backup-") && statSync(folder + "/" + name).size > 0
+           while (!readdirSync(folder).some(copying));
+           try {
+             const db = new DatabaseSync(${JSON.stringify(path)})
+             db.exec("PRAGMA busy_timeout = 20000")
+             db.exec("UPDATE chats SET title = 'late' WHERE external_id = '7'")
+             console.log("saved")
+           } catch { console.log("failed") }`,
+        ],
+        { stdio: ["ignore", "pipe", "ignore"] },
+      )
+      const next = () => new Promise<string>((done) => writer.stdout.once("data", (data) => done(String(data).trim())))
+      expect(await next()).toBe("ready")
+      const said = next()
+
+      const { answer } = await call(["store", "reset", "--yes", "--json"], env)
+
+      const late = async (file: string) => {
+        const read = await openCache(file)
+        try {
+          return read.prepare("SELECT 1 FROM chats WHERE title = 'late'").get() !== undefined
+        } finally {
+          read.close()
+        }
+      }
+      if ((await said) === "saved") {
+        const kept = [path, ...(answer?.backup ? [answer.backup] : [])]
+        expect((await Promise.all(kept.map(late))).some(Boolean)).toBe(true)
+      }
+      expect(readdirSync(dirname(path)).filter((name) => name.includes("resetting"))).toEqual([])
+    },
+    60_000,
+  )
 
   it("**--no-backup** resets without a copy beside the store", async () => {
     const env = envFor()
@@ -862,7 +916,7 @@ describe("the stems", () => {
     writeFileSync(file, "{ broken")
     const broken = await call(["config", "set", "task_categories.kites", "flying | kite", "--json"], env)
     expect(broken.code).not.toBe(0)
-    expect(broken.stderr.join("\n")).toContain(file)
+    expect(JSON.parse(broken.stderr.join("\n")).error.message).toContain(file)
     writeFileSync(file, JSON.stringify({ task_categories: { personal: null } }))
     const fallback = await call(["config", "unset", "task_categories.other", "--json"], env)
     expect([fallback.code, fallback.stderr.join("\n")]).toEqual([2, expect.stringContaining("other stays")])

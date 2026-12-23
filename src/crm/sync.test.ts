@@ -169,6 +169,49 @@ it("a wider scope reads the activities of its new deals, also when that sync nee
   expect(await kept()).toEqual(["a1", "a2"])
 })
 
+it("a deal that enters the copy later gets its earlier activities, with one whole read a day at most", async () => {
+  const DAY = 86_400_000
+  const now = Date.now()
+  const { store, source, raw, set, sync } = await scoped()
+  await raw("activities", "on")
+  await set("scope", "mine")
+  for (const id of ["d1", "d2"]) source().put("deal", exampleDeal(id, { assignee: "9", createdAt: now - 30 * DAY }))
+  const reads: number[] = []
+  Object.assign(source(), {
+    activities: async (since: number) => {
+      reads.push(since)
+      const items = ["d1", "d2"].map(
+        (deal): CrmActivity => ({
+          externalId: `on-${deal}`,
+          kind: "task",
+          subject: "Example task",
+          done: false,
+          createdAt: now - 2 * DAY,
+          updatedAt: now - 2 * DAY,
+          on: [{ kind: "deal", externalId: deal }],
+        }),
+      )
+      return { items: items.filter(({ updatedAt }) => updatedAt > since), hasMore: false, cursor: String(now) }
+    },
+  })
+  const kept = async () =>
+    (await store.crm.activities(PORTAL, { limit: 10, offset: 0 })).items.map(({ externalId }) => externalId).sort()
+  const give = (id: string) => source().put("deal", exampleDeal(id, { assignee: "7", createdAt: now - 30 * DAY }))
+  const whole = (at: number) => at - 90 * DAY
+  await sync({ now })
+  give("d1")
+  await sync({ now: now + DAY })
+  expect(await kept()).toEqual(["on-d1"])
+  give("d2")
+  await sync({ now: now + DAY + 3_600_000 })
+  expect(await kept()).toEqual(["on-d1"])
+  await sync({ now: now + 2 * DAY })
+  expect(await kept()).toEqual(["on-d1", "on-d2"])
+  source().put("deal", exampleDeal("d3", { assignee: "7", createdAt: now + 2 * DAY }))
+  await sync({ now: now + 4 * DAY })
+  expect(reads).toEqual([whole(now), whole(now + DAY), now, whole(now + 2 * DAY), now])
+})
+
 it("copies no deal of an unassigned user the CRM refuses, says so, and narrows once it does", async () => {
   const { source, set, sync, deals } = await scoped()
   source().put("deal", exampleDeal("d1", { assignee: "7" }))

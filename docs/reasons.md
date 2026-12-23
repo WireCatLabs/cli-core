@@ -97,6 +97,7 @@ headings.
 | `content.lossy-body` | `validation_error` | the post's text holds blocks or embeds Markdown does not keep; --replace-body |  |
 | `content.no-vectors` | `not_found` | no post is embedded with the model yet; wcat sync builds them |  |
 | `content.schedule-past` | `validation_error` | a post is scheduled for a time to come, not one that passed |  |
+| `content.still-scheduled` | `outcome_unknown` | a publish was sent, and the source still holds the post as scheduled; look at its date there |  |
 | `content.text-twice` | `validation_error` | the text is given twice: --text or --text-file, one of the two |  |
 | `content.unlisted-held` | `validation_error` | a content id list would mark too much deleted, the sign-in read only part, or the site moved; nothing was |  |
 | `content.visibility` | `validation_error` | the visibility is missing where the channel requires one, or is not one it offers; details.values lists them |  |
@@ -212,6 +213,7 @@ headings.
 | `field.unknown-kind` | `validation_error` | fields are listed for deals, leads, people and organizations only |  |
 | `field.unknown-option` | `validation_error` | the list field has no option with that id or label |  |
 | `file.denied` | `permission_error` | the file cannot be opened: permission denied |  |
+| `file.encoding-unknown` | `validation_error` | the file is not UTF-8 and does not name an encoding that reads it |  |
 | `file.locked` | `validation_error` | another process holds the file's lock |  |
 | `file.not-a-file` | `validation_error` | the path names a folder or another thing that is not a file |  |
 | `file.not-found` | `not_found` | the file named, or its folder, does not exist |  |
@@ -473,6 +475,7 @@ headings.
 | `proposal.wrong-state` | `validation_error` | the proposal is not in a state that allows this |  |
 | `proposals.agent-decisions-off` | `permission_error` | agent decisions are turned off; the owner decides |  |
 | `provider.failed` | `provider_error` | a read from the provider failed |  |
+| `provider.unsuccessful` | `provider_error` | the provider answered that it did not make the change |  |
 | `provider.usage-limit` | `rate_limited` | the account's usage limit at the provider is reached; wait, do not retry |  |
 | `push.too-many-files` | `validation_error` | the folder holds more files than one push takes |  |
 | `push.unreadable` | `validation_error` | the folder to push could not be read |  |

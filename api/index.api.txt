@@ -32,6 +32,7 @@ AccountMessageFilter · interface · }
 AccountRemoval · interface · export interface AccountRemoval {
 AccountRemoval · interface · signOut(profile: string, context: AccountRemovalContext): Promise<SignedOut>;
 AccountRemoval · interface · account?(profile: string, context: AccountRemovalContext): AccountKey | undefined;
+AccountRemoval · interface · otherAccounts?(account: AccountKey, context: AccountRemovalContext): AccountKey[];
 AccountRemoval · interface · secrets?(profile: string, context: AccountRemovalContext): AccountSecrets[];
 AccountRemoval · interface · signIn?(profile: string, context: AccountRemovalContext): {
 AccountRemoval · interface · secrets?: AccountSecrets[];
@@ -39,6 +40,10 @@ AccountRemoval · interface · files?: string[];
 AccountRemoval · interface · };
 AccountRemoval · interface · stateFiles?(profile: string, context: AccountRemovalContext): string[];
 AccountRemoval · interface · dataFiles?(profile: string, context: AccountRemovalContext): string[];
+AccountRemoval · interface · sharedData?(account: AccountKey, context: AccountRemovalContext): {
+AccountRemoval · interface · path: string;
+AccountRemoval · interface · forget(): Promise<void>;
+AccountRemoval · interface · }[];
 AccountRemoval · interface · forgetConfig?(profile: string, context: AccountRemovalContext): string[];
 AccountRemoval · interface · busy?(profile: string, context: AccountRemovalContext): string | undefined;
 AccountRemoval · interface · ownFolders?(context: AccountRemovalContext): string[];
@@ -905,6 +910,7 @@ CrmStage · interface · externalId: string;
 CrmStage · interface · name: string;
 CrmStage · interface · position: number;
 CrmStage · interface · outcome: StageOutcome;
+CrmStage · interface · archived?: boolean;
 CrmStage · interface · }
 CrmStageEntry · interface · export interface CrmStageEntry {
 CrmStageEntry · interface · externalId: string;
@@ -2659,11 +2665,12 @@ ServerReads · interface · export interface ServerReads {
 ServerReads · interface · chats(window: {
 ServerReads · interface · limit?: number;
 ServerReads · interface · offset: number;
-ServerReads · interface · }): Promise<Page<Chat>>;
+ServerReads · interface · }): Promise<ChatsPage>;
 ServerReads · interface · history(chat: string, window: {
 ServerReads · interface · limit: number;
 ServerReads · interface · before?: string;
 ServerReads · interface · reactions?: false;
+ServerReads · interface · save?: false;
 ServerReads · interface · }): Promise<Page<Message>>;
 ServerReads · interface · contact(person: string): Promise<PersonCard>;
 ServerReads · interface · fetchCounters?(chat: string, messageId: Id, fields: readonly CounterField[], signal?: AbortSignal): Promise<CounterObservations>;

@@ -1,3 +1,4 @@
+import { zipSync } from "fflate"
 import { afterEach, expect, it } from "vitest"
 import { detectExport } from "../domain/imports/detect.js"
 import { ingestCallLog, ingestStatements } from "../services/ingest.js"
@@ -259,4 +260,26 @@ it("reads a fintech CSV: a date with its time, a declined line and another curre
     ["2026-12-01", "out", "4.20"],
     ["2026-12-04", "in", "50.00"],
   ])
+})
+
+it("**reads an OFX statement in the encoding its header names**, inside a zip too, and refuses one that names none", async () => {
+  const { store } = await recordsFixture(handles)
+  const latin = (charset: string) =>
+    Uint8Array.from(
+      `OFXHEADER:100\nDATA:OFXSGML\n${charset}\n<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>EUR` +
+        "<BANKACCTFROM><BANKID>9999<ACCTID>ES0000001234<ACCTTYPE>CHECKING</BANKACCTFROM><BANKTRANLIST>" +
+        "<STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20261201<TRNAMT>-1.00<FITID>A1<NAME>José Muñoz</STMTTRN>" +
+        "</BANKTRANLIST></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>",
+      (one) => one.charCodeAt(0),
+    )
+  const names = async (name: string, bytes: Uint8Array, account: string) => {
+    await ingestStatements(store, [{ name, bytes }], { provider: "import", account, batchId: "b-1" })
+    const { items } = await store.records.list({ provider: "import", account, type: "transaction" })
+    return items.map(({ fields }) => fields.counterparty_name)
+  }
+  expect(await names("a.ofx", latin("CHARSET:1252"), "plain")).toEqual(["José Muñoz"])
+  expect(await names("a.zip", zipSync({ "a.ofx": latin("CHARSET:1252") }), "zipped")).toEqual(["José Muñoz"])
+  await expect(names("a.ofx", latin("VERSION:102"), "unnamed")).rejects.toMatchObject({
+    details: { reason: "file.encoding-unknown", path: "a.ofx" },
+  })
 })

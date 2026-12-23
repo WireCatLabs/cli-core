@@ -64,13 +64,13 @@ const fixture = async (count: number) => {
 const chunks = (database: CacheDatabase) =>
   Number(database.prepare("SELECT count(*) AS n FROM chunks WHERE chunkable_type = 'message'").get()?.n)
 
+/** The first `count` messages, deleted but with their chunks left for the sweep. */
+const deletedByAnOlderVersion = (database: CacheDatabase, count: number) =>
+  database.prepare("UPDATE messages SET deleted_at = 1, text = '' WHERE id <= ?").run(count)
+
 it("drops the gone chunks over several pages, a write per page, with their vectors", async () => {
-  const { store, database } = await fixture(30)
-  await store.messages.markDeleted(
-    account,
-    Array.from({ length: 20 }, (_, n) => `m${n}`),
-    { chatId: "room" },
-  )
+  const { database } = await fixture(30)
+  deletedByAnOlderVersion(database, 20)
   const writes: number[] = []
   const unwatch = watchWrites(({ rows }) => writes.push(rows))
   const dropped = dropGoneChunks(database, { type: "message", live: LIVE, scanPage: 7 })
@@ -90,8 +90,8 @@ it("drops the gone chunks over several pages, a write per page, with their vecto
 })
 
 it("keeps the chunk of a message that came back between the read and the write", async () => {
-  const { store, database } = await fixture(3)
-  await store.messages.markDeleted(account, ["m0", "m1"], { chatId: "room" })
+  const { database } = await fixture(3)
+  deletedByAnOlderVersion(database, 2)
   const back: CacheDatabase = {
     exec: (sql) => database.exec(sql),
     prepare(sql) {

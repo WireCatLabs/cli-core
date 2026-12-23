@@ -17,7 +17,7 @@ export type {
   TranscriptionFailure,
   TranscriptionSpeech,
 } from "./engine.js"
-export { sharedTranscribeEngine, transcriptionEngine } from "./engine-lazy.js"
+export { sharedTranscribeEngine, transcriptionEngine, transcriptionRun } from "./engine-lazy.js"
 export {
   TRANSCRIBE_ENGINES,
   TRANSCRIBE_SETTINGS,
@@ -58,3 +58,4 @@ export {
 } from "./models.js"
 export { LONGEST_REQUEST_SECONDS, type OpenAITranscription, transcribeOpenAI } from "./openai.js"
 export type { TimedText } from "./recognize.js"
+export type { TranscriptionRun } from "./transcription-run.js"

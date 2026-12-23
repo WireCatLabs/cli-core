@@ -77,6 +77,11 @@ export interface AccountRemoval {
   signOut(profile: string, context: AccountRemovalContext): Promise<SignedOut>
   /** The profile's account in the shared store. Unset: the account `rememberAccount` recorded for it. */
   account?(profile: string, context: AccountRemovalContext): AccountKey | undefined
+  /**
+   * The profile's further accounts in the shared store, such as the Google Meet calls beside a calendar. Those the store
+   * holds are kept or deleted with the profile's account, each under its own name.
+   */
+  otherAccounts?(account: AccountKey, context: AccountRemovalContext): AccountKey[]
   /** Keyring entries of this profile the sign-out leaves: app keys, a bot token. Removing a missing one is fine. */
   secrets?(profile: string, context: AccountRemovalContext): AccountSecrets[]
   /**
@@ -88,6 +93,11 @@ export interface AccountRemoval {
   stateFiles?(profile: string, context: AccountRemovalContext): string[]
   /** Files and folders holding this account's data outside the store: removed only with `--delete-data`. */
   dataFiles?(profile: string, context: AccountRemovalContext): string[]
+  /**
+   * Databases beside the store that the tool's accounts share: `forget` deletes this account's rows, and nothing else in
+   * the file. Only files that exist. Run only with `--delete-data`, and named under `kept` without it.
+   */
+  sharedData?(account: AccountKey, context: AccountRemovalContext): { path: string; forget(): Promise<void> }[]
   /** Removes the profile from a config file the tool keeps itself. Unset: cli-core's config file, as `settingsFor` reads it. */
   forgetConfig?(profile: string, context: AccountRemovalContext): string[]
   /** What holds this profile now, beyond a serve cli-core sees itself: "a sync", or `undefined`. */
@@ -245,8 +255,9 @@ const storedProfiles = async (app: AppIdentity, env: NodeJS.ProcessEnv): Promise
   }
 }
 
+type Holdings = Record<"chats" | "messages" | "emails" | "documents" | "meetings", number>
 /** What the store holds of one account, so the owner sees what `--delete-data` deletes before it does. */
-const holdingsOf = async (app: AppIdentity, env: NodeJS.ProcessEnv, key: AccountKey) => {
+const holdingsOf = async (app: AppIdentity, env: NodeJS.ProcessEnv, key: AccountKey): Promise<Holdings | undefined> => {
   const store = await openStore({ env, command: app.command })
   let id: number
   try {
@@ -434,6 +445,28 @@ const accountRemoveCommandDefinition = (
         kept.push({ kind: "file", target: journal, reason: "the record of what was sent for this account" })
       const accountName = account ? `${account.provider}:${account.account}` : undefined
       const mapping = `profile ${storeKeyOf(app)}:${profile}`
+      const shared = (account ? (removal.sharedData?.(account, hooks) ?? []) : []).map(({ path, forget }) => ({
+        entry: { kind: "store" as const, target: `${accountName} in ${path}` },
+        owners: movedFolders && inOwnerFolder(path, ownerHome),
+        forget,
+      }))
+      const forgotten = data === "deleted" ? shared.filter((one) => !one.owners) : []
+      for (const one of shared)
+        if (forgotten.includes(one)) removed.push(one.entry)
+        else
+          kept.push({
+            ...one.entry,
+            reason: one.owners ? ownersReason : "--keep-data keeps what the tool recorded for it",
+          })
+      const others: { key: AccountKey; entry: Entry; holds: Holdings }[] = []
+      for (const key of account && storeHere ? (removal.otherAccounts?.(account, hooks) ?? []) : []) {
+        const holds = await holdingsOf(app, env, key)
+        if (holds) others.push({ key, entry: { kind: "store", target: `${key.provider}:${key.account}` }, holds })
+      }
+      const purgesOthers = data === "deleted" && !ownersStore
+      for (const { entry } of others)
+        if (purgesOthers) removed.push(entry)
+        else kept.push({ ...entry, reason: data === "deleted" ? ownersReason : "--keep-data: it stays in the store" })
       if (data === "deleted") {
         for (const file of dataFiles.filter(present)) removed.push({ kind: "file", target: file })
         if (accountName && storeHere && ownersStore)
@@ -529,11 +562,13 @@ const accountRemoveCommandDefinition = (
           const store = await openStore({ env, command: app.command })
           try {
             if (purges) await store.accounts.purge(account)
+            if (purgesOthers) for (const { key } of others) await store.accounts.purge(key)
             await store.accounts.forgetProfile(storeKeyOf(app), profile)
           } finally {
             await store.close()
           }
         }
+        for (const { forget } of forgotten) await forget()
         if (unit) await removeUnit(app, system, unit, env)
         if (schedules.length > 0) await removeSchedules(app, system, state, schedules, env)
         for (const entry of removed)

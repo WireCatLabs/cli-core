@@ -1,5 +1,7 @@
 import { CliError } from "@wirecat/cli-base"
 import { expect, it } from "vitest"
+import { pull } from "../meetings/index.js"
+import { fakeMeetingSource, memoryMeetingStore } from "../meetings/testing/index.js"
 import { meetingResultItem } from "./meeting-results.js"
 
 it("adapts export IDs without changing SDK objects or file contents", () => {
@@ -55,4 +57,29 @@ it("invalid receipts never expose payloads and an applied write retains uncertai
       expect((error as Error).message).not.toContain("synthetic private payload")
     }
   }
+})
+
+it("takes the answer of a sync that stopped at its budget, and of embeddings that did", async () => {
+  const report = await pull(fakeMeetingSource(), memoryMeetingStore(), {
+    accountId: 1,
+    since: "1970-01-01T00:00:00Z",
+    budget: { take: () => "deadline" },
+  })
+  expect(meetingResultItem("meeting_ingestion", report)).toMatchObject({
+    meetings: 0,
+    stopped: "deadline",
+    remaining: 1,
+  })
+  const embeddings = {
+    accountId: 1,
+    model: { key: "example", dims: 3, kind: "local", model: "example" },
+    saved: 2,
+    skipped: 0,
+    hasMore: true,
+    nextHash: "example",
+    applied: true,
+    rebuild: { transcripts: 0, chunks: 0, hasMore: false },
+    stopped: "deadline",
+  }
+  expect(meetingResultItem("meeting_embedding", embeddings)).toMatchObject({ saved: 2, stopped: "deadline" })
 })

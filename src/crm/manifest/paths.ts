@@ -148,7 +148,7 @@ export const crmManifestProblems = (
   }
   for (const [kind, pipelines] of Object.entries(manifest.pipelines ?? {})) {
     if (!pipelines) continue
-    const { outcome, each, pipeline } = pipelines.stages
+    const { archived, outcome, each, pipeline } = pipelines.stages
     // A call that answers stages has one row per stage: the pipeline's map and the stage's read the same row.
     const flat = each === "."
     check(`pipelines.${kind}.map`, pipelines.call, flat ? pipelines.map : { ...pipelines.map, "(stages)": each })
@@ -159,6 +159,7 @@ export const crmManifestProblems = (
         ...pipelines.stages.map,
         ...(typeof outcome === "object" && "path" in outcome ? { outcome: outcome.path } : {}),
         ...(pipeline ? { "(pipeline)": pipeline } : {}),
+        ...(archived ? { archived } : {}),
       },
       flat ? undefined : each,
     )

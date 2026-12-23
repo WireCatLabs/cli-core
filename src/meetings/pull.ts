@@ -18,6 +18,8 @@ export interface RunReport {
   transcriptRows: number
   summaries: number
   warnings: { externalId: string; message: string }[]
+  /** How many meetings were not saved, or saved without a part that could not be read; absent when none was. */
+  failed?: number
   /** An import whose files all read their start time in one zone names it; files carry no zone of their own. */
   timezone?: string
   /** A pull stopped by its budget before every meeting it listed: why, and how many it did not reach. */
@@ -241,11 +243,15 @@ export const pull = async (source: MeetingSource, store: MeetingStore, options: 
     if (!Number.isSafeInteger(ms) || ms < 0 || ms > 31 * 86400000)
       throw new Error(`${name} must be an integer from 0 through 31 days`)
   const lookbackMs = Math.max(options.lookbackMs ?? 0, source.overlapMs ?? 0)
-  const cursor = options.rescan ? undefined : await store.cursor(options.accountId)
-  const since = options.since ?? cursor ?? new Date(now - 30 * 86400000).toISOString()
-  timestamp(since)
+  const cursor = await store.cursor(options.accountId)
+  const since = options.since ?? (options.rescan ? null : cursor) ?? new Date(now - 30 * 86400000).toISOString()
+  const from = timestamp(since) - lookbackMs
+  // A pull that starts after the cursor did not read what lies between them, so the cursor stays for the next one.
+  const moveCursor = async (to: number) => {
+    if (cursor !== null && from > Date.parse(cursor)) return
+    await store.setCursor(options.accountId, new Date(to).toISOString(), now)
+  }
   const report: RunReport = { meetings: 0, participants: 0, transcriptRows: 0, summaries: 0, warnings: [] }
-  let failed = false
   /** The start of the first meeting that failed: the cursor of a stopped pull goes no further. */
   let firstFailed: number | undefined
   const callers = new Set<string>()
@@ -260,26 +266,28 @@ export const pull = async (source: MeetingSource, store: MeetingStore, options: 
       })
     }
   }
-  const from = timestamp(since) - lookbackMs
   // Oldest first, so a stopped pull leaves everything before its cursor done.
   const meetings = (await source.meetings(lookbackMs === 0 ? since : new Date(from).toISOString())).toSorted(
     (a, b) => startOf(a) - startOf(b),
   )
   store.countSync?.({ expected: meetings.length })
+  const failures = new Set<string>()
   for (const [index, m] of meetings.entries()) {
     const stop = options.budget?.take() ?? null
     if (stop) {
       report.stopped = stop
       report.remaining = meetings.length - index
       const reached = Math.min(startOf(m), firstFailed ?? Number.POSITIVE_INFINITY)
-      if (Number.isFinite(reached) && reached > timestamp(since))
-        await store.setCursor(options.accountId, new Date(reached).toISOString(), now)
+      // The next pull starts the source's overlap before its cursor: without it here, it would read the same meetings again.
+      const next = Math.min(reached + (source.overlapMs ?? 0), now)
+      if (Number.isFinite(reached) && next > timestamp(since)) await moveCursor(next)
       await linkCallers()
       return report
     }
     const id = m.occurrence.id
     const failedHere = () => {
-      failed = true
+      failures.add(id)
+      report.failed = failures.size
       firstFailed ??= startOf(m)
     }
     const read = async <T>(part: string, call: () => Promise<T | null>): Promise<T | null | undefined> => {
@@ -293,6 +301,7 @@ export const pull = async (source: MeetingSource, store: MeetingStore, options: 
       }
     }
     try {
+      if (m.unreadable !== undefined) throw new Error(m.unreadable)
       const sourceParticipants = await read("participants", () => source.participants(id))
       const participants = participantInputs(source.provider, id, sourceParticipants ?? [], options.accountId)
       const names = new Map<string, Set<string>>()
@@ -331,6 +340,10 @@ export const pull = async (source: MeetingSource, store: MeetingStore, options: 
   await linkCallers()
   await indexSaved(store, [options.accountId], report)
   // A failed occurrence must remain inside the next pull's retry window.
-  if (!failed) await store.setCursor(options.accountId, new Date(now).toISOString(), now)
+  if (failures.size === 0) await moveCursor(now)
+  // Without a cursor that window is the last 30 days, which may not reach what failed.
+  // A meeting from the overlap may start before `since`: the next pull adds the overlap again and still reaches it.
+  else if (cursor === null)
+    await moveCursor(Math.max(timestamp(since), Number.isFinite(firstFailed) ? (firstFailed as number) : 0))
   return report
 }

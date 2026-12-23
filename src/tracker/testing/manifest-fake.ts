@@ -484,6 +484,8 @@ export const trackerManifestFake = (input: unknown, options: TrackerManifestFake
     const selection = call.selection ?? {}
     const made = sampled(responseOf(route.call), selection)
     const body = crmValues.isRaw(made) ? made : {}
+    // A sampled boolean is false, which here would say the write was refused.
+    if ("success" in body) body.success = true
     if (route.call.items === undefined) return { data: project(row, selection) }
     put(body, route.call.items, project(row, rowSelection(selection, route.call.items) ?? true))
     return { data: project(body, selection) }

@@ -3,6 +3,7 @@ import { CliError } from "@wirecat/cli-base"
 import type { Chat, ChatKind, Id, Message } from "../domain/models.js"
 import { shownDay } from "../domain/moment.js"
 import type { ActionableError } from "../domain/recovery.js"
+import { storeBusy } from "../errors/failures.js"
 import { capability, type MessengerAdapter, type ThreadRefresh, type ThreadRoot } from "../ports/messenger.js"
 import type { Fetching } from "../ports/traits.js"
 import { typedCommand } from "../runs/scope.js"
@@ -296,7 +297,7 @@ export const archiveService = (deps: ServiceDeps): ArchiveService => {
       const startedAt = Date.now()
       const fetched = await fetchInto({
         history: async (window) => {
-          const page = await history(chat, { ...window, reactions: false })
+          const page = await history(chat, { ...window, reactions: false, save: false })
           if (refreshes(connection) && !options.window && page.items[0])
             pagedRoots(roots, await connection.threadRootsIn(page.items[0].chatId, page.items), window.before)
           return page
@@ -443,7 +444,7 @@ const recordSkip = async (
   )
 }
 
-/** One page of a chat's history, newest first, older than `before` when it is given. */
+/** One page of a chat's history, older than `before` when it is given. `fetchInto` saves it. */
 export type HistoryPage = (window: {
   limit: number
   before?: string
@@ -509,14 +510,21 @@ export const fetchInto = async ({
   let reachedSince = false
   let reachedLast = false
   let issue: ActionableError | undefined
+  // Thrown, never an `issue`: a page the store refused must not end as a partial success.
+  const saved = (chat: Id, items: Message[], seenAt: number, held?: Range) =>
+    store.messages.saveHistoryPage(account, chat, items, { seenAt, ...(held ? { held } : {}) }).catch((error) => {
+      throw storeBusy(error)
+    })
 
   while (fetched < limit && !stop.aborted) {
     let page: Awaited<ReturnType<HistoryPage>>
+    let seenAt = 0
     try {
       page = await patiently(
         () => {
           requests += 1
           onRequest?.()
+          seenAt = Date.now()
           const read = () => history({ limit: Math.min(pageSize, limit - fetched), ...(before ? { before } : {}) })
           return window ? abortable(read, stop) : read()
         },
@@ -530,8 +538,11 @@ export const fetchInto = async ({
       if (chatId === undefined && !issue.retryable) throw error
       break
     }
-    if ((page as { partial?: boolean }).partial) break
     const first = page.items[0]
+    if ((page as { partial?: boolean }).partial) {
+      if (first) await saved(first.chatId, page.items, seenAt)
+      break
+    }
     if (!first) {
       if (window === undefined) reachedStart = true
       break
@@ -551,11 +562,13 @@ export const fetchInto = async ({
     fetched += fresh
     // This run's pages are contiguous, so everything from `low` to its first message is held.
     const coveredFrom = window === undefined ? low : Math.max(window.from, low + (byTime && page.hasMore ? 1 : 0))
-    const held =
-      coveredFrom <= top ? await store.sync.markRange(account, chatId, coveredFrom, top) : { from: low, to: top }
-    if (window !== undefined && (low < window.from || (!byTime && low === window.from))) {
-      await store.sync.markRange(account, chatId, window.from, window.to)
-      windowComplete = true
+    windowComplete = window !== undefined && (low < window.from || (!byTime && low === window.from))
+    const covered = window && windowComplete ? window : { from: coveredFrom, to: top }
+    const held = (await saved(chatId, page.items, seenAt, covered.from <= covered.to ? covered : undefined)) ?? {
+      from: low,
+      to: top,
+    }
+    if (window && windowComplete) {
       onPage({ fetched, chatId, oldest: window.from })
       break
     }

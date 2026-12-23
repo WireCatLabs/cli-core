@@ -51,6 +51,7 @@ const PROVIDER_API: Entry[] = [
   validation("file.not-a-file", "the path names a folder or another thing that is not a file"),
   ["file.denied", "permission_error", "the file cannot be opened: permission denied"],
   validation("file.too-large", "the file is larger than the limit set for this read"),
+  validation("file.encoding-unknown", "the file is not UTF-8 and does not name an encoding that reads it"),
   validation("file.not-plain-text", "the file's text is extracted on a read; writing it back would replace the file"),
 ]
 
@@ -223,6 +224,7 @@ const OTHERS: Entry[] = [
   ],
   ["profile.not-synced", "not_found", "the profile has no local copy yet; sync it first"],
   ["provider.failed", "provider_error", "a read from the provider failed"],
+  ["provider.unsuccessful", "provider_error", "the provider answered that it did not make the change"],
   ["identity.none", "not_found", "the provider shows no accounts on a document"],
   validation("folder.not-a-folder", "what was named is not a folder the account can read"),
   ["folder.not-chosen", "not_found", "the folder is not among the chosen folders"],

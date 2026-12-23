@@ -1,6 +1,7 @@
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { CliError } from "@wirecat/cli-base"
 import type { ManifestOperation, SchemaNode } from "@wirecat/cli-base/codegen"
 import { Command } from "commander"
 import { afterEach, describe, expect, it } from "vitest"
@@ -545,6 +546,28 @@ describe("crmWriterFromManifest", () => {
     expect(sent).toEqual([{ data: { values: { stage: ["w2"] } } }])
   })
 
+  it("closes to the won stage still in use, not to an archived one before it, and refuses with none", async () => {
+    const sent: unknown[] = []
+    const stages = [
+      { externalId: "old", name: "Won", position: 0, outcome: "won", archived: true },
+      { externalId: "new", name: "Won", position: 1, outcome: "won" },
+      { externalId: "lost", name: "Lost", position: 2, outcome: "lost", archived: true },
+    ]
+    const source = {
+      record: async () => ({ externalId: "d1", pipeline: "p1", stage: "a" }),
+      pipelines: async () => [{ externalId: "p1", name: "One", stages }],
+    } as unknown as CrmManifestSource
+    const writer = crmWriterFromManifest(ATTIO, {
+      api,
+      service: "attio",
+      send: async (_operation, input) => sent.push(JSON.parse(input.body ?? "null")),
+      source: () => source,
+    })
+    await writer.close("deal", "d1", "won", OPERATION)
+    await expect(writer.close("deal", "d1", "lost", OPERATION)).rejects.toThrow(/no lost stage/)
+    expect(sent).toEqual([{ data: { values: { stage: ["new"] } } }])
+  })
+
   it("a flat shape clears a field with an empty string", async () => {
     const fixture = await crmManifestWriteFixture(FLAT, { api: flatApi, definitions: flatDefinitions })
     const stage = fixture.pipeline.stages[0]?.externalId as string
@@ -794,6 +817,34 @@ describe("CRM write commands over a manifest's writes", () => {
       "activities.close",
     ])
     expect(fake.refusals).toEqual([])
+  })
+
+  it("an activity made before the CLI's own function failed is a made write, and one refused is not", async () => {
+    const failing = (after: boolean): CrmManifestActivities => {
+      const failed = async (write: () => Promise<unknown>): Promise<never> => {
+        if (after) await write()
+        throw new CliError("network_error", "the lookup was lost", { retryable: true, sent: false })
+      }
+      return {
+        ...ACTIVITIES,
+        create: (draft, send) => failed(() => ACTIVITIES.create(draft, send)),
+        complete: (id, send) => failed(async () => ACTIVITIES.complete?.(id, send)),
+      }
+    }
+    for (const after of [true, false]) {
+      const { cli, journal, activityCalls } = await setup({}, { activities: failing(after) })
+      const deal = (await cli("deals", "create", "--title", "Example kitchen", "--stage", "name 1")).item.deal as {
+        ref: string
+      }
+      const expected = { code: "network_error", details: { sent: after, retryable: !after } }
+      await expect(
+        cli("activities", "create", "task", "--subject", deal.ref, "--title", "Call back"),
+      ).rejects.toMatchObject(expected)
+      await expect(cli("activities", "close", "n1")).rejects.toMatchObject(expected)
+      expect(activityCalls).toHaveLength(after ? 2 : 0)
+      const outcome = after ? "sent" : "failed"
+      expect(journal().map((one) => one.outcome)).toEqual(["sent", outcome, outcome])
+    }
   })
 
   it("a deny on an activity's api key stops it before anything is sent, and --dry-run names the key", async () => {

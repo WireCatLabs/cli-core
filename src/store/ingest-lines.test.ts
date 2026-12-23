@@ -90,3 +90,19 @@ it("pages the waiting list and stops it at 1000, saying so", async () => {
   expect(receipt.waiting).toHaveLength(1000)
   expect(receipt.waiting.at(-1)).toMatchObject({ key: "deal-d-999", pointer: "/records/999/fields/pipeline" })
 }, 60_000)
+
+it("**refuses lines that are not UTF-8**, and keeps letters and line ends cut between two chunks", async () => {
+  const lines = async (...chunks: Uint8Array[]) => {
+    const read: string[] = []
+    for await (const line of jsonlLines(Readable.from(chunks))) read.push(line)
+    return read
+  }
+  const text = new TextEncoder().encode('{"name":"José"}\r\n{"name":"Пётр"}\r\n')
+  for (let cut = 1; cut < text.length; cut += 1)
+    expect(await lines(text.subarray(0, cut), text.subarray(cut))).toEqual(['{"name":"José"}', '{"name":"Пётр"}'])
+  await expect(lines(Uint8Array.from([0x7b, 0x7d, 0x0a]), Uint8Array.from([0x4a, 0xe9, 0x0a]))).rejects.toMatchObject({
+    code: "validation_error",
+    message: expect.stringContaining("after line 1"),
+    details: { reason: "file.encoding-unknown" },
+  })
+})

@@ -1,4 +1,4 @@
-import { createInterface } from "node:readline"
+import { CliError } from "@wirecat/cli-base"
 import { envelopeOfIcs, type IcsEnvelopeOptions } from "../calendar/index.js"
 import { type CallLogOptions, envelopeOfCallLog } from "../domain/imports/calllog.js"
 import type { ExportFile, ImportIssue } from "../domain/imports/files.js"
@@ -179,9 +179,42 @@ const ingestFrom = async (
   )
 }
 
-/** The lines of a file or of stdin, one at a time, never the whole text. */
-export const jsonlLines = (stream: NodeJS.ReadableStream): AsyncIterable<string> =>
-  createInterface({ input: stream, crlfDelay: Number.POSITIVE_INFINITY })
+/**
+ * The lines of a file or of stdin, one at a time, never the whole text. JSON Lines is UTF-8, so other bytes are refused
+ * at their line, never read with letters replaced; the lines before them were given out already. Give the stream
+ * without an encoding: one that decodes for itself has replaced them.
+ */
+export const jsonlLines = async function* (stream: NodeJS.ReadableStream): AsyncGenerator<string> {
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
+  let given = 0
+  const decoded = (bytes?: Uint8Array) => {
+    try {
+      return decoder.decode(bytes, { stream: bytes !== undefined })
+    } catch {
+      throw new CliError(
+        "validation_error",
+        `the records are not UTF-8 text after line ${given}; what came before may be saved already: save the file as ` +
+          "UTF-8 and import it again, which changes nothing twice",
+        { reason: "file.encoding-unknown" },
+      )
+    }
+  }
+  let rest = ""
+  for await (const chunk of stream) {
+    const text = typeof chunk === "string" ? chunk : decoded(chunk)
+    rest += text
+    if (!/[\r\n]/.test(text)) continue
+    // A \r at the end may be half of a \r\n whose other half comes with the next chunk.
+    const lines = rest.split(/\r\n|\n|\r(?!$)/)
+    rest = lines.pop() ?? ""
+    for (const line of lines) {
+      given += 1
+      yield line
+    }
+  }
+  rest = `${rest}${decoded()}`.replace(/\r$/, "")
+  if (rest !== "") yield rest
+}
 
 /**
  * `ingest` over a JSONL stream: the first non-empty line is the header (`schema_version`, `source`, `options`), each

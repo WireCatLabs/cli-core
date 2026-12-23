@@ -200,9 +200,13 @@ export const serveCommand = (messenger: Messenger): Command => {
                 stop,
                 onPage: () => {},
               })
+              const whole = read.complete || read.reachedSince || read.limited !== undefined
               return {
                 fetched: read.fetched,
-                cut: !(read.complete || read.reachedSince || read.stopped || read.limited),
+                cut: !(whole || read.stopped || read.issue),
+                // The stop can come right after the last page: that chat was read back all the same.
+                ...(read.stopped && !whole ? { stopped: true } : {}),
+                ...(read.issue ? { errorCode: read.issue.code } : {}),
               }
             },
             { name: "serve catch-up" },

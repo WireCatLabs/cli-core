@@ -19,7 +19,14 @@ import { crmIdentityId } from "../store/sqlite/crm-rows.js"
 import { crmSettingKey } from "../store/sqlite/crm-settings.js"
 import type { MessageStore } from "../store/store.js"
 import type { AccountKey } from "../store/types.js"
-import { ACTIVITIES, ACTIVITY_DAYS, activityCursorOf, restartActivities } from "./activity-cursor.js"
+import {
+  ACTIVITIES,
+  ACTIVITY_DAYS,
+  activityCursorOf,
+  nextActivityCursor,
+  noteLateItems,
+  restartActivities,
+} from "./activity-cursor.js"
 import { ungroupedHint } from "./group-hint.js"
 import {
   CrmBudgetSpent as BudgetSpent,
@@ -412,11 +419,7 @@ const readActivities = async (run: Run, options: CrmSyncOptions): Promise<Budget
     }
     if (page.listedAll && seen && run.gaps.length === gaps) await removeUnlistedActivities(run, options, [...seen])
     const next = page.cursor != null ? Number(page.cursor) : cursor.newest || cursor.since
-    await store.sync.setSyncState(
-      account,
-      ACTIVITIES,
-      JSON.stringify({ since: next, newest: 0, missed: cursor.missed }),
-    )
+    await store.sync.setSyncState(account, ACTIVITIES, nextActivityCursor(cursor, next))
     read.state = "complete"
     return null
   }
@@ -619,6 +622,7 @@ const syncKind = async (run: Run, kind: CrmKind, options: CrmSyncOptions, result
     }
     const items = isItemKind(kind) ? (page.items as CrmItem[]).map(normalAssignee) : page.items
     const kept = isItemKind(kind) ? (items as CrmItem[]).filter((item) => inScope(ids, item)) : items
+    if (isItemKind(kind)) await noteLateItems(store, account, kind, kept as CrmItem[])
     const { saved, stop } = await savePage(run, kind, { ...page, items: kept })
     result.saved += saved
     syncSaved(saved)
