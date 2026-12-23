@@ -795,23 +795,16 @@ const restoreFrom = async (command: Command, owner: StoreOwner, backup: string, 
   }
   if (kept) {
     const waitMs = environmentOf(command).storeLockWaitMs
-    await quiesced(
-      path,
-      owner,
-      "restore",
-      (message) => renderer.warn(message),
-      waitMs,
-      async (refuseHolders) => {
-        try {
-          copyIn()
-          refuseHolders()
-          swapStore(incoming, path, kept)
-        } catch (error) {
-          rmSync(incoming, { force: true })
-          throw error
-        }
-      },
-    )
+    const warn = (message: string) => renderer.warn(message)
+    try {
+      await quiesced(path, owner, "restore", warn, waitMs, async () => {
+        copyIn()
+        return () => swapStore(incoming, path, kept)
+      })
+    } catch (error) {
+      rmSync(incoming, { force: true })
+      throw error
+    }
   } else {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
     copyIn()
@@ -938,25 +931,23 @@ const resetCommand = (owner: StoreOwner): Command =>
       let backedUp: Awaited<ReturnType<typeof backUpFor>> | null = null
       const empty = `${path}.resetting-${stamp}`
       const { storeLockWaitMs } = environmentOf(this)
-      await quiesced(
-        path,
-        owner,
-        "reset",
-        (message) => renderer.warn(message),
-        storeLockWaitMs,
-        async (refuseHolders) => {
-          try {
-            if (backup) backedUp = await backUpFor(path, backup)
-            await (await openStore({ path: empty, command })).close()
-            refuseHolders()
-            swapStore(empty, path, null)
-          } catch (error) {
-            removeParts(empty)
-            if (backup) rmSync(backup, { force: true })
-            throw error
-          }
-        },
-      )
+      const warn = (message: string) => renderer.warn(message)
+      let replaced = false
+      try {
+        await quiesced(path, owner, "reset", warn, storeLockWaitMs, async () => {
+          if (backup) backedUp = await backUpFor(path, backup)
+          await (await openStore({ path: empty, command })).close()
+          return () =>
+            swapStore(empty, path, null, (step) => {
+              if (step === "swapped") replaced = true
+            })
+        })
+      } catch (error) {
+        removeParts(empty)
+        // Once the store is replaced, the backup is the only copy of what it held.
+        if (backup && !replaced) rmSync(backup, { force: true })
+        throw error
+      }
       if (backup) renderer.note(`backed the store up to ${backup}`)
       await noteStoreReplaced(path, { type: "store.reset", tool: command, schema: SPEAKS })
       const schema = await reading(path, (database) => schemaOf(database).version)

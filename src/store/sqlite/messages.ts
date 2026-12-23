@@ -12,8 +12,8 @@ import type {
   Reactor,
 } from "../../domain/models.js"
 import type { CacheDatabase, CacheStatement } from "../driver.js"
-import { NORMALIZER_VERSION, normalize } from "../normalize.js"
 import { withoutNul } from "../drop-nul.js"
+import { NORMALIZER_VERSION, normalize } from "../normalize.js"
 import type { AccountKey, DeletionScope } from "../types.js"
 import { withoutBotTokensIn } from "./bot-tokens.js"
 import { applyCounterObservations } from "./counters.js"

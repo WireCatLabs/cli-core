@@ -60,22 +60,26 @@ describe("putting one store in place of another", () => {
     expect(readdirSync(folder).sort()).toEqual(["m.db", "m.db.kept"])
   })
 
-  it("**a log with frames left beside a damaged store goes with it**, never into the new one", async () => {
-    const { path, incoming, kept } = await fresh()
-    const reader = await openCache(path)
-    const writer = await openCache(path)
-    reader.exec("BEGIN; SELECT * FROM words")
-    writer.exec("UPDATE words SET word = 'only in the log'")
-    expect(statSync(`${path}-wal`).size).toBeGreaterThan(0)
+  // The connections that leave frames in the log here keep it open, and Windows removes no open file.
+  it.skipIf(process.platform === "win32")(
+    "**a log with frames left beside a damaged store goes with it**, never into the new one",
+    async () => {
+      const { path, incoming, kept } = await fresh()
+      const reader = await openCache(path)
+      const writer = await openCache(path)
+      reader.exec("BEGIN; SELECT * FROM words")
+      writer.exec("UPDATE words SET word = 'only in the log'")
+      expect(statSync(`${path}-wal`).size).toBeGreaterThan(0)
 
-    swapStore(incoming, path, kept)
+      swapStore(incoming, path, kept)
 
-    expect(statSync(`${kept}-wal`).size).toBeGreaterThan(0)
-    expect(await wordIn(path)).toBe("new")
-    expect(await wordIn(kept)).toBe("only in the log")
-    reader.close()
-    writer.close()
-  })
+      expect(statSync(`${kept}-wal`).size).toBeGreaterThan(0)
+      expect(await wordIn(path)).toBe("new")
+      expect(await wordIn(kept)).toBe("only in the log")
+      reader.close()
+      writer.close()
+    },
+  )
 
   it("refuses a new store whose rows are still in its log", async () => {
     const { path, incoming, kept } = await fresh()

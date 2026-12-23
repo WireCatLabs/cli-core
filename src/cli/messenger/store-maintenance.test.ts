@@ -520,7 +520,7 @@ describe("store backup", () => {
 
     expect(answer).toMatchObject({ path: file, schema: latest, rows: { chats: 2, messages: 2 } })
     expect(await messagesIn(file)).toBe(2)
-    expect(statSync(file).mode & 0o777).toBe(0o600)
+    if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600)
   })
 
   it("never overwrites a file", async () => {
@@ -696,7 +696,7 @@ describe("store reset", () => {
     expect(answer.backup).toMatch(/m\.db\.backup-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z$/)
     expect(stderr.join("\n")).toContain(`backed the store up to ${answer.backup}`)
     expect(await messagesIn(answer.backup)).toBe(2)
-    expect(statSync(answer.backup).mode & 0o777).toBe(0o600)
+    if (process.platform !== "win32") expect(statSync(answer.backup).mode & 0o777).toBe(0o600)
     expect(await messagesIn(path)).toBe(0)
     expect((await positionOf(path)).items.map(({ type, tool, data }) => ({ type, tool, data }))).toEqual([
       { type: "store.reset", tool: "chat", data: { schema: latest } },
@@ -916,7 +916,7 @@ describe("the stems", () => {
     writeFileSync(file, "{ broken")
     const broken = await call(["config", "set", "task_categories.kites", "flying | kite", "--json"], env)
     expect(broken.code).not.toBe(0)
-    expect(broken.stderr.join("\n")).toContain(file)
+    expect(JSON.parse(broken.stderr.join("\n")).error.message).toContain(file)
     writeFileSync(file, JSON.stringify({ task_categories: { personal: null } }))
     const fallback = await call(["config", "unset", "task_categories.other", "--json"], env)
     expect([fallback.code, fallback.stderr.join("\n")]).toEqual([2, expect.stringContaining("other stays")])

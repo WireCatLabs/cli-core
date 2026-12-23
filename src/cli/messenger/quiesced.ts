@@ -12,9 +12,10 @@ const STORE_LOCK_WAIT_MS = 1_000
  * so the file set aside is whole on its own. In WAL mode SQLite cannot say who has the file open —
  * `EXCLUSIVE` behaves as `IMMEDIATE` — so that is asked of the system.
  *
- * The write lock is held while `work` runs, so a write waits instead of landing in a file about to be replaced.
- * `work` asks again who has the file open just before it replaces it: a process that opened it meanwhile would go on
- * writing to the old one.
+ * The write lock is held while `prepare` runs and while the step it answers replaces the file, so a write waits instead
+ * of landing in a file about to be replaced. Who has the file open is asked again just before that step: a process that
+ * opened it meanwhile would go on writing to the old one. Windows replaces no open file, so there the step runs right
+ * after this connection closes.
  */
 export const quiesced = async (
   path: string,
@@ -22,7 +23,7 @@ export const quiesced = async (
   then: string,
   warn: (message: string) => void,
   waitMs = STORE_LOCK_WAIT_MS,
-  work: (refuseHolders: () => void) => Promise<void> = async () => {},
+  prepare: () => Promise<(() => void) | undefined> = async () => undefined,
 ) => {
   const holdersNow = () =>
     holdersOf(
@@ -41,6 +42,8 @@ export const quiesced = async (
   }
   if (refuse() === undefined)
     warn(`this system cannot say which processes have the store open — restart every running serve and mcp after this`)
+  const replaceOpen = process.platform !== "win32"
+  let replace: (() => void) | undefined
   const database = await openCache(path)
   try {
     database.exec(`PRAGMA busy_timeout = ${waitMs}`)
@@ -51,11 +54,14 @@ export const quiesced = async (
       throw new CliError("validation_error", "a write to the store is under way — try again in a moment")
     }
     try {
-      await work(() => void refuse())
+      replace = await prepare()
+      if (replace) refuse()
+      if (replaceOpen) replace?.()
     } finally {
       database.exec("ROLLBACK")
     }
   } finally {
     database.close()
   }
+  if (!replaceOpen) replace?.()
 }
