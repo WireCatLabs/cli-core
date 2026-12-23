@@ -213,6 +213,7 @@ headings.
 | `field.unknown-kind` | `validation_error` | fields are listed for deals, leads, people and organizations only |  |
 | `field.unknown-option` | `validation_error` | the list field has no option with that id or label |  |
 | `file.denied` | `permission_error` | the file cannot be opened: permission denied |  |
+| `file.encoding-unknown` | `validation_error` | the file is not UTF-8 and does not name an encoding that reads it |  |
 | `file.locked` | `validation_error` | another process holds the file's lock |  |
 | `file.not-a-file` | `validation_error` | the path names a folder or another thing that is not a file |  |
 | `file.not-found` | `not_found` | the file named, or its folder, does not exist |  |

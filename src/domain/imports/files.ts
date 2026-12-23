@@ -1,4 +1,5 @@
 import { unzipSync } from "fflate"
+import { fileTextOf } from "../../files/file-text.js"
 import { csvRows } from "../records-table.js"
 import { hashed } from "../vcard.js"
 
@@ -91,10 +92,8 @@ export const fitted = (text: string, bytes: number): string => {
   return cut
 }
 
-const decoder = new TextDecoder("utf-8")
-
 export const textOfFile = (file: ExportFile): string =>
-  (file.text ?? decoder.decode(file.bytes ?? new Uint8Array())).replace(/^﻿/, "")
+  (file.text ?? fileTextOf(file.bytes ?? new Uint8Array(), file.name)).replace(/^﻿/, "")
 
 export interface Table {
   /** The header's cells, trimmed and lower-cased. */

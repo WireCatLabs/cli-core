@@ -51,6 +51,7 @@ const PROVIDER_API: Entry[] = [
   validation("file.not-a-file", "the path names a folder or another thing that is not a file"),
   ["file.denied", "permission_error", "the file cannot be opened: permission denied"],
   validation("file.too-large", "the file is larger than the limit set for this read"),
+  validation("file.encoding-unknown", "the file is not UTF-8 and does not name an encoding that reads it"),
   validation("file.not-plain-text", "the file's text is extracted on a read; writing it back would replace the file"),
 ]
 
