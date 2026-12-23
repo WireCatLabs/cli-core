@@ -12,6 +12,7 @@ import { openCache } from "../open.js"
 import type { AccountKey } from "../types.js"
 import type { StoreContext } from "./open.js"
 import { read, writeBatch } from "./transaction.js"
+import { forgetJournal } from "./vector-journal.js"
 
 const DAY = 86_400_000
 export const FLOOD_ROWS = 1_000
@@ -384,7 +385,7 @@ export const emitToFile = async (
 
 /**
  * After `store reset` or `store restore` put another file in place: its `store.reset` or `store.restored` event, and
- * for a restore a new store id, so a reader of a backup of this same store starts again too. The command is done
+ * for a restore a new store id and vector journal, so what follows the store it replaced starts again too. The command is done
  * whatever this says.
  */
 export const noteStoreReplaced = async (
@@ -393,7 +394,10 @@ export const noteStoreReplaced = async (
 ): Promise<void> => {
   try {
     await emitToFile(path, { type, tool, data: { schema } }, (database, now) => {
-      if (type === "store.restored") renewStoreId(database, now)
+      if (type === "store.restored") {
+        renewStoreId(database, now)
+        forgetJournal(database)
+      }
       // A watcher of the replaced file goes on from the floor: this event, and nothing the backup held before it.
       setSetting(database, FLOOR_SETTING, String(positionOf(database).head), now)
     })

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { CliError, resolvePaths, writeSecurely } from "@wirecat/cli-base"
 import { explainBrokenJson, repairConfigText, SAFE_REPAIRS } from "../domain/config-repair.js"
@@ -9,6 +9,7 @@ import {
   taskCategoryValue,
   withTaskCategory,
 } from "../domain/task-categories.js"
+import { withFileLock } from "../sends/file-lock.js"
 import { storePath } from "./path.js"
 
 /** A category's text as `config set` takes it, or `null` to drop a default one. */
@@ -130,13 +131,14 @@ export const readSharedSection = (path: string, section: string): unknown => rea
 
 /** Writes one section (or drops it, with `undefined`), keeping every other key of the file. */
 export const writeSharedSection = (path: string, section: string, value: unknown): void => {
-  const file = readJson(path) ?? {}
-  if (value === undefined) delete file[section]
-  else file[section] = value
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-  const temporary = `${path}.${process.pid}.tmp`
-  writeFileSync(temporary, `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 })
-  renameSync(temporary, path)
+  withFileLock(path, "the shared config", () => {
+    const file = readJson(path) ?? {}
+    if (value === undefined) delete file[section]
+    else file[section] = value
+    const temporary = `${path}.${process.pid}.tmp`
+    writeFileSync(temporary, `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 })
+    renameSync(temporary, path)
+  })
 }
 
 /** Writes the section (or drops it, with `undefined`), keeping every other key of the file. */
