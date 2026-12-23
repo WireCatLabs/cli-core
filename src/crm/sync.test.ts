@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, expect, it } from "vitest"
 import { type RunBudget, runBudget } from "../background/budget.js"
-import type { CrmItem } from "../domain/crm.js"
+import type { CrmActivity, CrmItem } from "../domain/crm.js"
 import { openCache } from "../store/open.js"
 import { parseCrmSettingValue } from "../store/sqlite/crm-settings.js"
 import { type MessageStore, openStore } from "../store/store.js"
@@ -126,6 +126,47 @@ it("copies the unassigned users' and nobody's deals, not the own user's unless n
   source().put("deal", exampleDeal("d3", { assignee: "15" }))
   await sync()
   expect(await deals()).toEqual(["d3", "d4"])
+})
+
+it("a wider scope reads the activities of its new deals, also when that sync needed two runs", async () => {
+  const now = Date.now()
+  const { store, source, raw, set, sync } = await scoped()
+  await raw("activities", "on")
+  await set("scope", "mine")
+  source().put("deal", exampleDeal("d1", { assignee: "7" }))
+  source().put("deal", exampleDeal("d2", { assignee: "9" }))
+  const note = (externalId: string, deal: string): CrmActivity => ({
+    externalId,
+    kind: "comment",
+    subject: "Example note",
+    body: null,
+    done: true,
+    createdAt: now - 1000,
+    updatedAt: now - 1000,
+    on: [{ kind: "deal", externalId: deal }],
+  })
+  Object.assign(source(), {
+    activities: async (since: number) => ({
+      items: [note("a1", "d1"), note("a2", "d2")].filter(({ updatedAt }) => updatedAt > since),
+      hasMore: false,
+    }),
+  })
+  const kept = async () =>
+    (await store.crm.activities(PORTAL, { limit: 10, offset: 0 })).items.map(({ externalId }) => externalId).sort()
+  await sync({ now })
+  expect(await kept()).toEqual(["a1"])
+
+  await set("scope", "all")
+  const changes = source().changes
+  const stop = new AbortController()
+  source().changes = ((kind, ...rest) => {
+    if (kind === "lead") stop.abort()
+    return changes.call(source(), kind, ...rest)
+  }) as typeof changes
+  expect((await sync({ now, signal: stop.signal })).stopped).toBe("cancelled")
+  source().changes = changes
+  await sync({ now })
+  expect(await kept()).toEqual(["a1", "a2"])
 })
 
 it("copies no deal of an unassigned user the CRM refuses, says so, and narrows once it does", async () => {
