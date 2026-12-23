@@ -10,6 +10,11 @@ export const CONTENT: Entry[] = [
   validation("content.lossy-body", "the post's text holds blocks or embeds Markdown does not keep; --replace-body"),
   validation("content.schedule-past", "a post is scheduled for a time to come, not one that passed"),
   validation("content.already-published", "a published post cannot be scheduled; unpublish it first"),
+  [
+    "content.still-scheduled",
+    "outcome_unknown",
+    "a publish was sent, and the source still holds the post as scheduled; look at its date there",
+  ],
   validation("content.empty", "a write names no field to set"),
   ["content.get-unsupported", "configuration_error", "the source cannot read one post, author or term by its id"],
   validation("content.write-unsupported", "the source does not take this write, such as a deletion past the trash"),

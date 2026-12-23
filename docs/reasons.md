@@ -97,6 +97,7 @@ headings.
 | `content.lossy-body` | `validation_error` | the post's text holds blocks or embeds Markdown does not keep; --replace-body |  |
 | `content.no-vectors` | `not_found` | no post is embedded with the model yet; wcat sync builds them |  |
 | `content.schedule-past` | `validation_error` | a post is scheduled for a time to come, not one that passed |  |
+| `content.still-scheduled` | `outcome_unknown` | a publish was sent, and the source still holds the post as scheduled; look at its date there |  |
 | `content.text-twice` | `validation_error` | the text is given twice: --text or --text-file, one of the two |  |
 | `content.unlisted-held` | `validation_error` | a content id list would mark too much deleted, the sign-in read only part, or the site moved; nothing was |  |
 | `content.visibility` | `validation_error` | the visibility is missing where the channel requires one, or is not one it offers; details.values lists them |  |

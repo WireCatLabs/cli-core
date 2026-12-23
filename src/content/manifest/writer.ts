@@ -32,6 +32,7 @@ export interface ContentManifestWriterOptions {
   command: Command
   /** The source built from the same manifest: a write reads the post first, for its version and its status. */
   source: ContentSource
+  now?: () => number
 }
 
 // A manifest without `writes.page` reads pages, and they are written in the source's own editor.
@@ -188,7 +189,31 @@ export const contentWriterFromManifest = (input: unknown, options: ContentManife
     async publish(externalId, options_) {
       const now = await current(externalId, options_)
       if (now.found.status === "published") return now.found
-      return updated(now, externalId, { ...writes.publish }, options_.confirmed)
+      const publish = (body: Record<string, unknown>) => updated(now, externalId, body, options_.confirmed)
+      const dated = () => ({
+        ...(fill(writes.schedule, { at: iso((options.now ?? Date.now)()) }) as Record<string, unknown>),
+        ...writes.publish,
+      })
+      const stillScheduled = () =>
+        new CliError(
+          "outcome_unknown",
+          `${manifest.provider} took the write but still holds the post as scheduled; look at its date there`,
+          { reason: "content.still-scheduled" },
+        )
+      if (now.found.status === "scheduled") {
+        const post = await publish(dated())
+        if (post.status === "scheduled") throw stillScheduled()
+        return post
+      }
+      const first = await publish({ ...writes.publish })
+      if (first.status !== "scheduled") return first
+      // An unpublished post keeps the date it was scheduled for, and no read shows it: only this answer does. From here
+      // the post is scheduled, so even a refusal of the second write is not "nothing was done".
+      const post = await publish(dated()).catch(() => {
+        throw stillScheduled()
+      })
+      if (post.status === "scheduled") throw stillScheduled()
+      return post
     },
     async schedule(externalId, when, options_) {
       const now = await current(externalId, options_)

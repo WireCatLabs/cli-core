@@ -102,6 +102,14 @@ const merged = (row: Row, body: Row) => {
   }
 }
 
+/** A source that keeps one date per post, as WordPress, schedules a post published with a date to come. */
+const datedAhead = (entity: ContentManifestEntity, row: Row, now: number) => {
+  const { status, publishedAt, scheduledFor } = entity.map
+  const [path, date] = [pathOf(status), pathOf(scheduledFor)]
+  if (!path || !date || date !== pathOf(publishedAt) || at(row, path) !== sourceValue(status, "published")) return
+  if ((utcEpoch(at(row, date)) ?? 0) - now >= 60_000) put(row, path, sourceValue(status, "scheduled"))
+}
+
 /** The service's value a rule maps onto ours: a `map` rule's key whose value is ours. */
 const sourceValue = (rule: CrmRule | undefined, ours: unknown): unknown => {
   if (rule && typeof rule === "object" && "map" in rule && rule.map)
@@ -417,6 +425,7 @@ export const contentManifestFake = (input: unknown, options: ContentManifestFake
       put(row, pathOf(entity.map.externalId) ?? "id", made)
       merged(row, body)
       stampRow(entity, row)
+      datedAhead(entity, row, changedOf(entity, row))
       held.push(row)
       answer = structuredClone(row)
     } else if (matches(ours.delete)) {
@@ -433,6 +442,7 @@ export const contentManifestFake = (input: unknown, options: ContentManifestFake
       const row = find()
       merged(row, body)
       stampRow(entity, row)
+      datedAhead(entity, row, changedOf(entity, row))
       answer = structuredClone(row)
     } else {
       refusals.push(operation)
