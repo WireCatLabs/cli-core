@@ -12,7 +12,7 @@ contract. This page is the order to read them in, and the rules that are not in 
 | Entry point | What a connector takes from it |
 |---|---|
 | `@wirecat/cli-core` | `Messenger`, `MessengerAdapter`, `MessengerCore` and the optional groups |
-| `@wirecat/cli-core/testing` | the messenger contract kit: `contractSeed`, `contractCases`, `fakeAdapter`; `mcpOverStdio` for MCP tests; `runScopeCases` for the run scope; `syncAfterInstallCases` for sync after install |
+| `@wirecat/cli-core/testing` | the messenger contract kit: `contractSeed`, `contractCases`, `fakeAdapter`; `mcpOverStdio` for MCP tests; `runScopeCases` for the run scope; `syncAfterInstallCases` for sync after install; `serveEventCases` for what `serve` saves |
 | `@wirecat/cli-core` | `MeetingSource` and `MeetingStore`, for a meeting provider ([MEETING-PROVIDERS.md](MEETING-PROVIDERS.md)) |
 | `@wirecat/cli-core/testing` | the meeting contract kit: `meetingStoreContract`, `fakeMeetingSource`, `memoryMeetingStore` |
 | `@wirecat/cli-core` | `CalendarSource` and `syncCalendars`, for a calendar provider ([CALENDARS.md](CALENDARS.md)) |
@@ -355,6 +355,10 @@ describe("the adapter keeps the port's promises", () => {
     })
 })
 ```
+
+A messenger with a `serve` runs `serveEventCases({ start, ids })` too. `contractCases` checks the adapter, so a `serve`
+that never saves what it receives passes it. `start` runs your real `serve` over your fake service, with no `watch`
+attached, on the store that `env.MESSAGING_STORE` names; `deliver` pushes one event as the service sends it.
 
 - `ids` — how the seed names things. The default, `wordIds`, makes ids that are not digits.
   `digitIds` makes small whole numbers. When your messenger's ids have a shape of their own, pass an

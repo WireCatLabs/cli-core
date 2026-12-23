@@ -414,9 +414,8 @@ export const stored = (
             return (
               messenger.watch?.(
                 (event) => {
-                  const seenAt = Date.now()
                   void save("messages.watch", (opened) =>
-                    keep(opened, account, event, seenAt, deletedWithoutChat, countsUnread),
+                    saveMessageEvent(opened, account, event, { deletedWithoutChat, countsUnread }),
                   )
                   onEvent(namesFromStore ? titled(event, titles) : event)
                 },
@@ -432,7 +431,7 @@ export const stored = (
           listen: (onEvent, signal) =>
             messenger.listen?.((event) => {
               void save("messages.listen", (opened) =>
-                keep(opened, account, event, Date.now(), deletedWithoutChat, countsUnread),
+                saveMessageEvent(opened, account, event, { deletedWithoutChat, countsUnread }),
               )
               onEvent(event)
             }, signal) ?? Promise.resolve(),
@@ -731,14 +730,15 @@ export const fill = async (store: MessageStore, account: AccountKey, batch: Hist
 /**
  * Each change as the store keeps it: a message or an edit upserted, a deletion a tombstone, reactions replaced, a
  * voter's vote or a person's reaction replacing their older one, a star set or taken off, a chat event kept once.
+ * A CLI whose `serve` is its own calls it for every event it receives; `stored` calls it for `watch` and `listen`.
+ *
+ * @experimental
  */
-const keep = async (
+export const saveMessageEvent = async (
   store: MessageStore,
   account: AccountKey,
   event: MessageEvent,
-  seenAt: number,
-  among: DeletionScope | undefined,
-  countsUnread: boolean,
+  { deletedWithoutChat: among, countsUnread = false }: Pick<Saving, "deletedWithoutChat" | "countsUnread"> = {},
 ): Promise<void> => {
   switch (event.event) {
     case "message":
@@ -746,7 +746,9 @@ const keep = async (
       const { chatTitle, ...message } = event.message
       await store.messages.saveMessages(account, message.chatId, [message], {
         via: "update",
-        seenAt,
+        // A messenger may push an old copy again, so a push never counts as read now: it cannot undo a newer edit
+        // or a deletion.
+        seenAt: 0,
         ...(countsUnread && event.event === "message" ? { countUnread: true } : {}),
       })
       return
@@ -781,5 +783,8 @@ const keep = async (
         event.reactions,
         event.counterObservation ? { observation: event.counterObservation } : {},
       )
+      return
+    default:
+      event satisfies never
   }
 }

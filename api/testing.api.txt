@@ -44,6 +44,11 @@ RunScopeOptions · interface · answering: () => RunOptions;
 RunScopeOptions · interface · silent: () => RunOptions;
 RunScopeOptions · interface · timeoutMs?: number;
 RunScopeOptions · interface · }
+RunningServe · interface · export interface RunningServe {
+RunningServe · interface · account: AccountKey;
+RunningServe · interface · deliver(event: ServeEvent): void | Promise<void>;
+RunningServe · interface · stop(): Promise<void>;
+RunningServe · interface · }
 SKILL_BYTES · const · export declare const SKILL_BYTES = 6144;
 Seed · interface · export interface Seed {
 Seed · interface · account: Account | null;
@@ -56,6 +61,23 @@ Seed · interface · dialog: Id;
 Seed · interface · person: Id;
 Seed · interface · twins: string;
 Seed · interface · }
+ServeEvent · type · export type ServeEvent = Extract<MessageEvent, {
+ServeEvent · type · event: "message" | "edit" | "delete";
+ServeEvent · type · }>;
+ServeEventCase · interface · export interface ServeEventCase {
+ServeEventCase · interface · name: string;
+ServeEventCase · interface · run(): Promise<void>;
+ServeEventCase · interface · }
+ServeEventOptions · interface · export interface ServeEventOptions {
+ServeEventOptions · interface · start(at: {
+ServeEventOptions · interface · env: NodeJS.ProcessEnv & {
+ServeEventOptions · interface · MESSAGING_STORE: string;
+ServeEventOptions · interface · };
+ServeEventOptions · interface · seed: Seed;
+ServeEventOptions · interface · }): Promise<RunningServe>;
+ServeEventOptions · interface · ids?: IdMaker;
+ServeEventOptions · interface · waitMs?: number;
+ServeEventOptions · interface · }
 SkillValidation · interface · export interface SkillValidation {
 SkillValidation · interface · folder?: string;
 SkillValidation · interface · file?: string;
