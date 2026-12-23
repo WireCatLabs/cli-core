@@ -5,6 +5,249 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.23.0 — 23.12.2026
+
+### Added
+
+- `AccountRemoval` takes `sharedData`: databases beside the store that several accounts of a tool share. `account remove
+  --delete-data` deletes the account's rows there and names them under `removed`; `--keep-data` names them under `kept`.
+- **`botAdapterCases` in `./testing`: what every messenger's bot adapter promises about a write.** The cases run the
+  CLI's own bot adapter and transport over a fake `fetch`. A refusal inside a 200 must fail, a broken answer must be
+  `outcome_unknown` and never sent again, a delete that stops part way must name what is gone, and an option the
+  messenger lacks must be refused, not dropped. See
+  [ADAPTERS.md](docs/dev/ADAPTERS.md#running-the-bot-cases).
+- **An agent links and unlinks tasks itself, and the link keeps its name.** `tasks link` with a `task:` target refused an
+  agent on MCP, and recorded an agent in a terminal as the owner. `store.tasks.linkTask` and `unlinkTask` now take
+  `{ bot }`, and `tasksService().link` takes `agent`. The task's events name who did it.
+- **`linkMeetingProject` takes `by: { bot }`: an agent that links a meeting to a project itself.** The link is confirmed,
+  and its new `author` field is the agent's name. `by: "agent"` still only proposes.
+- `BotMessenger.userChats`: the messenger names some people by `user:<id>` alone, so that is a chat, and `bot watch`,
+  `bot messages` and the bot's local copy keep it. Before, such a message was confirmed to the messenger and left out
+  of the chat history. Without the option nothing changes: `user:<id>` stays an address to send to.
+- `webhookEvents` may answer a promise. It is called after the delivery before it was kept.
+- An `other` bot notice may name its message (`messageId`) and why it failed (`errors`: the messenger's code, title and
+  details). `bot watch --events` prints both.
+- **An adapter's `chats` can say that its list leaves chats out** (`omits`, on `ChatsPage`), such as archived ones. Such
+  a list marks no chat as left, so `store clear --left` does not delete their history.
+- `AccountRemoval` takes `otherAccounts`: further accounts a profile has in the shared store, such as the Google Meet
+  calls beside a calendar. `account remove --delete-data` deletes what the store holds of them and names each under
+  `removed`; `--keep-data` names them under `kept`.
+- **A CRM manifest can name the field that marks a stage archived**, `pipelines.<kind>.stages.archived`, and
+  `CrmStage` has `archived`.
+- **`meetings sync` and `meetings import` count what failed.** The answer has `failed`, the number of meetings that
+  were not saved or were saved without a part that could not be read, apart from `warnings`, which also holds notes. A
+  tool answers `complete: false` when it is there.
+- **A source can hand over a record it could not read** (`SourceMeeting.unreadable`). The sync counts it as failed,
+  saves the rest and asks for it again next time.
+- **`transcriptionRun` holds a profile's `meetings transcribe`.** Two runs at once heard, and paid for, the same calls;
+  the second is now refused with `file.locked`. It also remembers which calls failed and puts them at the end of the
+  next queue, so a silent call does not use up `--max-meetings` in each run while older calls wait. `account remove`
+  deletes that list.
+- `fileTextOf(bytes, name)`: the text of a file a person gives, by its byte order mark, as UTF-8, or in the encoding its
+  OFX header or XML declaration names. Anything else is refused with the reason `file.encoding-unknown`.
+- The handler `watch` and `listen` give a messenger now resolves `true` once the event is in the store and `false` when
+  it could not be written, as `feed`'s handler already does. A messenger that delivers an event once can keep it until
+  it is saved.
+
+### Changed — may break callers
+
+- **`EventStore` has a new method, `moveEntry`**: an entry leaves one calendar and is saved on another in one transaction.
+  A store of your own must add it; `eventStoreContract` has a case for it.
+- **An event the provider made and the local store did not save now fails with `invalid_response`**, as the other writers
+  do, and not with the store's own code (`provider_unavailable` for a locked store). `details.reason` is still the store's.
+- `MeetingSource.overlapMs` is required. A source that left it out synced from its cursor, so with a provider that lists a
+  meeting only once it has ended, a meeting that ran during a sync was in no later one. Set how long after its start a
+  meeting can still appear, or `0` when the provider lists a meeting as it starts.
+
+### Fixed
+
+- **A webhook delivery the CLI failed to read for a reason of its own is answered 503, not 400.** Only a body that is
+  not the messenger's (`invalid_response`) is answered 400.
+- **A deletion that arrives before its message is no longer lost.** The store kept nothing for a message it did not
+  hold, so the late copy was saved with the deleted text in full. It now remembers the deletion when the messenger names
+  the chat, also for a chat not stored yet; only a read made after the deletion brings the message back. A deletion
+  without a chat (Telegram's private chats and basic groups) is still dropped when the message is not held, because
+  nothing says which chat it belongs to.
+- `serveEventCases` in `./testing` has a case for it, so a CLI that runs them checks it when it takes this version.
+- **Messages read by time, by topic or as comments are saved, as a plain `messages list` always was.** `messages list`
+  with a start or an end time or a topic, `messages comments` and a moderation check printed what the messenger
+  answered and left the local store without it. A comment is saved in the channel's discussion group, which may be a
+  chat the store did not know. None of these marks a stretch of history as complete.
+- **A scheduled message sent now (`messages scheduled send`) is saved under its new id**, as any other send.
+- **`bot watch` no longer loses an update the local store could not record.** With the store unavailable, a batch
+  without messages (a reaction, a delivery status, a bot start) was printed and confirmed to the messenger, so nothing
+  kept it. The batch is now confirmed only once it is recorded: polling asks for it again and a webhook answers 503.
+  Each update is still printed once.
+- **`bot watch` keeps what happens to a stored message.** A delivery or read receipt, a person's reaction and a vote
+  were only printed; they are now saved on the message, as `watch` does for a personal account.
+- **`bot messages delete` drops from the local copy what was deleted before it stopped.** When the messenger refused a
+  later message, the ones already deleted stayed in the copy, and `search messages` and `--offline` still showed them.
+  A bot adapter names them in the error's `details.deleted`.
+- **Two processes no longer both take over a lock that a crash left.** Of several started at one moment, each could
+  remove the lock the first had just taken: two `serve` for one profile, two `store recover`, or two sends that both
+  counted the last one allowed. One process at a time now looks at a stale lock and removes it, and the send lock is
+  freed only by the one that took it.
+- **A crashed `serve` whose PID went to another process no longer counts as running** (Linux). After a crash or a
+  reboot `serve` refused to start, `server start` answered that it was running already, `server status` said it was
+  connected and `server stop` refused. The lock now also names the process by its start time. The same holds for
+  `mcp serve --http`. A lock written by an older version is judged by its PID alone, as before.
+- **A schedule's run ends when its command ends.** It waited until every process that command left behind had closed
+  its output, so one background process held the run, and with it the schedule, for good. It now waits 5 s.
+- **A run whose program is not there is recorded**, with the cause in its log. It failed on the log it had not written.
+- **A one-off stopped while it waits for the keyring or a rate limit is kept.** It was removed with its work undone. It
+  stays in `schedule list`, off its timer, and `schedule run` runs it.
+- **A schedule refused before its first run shows as failing**, with the reason. Nothing showed it had not run.
+- **A run that cannot be recorded fails no command.** A full disk turned a finished send into a failure, or took the
+  place of the real error. The command now warns once and keeps its own result.
+- **`mcp` for every profile ends a profile's server that does not stop.** It waited for it without a limit, on shutdown
+  too. A server with a call still running is no longer closed as idle.
+- **A program that prints more than 1 MB to a schedule no longer fails it without a cause.** The limit is 64 MB, and
+  passing it is named.
+- **A stopped write through `serve` no longer reads as cancelled.** After Ctrl-C or a `--timeout`, a send that `serve`
+  was already running answered `cancelled`, though the message could have gone out. It now answers `outcome_unknown`.
+- **A reply rule asks for a chat again after a lookup that failed.** One dropped connection silenced the rules in that
+  chat until `serve` was restarted.
+- **`serve` started by `server start` without a unit starts the new version itself after an upgrade.** It stopped "so it
+  starts again", and nothing started it. At a terminal it now says to start it again.
+- **The catch-up on start names a chat it did not read back in full.** A chat that received more than 500 messages while
+  `serve` was down counted as caught up; the notice names it, and `caught_up.cut` counts such chats.
+- **`server stop` no longer says `stopped: true` while `serve` still runs.** With a `--timeout` above 30 s it answered
+  that when `serve` had not ended in time, and `server restart` then exited 0 without a restart. Both now look for about
+  20 s and then fail with `timeout`, naming the process that still runs. The same holds for `mcp server stop`.
+- **`serve` and a schedule's run get the time their own shutdown needs.** The process was ended 5 s after SIGTERM, so a
+  connection slow to close left `serve`'s lock behind, and a schedule stopped while its command took up to 10 s to end
+  left that command running and kept no result. A command that ends itself after a signal now has 12 s; any other keeps
+  5 s, and a second signal still ends it at once.
+- **`server stop` and `server uninstall` see a unit that systemd is about to start again.** In the 30 s pause before a
+  restart `stop` answered that there was nothing to stop, and `uninstall` removed the file, while systemd started
+  `serve` again.
+- **`session end` fails with `credentials.unreachable` when the keyring is locked and may still hold the token.** It
+  printed `ended: []` and exited 0, which reads as "there was no sign-in", and the token was there again after the
+  unlock. `bot auth remove` and, for a stored API key, `models keys remove` do the same. `[]` now means that nothing was
+  stored. On a computer without a keyring, a token kept in the file is removed as before, and `session end` with nothing
+  in the file fails the way `session status` does. A CLI with its own `session end` calls `ProfileTokenStore.end`;
+  `remove` is unchanged.
+- **CRM activities on a deal, lead, contact or company whose list failed are no longer lost.** With the `activities`
+  setting on, a sync in which one list failed still read the activities, left out those on records it had not stored,
+  and never read them again. The next sync with every list read now goes back to them.
+- **`sync --rescan`, and a sync after a wider scope, read the CRM's activities of the last 90 days again**, so those on
+  records that were not stored before are kept.
+- **A write that was made is no longer reported as one to try again.** When a step after a CRM, calendar, content or
+  tracker write failed (saving it, or a lookup such as whose client a new contact is), the error could be a plain store
+  or network error, some marked `retryable`, and repeating the command wrote it a second time. Every such error now says
+  what was made, with `sent: true`, `retryable: false` and the `operation_id`.
+- **An event moved to another calendar is never missing from both in the local store** when saving the move fails.
+- **An `events import` that stops part way is journaled as `sent`, with its error code**, not as `failed`, once it
+  made at least one event. An event that was imported and not saved is in `details.imported` and named in `details.unsaved`, no
+  longer in `details.failed`.
+- **Your own reaction and a group's new title are in the local store at once.** `reactions add`, `reactions remove` and
+  `chats update --title` changed them at the messenger only, so search and `--offline` reads showed the old ones until the
+  chat was read again, and WhatsApp is not seen to send your own reaction back at all.
+- **`messages delete` of several messages that stops part way takes the deleted ones out of the local copy**, when the
+  adapter names them in `details.deleted`. The command still fails with the messenger's reason.
+- **`posts publish` publishes a post that was scheduled.** WordPress keeps the date a post was scheduled for and, asked
+  to publish it, scheduled it again, also after `unpublish`; the command still ended as a success. The post now goes out
+  with the present time. If the source still holds it as scheduled, the command fails and says so.
+- The content manifest fake schedules a post published with a date to come, as WordPress does.
+- **A repeated recordings date range finds what appeared since.** `recordings download --since-time … --until-time …`
+  counted a range as read whole even when its last day was still going on, so a repeat of the same range found nothing
+  new without `--recheck-since-time`. The last two days before a run are now read again by the next one.
+- **A `meetings sync` that stopped at its deadline gives a valid answer.** The checked answer of a sync had no `stopped`
+  and `remaining`, and that of `meetings embeddings` no `stopped`, so a tool that checks its answer failed with
+  `invalid_response` after it had saved the meetings. The schema now fails to compile when the sync's report has a
+  field it lacks.
+- **Syncs that stop at their deadline get through a busy stretch.** With a source that looks back before its cursor (Google
+  Meet, calls, Zoom), a run that stopped set the cursor to the first meeting it had not reached, and the next one began
+  the look-back before that and stopped at the same meetings again. It now goes on from that meeting.
+- **A documents sync stops when the source refuses the sign-in or the pace.** After a `401` or a `429` it asked for every
+  file left, got the same refusal for each and listed it as many times, which can prolong a rate limit. It now stops at
+  the first one, names it once in `errors` and in `stopped` (`authentication_error` or `rate_limited`), and the next
+  sync goes on with the files left.
+- A GraphQL write that the service answered with `success: false` is now a failure with the reason
+  `provider.unsuccessful`. Before, the `api` commands and the commands built on them, such as `lnr documents update`,
+  printed that answer as a success, because it came with HTTP 200 and no errors.
+- `sync` no longer loses a full list that its source asked for once. When an error stopped the first page of that list,
+  the next runs went on with changes only: `gthb repos add <repo> --pull-requests all` then never read the older pull
+  requests. The request is now kept until the list is read.
+- `sync` of a tracker says how many rows it left out, as `left_out` on the kind's line. Linear lists comments on
+  projects and documents beside those on issues, and the copy keeps only the latter.
+- **`deals close` no longer moves a deal to an archived won or lost stage** in a CRM whose manifest names that field.
+- **A deal or lead that enters the copy later now gets its earlier CRM activities**, for example one a colleague handed
+  to you. With the `activities` setting on, its calls, tasks and comments from before that day were never read. The next
+  sync reads the last 90 days again, at most once a day; `sync --rescan` does it at once.
+- **A comment or task a manifest CRM made is no longer reported as failed when a read after it fails.** The CLI's own
+  `create` and `complete` functions may ask the service more once the write is answered. An error there now has
+  `sent: true` and `retryable: false`, and the send journal records the write as `sent`.
+- **`meetings sync --since-time` later than the last sync loses nothing.** It moved the sync's position to now, so
+  the meetings between the last sync and `--since-time` were never fetched and later syncs still said they were
+  complete. The position now stays, and the next plain `meetings sync` reads the gap. `--rescan` after more than 30
+  days without a sync had the same fault. To fetch what an earlier run left out, run once `meetings sync --since-time
+  <a time before the gap>`.
+- **A meeting that fails in the first sync is tried again.** A first sync that began more than 30 days back and could
+  not save a meeting kept no position, so the next one looked only at the last 30 days. It now goes on from the first
+  meeting that failed.
+- **A new schedule whose timer cannot be turned on is not kept.** When systemd or launchd refused the timer, the command
+  failed but the schedule stayed: lists showed it with a next run, it never ran, and adding it again was refused in a
+  tool that takes a name once. Now the failed add leaves nothing, so the same command works once the cause is fixed.
+- **An import no longer stores letters replaced by `\uFFFD`.** The readers of bank statements, contacts, call logs, chats
+  and calendars read every file, a zip's too, as UTF-8 whatever it was. They now read UTF-16 and the encoding a file
+  names, and refuse the rest by name. `jsonlLines` refuses JSON Lines that are not UTF-8 at the line where they start:
+  give it the stream without an encoding.
+- **Two copies of one chat are merged without losing the later edit.** When a messenger names a stored chat by a new id
+  (WhatsApp's change from phone number to LID) and both ids are stored, a message held in both kept the old copy's text
+  even if the new one was edited later. The later edit now wins, and the other text is kept as an earlier version.
+- **The merged chat no longer counts as complete with history missing.** What the copy under the new id held was
+  forgotten while its mark "read to the first message" stayed. Both copies' held stretches are now joined, so `store gaps`
+  shows what is missing between them.
+- **`serve` and `watch` save what arrives while they stop.** For a messenger that keeps its history in the store, the
+  connection stayed open for a moment after `watch` ended, and what came then was dropped. It is now saved the way a
+  one-shot command saves it.
+- **An edit that replaces a message's file no longer leaves the old file's data on the new one.** The new file kept the
+  old one's saved path and extracted text, so `messages attachments` could answer with the wrong file's words; a file
+  the edit took away stayed listed. An older copy read after the edit put the old files and mentions back, and a copy
+  that knew less of a file blanked its name and size.
+- **A deleted message leaves nothing it said.** Its quote, forward, metadata, mentions, reactions, file names and links
+  stayed in the store, and its own vector until the next `embed`. All go in the same write; ids, times, the sender and
+  the path of a file already saved on disk stay. A later read that still finds the message brings it back whole.
+- **A deleted email takes the summary a model wrote of it.** The summary stayed in the store, and its vector until the
+  next index run. Messages and emails deleted before this version keep what they had.
+- **An mbox file imported from a date on is read again when more of it is asked for.** After an import with a
+  `--since-time`, importing the same file whole listed nothing and answered that it was complete, so the older mail was
+  never stored. The same goes for a file whose mail a rule skipped, once the rule is gone. The first import of a file
+  after the update reads it once more.
+- **`messages sync` no longer records history as held when saving it failed.** When another program held the store for
+  more than 5 seconds, or the write failed for another reason, the page was lost with one warning, the answer said
+  `complete`, and no later sync asked for it again. `store gaps repair` could close a gap it had not filled in the same
+  way. A page and the stretch it covers are now saved together, and a failed save ends the command with an error; with
+  `--all` that chat is counted as failed and the others go on. Run the sync again to continue. A stretch an older
+  version recorded without its messages stays recorded as held.
+- **`bot messages sync` treats a page as read now, as `messages sync` does**: a message the messenger still returns after
+  the local copy marked it deleted is back, and an old copy does not replace a newer edit.
+- **After `store restore`, search by meaning through LanceDB finds what is saved from then on.** The index folder still
+  counted as up to date with the store that was replaced, so new items stayed out of it for good. It is now built
+  again. Only stores with the LanceDB vector backend were affected.
+- **Text with a NUL character is no longer cut on Node 22.** It was saved whole but read only up to the NUL. The
+  character is now dropped when text is saved, on every runtime. Rows saved before keep theirs until they are saved again.
+- Two programs changing different sections of the shared `config.json` at the same moment no longer lose one change.
+- **`serve`'s catch-up on start finds a gap that a later message hides.** It read a chat back only when the chat list
+  knew a newer message than the newest one held. After a `watch` run while `serve` was down, a failed save, or the
+  recent messages Telegram sends in place of a gap it finds too long, the newest message was held and the missing ones
+  before it were never read. Each chat is now read back to where a history read last held it without a gap, and a gap
+  that a limit leaves is continued on the next start. The limits stay: 7 days, 500 messages a chat, 5 minutes in all.
+  A start asks for more pages than before, because messages that arrived live are read once more; the first start after
+  the update reads up to 7 days of each chat that no `messages sync` has read. Edits and deletions inside a gap are
+  still not replayed.
+- **The catch-up on start no longer counts a chat as caught up when a later page failed or the time limit stopped it.**
+  Only an error on a chat's first page counted. A failed page now warns with the chat and the error and counts in
+  `caught_up.failed`; a chat the time limit cut short counts among those left. The next start goes on from there.
+- **`store reset` no longer loses what another program writes while the backup is made.** It checked once that nothing
+  had the store open and then let go. It now holds the store's write lock from before the backup until the empty store is
+  in place, and checks again just before. If a program opened the store meanwhile, the reset stops and changes nothing.
+- **`store restore` and `store recover` stopped halfway no longer leave no store.** Both moved the old file away before
+  the new one was put in its place, so a power cut between the two steps made the next command start an empty store. The
+  new file now replaces the old one in one step, as `store compact` already did, and `store restore` holds the write lock.
+- `store compact` works in a folder that cannot give a file a second name: the store it replaces is copied instead.
+
 ## 3.22.15 — 23.12.2026
 
 ### Added
