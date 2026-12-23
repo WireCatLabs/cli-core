@@ -1,4 +1,5 @@
 import type { CacheDatabase, SqlValue } from "../driver.js"
+import { dropNul } from "../nul.js"
 import { refuseOwnerStoreInTests } from "../path.js"
 import { loadVectorExtension, vectorExtension } from "../vector-extension.js"
 
@@ -60,7 +61,7 @@ export const bunClient = async (path: string, options?: { readonly?: boolean; cr
   refuseOwnerStoreInTests(path)
   const Database = await bunDatabase()
   const extension = await vectorExtension()
-  const client = options ? new Database(path, options) : new Database(path)
+  const client = dropNul(options ? new Database(path, options) : new Database(path), ["prepare", "query"])
   try {
     loadVectorExtension(client, extension)
     return client

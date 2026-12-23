@@ -522,6 +522,7 @@ describe("serve's catch-up over a gap a later message hides", () => {
     held: Held[],
     pushed: MessageHit[] = [],
     listensMs = 600,
+    failsAfterFirstPage = false,
   ) => {
     const { env } = setup()
     const before = await openStore({ path: env.MESSAGING_STORE })
@@ -547,8 +548,10 @@ describe("serve's catch-up over a gap a later message hides", () => {
       }),
       history: async (chat: string, window: { limit: number; before?: string }) => {
         asked.push(chat)
+        if (failsAfterFirstPage && window.before !== undefined) throw new CliError("invalid_response", "broken page")
         const older = (server[chat] ?? []).filter(({ id }) => Number(id) < Number(window.before ?? Infinity))
-        return { items: older.slice(0, window.limit), hasMore: older.length > window.limit }
+        const limit = failsAfterFirstPage ? 1 : window.limit
+        return { items: older.slice(0, limit), hasMore: older.length > limit }
       },
       watch: async (onEvent: (event: MessageEvent) => void, stop: AbortSignal, onReady?: () => void) => {
         onReady?.()
@@ -646,6 +649,19 @@ describe("serve's catch-up over a gap a later message hides", () => {
     expect(windowed.caughtUp).toMatchObject({ failed: 0, stopped: false })
     expect(windowed.caughtUp).not.toHaveProperty("cut")
     expect(windowed.asked).toContain("7")
+  })
+
+  it("**a chat whose second page fails is not caught up**, and keeps what the first one brought", async () => {
+    const { held, caughtUp: summary } = await caughtUp(
+      { "7": night },
+      [{ chat: "7", messages: [old], read: [1, 1] }],
+      [],
+      4000,
+      true,
+    )
+
+    expect(summary).toEqual({ chats: 0, fetched: 1, failed: 1, stopped: false })
+    expect(held["7"]).toEqual([1, 4])
   })
 
   it("asks nothing of a chat read to its newest message", async () => {

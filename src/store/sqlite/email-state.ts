@@ -1,6 +1,8 @@
 import type { CacheDatabase } from "../driver.js"
 import { dropAttachmentChunks } from "./email-index.js"
+import { EMAIL_ENRICHMENT } from "./enrichments.js"
 import { flag } from "./events.js"
+import { dropChunksOf } from "./message-attachments.js"
 import { assertOutsideWrite, letWaitersIn, write } from "./transaction.js"
 import { dropUnusedVectors } from "./vector-index.js"
 
@@ -67,12 +69,15 @@ export const markEmailsDeleted = (
   const forget = database.prepare(
     "UPDATE attachments SET text = NULL, normalized_text = NULL WHERE attachable_type = 'email' AND attachable_id = ?",
   )
+  const unenrich = database.prepare("DELETE FROM enrichments WHERE subject_type = 'email' AND subject_id = ?")
   const unlocate = database.prepare("DELETE FROM email_locations WHERE email_id = ?")
   const threads = externalIds.flatMap((id) =>
     mark.all(now, now, accountId, id).map((r) => {
       const pieces = dropAttachmentChunks(database, Number(r.id))
       forget.run(Number(r.id))
       unlocate.run(Number(r.id))
+      unenrich.run(Number(r.id))
+      dropChunksOf(database, EMAIL_ENRICHMENT, [Number(r.id)])
       dropUnusedVectors(database, pieces)
       return Number(r.email_thread_id)
     }),

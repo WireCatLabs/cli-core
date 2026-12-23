@@ -80,7 +80,7 @@ export const recordSweepOver = ({ database }: StoreContext, source: EnvelopeSour
   const stored = read(database, () => tally(`${perUnit} GROUP BY j.value`, ...ofAccount))
 
   /**
-   * `table` names the run's TEMP table of the records it took, `refused` the identities (`type\0external_id`) it
+   * `table` names the run's TEMP table of the records it took, `refused` the identities (`type\u0001external_id`) it
    * refused before writing them, and `take` writes one chunk of items.
    */
   return (
@@ -99,7 +99,7 @@ export const recordSweepOver = ({ database }: StoreContext, source: EnvelopeSour
     const inRun = database.prepare(`SELECT record_id, units FROM temp.${table} WHERE identity = ?`)
     /** The parts that list the record now, or undefined for a record the sweep must leave as it is. */
     const listingOf = (row: Record<string, unknown>): string[] | undefined => {
-      const identity = `${String(row.type)}\0${String(row.external_id)}`
+      const identity = `${String(row.type)}\u0001${String(row.external_id)}`
       if (refused.has(identity)) return undefined
       const taken = inRun.get(identity)
       // Refused when written, or listed by a caller that named no part: nothing says a part dropped it.

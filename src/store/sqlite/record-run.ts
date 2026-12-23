@@ -186,10 +186,10 @@ export const recordRunOver = (context: StoreContext, writes: ReturnType<typeof r
               for (const error of before) issue(error)
               // A record the sweep must not take for one its source dropped: it was listed, just not read.
               if (typeof record?.type === "string" && typeof record.external_id === "string")
-                refusedBefore.add(`${record.type}\0${record.external_id}`)
+                refusedBefore.add(`${record.type}\u0001${record.external_id}`)
               continue
             }
-            const identity = `${record.type}\0${record.external_id}`
+            const identity = `${record.type}\u0001${record.external_id}`
             if (database.prepare(`SELECT 1 FROM temp.${table} WHERE key = ?`).get(record.key)) {
               refusedBefore.add(identity)
               refused({

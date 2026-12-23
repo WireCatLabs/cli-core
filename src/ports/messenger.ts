@@ -186,8 +186,13 @@ export interface ServerReads {
   /**
    * Oldest to newest. `before` is a message id, or whatever the messenger pages by, as typed.
    * `reactions: false` when they are not wanted — `messages sync` — where reading them costs a request.
+   * `save: false` is for the wrapper that saves what a read answers, when the caller saves the page itself; an
+   * adapter never sees it.
    */
-  history(chat: string, window: { limit: number; before?: string; reactions?: false }): Promise<Page<Message>>
+  history(
+    chat: string,
+    window: { limit: number; before?: string; reactions?: false; save?: false },
+  ): Promise<Page<Message>>
   /** One person and the chats this account shares with them, newest first. A chat that is not a person is refused. */
   contact(person: string): Promise<PersonCard>
   /** One message and up to `before` and `after` either side, oldest first; the one asked for carries `anchor`. */

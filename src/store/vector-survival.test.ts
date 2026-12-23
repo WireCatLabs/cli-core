@@ -225,9 +225,9 @@ describe("every path that drops chunks leaves no unused vector and keeps a share
     })
     await messageVectors(store, { first: SHARED, second: "invented-own-hash" })
     await store.messages.markDeleted(account, ["one", "two"], { chatId: "room" })
-    expect(await store.vectors.dropGoneMessages(account)).toBe(2)
     expect(unusedVectors(context)).toBe(0)
     expect(modelsOf(context, SHARED)).toEqual(MODELS)
+    expect(await store.vectors.dropGoneMessages(account)).toBe(0)
   })
 
   it("an image's picture replaced by other bytes", async () => {

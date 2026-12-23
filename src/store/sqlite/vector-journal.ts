@@ -26,6 +26,11 @@ export const journalId = (database: CacheDatabase): string | undefined => {
   return row ? String(row.value) : undefined
 }
 
+/** For a file put in place of another: the next writable open starts a new journal, and every folder rebuilds. */
+export const forgetJournal = (database: CacheDatabase): void => {
+  database.prepare("DELETE FROM store_settings WHERE key = ?").run(JOURNAL_ID)
+}
+
 const start = (database: CacheDatabase, now: number) => {
   database.exec(`DROP TRIGGER IF EXISTS ${TRIGGER}`)
   database.exec(`DROP TABLE IF EXISTS ${JOURNAL}`)
@@ -68,6 +73,10 @@ const journalSize = (database: CacheDatabase) =>
 
 export const journalEnd = (database: CacheDatabase): number =>
   Number(database.prepare(`SELECT coalesce(max(seq), 0) AS seq FROM ${JOURNAL}`).get()?.seq ?? 0)
+
+/** The last entry ever written, also once pruned: a folder past it followed another copy of this store. */
+export const journalReach = (database: CacheDatabase): number =>
+  Number(database.prepare("SELECT seq FROM sqlite_sequence WHERE name = ?").get(JOURNAL)?.seq ?? 0)
 
 /** The first entry after `after` that changes `model`'s rows, or undefined when the folder holds them all. */
 export const nextEntry = (database: CacheDatabase, model: string, after: number): number | undefined => {

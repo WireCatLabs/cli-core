@@ -304,14 +304,19 @@ export const stored = (
   }
 
   /** Under the chat the messages name, never the one asked for: a channel post's comments are in its discussion group. */
-  const savedPage = async (operation: string, read: () => Promise<Page<Message>>): Promise<Page<Message>> => {
+  const savedPage = async (
+    operation: string,
+    read: () => Promise<Page<Message>>,
+    saved?: boolean,
+  ): Promise<Page<Message>> => {
     const seenAt = Date.now()
     const page = await read()
     const chatId = page.items[0]?.chatId
     if (chatId !== undefined) {
-      await save(operation, (opened) =>
-        opened.messages.saveMessages(account, chatId, page.items, { via: "history", seenAt }),
-      )
+      // Even when the caller saves the page: `save` records the profile too.
+      await save(operation, async (opened) => {
+        if (saved !== false) await opened.messages.saveMessages(account, chatId, page.items, { via: "history", seenAt })
+      })
     }
     return page
   }
@@ -536,8 +541,8 @@ export const stored = (
       : {}),
     ...(history
       ? {
-          history: (reference, options) =>
-            savedPage("messages.list", () => history.call(messenger, reference, options)),
+          history: (reference, { save: saved, ...options }) =>
+            savedPage("messages.list", () => history.call(messenger, reference, options), saved),
         }
       : {}),
     ...(historyAfter
