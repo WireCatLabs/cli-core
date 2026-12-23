@@ -571,8 +571,8 @@ one copy is kept at a time). One connection then holds the write lock
 (`BEGIN IMMEDIATE`, after a `TRUNCATE` checkpoint, so `-wal` is empty) while a second runs `VACUUM INTO
 <store>.compacting`: a write from another process waits and fails with `store.busy`, so none lands in the old file
 after the copy. The copy passes `quick_check` and is set to WAL. Still under the lock the holders are asked again (and
-this process's handles counted again), then the old file gets a second name, `<store>.pre-compact` (a hard link; a
-folder that cannot hold one gives `store.compact-failed`), the copy is renamed over the path in one step, and `-shm`
+this process's handles counted again), then the old file gets a second name, `<store>.pre-compact` (a hard link, or
+a copy where the folder cannot hold one), the copy is renamed over the path in one step, and `-shm`
 then `-wal` move to `<store>.pre-compact-shm`/`-wal`; the path never stands empty, where the next open
 would create a new store, and a run stopped between any two steps leaves a store that opens. SQLite does not
 checkpoint or delete the journal of a file that moved, so closing the lock connection leaves the new file's journal
