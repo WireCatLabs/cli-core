@@ -93,7 +93,7 @@ const bot: BotMessenger = {
   },
 }
 
-const receiver = async (more: string[] = []) => {
+const receiver = async (more: string[] = [], messenger = bot) => {
   const port = await freePort()
   const streams = captureStreams()
   const done = run(
@@ -108,7 +108,7 @@ const receiver = async (more: string[] = []) => {
       String(port),
       ...more,
     ],
-    { app, commands: () => [botCommand(bot)] },
+    { app, commands: () => [botCommand(messenger)] },
     { streams, tty: false, env, signal: stop.signal },
   )
   await vi.waitFor(() => expect(streams.stderr.join("\n")).toContain("receiving at"), { interval: 5 })
@@ -214,6 +214,28 @@ describe("bot watch --public-url", () => {
 
     expect([insecure, portOnly]).toEqual([2, 2])
     expect(streams.stderr.join("\n")).toContain("--public-url must be https")
+  })
+
+  it("**answers a notice the store could not record with an error**, and prints it once", async () => {
+    const notice: BotEvent = {
+      event: "other",
+      type: "status:failed",
+      chatId: null,
+      update: { id: "wamid.4:failed", kind: "status:failed" },
+    }
+    vi.stubEnv("MESSAGING_STORE", root)
+    const { deliver, end } = await receiver(["--events"], {
+      ...bot,
+      connect: async () => ({ ...adapter(), webhookEvents: () => [notice] }),
+    })
+    const refused = [await deliver("{}"), await deliver("{}")]
+    vi.stubEnv("MESSAGING_STORE", undefined)
+    const recorded = [await deliver("{}"), await deliver("{}")]
+    const finished = await end()
+
+    expect(refused.map(({ status }) => status)).toEqual([503, 503])
+    expect(recorded.map(({ status }) => status)).toEqual([200, 200])
+    expect(finished.stdout).toHaveLength(1)
   })
 })
 
