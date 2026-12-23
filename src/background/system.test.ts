@@ -23,6 +23,17 @@ describe("runProgram", () => {
     expect(ran).toEqual({ code: 3, stdout: "out", stderr: "err" })
   })
 
+  it("keeps an answer past Node's 1 MB, and names one past its own limit", async () => {
+    const print = (bytes: number) => [process.execPath, "-e", `process.stdout.write("x".repeat(${bytes}))`]
+    const long = await runProgram(print(3 * 1024 * 1024), process.env)
+    expect(long).toMatchObject({ code: 0, stderr: "" })
+    expect(long.stdout).toHaveLength(3 * 1024 * 1024)
+
+    const endless = await runProgram(print(2000), process.env, { maxOutputBytes: 1000 })
+    expect(endless.code).not.toBe(0)
+    expect(endless.stderr).toContain("printed more than 1000 bytes")
+  })
+
   it("refuses a program this machine does not have", async () => {
     await expect(runProgram(["no-such-program-here"], process.env)).rejects.toBeInstanceOf(CliError)
   })

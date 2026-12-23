@@ -13,8 +13,18 @@ afterEach(async () => {
   for (const close of closers.splice(0)) await close()
 })
 
-const start = async ({ profiles = ["work", "personal"], idleMs }: { profiles?: string[]; idleMs?: number } = {}) => {
-  const { script, log } = fakeProfileServer()
+const start = async ({
+  profiles = ["work", "personal"],
+  idleMs,
+  closeGraceMs,
+  stays,
+}: {
+  profiles?: string[]
+  idleMs?: number
+  closeGraceMs?: number
+  stays?: boolean
+} = {}) => {
+  const { script, log } = fakeProfileServer(stays ? { stays } : {})
   const served = allProfilesServer({
     command: "chat",
     version: "1",
@@ -23,6 +33,7 @@ const start = async ({ profiles = ["work", "personal"], idleMs }: { profiles?: s
     child: (profile) => ({ command: process.execPath, args: [script, profile, "mcp"], env: process.env }),
     instructions: "ask which account",
     ...(idleMs ? { idleMs } : {}),
+    ...(closeGraceMs ? { closeGraceMs } : {}),
   })
   const [serverSide, clientSide] = InMemoryTransport.createLinkedPair()
   await served.build().connect(serverSide)
@@ -90,6 +101,24 @@ describe("one MCP server for every profile", () => {
     await expect.poll(log).toContain("end personal mcp")
     await client.callTool({ name: "chat_read", arguments: { profile: "personal", command: "inbox" } })
     expect(started()).toEqual(["start personal mcp", "start personal mcp"])
+  })
+
+  it("keeps a profile's server while a call still runs, however long another one has been over", async () => {
+    const { client, started } = await start({ idleMs: 50 })
+    const ask = (command: string) => client.callTool({ name: "chat_read", arguments: { profile: "work", command } })
+    const slow = ask("slow")
+    await ask("inbox")
+    expect(textOf(await slow)).toMatchObject({ arguments: { command: "slow" } })
+    expect(started()).toHaveLength(1)
+  })
+
+  it("**ends a profile's server that does not stop when its input ends**", async () => {
+    const { client, served } = await start({ closeGraceMs: 100, stays: true })
+    await client.callTool({ name: "chat_read", arguments: { profile: "work", command: "inbox" } })
+    const closed = served.close().then(() => "closed")
+    expect(await Promise.race([closed, new Promise((resolve) => setTimeout(resolve, 5000, "still open"))])).toBe(
+      "closed",
+    )
   })
 
   it("closes every running profile server when it closes", async () => {

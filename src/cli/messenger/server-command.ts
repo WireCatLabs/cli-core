@@ -4,8 +4,8 @@ import { CliError, EXIT_CODES, exitCodeFor, resolvePaths, writeSecurely } from "
 import { annotate } from "@wirecat/cli-base/commands"
 import type { NextStep } from "@wirecat/cli-base/standards"
 import { Command } from "commander"
-import { lockPath, readCurrent, readLock } from "../../background/lock.js"
-import { alive, carries } from "../../background/processes.js"
+import { holderRuns, lockPath, readCurrent, readLock } from "../../background/lock.js"
+import { alive, carries, endsWithin } from "../../background/processes.js"
 import { type ServerSystem, thisMachine } from "../../background/system.js"
 import {
   locationVariables,
@@ -34,6 +34,11 @@ export const followUpsPrompt = (command: string) =>
 
 /** How many looks, a pause apart, `start` gives `serve` to connect — about 30 seconds on a real machine. */
 const LOOKS = 120
+/**
+ * The same for `stop`, about 20 seconds: more than a serve takes to close (`SHUTDOWN_GRACE_MS`), and less than the
+ * command's own 30, so an answer names the process that still runs.
+ */
+const STOP_LOOKS = 80
 
 type By = "unit" | "server" | "hand" | "command"
 
@@ -86,7 +91,7 @@ const lockProcess =
   (context: MessengerContext, system: ServerSystem, logPath: string): ServerProcess => ({
     probe: async () => {
       const held = readLock(lockPath(app, context.profile, context.env))
-      if (!held || !alive(held.pid)) return undefined
+      if (!held || !holderRuns(held)) return undefined
       return {
         pid: held.pid,
         startedAt: held.startedAt,
@@ -264,7 +269,8 @@ export const serverCommand = upkeepCommand((messenger: Messenger, options: Serve
 
   const stop = async (prepared: Prepared) => {
     const { platform, unit, server, each, say, system } = prepared
-    if (existsSync(unit.path) && (await platform.state(unit)).active) {
+    const state = existsSync(unit.path) ? await platform.state(unit) : undefined
+    if (state?.active || state?.pending) {
       await each(platform.stop(unit))
       say({ profile: unit.profile, stopped: true, by: "unit" }, [`Stopped ${unit.name}.`])
       return
@@ -276,7 +282,12 @@ export const serverCommand = upkeepCommand((messenger: Messenger, options: Serve
     }
     const by = await byOf(prepared, running)
     await server.stop(running)
-    for (let look = 0; look < LOOKS && alive(running.pid); look++) await system.pause()
+    if (!(await endsWithin(running.pid, STOP_LOOKS, system.pause)))
+      throw new CliError(
+        "timeout",
+        `serve for profile ${unit.profile} (PID ${running.pid}) was told to stop and still runs; it stops once it is ` +
+          `done with what it does now, a store compact for one — \`${app.command} ${unit.profile} server status\``,
+      )
     say({ profile: unit.profile, stopped: true, by, pid: running.pid }, [
       `Stopped serving profile ${unit.profile} (PID ${running.pid}).`,
     ])
@@ -484,10 +495,11 @@ export const serverCommand = upkeepCommand((messenger: Messenger, options: Serve
     .action(async function (this: Command) {
       const { context, platform, unit, each, say } = prepare(this)
       installed(unit)
-      if ((await platform.state(unit)).active) {
+      const state = await platform.state(unit)
+      if (state.active || state.pending) {
         throw new CliError(
           "validation_error",
-          `the unit is running — \`${app.command} ${unit.profile} server stop\` first`,
+          `the unit is ${state.active ? "running" : (state.detail ?? "about to start again")} — \`${app.command} ${unit.profile} server stop\` first`,
         )
       }
       await each(platform.uninstall(unit))

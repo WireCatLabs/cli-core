@@ -1,8 +1,7 @@
 import { CliError } from "@wirecat/cli-base"
 import { metaOf } from "@wirecat/cli-base/commands"
 import type { Command } from "commander"
-import { type Lock, lockPath, readLock } from "../background/lock.js"
-import { alive } from "../background/processes.js"
+import { holderRuns, type Lock, lockPath, readLock } from "../background/lock.js"
 import { RELAY_PROTOCOL } from "../background/relay.js"
 import type { AppIdentity } from "../ports/app.js"
 import { commandPathOf } from "./command-contract.js"
@@ -50,7 +49,7 @@ export const relayTarget = (
   const { profile, configured } = settings
   if (profile === undefined || isOtherServiceCall(action, configured && { env, configured })) return undefined
   const lock = readLock(lockPath(app, profile, env))
-  if (lock?.relay === undefined || !alive(lock.pid)) return undefined
+  if (lock?.relay === undefined || !holderRuns(lock)) return undefined
   if (lock.relay.protocol !== RELAY_PROTOCOL) {
     throw new CliError(
       "provider_unavailable",
@@ -65,7 +64,7 @@ export const relayTarget = (
 /** The live serve of `profile` that offers its relay, if one runs. */
 export const servingLock = (app: AppIdentity, profile: string, env: NodeJS.ProcessEnv): Lock | undefined => {
   const lock = readLock(lockPath(app, profile, env))
-  return lock?.relay !== undefined && alive(lock.pid) ? lock : undefined
+  return lock?.relay !== undefined && holderRuns(lock) ? lock : undefined
 }
 
 /**

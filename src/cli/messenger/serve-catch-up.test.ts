@@ -19,7 +19,7 @@ const settle = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 const passOver = (
   listed: Chat[],
   held: Record<string, string>,
-  fetch: (chatId: string, sinceMs: number, stop: AbortSignal) => Promise<{ fetched: number }>,
+  fetch: (chatId: string, sinceMs: number, stop: AbortSignal) => Promise<{ fetched: number; cut?: boolean }>,
   budgetMs = 60_000,
 ) => {
   const notes: ServeNotice[] = []
@@ -41,6 +41,22 @@ const passOver = (
 }
 
 describe("serve's catch-up on start", () => {
+  it("**names a chat whose gap was longer than the limit**, and counts it", async () => {
+    const { sync, notes, warnings } = passOver(
+      [chat("busy", "2026-11-02T10:00:00.000Z"), chat("calm", "2026-11-02T09:00:00.000Z")],
+      { busy: "2026-11-01T06:00:00.000Z", calm: "2026-11-01T06:00:00.000Z" },
+      async (chatId) => ({ fetched: chatId === "busy" ? 500 : 2, cut: chatId === "busy" }),
+    )
+
+    sync.start()
+    await settle(30)
+    await sync.stop()
+
+    expect(warnings).toEqual([expect.objectContaining({ code: "start_sync_chat_cut", chatId: "busy" })])
+    expect(sync.summary()).toEqual({ chats: 2, fetched: 502, failed: 0, stopped: false, cut: 1 })
+    expect(notes[0]?.text).toContain("1 chat(s) not read back in full")
+  })
+
   it("reads each chat with news back to where it is held without a gap, one never read through the window", async () => {
     const asked: [string, string][] = []
     const { sync, notes } = passOver(

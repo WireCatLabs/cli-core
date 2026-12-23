@@ -1,10 +1,15 @@
 import type { ChildProcess } from "node:child_process"
 import { EventEmitter } from "node:events"
 import { PassThrough } from "node:stream"
+import { captureStreams } from "@wirecat/cli-base"
 import { Command, CommanderError } from "commander"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { KILL_AFTER_MS } from "../background/schedules.js"
 import type { AppIdentity } from "../ports/app.js"
+import { environmentOf } from "./context.js"
 import { CANCEL_GRACE_MS, type CliEntry, type EntryContext, type EntryIo, startCli } from "./entry.js"
+import { run } from "./program.js"
+import { SHUTDOWN_GRACE_MS } from "./stop-grace.js"
 
 const APP: AppIdentity = {
   command: "demo",
@@ -84,6 +89,33 @@ describe("startCli with a command that ignores its cancellation", () => {
     signals.emit("SIGTERM")
     await vi.advanceTimersByTimeAsync(CANCEL_GRACE_MS * 10)
     expect(ended).toEqual([])
+  })
+
+  it("**gives a command that ends itself after the signal its own, longer time**, and the next one the usual", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const { io, signals, ended } = fakeIo({ argv: ["serve"] })
+    const stops = new Command("serve").action(async function (this: Command) {
+      environmentOf(this).untilStopped?.()
+      await neverEnds()
+    })
+    void start(io, () => run(["serve"], { app: APP, commands: () => [stops] }, { streams: captureStreams(), env: {} }))
+    await vi.advanceTimersByTimeAsync(100)
+    signals.emit("SIGTERM")
+    await vi.advanceTimersByTimeAsync(SHUTDOWN_GRACE_MS - 1)
+    expect(ended).toEqual([])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(ended).toEqual([143])
+
+    const next = fakeIo({ argv: ["search", "all", "pallets"] })
+    void start(next.io, neverEnds)
+    await vi.advanceTimersByTimeAsync(0)
+    next.signals.emit("SIGTERM")
+    await vi.advanceTimersByTimeAsync(CANCEL_GRACE_MS)
+    expect(next.ended).toEqual([143])
+  })
+
+  it("leaves a stopped schedule time to end its child and keep the result", () => {
+    expect(SHUTDOWN_GRACE_MS).toBeGreaterThan(KILL_AFTER_MS)
   })
 
   it("**ends a command past its deadline** with the CLI's code for the timeout", async () => {

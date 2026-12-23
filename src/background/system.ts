@@ -17,7 +17,11 @@ export interface Ran {
 export interface RunOptions {
   input?: string
   timeoutMs?: number
+  maxOutputBytes?: number
 }
+
+/** execFile's own limit is 1 MiB, which a long answer passes; the bound only keeps a runaway program out of memory. */
+const MAX_OUTPUT_BYTES = 64 * 1024 * 1024
 
 /** The exit code a program stopped at `RunOptions.timeoutMs` answers, as `timeout(1)` does. */
 export const TIMED_OUT = 124
@@ -41,19 +45,29 @@ export interface ServerSystem {
 export const runProgram = (
   argv: string[],
   env: NodeJS.ProcessEnv,
-  { input, timeoutMs }: RunOptions = {},
+  { input, timeoutMs, maxOutputBytes = MAX_OUTPUT_BYTES }: RunOptions = {},
 ): Promise<Ran> =>
   new Promise((resolve, reject) => {
     const [file = "", ...args] = argv
     const child = execFile(
       file,
       args,
-      { env, encoding: "utf8", windowsHide: true, ...(timeoutMs ? { timeout: timeoutMs } : {}) },
+      {
+        env,
+        encoding: "utf8",
+        windowsHide: true,
+        maxBuffer: maxOutputBytes,
+        ...(timeoutMs ? { timeout: timeoutMs } : {}),
+      },
       (error, stdout, stderr) => {
         if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") {
           reject(
             new CliError("configuration_error", `${file} was not found — this machine has no ${file} to run serve`),
           )
+          return
+        }
+        if ((error as NodeJS.ErrnoException | null)?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
+          resolve({ code: 1, stdout, stderr: `${file} printed more than ${maxOutputBytes} bytes and was stopped` })
           return
         }
         const code = error?.killed ? TIMED_OUT : typeof error?.code === "number" ? error.code : error ? 1 : 0

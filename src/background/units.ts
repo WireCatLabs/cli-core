@@ -95,6 +95,8 @@ export interface Platform {
 export interface UnitState {
   loaded: boolean
   active: boolean
+  /** Not running this moment and not at rest: systemd waits to start it again, or is still stopping it. */
+  pending?: boolean
   /** It starts with the owner's session: at login, or at boot when systemd keeps the user's services (linger). */
   enabled?: boolean
   pid?: number
@@ -207,6 +209,7 @@ export const systemd = (app: AppIdentity, system: ServerSystem, env: NodeJS.Proc
       return {
         loaded: fields.LoadState === "loaded",
         active: fields.ActiveState === "active",
+        ...(fields.ActiveState === "activating" || fields.ActiveState === "deactivating" ? { pending: true } : {}),
         ...(fields.UnitFileState ? { enabled: fields.UnitFileState === "enabled" } : {}),
         ...(pid > 0 ? { pid } : {}),
         ...(exitCode > 0 ? { exitCode } : {}),

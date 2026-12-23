@@ -46,6 +46,15 @@ export const serveSummary = v.strictObject({
   members: v.optional(v.strictObject({ fetched: count, failed: count })),
   /** Search index upkeep while serving: message words stemmed, and other rows taken into their indexes. */
   stems: v.optional(v.strictObject({ stemmed: count, indexed: count })),
-  caught_up: v.optional(v.strictObject({ chats: count, fetched: count, failed: count, stopped: v.boolean() })),
+  caught_up: v.optional(
+    v.strictObject({
+      chats: count,
+      fetched: count,
+      failed: count,
+      stopped: v.boolean(),
+      /** Chats that received more than a start reads back: their older messages are still missing. */
+      cut: v.optional(count),
+    }),
+  ),
   tasks: v.optional(v.strictObject({ added: count, closed: count, review: count })),
 })

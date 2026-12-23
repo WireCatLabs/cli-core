@@ -1,7 +1,8 @@
 import { CliError, writeSecurely } from "@wirecat/cli-base"
 import { annotate } from "@wirecat/cli-base/commands"
 import { Command } from "commander"
-import { alive, carries } from "../background/processes.js"
+import { holderRuns } from "../background/lock.js"
+import { alive, carries, endsWithin } from "../background/processes.js"
 import { type ServerSystem, thisMachine } from "../background/system.js"
 import { readableLog, tail } from "../background/units.js"
 import { mcpUrlOf, portOf, publicUrlOf } from "../http/public-url.js"
@@ -170,7 +171,7 @@ export const mcpServerCommand = ({
     const port = portOf(flags.port, defaultPort)
     const lockFile = httpLockFile(one.tokenFile)
     const before = readHttpLock(lockFile)
-    if (before && alive(before.pid)) {
+    if (before && holderRuns(before)) {
       answer(this, { ...named(one), started: false, running: true, ...serving(one, before, Date.now()) }, [
         `Already serving ${shown(one)} over HTTP since ${clock(before.startedAt)} (PID ${before.pid}, port ${before.port}).`,
       ])
@@ -228,7 +229,7 @@ export const mcpServerCommand = ({
     .action(async function (this: Command) {
       const one = target(this)
       const lock = readHttpLock(httpLockFile(one.tokenFile))
-      if (!lock || !alive(lock.pid)) {
+      if (!lock || !holderRuns(lock)) {
         answer(this, { ...named(one), stopped: false }, [
           `Nothing to stop: ${shown(one)} is not serving MCP over HTTP.`,
         ])
@@ -242,8 +243,8 @@ export const mcpServerCommand = ({
       }
       process.kill(lock.pid, "SIGTERM")
       const sys = machine(this)
-      for (let look = 0; look < LOOKS && alive(lock.pid); look++) await sys.pause()
-      if (alive(lock.pid)) throw new CliError("timeout", `mcp serve --http (PID ${lock.pid}) has not stopped yet`)
+      if (!(await endsWithin(lock.pid, LOOKS, sys.pause)))
+        throw new CliError("timeout", `mcp serve --http (PID ${lock.pid}) has not stopped yet`)
       answer(this, { ...named(one), stopped: true, pid: lock.pid }, [
         `Stopped serving ${shown(one)} over HTTP (PID ${lock.pid}).`,
       ])
@@ -262,7 +263,7 @@ export const mcpServerCommand = ({
       const one = target(this)
       const lock = readHttpLock(httpLockFile(one.tokenFile))
       const now = Date.now()
-      const running = lock !== undefined && alive(lock.pid)
+      const running = lock !== undefined && holderRuns(lock)
       const clients = signedInClients(one.tokenFile, now)
       const live = running ? serving(one, lock, now) : undefined
       answer(

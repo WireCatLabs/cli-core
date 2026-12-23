@@ -238,6 +238,15 @@ describe("store recovery", () => {
     expect(existsSync(`${path}.recover-lock`)).toBe(false)
   })
 
+  it("reads a lock created a moment ago and not yet written as held, not as left behind", async () => {
+    const { path } = await seeded()
+    writeFileSync(`${path}.recover-lock`, "")
+    await expect(recoverStore({ path, command: "chat", copy: copyOf(path) })).rejects.toMatchObject({
+      details: { reason: "store.recovering" },
+    })
+    expect(existsSync(`${path}.recover-lock`)).toBe(true)
+  })
+
   it("clears values that are not valid JSON, drops rows whose JSON is required, and counts both", async () => {
     const { path } = await seeded()
     const database = await openCache(path)
