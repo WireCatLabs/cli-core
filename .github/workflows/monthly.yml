@@ -15,6 +15,13 @@ permissions:
 jobs:
   validation:
     uses: ./.github/workflows/ci.yml
+  # `engines` has no upper end; `lts/*` follows the Node most owners install.
+  newest-node:
+    uses: WireCatLabs/cli-base/.github/workflows/node-ci.yml@518799b41976fc305320258a5b81ea225b862d10 # main after cli-base#729: the secrets input
+    with:
+      node-version: lts/*
+      bun: false
+      secrets: false
   security:
     permissions:
       contents: read
