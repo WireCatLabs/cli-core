@@ -14,13 +14,8 @@ import type { EventSink, Warn, WarningEvent } from "../../runs/events.js"
 import { codeOf } from "../../sends/guarded.js"
 import { type HistoryLimits, type HistorySkip, limitBatch } from "../../services/history-limits.js"
 import { chatIdIn, profilesOnAccount } from "../../services/message-resolution.js"
-import {
-  type AccountKey,
-  CHAT_LIST_KEY,
-  type DeletionScope,
-  type IngestedVia,
-  type MessageStore,
-} from "../../store/store.js"
+import type { AccountKey, DeletionScope, IngestedVia, MessageStore } from "../../store/store.js"
+import { saveListedChats } from "./listed-chats.js"
 
 const REKEY_PACING = { lockMs: 50, pauseMs: 25 }
 
@@ -532,13 +527,9 @@ export const stored = (
             const { omits, ...page } = await chats.call(messenger, window)
             // Only a page that names every chat says the others were left; an empty one is a hiccup.
             const complete = window.offset === 0 && !page.hasMore && page.items.length > 0
-            await save("chats.list", async (opened) => {
-              await opened.chats.saveChats(account, page.items)
-              const ids = page.items.map((chat) => chat.id)
-              if (complete && !omits) await opened.chats.markChatsLeft(account, ids)
-              else await opened.chats.rejoinChats(account, [...ids, ...(omits ?? [])])
-              if (complete && omits) await opened.sync.setSyncState(account, CHAT_LIST_KEY, String(ids.length))
-            })
+            await save("chats.list", (opened) =>
+              saveListedChats(opened, account, { items: page.items, ...(omits ? { omits } : {}) }, complete),
+            )
             return page
           },
         }
