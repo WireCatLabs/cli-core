@@ -31,6 +31,9 @@ const describe = (ms: number) =>
       : ms % 60_000 === 0
         ? `${ms / 60_000} minutes`
         : `${ms} ms`
+type SourceRefusal = "authentication_error" | "rate_limited"
+const refusalOf = ({ code }: CliError): SourceRefusal | undefined =>
+  code === "authentication_error" || code === "rate_limited" ? code : undefined
 const hashText = (text: string) => createHash("sha256").update(text).digest("hex")
 export interface SyncResult {
   saved: number
@@ -46,8 +49,11 @@ export interface SyncResult {
   coverage: string
   /** The pass is done: the folder walk finished and no operation is left for another sync. */
   complete: boolean
-  /** Why this call stopped before the pass's end: its entry bound (`maxEntries`) or its request budget. */
-  stopped?: WalkStop
+  /**
+   * Why this call stopped before the pass's end: its entry bound (`maxEntries`), its request budget, or a source that
+   * refused the sign-in or the pace, which it would answer for every file left; `errors` then holds it once.
+   */
+  stopped?: WalkStop | SourceRefusal
   /** A folder walk still under way; the next sync goes on from where this one stopped. */
   walk?: { folders_left: number; entries: number; listed: number }
   /** This call started a full walk on its own: the source's `rescanEveryMs` had passed since the last one. */
@@ -372,6 +378,11 @@ export const syncDocuments = async <M extends SourceFile>(options: SyncOptions<M
           continue
         }
         result.errors.push({ id: job.id, code: safe.code, message: safe.message })
+        const refusal = refusalOf(safe)
+        if (refusal) {
+          result.stopped = refusal
+          break
+        }
       }
     }
     flush()
