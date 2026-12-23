@@ -1,5 +1,5 @@
 import { CliError } from "@wirecat/cli-base"
-import type { Chat, ChatEvent, Id, Message, MessageEvent, PersonReaction, PollVote } from "../../domain/models.js"
+import type { Chat, ChatEvent, Id, Message, MessageEvent, Page, PersonReaction, PollVote } from "../../domain/models.js"
 import { chatReferenceOf, ensureAccount } from "../../domain/ref-arguments.js"
 import {
   capability,
@@ -56,6 +56,147 @@ export interface Saving {
   /** The app command and profile, for the warning that names the command listing what the limits left out. */
   command?: string
 }
+
+/**
+ * Where what a method answers, hears or changes reaches the store: `wrapper` in `stored` below, `caller` in the service
+ * that asks, `none` nowhere. A new method does not compile until it is listed, and a `wrapper` one until `stored` has it.
+ *
+ * `media` is `none` because no one has measured that a gallery answer carries all of a message's attachments, and a
+ * partial copy would overwrite the stored ones by position. `scheduled` and `editScheduled` answer messages that are
+ * not history yet.
+ */
+const SAVED = {
+  forumState: "wrapper",
+  upgradeForum: "wrapper",
+  enableForum: "wrapper",
+  me: "wrapper",
+  chats: "wrapper",
+  history: "wrapper",
+  historyAfter: "wrapper",
+  historyBefore: "wrapper",
+  topicHistory: "wrapper",
+  comments: "wrapper",
+  around: "wrapper",
+  watch: "wrapper",
+  listen: "wrapper",
+  feed: "wrapper",
+  listenHistory: "wrapper",
+  edit: "wrapper",
+  createPoll: "wrapper",
+  vote: "wrapper",
+  star: "wrapper",
+  forward: "wrapper",
+  delete: "wrapper",
+  send: "wrapper",
+  sendScheduled: "wrapper",
+  historyFrom: "caller",
+  searchMessages: "caller",
+  threadReplies: "caller",
+  rootReplies: "caller",
+  fetchCounters: "caller",
+  members: "caller",
+  addressBook: "caller",
+  profile: "caller",
+  group: "caller",
+  markRead: "caller",
+  join: "caller",
+  leave: "caller",
+  download: "caller",
+  transcribe: "caller",
+  self: "none",
+  newSendId: "none",
+  resolve: "none",
+  chat: "none",
+  saveDraft: "none",
+  logout: "none",
+  close: "none",
+  contact: "none",
+  topics: "none",
+  topic: "none",
+  inspect: "none",
+  pin: "none",
+  unpin: "none",
+  react: "none",
+  reactors: "none",
+  markTopicRead: "none",
+  createTopic: "none",
+  editTopic: "none",
+  orderPinnedTopics: "none",
+  deleteTopic: "none",
+  topicIcons: "none",
+  validateThread: "none",
+  unreadChats: "none",
+  threadRootsIn: "none",
+  recentThreadRoots: "none",
+  buttons: "none",
+  pressButton: "none",
+  poll: "none",
+  closePoll: "none",
+  pollVoters: "none",
+  storedChats: "none",
+  permalink: "none",
+  sendAsIdentities: "none",
+  savedSender: "none",
+  createInviteLink: "none",
+  inviteLinks: "none",
+  revokeInviteLink: "none",
+  updateInviteLink: "none",
+  joinRequests: "none",
+  answerJoinRequest: "none",
+  answerAllJoinRequests: "none",
+  discussionOf: "none",
+  scheduled: "none",
+  cancelScheduled: "none",
+  editScheduled: "none",
+  admins: "none",
+  chatEvents: "none",
+  sessions: "none",
+  lookup: "none",
+  photos: "none",
+  people: "none",
+  createGroup: "none",
+  updateGroup: "none",
+  resetInviteLink: "none",
+  addMembers: "none",
+  removeMembers: "none",
+  addAdmin: "none",
+  removeAdmin: "none",
+  updateProfile: "none",
+  endOtherSessions: "none",
+  calls: "none",
+  privacy: "none",
+  media: "none",
+  stickerSets: "none",
+  stickers: "none",
+  deleteChat: "none",
+  clearHistory: "none",
+  startBot: "none",
+  botByLink: "none",
+  botApp: "none",
+  mute: "none",
+  archiveChat: "none",
+  pinChat: "none",
+  markChatUnread: "none",
+  updatePrivacy: "none",
+  addContact: "none",
+  removeContact: "none",
+  block: "none",
+  unblock: "none",
+  renameContact: "none",
+  importContacts: "none",
+  folders: "none",
+  createFolder: "none",
+  updateFolder: "none",
+  deleteFolder: "none",
+  orderFolders: "none",
+  joinFolder: "none",
+  officialChatStats: "none",
+  health: "none",
+  formatMarkdown: "none",
+  formatHtml: "none",
+} as const satisfies Record<keyof MessengerAdapter, "wrapper" | "caller" | "none">
+
+type SavedHere = { [K in keyof typeof SAVED]: (typeof SAVED)[K] extends "wrapper" ? K : never }[keyof typeof SAVED]
 
 /**
  * The adapter, with what each read answers written to the store. **A failed write never fails the
@@ -154,7 +295,20 @@ export const stored = (
     return saving.finally(() => pending?.delete(saving))
   }
 
-  const { chats, history, around, people } = messenger
+  /** Under the chat the messages name, never the one asked for: a channel post's comments are in its discussion group. */
+  const savedPage = async (operation: string, read: () => Promise<Page<Message>>): Promise<Page<Message>> => {
+    const seenAt = Date.now()
+    const page = await read()
+    const chatId = page.items[0]?.chatId
+    if (chatId !== undefined) {
+      await save(operation, (opened) =>
+        opened.messages.saveMessages(account, chatId, page.items, { via: "history", seenAt }),
+      )
+    }
+    return page
+  }
+
+  const { chats, history, historyAfter, historyBefore, topicHistory, comments, around, people } = messenger
   /**
    * A chat stored under an id the messenger no longer names it by (WhatsApp: a phone-form chat whose LID it now knows)
    * would take every write by that id, while what the messenger answers lands under the new one. So a stored id still
@@ -266,8 +420,7 @@ export const stored = (
       return saving
     }
   }
-  // A method not listed here saves nothing and passes through; a lane that should save adds its line.
-  const wrapped = throughWrapper(messenger, {
+  const saving = {
     ...(messenger.forumState
       ? {
           forumState: async (chatId: string) => {
@@ -378,17 +531,33 @@ export const stored = (
       : {}),
     ...(history
       ? {
-          history: async (reference, options) => {
-            const seenAt = Date.now()
-            const page = await history.call(messenger, reference, options)
-            const chatId = page.items[0]?.chatId
-            if (chatId !== undefined) {
-              await save("messages.list", (opened) =>
-                opened.messages.saveMessages(account, chatId, page.items, { via: "history", seenAt }),
-              )
-            }
-            return page
-          },
+          history: (reference, options) =>
+            savedPage("messages.list", () => history.call(messenger, reference, options)),
+        }
+      : {}),
+    ...(historyAfter
+      ? {
+          historyAfter: (reference, window) =>
+            savedPage("messages.after", () => historyAfter.call(messenger, reference, window)),
+        }
+      : {}),
+    ...(historyBefore
+      ? {
+          historyBefore: (reference, window) =>
+            savedPage("messages.before", () => historyBefore.call(messenger, reference, window)),
+        }
+      : {}),
+    ...(topicHistory
+      ? {
+          topicHistory: (reference, threadId, window) =>
+            savedPage("messages.topic", () => topicHistory.call(messenger, reference, threadId, window)),
+        }
+      : {}),
+    // Where the history is pushed, the adapter answers comments from this store.
+    ...(comments && !namesFromStore
+      ? {
+          comments: (channelId, postId, window) =>
+            savedPage("messages.comments", () => comments.call(messenger, channelId, postId, window)),
         }
       : {}),
     ...(around
@@ -512,6 +681,18 @@ export const stored = (
           },
         }
       : {}),
+    ...(messenger.sendScheduled
+      ? {
+          // The answer is the messages as sent, under the new ids; one still waiting would carry `scheduledFor`.
+          sendScheduled: async (chatId, ids) => {
+            const sent = await capability(messenger, "sendScheduled", "send a scheduled message now")(chatId, ids)
+            await save("messages.scheduled.send", async (opened) => {
+              for (const message of sent) await saveSent(opened, account, chatId, message, { via: "send" })
+            })
+            return sent
+          },
+        }
+      : {}),
     // Without this, a message deleted here would still be found by `search messages` and read `--offline`.
     ...(messenger.delete
       ? {
@@ -532,7 +713,9 @@ export const stored = (
       }
       return sent
     },
-  })
+  } satisfies MessengerAdapter
+  undefined as unknown as Exclude<SavedHere, keyof typeof saving> satisfies never
+  const wrapped = throughWrapper(messenger, saving)
   const chatOf = async (typed: string): Promise<string> => {
     const named = chatReferenceOf(typed, account.provider)
     if (!named) return typed

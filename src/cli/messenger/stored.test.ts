@@ -162,6 +162,82 @@ describe("what the writes leave in the store", () => {
   })
 })
 
+describe("what the other reads and a scheduled send leave in the store", () => {
+  const page = { items: [message("51", "the harbour at noon", "9")], hasMore: false }
+  const reads: [string, (adapter: MessengerAdapter) => Promise<unknown> | undefined][] = [
+    ["historyAfter", (adapter) => adapter.historyAfter?.("9", { limit: 5, after: { time: 0 } })],
+    ["historyBefore", (adapter) => adapter.historyBefore?.("9", { limit: 5, time: 1 })],
+    ["topicHistory", (adapter) => adapter.topicHistory?.("9", "3", { limit: 5 })],
+    ["comments", (adapter) => adapter.comments?.("7", "1", { limit: 5 })],
+  ]
+
+  it.each(reads)("%s is saved under the chat its messages name, and claims no stretch as held", async (name, read) => {
+    const { store, found } = await setUp()
+
+    expect(await read(await listening(store, [], { [name]: async () => page }))).toEqual(page)
+
+    expect(await found("harbour")).toEqual(["51"])
+    expect((await store.messages.message(account, "51", { chatId: "9" }))?.text).toBe("the harbour at noon")
+    expect(await store.sync.ranges(account, "9")).toEqual([])
+  })
+
+  it.each(reads)("%s does not bring back a message deleted while it was asking", async (name, read) => {
+    const { store, found } = await setUp()
+    await store.messages.saveMessages(account, "9", page.items, { via: "history" })
+    const wrapped = await listening(store, [], {
+      [name]: async () => {
+        await store.messages.markDeleted(account, ["51"], { chatId: "9" })
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        return page
+      },
+    })
+
+    await read(wrapped)
+
+    expect(await found("harbour")).toEqual([])
+  })
+
+  it.each(reads)("%s that carries less erases nothing the store holds", async (name, read) => {
+    const { store } = await setUp()
+    const full: Message = {
+      ...message("51", "the harbour at noon", "9"),
+      reactions: { counts: [{ reaction: "👍", count: 2 }], mine: null, total: 2 },
+      attachments: [{ kind: "photo", name: "harbour.jpg", providerRef: { fileId: "77" } }],
+      providerMetadata: { views: 10 },
+    }
+    await store.messages.saveMessages(account, "9", [full], { via: "history" })
+
+    await read(await listening(store, [], { [name]: async () => page }))
+
+    expect(await store.messages.message(account, "51", { chatId: "9" })).toMatchObject({
+      reactions: full.reactions,
+      attachments: full.attachments,
+      providerMetadata: full.providerMetadata,
+    })
+  })
+
+  it("comments a pushing messenger read from this store are not saved again", async () => {
+    const { store, found } = await setUp()
+    const wrapped = await listening(store, [], { comments: async () => page }, { namesFromStore: {} })
+
+    await wrapped.comments?.("7", "1", { limit: 5 })
+
+    expect(await found("harbour")).toEqual([])
+  })
+
+  it("scheduled messages sent now are saved under their new ids; one still waiting is not", async () => {
+    const { store, found } = await setUp()
+    const waiting = { ...message("61", "the harbour at dusk", "8"), scheduledFor: "2030-01-01T10:00:00.000Z" }
+    const wrapped = await listening(store, [], {
+      sendScheduled: async () => [message("60", "the harbour at dawn", "8"), waiting],
+    })
+
+    await wrapped.sendScheduled?.("8", ["3", "4"])
+
+    expect(await found("harbour")).toEqual(["60"])
+  })
+})
+
 describe("what a chat list leaves in the store", () => {
   const listing = async (
     pages: { items: string[]; hasMore: boolean },
