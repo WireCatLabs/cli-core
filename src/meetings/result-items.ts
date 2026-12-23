@@ -13,6 +13,7 @@ const run = v.strictObject({
   transcript_rows: count,
   summaries: count,
   warnings: v.array(v.strictObject({ external_id: text, message: text })),
+  failed: v.optional(count),
   timezone: v.optional(text),
 })
 const exported = v.union([

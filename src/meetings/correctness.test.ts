@@ -1,9 +1,11 @@
+import * as v from "valibot"
 import { expect, it } from "vitest"
 import { linkEvent } from "./events.js"
 import { callMeetingTool } from "./mcp/index.js"
 import type { SourceMeeting } from "./model.js"
-import { pull } from "./pull.js"
+import { type PullOptions, pull } from "./pull.js"
 import { meetingsList, meetingsSearch } from "./reads.js"
+import { MEETING_RESULT_ENTITIES } from "./result-items.js"
 import { fakeMeetingSource, memoryMeetingStore, sampleEvent, sampleMeeting } from "./testing/index.js"
 
 it("does not expose arbitrary store exception text through MCP", async () => {
@@ -120,6 +122,56 @@ it("a pull stopped by its budget keeps what it saved, oldest first, and the next
   expect(asked.at(-1)).toBe(new Date(60_000 - 30 * 86400000).toISOString())
 })
 
+it("a pull that starts after the cursor leaves it, so the next plain one still reads the gap", async () => {
+  const day = 86400000
+  const cursor = new Date(100 * day).toISOString()
+  const asked: string[] = []
+  const source = fakeMeetingSource({
+    async meetings(since) {
+      asked.push(since)
+      return []
+    },
+  })
+  const starts: PullOptions[] = [
+    { accountId: 1, since: new Date(120 * day).toISOString(), now: 140 * day },
+    { accountId: 1, rescan: true, now: 140 * day },
+  ]
+  for (const options of starts) {
+    const store = memoryMeetingStore()
+    await store.setCursor(1, cursor, 100 * day)
+    await pull(source, store, options)
+    expect(await store.cursor(1)).toBe(cursor)
+    await pull(source, store, { accountId: 1, now: 141 * day })
+    expect(asked.at(-1)).toBe(cursor)
+    expect(await store.cursor(1)).toBe(new Date(141 * day).toISOString())
+  }
+  const covered = memoryMeetingStore()
+  await covered.setCursor(1, cursor, 100 * day)
+  await pull(source, covered, { ...(starts[0] as PullOptions), lookbackMs: 20 * day })
+  expect(await covered.cursor(1)).toBe(new Date(140 * day).toISOString())
+})
+
+it("a first pull with a failure leaves a cursor the next one retries it from", async () => {
+  const store = memoryMeetingStore()
+  let broken = true
+  const base = fakeMeetingSource()
+  const source = fakeMeetingSource({
+    async meetings(since) {
+      return (await base.meetings(since)).filter(({ occurrence }) => occurrence.startedAt >= since)
+    },
+    async summary(id) {
+      if (broken) throw new Error("Unavailable example summary")
+      return base.summary(id)
+    },
+  })
+  const now = 90 * 86400000
+  const first = await pull(source, store, { accountId: 1, since: "1970-01-01T00:00:00.000Z", now })
+  expect(first.warnings).toHaveLength(1)
+  broken = false
+  expect(await pull(source, store, { accountId: 1, now })).toMatchObject({ meetings: 1, warnings: [] })
+  expect(await store.cursor(1)).toBe(new Date(now).toISOString())
+})
+
 it("a source's overlap widens every pull's look-back, and a bad one is refused", async () => {
   const store = memoryMeetingStore()
   await store.setCursor(1, "1970-01-01T00:00:10.000Z", 10_000)
@@ -174,4 +226,41 @@ it("keeps the stored participant count when the participants read fails", async 
   const report = await pull(source, store, { accountId: 1, since: "1970-01-01T00:00:00Z", now: 3000 })
   expect(report.warnings).toHaveLength(1)
   expect((await store.meetings())[0]?.participantsCount).toBe(2)
+})
+
+it("counts the meetings that failed apart from the notes, and saves the rest of a page with an unreadable record", async () => {
+  const store = memoryMeetingStore()
+  const [good] = await fakeMeetingSource().meetings("")
+  const other = (id: string): SourceMeeting => ({
+    ...(good as SourceMeeting),
+    occurrence: { ...(good as SourceMeeting).occurrence, id },
+  })
+  const source = fakeMeetingSource({
+    async meetings() {
+      return [good as SourceMeeting, { ...other("odd"), unreadable: "unknown shape: direction" }, other("part")]
+    },
+    async summary(id) {
+      if (id === "part") throw new Error("Unavailable example summary")
+      return null
+    },
+    async files(id) {
+      if (id === "part") throw new Error("Unavailable example files")
+      return null
+    },
+  })
+  const report = await pull(source, store, { accountId: 1, since: "1970-01-01T00:00:00Z", now: 5000 })
+  expect(report).toMatchObject({ meetings: 2, failed: 2 })
+  expect(report.warnings).toContainEqual({ externalId: "odd", message: "unknown shape: direction" })
+  expect((await store.meetings()).map(({ externalId }) => externalId).sort()).toEqual(["example-occurrence", "part"])
+  expect(await store.cursor(1)).toBe("1970-01-01T00:00:01.000Z")
+  const answered = {
+    meetings: 2,
+    participants: 0,
+    transcript_rows: 0,
+    summaries: 0,
+    warnings: [],
+    failed: report.failed,
+  }
+  expect(v.parse(MEETING_RESULT_ENTITIES.meeting_ingestion, answered)).toEqual(answered)
+  expect((await pull(fakeMeetingSource(), store, { accountId: 1, now: 6000 })).failed).toBeUndefined()
 })

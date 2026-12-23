@@ -33,6 +33,7 @@ export const importFiles = async (files: ImportFile[], store: MeetingStore, now 
       report.participants += participants.length
       report.transcriptRows += lines.length
     } catch (error) {
+      report.failed = (report.failed ?? 0) + 1
       report.warnings.push({
         externalId: file.meeting.externalId,
         message: error instanceof Error ? error.message : "Meeting import failed",
