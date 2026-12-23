@@ -5,7 +5,7 @@ import { withTimeLimit } from "../../http/time-limit.js"
 import type { SyncEvents } from "../../system-events/emit.js"
 import type { ServeNotice } from "./serve-notice.js"
 
-/** The provider's own catch-up lands first; this pass then finds most chats already current. */
+/** The provider's own catch-up lands first, so what it pushes is saved before this pass reads. */
 export const START_SYNC_DELAY_MS = 30_000
 export const START_SYNC_BUDGET_MS = 5 * 60_000
 /** A longer downtime is `messages sync --all`'s job, not a start's. */
@@ -28,16 +28,16 @@ export interface StartSync {
 }
 
 /**
- * `serve`'s one pass on start over the chats that moved while nothing listened. A provider's own
+ * `serve`'s one pass on start over the chats with messages no history read has covered. A provider's own
  * catch-up drops a gap it finds too long (Telegram's `differenceTooLong`, `channelDifferenceTooLong`
- * past 100 updates), so each chat whose newest message is newer than the newest one held is read back
- * to that one. A chat never held is read back to the newest message held anywhere, which is about when
- * the last serve stopped. Bounded by a window, a per-chat limit and a time budget; an empty store is
- * left to `messages sync --all`.
+ * past 100 updates), or starts past one: a `watch` moved its position, a save failed. The newest message
+ * held cannot show that, so each chat is read back to where a history read last held it without a gap, or
+ * through the window. Bounded by the window, a per-chat limit and a time budget; what a bound leaves is a gap
+ * between held stretches, which the next start goes on with. An empty store is left to `messages sync --all`.
  */
 export const startSync = ({
   chats,
-  newestHeld,
+  held,
   fetch,
   note,
   warn,
@@ -48,8 +48,8 @@ export const startSync = ({
   now = Date.now,
 }: {
   chats: (stop: AbortSignal) => Promise<Chat[]>
-  /** The newest message held from before this serve started, epoch milliseconds. */
-  newestHeld: (chatId: string) => Promise<number | undefined>
+  /** `any`: a message from before this serve started is held. `until`: `heldUntil` from the window's start. */
+  held: (chatId: string, floorMs: number) => Promise<{ any: boolean; until: number | undefined }>
   fetch: (chatId: string, sinceMs: number, stop: AbortSignal) => Promise<{ fetched: number }>
   note: (notice: ServeNotice) => void
   warn: (notice: ServeNotice) => void
@@ -70,25 +70,26 @@ export const startSync = ({
 
   const catchUp = async (stop: AbortSignal) => {
     const floor = now() - windowMs
-    const moved: { chat: Chat; lastAt: number; held: number | undefined }[] = []
+    const behind: { chat: Chat; lastAt: number; sinceMs: number }[] = []
+    let empty = true
     for (const chat of await chats(stop)) {
       const lastAt = Date.parse(chat.lastMessageAt ?? "")
       if (Number.isNaN(lastAt) || lastAt < floor) continue
-      moved.push({ chat, lastAt, held: await newestHeld(chat.id) })
+      const { any, until } = await held(chat.id, floor)
+      if (any) empty = false
+      if (until !== undefined && lastAt <= until) continue
+      // Just past the last covered message, so the page that reaches it is the last one asked for.
+      behind.push({ chat, lastAt, sinceMs: until === undefined ? floor : Math.max(until + 1, floor) })
     }
-    const anywhere = moved.reduce((top, { held }) => (held === undefined ? top : Math.max(top, held)), -Infinity)
-    if (!Number.isFinite(anywhere)) return
-    const behind = moved
-      .filter(({ lastAt, held }) => lastAt > (held ?? anywhere))
-      .sort((one, other) => other.lastAt - one.lastAt)
-    if (behind.length === 0) return
+    if (empty || behind.length === 0) return
+    behind.sort((one, other) => other.lastAt - one.lastAt)
     const summary: StartSyncSummary = { chats: 0, fetched: 0, failed: 0, stopped: false }
     done = summary
     await events?.started()
-    for (const { chat, held } of behind) {
+    for (const { chat, sinceMs } of behind) {
       if (stop.aborted) break
       try {
-        summary.fetched += (await fetch(chat.id, Math.max(held ?? anywhere, floor), stop)).fetched
+        summary.fetched += (await fetch(chat.id, sinceMs, stop)).fetched
         summary.chats += 1
       } catch (error) {
         if (stop.aborted) break
@@ -98,7 +99,7 @@ export const startSync = ({
           code: "start_sync_chat_failed",
           chatId: chat.id,
           errorCode,
-          text: `what ${chat.id} received while serve was down was not fetched: ${errorCode}`,
+          text: `what ${chat.id} received since it was last read was not fetched: ${errorCode}`,
         })
       }
     }
@@ -107,7 +108,7 @@ export const startSync = ({
     note({
       code: "start_sync",
       text:
-        `caught up ${summary.fetched} message(s) in ${summary.chats} chat(s) that moved while serve was down` +
+        `caught up ${summary.fetched} message(s) in ${summary.chats} chat(s) with messages since they were last read` +
         (summary.stopped ? ` — stopped at the time limit, ${behind.length - summary.chats - summary.failed} left` : ""),
     })
   }

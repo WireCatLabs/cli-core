@@ -641,6 +641,31 @@ const heldToNewest =
     return !Number.isNaN(startedAt) && startedAt < options.sinceMs
   }
 
+/**
+ * Until when, in epoch milliseconds, a chat is held with nothing missing since `floorMs`; undefined when no stretch
+ * shows that. Read off the held stretches, which only a history read marks: a message saved live says nothing of the
+ * ones before it, since a failed save, a `watch` or a too long gap may have lost them.
+ */
+export const heldUntil = async (
+  store: MessageStore,
+  account: AccountKey,
+  chatId: Id,
+  floorMs: number,
+  fetching: Fetching = FETCHING,
+): Promise<number | undefined> => {
+  const ranges = await store.sync.ranges(account, chatId)
+  if (ranges.length === 0) return undefined
+  const at = new Date(floorMs).toISOString()
+  const [before] = await store.messages.messagesWindow(account, chatId, { at, before: 1, after: 0 })
+  const start = before
+    ? keyOf(fetching)(before)
+    : Number((await store.sync.syncState(account, historyStartKey(chatId)))?.value)
+  const range = ranges.find(({ from, to }) => from <= start && start <= to)
+  if (!range) return undefined
+  const until = Date.parse(await timeOfKey(store, account, chatId, range.to, fetching.orderBy === "time", ""))
+  return Number.isNaN(until) ? undefined : until
+}
+
 const threadsKey = (chatId: Id): string => `threads:${chatId}`
 
 const refreshes = (connection: MessengerAdapter): connection is MessengerAdapter & ThreadRefresh =>
