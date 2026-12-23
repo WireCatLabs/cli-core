@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { captureStreams, memoryKeyring } from "@wirecat/cli-base"
-import { beforeEach, describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { Message } from "../../domain/models.js"
 import { openStore } from "../../store/index.js"
 import { run } from "../program.js"
@@ -283,6 +283,40 @@ describe("bot watch", () => {
       expect(update?.handledAt).not.toBeNull()
     } finally {
       await store.close()
+    }
+  }, 10_000)
+
+  it("**holds the cursor while the store cannot record an update**, prints it once, and records it after", async () => {
+    const page: BotUpdatesPage = {
+      events: [{ event: "started", chatId: "-100", person: null, update: { id: "u-11", kind: "bot_started" } }],
+      cursor: "c-11",
+    }
+    pages = [page, page, page]
+    // A folder where the store's file should be: it cannot be opened until the third poll.
+    vi.stubEnv("MESSAGING_STORE", root)
+    const failing = adapter()
+    const watched = await call(
+      ["sales", "bot", "watch", "--events", "--jsonl"],
+      botWith({
+        connect: async () => ({
+          ...failing,
+          updates: async (cursor, options) => {
+            if (polled.length === 2) vi.stubEnv("MESSAGING_STORE", undefined)
+            return (failing.updates as NonNullable<BotAdapter["updates"]>)(cursor, options)
+          },
+        }),
+      }),
+    ).finally(() => vi.stubEnv("MESSAGING_STORE", undefined))
+
+    expect(polled).toEqual([undefined, undefined, undefined, "c-11"])
+    expect(watched.stdout).toHaveLength(1)
+    const opened = await openStore()
+    try {
+      const [update] = opened.botUpdates.recent({ provider: "chat-bot", account: "bot1" })
+      expect(update).toMatchObject({ externalId: "u-11", error: null })
+      expect(update?.handledAt).not.toBeNull()
+    } finally {
+      await opened.close()
     }
   }, 10_000)
 

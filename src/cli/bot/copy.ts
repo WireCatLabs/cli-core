@@ -82,14 +82,18 @@ export const botCopy = (provider: Provider) => {
     },
 
     /**
-     * Records each event that names its update, and answers which of them were handled before. A
-     * store that fails answers none, so the batch is kept and printed as if new.
+     * Records each event that names its update, and answers which of them were handled before;
+     * `undefined` when they could not be recorded, so the batch must not be acknowledged.
      */
-    received: async (botId: string, events: readonly BotEvent[], warn: (message: string) => void) => {
+    received: async (
+      botId: string,
+      events: readonly BotEvent[],
+      warn: (message: string) => void,
+    ): Promise<Set<string> | undefined> => {
       const updates = events.flatMap((event) => (event.update ? [{ ...event.update, event }] : []))
       let handled = new Set<string>()
       if (updates.length === 0) return handled
-      await quietly(async (store) => {
+      const recorded = await quietly(async (store) => {
         for (const { id, kind, event } of updates) {
           store.botUpdates.save(accountOf(botId), { externalId: id, kind, payload: event })
         }
@@ -98,7 +102,7 @@ export const botCopy = (provider: Provider) => {
           updates.map(({ id }) => id),
         )
       }, warn)
-      return handled
+      return recorded ? handled : undefined
     },
 
     /** Marks the updates of these events handled, or failed with `error`. */
