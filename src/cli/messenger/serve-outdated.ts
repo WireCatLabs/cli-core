@@ -36,6 +36,12 @@ const installedVersion = (root: string): string | undefined => {
   }
 }
 
+/** The version installed over the running package, when it is a newer one. */
+export const newerInstalled = (running: string, packageRoot: string | undefined): string | undefined => {
+  const installed = packageRoot === undefined ? undefined : installedVersion(packageRoot)
+  return installed !== undefined && newer(installed, running) ? installed : undefined
+}
+
 const newer = (one: string, other: string): boolean => {
   const parts = (version: string) => version.split(/[.+-]/, 3).map(Number)
   const [a, b] = [parts(one), parts(other)]
@@ -54,16 +60,22 @@ export const outdatedReason = async ({
   storePath,
   packageRoot,
   speaks = SPEAKS,
+  restarts = true,
 }: {
   command: string
   running: string
   storePath: string
   packageRoot?: string | undefined
   speaks?: number
+  /** False when nothing starts this serve again: the reason then says so instead of promising it. */
+  restarts?: boolean
 }): Promise<string | undefined> => {
-  const installed = packageRoot === undefined ? undefined : installedVersion(packageRoot)
-  if (installed !== undefined && newer(installed, running))
-    return `${command} ${installed} is installed and this serve runs ${running}: stopping so it starts again on ${installed}`
+  const installed = newerInstalled(running, packageRoot)
+  if (installed !== undefined)
+    return (
+      `${command} ${installed} is installed and this serve runs ${running}: stopping` +
+      (restarts ? ` so it starts again on ${installed}` : ` — start it again to run ${installed}`)
+    )
   if (!existsSync(storePath)) return undefined
   let schema: ReturnType<typeof fileSchemaOf>
   try {

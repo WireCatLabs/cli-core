@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { captureStreams } from "@wirecat/cli-base"
+import { CliError, captureStreams } from "@wirecat/cli-base"
 import { logRecordSchema } from "@wirecat/cli-base/standards"
 import { expectRegisteredEvents } from "@wirecat/cli-base/testing"
 import * as v from "valibot"
@@ -16,7 +16,7 @@ import { SendJournal, sendsPathFor } from "../../sends/journal.js"
 import { SPEAKS } from "../../store/compatibility.js"
 import { openSqlite, openStore } from "../../store/store.js"
 
-import { run } from "../program.js"
+import { type RunOptions, run } from "../program.js"
 import { settingsFor } from "../settings.js"
 import { rememberAccount } from "./accounts.js"
 import type { ConnectOptions, Messenger } from "./context.js"
@@ -55,6 +55,7 @@ const call = async (
   asked: ConnectOptions[] = [],
   signal?: AbortSignal,
   outdated?: { everyMs?: number; packageRoot?: string },
+  options: Partial<RunOptions> = {},
 ) => {
   const connect = async (_: unknown, __: unknown, options?: ConnectOptions) => {
     asked.push(options ?? {})
@@ -87,6 +88,7 @@ const call = async (
       env,
       ...(signal ? { signal } : {}),
       ...(outdated ? { outdated } : {}),
+      ...options,
     },
   )
   const answer = streams.stdout[0] ? JSON.parse(streams.stdout[0]).item : undefined
@@ -212,6 +214,8 @@ describe("serve with reply rules", () => {
     own: Partial<Messenger> = {},
     whileListening = () => {},
     profile: string[] = [],
+    resolve = async (id: string): Promise<unknown> => ({ id, title: "Test", kind: "dialog" }),
+    more: string[] = [],
   ) => {
     rememberAccount(app, "default", "500", env)
     const sent: { chatId: string; text: string }[] = []
@@ -220,7 +224,7 @@ describe("serve with reply rules", () => {
       ({
         self: () => "500",
         close: async () => {},
-        resolve: async (id: string) => ({ id, title: "Test", kind: "dialog" }),
+        resolve,
         send: async (chatId: string, text: string, options: { sendId: string }) => {
           if (chatId !== "77") throw new Error("a rule wrote to someone who is not a test account")
           sent.push({ chatId, text })
@@ -231,6 +235,8 @@ describe("serve with reply rules", () => {
           whileListening()
           onEvent({ event: "message", message: { ...hit, id: "1", chatId: "9", senderId: "9", timestamp: now } })
           onEvent({ event: "message", message: { ...hit, id: "2", chatId: "77", senderId: "77", timestamp: now } })
+          for (const id of more)
+            onEvent({ event: "message", message: { ...hit, id, chatId: "77", senderId: "77", timestamp: now } })
           await new Promise((resolve) => stop.addEventListener("abort", resolve, { once: true }))
         },
       }) as unknown as MessengerAdapter
@@ -256,7 +262,7 @@ describe("serve with reply rules", () => {
         // Both pushed messages went through the reply and task rules: whatever was going to be sent, was.
         handled: () => {
           handled += 1
-          if (handled === 2) stop.abort()
+          if (handled === 2 + more.length) stop.abort()
         },
       },
     )
@@ -278,6 +284,23 @@ describe("serve with reply rules", () => {
       .entries()
       .filter((one) => one.outcome === "sent")
     expect(entry).toMatchObject({ chatId: "77", origin: "rule:away" })
+  })
+
+  it("**asks for a chat again after a lookup that failed**, and answers the next message there", async () => {
+    const { root, env } = setup()
+    const withConfig = { ...env, CHAT_CONFIG_DIR: join(root, "config") }
+    rulesFor(withConfig, { "replies.send": "allow" })
+    const asked: string[] = []
+    const resolve = async (id: string) => {
+      asked.push(id)
+      if (asked.length === 1) throw new CliError("network_error", "the connection dropped")
+      return { id, title: "Test", kind: "dialog" }
+    }
+
+    const { sent, stderr } = await serving(withConfig, {}, undefined, [], resolve, ["3", "4"])
+
+    expect(sent.length).toBeGreaterThan(0)
+    expect(stderr.join("\n")).toContain(`"code":"reply_rule_failed","error_code":"network_error"`)
   })
 
   it("**runs no rule where the messenger sends no automatic replies**, even with replies.send allow", async () => {
@@ -626,6 +649,58 @@ describe("serve on an outdated build (BUG-643)", () => {
     expect(code).toBe(3)
     expect(answer).toBeUndefined()
     expect(stderr.join("\n")).toContain(`speaks ${SPEAKS} and can no longer write it`)
+  })
+
+  const installedOver = async (more: NodeJS.ProcessEnv, options: Partial<RunOptions> = {}) => {
+    const { root, env } = setup()
+    const packageRoot = join(root, "package")
+    mkdirSync(packageRoot)
+    writeFileSync(join(packageRoot, "package.json"), JSON.stringify({ version: "1.0.0" }))
+    setTimeout(() => writeFileSync(join(packageRoot, "package.json"), JSON.stringify({ version: "1.1.0" })), 30)
+    const started: { argv: string[]; env: NodeJS.ProcessEnv; log: string; locked: boolean }[] = []
+    const system = {
+      spawn: (argv: string[], given: NodeJS.ProcessEnv, log: string) => {
+        started.push({ argv, env: given, log, locked: existsSync(lockOf(root)) })
+        return 4242
+      },
+    }
+    const ran = await call(
+      ["serve"],
+      { ...env, ...more },
+      [],
+      AbortSignal.timeout(5000),
+      { everyMs: 20, packageRoot },
+      {
+        system,
+        ...options,
+      },
+    )
+    return { root, started, ...ran }
+  }
+
+  it("**starts the new version itself when `server start` put it in the background**, with its lock given up", async () => {
+    const { root, started, code, stderr } = await installedOver({ CHAT_SERVER: "default" })
+
+    expect(code).toBe(3)
+    expect(stderr.join("\n")).toContain("so it starts again on 1.1.0")
+    expect(started).toEqual([
+      {
+        argv: ["serve"],
+        env: expect.objectContaining({ CHAT_SERVER: "default", CHAT_PROFILE: "default" }),
+        log: join(root, "state", "serve", "default.log"),
+        locked: false,
+      },
+    ])
+  })
+
+  it("leaves the restart to the unit that runs it, and promises none at a terminal", async () => {
+    const unit = await installedOver({})
+    expect(unit.started).toEqual([])
+    expect(unit.stderr.join("\n")).toContain("so it starts again on 1.1.0")
+
+    const byHand = await installedOver({}, { tty: true })
+    expect(byHand.started).toEqual([])
+    expect(byHand.stderr.join("\n")).toContain("start it again to run 1.1.0")
   })
 
   it("exits 3 once a newer version is installed over the package it runs from", async () => {

@@ -331,7 +331,17 @@ export const relayCommand = (path: string, request: RelayRequest, options: Relay
             { retryable: false },
           )
         : new CliError("provider_unavailable", `${holder} stopped before the command finished`, { retryable: true })
-    const aborted = () => finish(listens ? { code: 0 } : { error: signal.reason })
+    const aborted = () => {
+      if (listens) return finish({ code: 0 })
+      if (!writes || !connected) return finish({ error: signal.reason })
+      finish({
+        error: new CliError(
+          "outcome_unknown",
+          `stopped while ${holder} ran the command; it may have run — check before repeating it`,
+          { retryable: false },
+        ),
+      })
+    }
     if (signal.aborted) return aborted()
     signal.addEventListener("abort", aborted, { once: true })
     stdout.on("error", brokenPipe)

@@ -2,8 +2,9 @@ import { CliError } from "@wirecat/cli-base"
 import { annotate } from "@wirecat/cli-base/commands"
 import { Command } from "commander"
 import { holdLock, lockPath, markCurrent, releaseLock, takeLock } from "../../background/lock.js"
+import { type ServerSystem, thisMachine } from "../../background/system.js"
 import { parseDuration } from "../../domain/duration.js"
-import type { Chat, ChatKind, Message, MessageEvent } from "../../domain/models.js"
+import type { Chat, Message, MessageEvent } from "../../domain/models.js"
 import { failureKey } from "../../errors/failures.js"
 import { capability, type MessengerAdapter } from "../../ports/messenger.js"
 import { senderFacts } from "../../replies/dry-run.js"
@@ -18,11 +19,12 @@ import { FETCHING, heldUntil } from "../../services/archive.js"
 import { onlineDeps } from "../../services/deps.js"
 import { servicesFor } from "../../services/index.js"
 import { patiently } from "../../services/patience.js"
+import { remembered } from "../../services/remembered.js"
 import { applyTaskRulesOnArrival, openRequestTask } from "../../services/task-rules.js"
 import { storePath } from "../../store/path.js"
 import { sharedConfigPath } from "../../store/shared-config.js"
 import { emitQuietly, failureData, isExpiredSignIn, syncEvents } from "../../system-events/emit.js"
-import { environmentOf } from "../context.js"
+import { type BaseEnvironment, environmentOf } from "../context.js"
 import { REMOTE_WRITE, writesOnlyUnderOwnKey } from "../effects.js"
 import { itemOf, renderAnswer } from "../envelope.js"
 import type { Settings } from "../settings.js"
@@ -34,7 +36,7 @@ import { compactSchedule } from "./serve-compact.js"
 import { isLockedKeyring, keyringOutOfReach, keyringWait } from "./serve-keyring.js"
 import { memberFetches } from "./serve-members.js"
 import { noticeFor, recordDiagnostics, type ServeNotice } from "./serve-notice.js"
-import { outdatedReason, ownPackageRoot, watchOutdated } from "./serve-outdated.js"
+import { newerInstalled, outdatedReason, ownPackageRoot, watchOutdated } from "./serve-outdated.js"
 import { serveRelay } from "./serve-relay.js"
 import { stemFills } from "./serve-stems.js"
 import { listenUntilStopped } from "./watch-command.js"
@@ -180,8 +182,8 @@ export const serveCommand = (messenger: Messenger): Command => {
           ),
         fetch: (chatId, sinceMs, stop) =>
           context.withStore(
-            (store, account) =>
-              servicesFor({
+            async (store, account) => {
+              const read = await servicesFor({
                 ...onlineDeps(messenger, connection as MessengerAdapter, context.guard, {
                   profile: context.profile,
                   env: context.env,
@@ -197,7 +199,12 @@ export const serveCommand = (messenger: Messenger): Command => {
                 note: context.renderer.note,
                 stop,
                 onPage: () => {},
-              }),
+              })
+              return {
+                fetched: read.fetched,
+                cut: !(read.complete || read.reachedSince || read.stopped || read.limited),
+              }
+            },
             { name: "serve catch-up" },
           ),
         note,
@@ -238,6 +245,10 @@ export const serveCommand = (messenger: Messenger): Command => {
       ...(compactHook?.idle === undefined ? {} : { idle: compactHook.idle }),
     })
     const packageRoot = outdatedHook?.packageRoot ?? ownPackageRoot(version)
+    const { argv, system, tty } = environmentOf<BaseEnvironment & { system?: ServerSystem }>(this)
+    // `server start` with no unit marks what it starts; a unit's restart is systemd's.
+    const inBackground = context.env[`${messenger.app.envPrefix}_SERVER`] === context.profile
+    const atTerminal = tty ?? process.stdout.isTTY === true
     const watch = watchOutdated({
       check: async () =>
         compacting.running()
@@ -247,6 +258,7 @@ export const serveCommand = (messenger: Messenger): Command => {
               running: version,
               storePath: storePath(context.env),
               packageRoot,
+              restarts: inBackground || !atTerminal,
             }),
       onOutdated: (reason) => {
         outdated = reason
@@ -382,7 +394,15 @@ export const serveCommand = (messenger: Messenger): Command => {
       releaseLock(path)
     }
     // Not 0: the unit restarts only a serve that failed, and the restart is what loads the installed build.
-    if (outdated !== undefined) throw new CliError("configuration_error", outdated, { reason: "serve.outdated" })
+    if (outdated !== undefined) {
+      if (inBackground && !stopAsked && newerInstalled(version, packageRoot))
+        (system ?? thisMachine(context.env.HOME)).spawn(
+          [...(argv ?? ["serve"])],
+          context.env,
+          path.replace(/\.lock$/, ".log"),
+        )
+      throw new CliError("configuration_error", outdated, { reason: "serve.outdated" })
+    }
     // `kept` and the reply counts are keyed by event names and rule ids, never camelCased.
     renderAnswer(
       this,
@@ -426,7 +446,10 @@ const replying = (context: MessengerContext, messenger: Messenger, since: number
   const sent: Record<string, number> = {}
   const skipped: Record<string, number> = {}
   const tasks: Record<string, number> = {}
-  const chats = new Map<string, Promise<{ id: string; kind: ChatKind }>>()
+  const chatOf = remembered(async (chat: string) => {
+    const { id, kind, title } = await (connection as MessengerAdapter).resolve(chat)
+    return { id, kind, title }
+  })
   const owner = recalledAccount(app, provider, profile, env)?.account ?? null
   // A file that does not read is said on each message instead; it must not stop serve.
   try {
@@ -451,14 +474,7 @@ const replying = (context: MessengerContext, messenger: Messenger, since: number
         owner: { id: owner },
         since,
         allowed: () => levelFor(settings.permissions ?? {}, "replies.send").level === "allow",
-        chatOf: (chat) => {
-          if (!chats.has(chat))
-            chats.set(
-              chat,
-              open.resolve(chat).then(({ id, kind, title }) => ({ id, kind, title })),
-            )
-          return chats.get(chat) as Promise<{ id: string; kind: ChatKind }>
-        },
+        chatOf,
         senderOf: (person) =>
           context.withStore(
             async (store, account) => {
