@@ -32,6 +32,7 @@ AccountMessageFilter · interface · }
 AccountRemoval · interface · export interface AccountRemoval {
 AccountRemoval · interface · signOut(profile: string, context: AccountRemovalContext): Promise<SignedOut>;
 AccountRemoval · interface · account?(profile: string, context: AccountRemovalContext): AccountKey | undefined;
+AccountRemoval · interface · otherAccounts?(account: AccountKey, context: AccountRemovalContext): AccountKey[];
 AccountRemoval · interface · secrets?(profile: string, context: AccountRemovalContext): AccountSecrets[];
 AccountRemoval · interface · signIn?(profile: string, context: AccountRemovalContext): {
 AccountRemoval · interface · secrets?: AccountSecrets[];
@@ -909,6 +910,7 @@ CrmStage · interface · externalId: string;
 CrmStage · interface · name: string;
 CrmStage · interface · position: number;
 CrmStage · interface · outcome: StageOutcome;
+CrmStage · interface · archived?: boolean;
 CrmStage · interface · }
 CrmStageEntry · interface · export interface CrmStageEntry {
 CrmStageEntry · interface · externalId: string;
