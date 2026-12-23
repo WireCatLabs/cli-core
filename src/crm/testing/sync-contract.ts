@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { runBudget } from "../../background/budget.js"
+import type { CrmActivity, CrmKind } from "../../domain/crm.js"
 import type { ContractCase } from "../../meetings/index.js"
 import type { MessageStore } from "../../store/store.js"
 import type { AccountKey } from "../../store/types.js"
@@ -33,6 +34,26 @@ export const CRM_TRAIT_COMBINATIONS: readonly Pick<CrmSourceTraits, "removedInCh
 ]
 
 const DAY = 86_400_000
+
+const exampleActivity = (externalId: string, on: CrmActivity["on"][number], updatedAt: number): CrmActivity => ({
+  externalId,
+  kind: "call",
+  subject: "Example call",
+  body: null,
+  dueAt: null,
+  done: false,
+  assignee: null,
+  createdAt: updatedAt,
+  updatedAt,
+  on: [on],
+})
+
+const putExample = (source: FakeCrmSource, kind: CrmKind, id: string) => {
+  if (kind === "deal") source.put(kind, exampleDeal(id))
+  else if (kind === "lead") source.put(kind, exampleLead(id))
+  else if (kind === "person") source.put(kind, examplePerson(id))
+  else source.put(kind, exampleOrganization(id))
+}
 
 interface Context extends CrmSyncFixture {
   source: FakeCrmSource
@@ -333,6 +354,56 @@ export const crmSyncContract = (make: () => CrmSyncFixture | Promise<CrmSyncFixt
           ],
         },
       ),
+      ...(["deal", "lead", "person", "organization"] as const).map((kind) => {
+        const activities: CrmActivity[] = []
+        return test(
+          `an activity on a ${kind} whose list failed is kept once the list is read again`,
+          async ({ source, sync, store, account, activitiesOn }) => {
+            if (!activitiesOn) return
+            await activitiesOn()
+            activities.length = 0
+            const kept = async () =>
+              (await store.crm.activities(account, { limit: 10, offset: 0 })).items.map(({ externalId }) => externalId)
+            await sync()
+            putExample(source, kind, "late")
+            activities.push(exampleActivity("a1", { kind, externalId: "late" }, now - DAY))
+            const { changes } = source
+            source.changes = ((asked, ...rest) =>
+              asked === kind
+                ? Promise.reject(new Error("503"))
+                : changes.call(source, asked, ...rest)) as typeof changes
+            // Two failed runs in a row: the second must not forget where the first one stood.
+            for (const later of [1, 2]) {
+              const run = await sync({ now: now + later * DAY })
+              assert.ok(run.synced.find((one) => one.kind === kind)?.error, "the list failed")
+            }
+            assert.deepEqual(await kept(), [])
+            source.changes = changes
+            assert.equal((await sync({ now: now + 3 * DAY })).state, "complete")
+            assert.deepEqual(await kept(), ["a1"])
+            assert.equal((await sync({ now: now + 4 * DAY })).activities?.saved, 0, "and then only what is new is read")
+          },
+          { activities },
+        )
+      }),
+      (() => {
+        const activities: CrmActivity[] = []
+        return test(
+          "--rescan reads the activities again from the start",
+          async ({ source, sync, store, account, activitiesOn }) => {
+            if (!activitiesOn) return
+            await activitiesOn()
+            activities.length = 0
+            activities.push(exampleActivity("a1", { kind: "deal", externalId: "d1" }, now - DAY))
+            await sync()
+            source.put("deal", exampleDeal("d1"))
+            assert.equal((await sync()).activities?.saved, 0)
+            assert.equal((await sync({ rescan: true })).activities?.saved, 1)
+            assert.equal((await store.crm.activities(account, { limit: 10, offset: 0 })).items.length, 1)
+          },
+          { activities },
+        )
+      })(),
       test("a cancelled run stops and keeps what it saved", async ({ source, sync, deals }) => {
         seeded(source, 4)
         const controller = new AbortController()
