@@ -89,6 +89,11 @@ export interface AccountRemoval {
   stateFiles?(profile: string, context: AccountRemovalContext): string[]
   /** Files and folders holding this account's data outside the store: removed only with `--delete-data`. */
   dataFiles?(profile: string, context: AccountRemovalContext): string[]
+  /**
+   * Databases beside the store that the tool's accounts share: `forget` deletes this account's rows, and nothing else in
+   * the file. Only files that exist. Run only with `--delete-data`, and named under `kept` without it.
+   */
+  sharedData?(account: AccountKey, context: AccountRemovalContext): { path: string; forget(): Promise<void> }[]
   /** Removes the profile from a config file the tool keeps itself. Unset: cli-core's config file, as `settingsFor` reads it. */
   forgetConfig?(profile: string, context: AccountRemovalContext): string[]
   /** What holds this profile now, beyond a serve cli-core sees itself: "a sync", or `undefined`. */
@@ -435,6 +440,19 @@ const accountRemoveCommandDefinition = (
         kept.push({ kind: "file", target: journal, reason: "the record of what was sent for this account" })
       const accountName = account ? `${account.provider}:${account.account}` : undefined
       const mapping = `profile ${storeKeyOf(app)}:${profile}`
+      const shared = (account ? (removal.sharedData?.(account, hooks) ?? []) : []).map(({ path, forget }) => ({
+        entry: { kind: "store" as const, target: `${accountName} in ${path}` },
+        owners: movedFolders && inOwnerFolder(path, ownerHome),
+        forget,
+      }))
+      const forgotten = data === "deleted" ? shared.filter((one) => !one.owners) : []
+      for (const one of shared)
+        if (forgotten.includes(one)) removed.push(one.entry)
+        else
+          kept.push({
+            ...one.entry,
+            reason: one.owners ? ownersReason : "--keep-data keeps what the tool recorded for it",
+          })
       if (data === "deleted") {
         for (const file of dataFiles.filter(present)) removed.push({ kind: "file", target: file })
         if (accountName && storeHere && ownersStore)
@@ -535,6 +553,7 @@ const accountRemoveCommandDefinition = (
             await store.close()
           }
         }
+        for (const { forget } of forgotten) await forget()
         if (unit) await removeUnit(app, system, unit, env)
         if (schedules.length > 0) await removeSchedules(app, system, state, schedules, env)
         for (const entry of removed)

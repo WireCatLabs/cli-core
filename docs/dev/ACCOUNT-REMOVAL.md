@@ -41,7 +41,7 @@ In this order, and stopping at the first failure:
    profiles are never touched.
 6. **With `--delete-data`**: purges the account from the shared store (`store.accounts.purge`, which keeps people
    another account also saw) and forgets which account the profile was (`store.accounts.forgetProfile`), then deletes
-   the tool's `dataFiles`. **With `--keep-data`** the store is not touched: the account's messages stay, and search
+   the account's rows in the tool's `sharedData`, and its `dataFiles`. **With `--keep-data`** the store is not touched: the account's messages stay, and search
    still finds them; the answer lists them under `kept`.
 
    People the account alone brought go with it. An identity the owner or an agent linked stays while its person
@@ -118,11 +118,12 @@ at the provider ([WC-SECR-24](https://github.com/WireCatLabs/cli-base/blob/main/
 | `signIn(profile, context)` | no | Where the sign-in itself lives, as `{ secrets?, files? }` in the shapes of `secrets` and `stateFiles`, for `account rename` to move it. Unset: the tool has no `account rename`. A tool whose sign-in is cli-core's `token:<profile>`, or already among `secrets` or `stateFiles`, answers `{}`. |
 | `stateFiles(profile, context)` | no | The tool's own per-profile files and folders that hold no messages: cursors, device ids, a recipient list. Always removed. |
 | `dataFiles(profile, context)` | no | Per-profile files and folders that hold the account's data outside the store: downloads, an archive. Removed only with `--delete-data`. |
+| `sharedData(account, context)` | no | Databases beside the store that several accounts of the tool share, as `{ path, forget }`: `forget` deletes this account's rows. `dataFiles` would delete the other accounts' too. Name only files that exist. Run only with `--delete-data`; with `--keep-data` they are listed under `kept`. |
 | `forgetConfig(profile, context)` | no | For a tool that keeps its own config file: removes the profile there and answers what it removed. Unset: cli-core removes `personal.profiles.<profile>` and `profiles.<profile>` from the file `settingsFor` reads, keeping `profiles.<profile>` while a bot section uses it. |
 | `busy(profile, context)` | no | What holds this profile now beyond a serve, such as a sync, in words for the refusal. |
 | `ownFolders(context)` | no | Folders the tool keeps outside the ones its cli-core identity names, where its hooks' paths may also lie: zoom's `~/.config/zm` and `~/.local/share/zm`. Each must be absolute and inside the home folder. |
 
-Every path must lie inside the tool's config, state or cache folder (`resolvePaths`), or a folder `ownFolders` names. Media the owner moved to a folder
+Every path but those of `sharedData` must lie inside the tool's config, state or cache folder (`resolvePaths`), or a folder `ownFolders` names. Media the owner moved to a folder
 of their own is not the tool's to delete.
 
 ## Renaming a profile

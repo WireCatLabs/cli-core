@@ -226,6 +226,37 @@ describe("account remove", () => {
     expect(await storeState(given.env)).toEqual({ accounts: ["500", "600"], profiles: ["personal", "work"] })
   })
 
+  it("**deletes only this account's rows in a file the accounts share**, and names it either way", async () => {
+    const given = await setup()
+    const path = join(given.root, "found.json")
+    writeFileSync(path, JSON.stringify({ 500: ["a"], 600: ["b"] }))
+    const removal: AccountRemoval = {
+      ...removalOf(given),
+      sharedData: ({ account }) => [
+        {
+          path,
+          forget: async () => {
+            const { [account]: _, ...others } = JSON.parse(readFileSync(path, "utf8"))
+            writeFileSync(path, JSON.stringify(others))
+          },
+        },
+      ],
+    }
+    const remove = (...flags: string[]) => call(["personal", "--json", "account", "remove", ...flags], given, removal)
+    const entry = { kind: "store", target: `telegram:500 in ${path}` }
+
+    const dry = await remove("--delete-data", "--dry-run")
+    expect(dry.item.removed).toContainEqual(entry)
+    const keeping = await remove("--keep-data", "--dry-run")
+    expect(keeping.item.kept).toContainEqual(expect.objectContaining(entry))
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ 500: ["a"], 600: ["b"] })
+
+    const deleted = await remove("--delete-data", "--yes")
+    expect(deleted.code).toBe(0)
+    expect(deleted.item.removed).toContainEqual(entry)
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ 600: ["b"] })
+  })
+
   it("with --delete-data purges the account from the store and deletes its files, and the other profile stays", async () => {
     const given = await setup()
     const result = await call(
