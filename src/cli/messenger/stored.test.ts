@@ -569,6 +569,92 @@ describe("people's reactions `watch` hears and a pushed batch carries", () => {
   })
 })
 
+describe("the owner's own reaction in the store", () => {
+  const reactionsOf = async (store: MessageStore) =>
+    (await store.messages.message(account, "1", { chatId: "7" }))?.reactions
+  const reacting = (store: MessageStore, saving: Partial<Saving> = {}, react = async () => {}) =>
+    stored({ self: () => "500", react } as unknown as MessengerAdapter, {
+      account,
+      store: async () => store,
+      warn: () => {},
+      events: () => {},
+      ...saving,
+    })
+
+  it("moves only the owner's part of the totals a messenger gave, and takes it back", async () => {
+    const { store } = await setUp()
+    const others = { counts: [{ reaction: "👍", count: 2 }], mine: null, total: 2 }
+    await store.messages.saveReactions(account, "7", "1", others)
+    const wrapped = reacting(store)
+
+    await wrapped.react?.("7", "1", "👍")
+    expect(await reactionsOf(store)).toEqual({ counts: [{ reaction: "👍", count: 3 }], mine: "👍", total: 3 })
+    await wrapped.react?.("7", "1", "❤️")
+    expect(await reactionsOf(store)).toEqual({
+      counts: [
+        { reaction: "👍", count: 2 },
+        { reaction: "❤️", count: 1 },
+      ],
+      mine: "❤️",
+      total: 3,
+    })
+    await wrapped.react?.("7", "1", null)
+    expect(await reactionsOf(store)).toEqual(others)
+
+    const later = { counts: [{ reaction: "👍", count: 5 }], mine: null, total: 5 }
+    await store.messages.saveReactions(account, "7", "1", later)
+    expect(await reactionsOf(store)).toEqual(later)
+  })
+
+  it("is one person's among the others' where the messenger sends each, once when it is echoed", async () => {
+    const { store } = await setUp()
+    const olga = { person: { id: "9", name: "Olga", username: null }, own: false, reaction: "👍" }
+    await store.messages.saveReaction(account, "7", "1", { ...olga, reactedAt: "2026-09-26T10:05:00.000Z" })
+    await reacting(store, { namesFromStore: {} }).react?.("7", "1", "👍")
+    const both = { counts: [{ reaction: "👍", count: 2 }], mine: "👍", total: 2 }
+    expect(await reactionsOf(store)).toEqual(both)
+    await store.messages.saveReaction(account, "7", "1", {
+      person: { id: "500", name: "Me", username: null },
+      own: true,
+      reaction: "👍",
+      reactedAt: new Date().toISOString(),
+    })
+    expect(await reactionsOf(store)).toEqual(both)
+  })
+
+  it("is not kept when the messenger refused it, nor on a message the store does not hold", async () => {
+    const { store } = await setUp()
+    const refused = reacting(store, {}, async () => Promise.reject(new Error("refused")))
+    await expect(refused.react?.("7", "1", "👍")).rejects.toThrow("refused")
+    expect(await reactionsOf(store)).toBeNull()
+    await reacting(store).react?.("7", "404", "👍")
+    expect(await store.messages.message(account, "404", { chatId: "7" })).toBeUndefined()
+  })
+})
+
+it("a group's new title is in the store at once, and the rest of its row stays", async () => {
+  const { store } = await setUp()
+  const before = { unreadCount: 4, lastMessageAt: "2026-09-26T10:00:00.000Z", participantsCount: 3 }
+  await store.chats.saveChats(account, [{ id: "7", title: "Book club", kind: "group", ...before }])
+  const card = {
+    id: "7",
+    title: "Film club",
+    kind: "group",
+    unreadCount: 0,
+    lastMessageAt: null,
+    participantsCount: null,
+  }
+  const wrapped = stored({ self: () => "500", updateGroup: async () => card } as unknown as MessengerAdapter, {
+    account,
+    store: async () => store,
+    warn: () => {},
+    events: () => {},
+  })
+  expect(await wrapped.updateGroup?.("7", { title: "Film club" })).toEqual(card)
+  const found = (await store.chats.chats(account, {})).items.find(({ id }) => id === "7")
+  expect(found).toMatchObject({ title: "Film club", ...before })
+})
+
 describe("the owner's stars in the store", () => {
   const starredIds = async (store: MessageStore, chatId = "7") =>
     (await store.messages.messages(account, chatId, { limit: 10, starred: true })).items.map((one) => one.id)
