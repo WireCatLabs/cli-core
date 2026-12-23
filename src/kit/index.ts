@@ -1,5 +1,11 @@
 export { setupFileProblems } from "../setup/files.js"
 export { ARGV_LOG, argvLogSetup } from "./argv-log.js"
+export {
+  type BotAdapterCase,
+  type BotAdapterOptions,
+  type BotRequest,
+  botAdapterCases,
+} from "./bot-adapter.js"
 export { type ContractCase, type ContractOptions, contractCases, OPTIONAL_METHODS } from "./contract.js"
 export { type EngineName, placeEngines } from "./engines.js"
 export { type FakeAdapter, fakeAdapter } from "./fake.js"

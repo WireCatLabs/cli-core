@@ -12,7 +12,7 @@ contract. This page is the order to read them in, and the rules that are not in 
 | Entry point | What a connector takes from it |
 |---|---|
 | `@wirecat/cli-core` | `Messenger`, `MessengerAdapter`, `MessengerCore` and the optional groups |
-| `@wirecat/cli-core/testing` | the messenger contract kit: `contractSeed`, `contractCases`, `fakeAdapter`; `mcpOverStdio` for MCP tests; `runScopeCases` for the run scope; `syncAfterInstallCases` for sync after install; `serveEventCases` for what `serve` saves |
+| `@wirecat/cli-core/testing` | the messenger contract kit: `contractSeed`, `contractCases`, `fakeAdapter`; `mcpOverStdio` for MCP tests; `runScopeCases` for the run scope; `syncAfterInstallCases` for sync after install; `serveEventCases` for what `serve` saves; `botAdapterCases` for a bot's writes |
 | `@wirecat/cli-core` | `MeetingSource` and `MeetingStore`, for a meeting provider ([MEETING-PROVIDERS.md](MEETING-PROVIDERS.md)) |
 | `@wirecat/cli-core/testing` | the meeting contract kit: `meetingStoreContract`, `fakeMeetingSource`, `memoryMeetingStore` |
 | `@wirecat/cli-core` | `CalendarSource` and `syncCalendars`, for a calendar provider ([CALENDARS.md](CALENDARS.md)) |
@@ -396,6 +396,51 @@ await run(argv, definition, {
 - `rekeyPacing.pauseMs` — the pause between two passes. `0` takes the wait out.
 
 A listen that hangs still warns `store_not_written`, only sooner. No flag, variable or MCP call sets them.
+
+### Running the bot cases
+
+A messenger with a `bot` runs `botAdapterCases` over its real bot adapter and transport, with a fake `fetch` under them.
+Each bot reads its service's answers itself, so a fault fixed in one CLI can stay in the next. The cases check that:
+
+- a refusal fails the command, also when it comes inside a 200, and is not an unknown outcome;
+- a write is `outcome_unknown` and is sent once when its answer is lost, cut, a 5xx or not JSON, when a send comes back
+  without its message, and when the owner stops the command after the request left;
+- a delete that stops part way gives the ids that are gone in `details.deleted`;
+- a send makes one message, comes back with its text and file, and each option (`--button`, `--silent`) reaches the
+  service or is refused;
+- `webhooks delete` of an address that is not set leaves the one that is;
+- no incoming message is kept with no text, no file and no kind.
+
+```ts
+for (const one of botAdapterCases({
+  connect: ({ fetch, signal }) => chatBotAdapter(new ChatTransport({ token: "t", fetch, signal })),
+  answer: (request) => healthyAnswer(request),
+  writes: ({ method, url }) => method !== "GET" && url.pathname !== "/uploads",
+  refusals: {
+    "a 403": () => Response.json({ message: "no" }, { status: 403 }),
+    "success: false in a 200": () => Response.json({ success: false }),
+  },
+  chat: "-100",
+  person: "5",
+  message: (n) => `mid.${n}`,
+  webhook: "https://bot.example/hook",
+}))
+  it(one.name, async (context) => {
+    const result = await one.run()
+    if (result) context.skip(result.skipped)
+  })
+```
+
+- `answer` — the service when all goes well. It has `chat`, every `message(n)` in it, and `webhook` as the address set.
+- `writes` — whether a request changes something. A read, a file's upload and asking where to upload do not. When every
+  request is a `POST`, tell them apart by the method in the path.
+- `refusals` — each form in which this service says no. Name the one inside a 200, when it has one.
+- `deletedAtOnce` — how many messages one request deletes, when it is more than 1.
+- `received` — give the adapter one incoming message of each kind the service documents, and return its events. Without
+  it the last case is skipped.
+
+Pass `connect` no real waits: give the transport a `sleep` that returns at once. How a command prints or keeps what the
+adapter answers is not checked here.
 
 ### MCP discovery and permissions
 
