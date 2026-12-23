@@ -26,6 +26,11 @@ export interface BotAdapterOptions {
   writes(request: BotRequest): boolean
   /** Each form in which the service refuses a write, by a name for it: `{ "a 403": …, "ok: false in a 200": … }`. */
   refusals: Record<string, () => Response>
+  /**
+   * This service's own ways to accept a send and not name the message, beside an empty body and `{}`, by a name for each:
+   * `{ "ok: true alone": … }`.
+   */
+  unnamed?: Record<string, () => Response>
   chat: BotChatRef
   person: Id
   /** The id of the `n`th message in `chat`, from 1. */
@@ -172,16 +177,21 @@ export const botAdapterCases = (options: BotAdapterOptions): BotAdapterCase[] =>
     return outcome.error
   }
 
-  /** Runs `check` for every write the adapter has and names all that break the promise, not only the first. */
-  const everyWrite = async (check: (name: string, write: Write) => Promise<void>) => {
-    const { adapter } = await connected()
+  /** Runs `check` for each and names all that break the promise, not only the first. */
+  const every = async <T>(all: readonly T[], check: (one: T) => Promise<void>): Promise<undefined> => {
     const broken: string[] = []
-    for (const [name, write] of Object.entries(METHODS)) {
-      if (typeof write === "string" || typeof adapter[name as keyof BotAdapter] !== "function") continue
-      await check(name, write).catch((error: unknown) => broken.push(error instanceof Error ? error.message : name))
-    }
+    for (const one of all)
+      await check(one).catch((error: unknown) => broken.push(error instanceof Error ? error.message : String(error)))
     assert.equal(broken.length, 0, broken.join("\n"))
     return undefined
+  }
+
+  const everyWrite = async (check: (name: string, write: Write) => Promise<void>) => {
+    const { adapter } = await connected()
+    const writes = Object.entries(METHODS).flatMap(([name, write]): [string, Write][] =>
+      typeof write === "string" || typeof adapter[name as keyof BotAdapter] !== "function" ? [] : [[name, write]],
+    )
+    return every(writes, ([name, write]) => check(name, write))
   }
 
   /** The options `call` neither passes on nor refuses, found by what each changes in the request. */
@@ -244,13 +254,14 @@ export const botAdapterCases = (options: BotAdapterOptions): BotAdapterCase[] =>
     {
       name: "a send answered without its message is an unknown outcome",
       run: async () => {
-        for (const empty of ["", "{}"]) {
-          const { adapter } = await connected(() => new Response(empty))
-          if (!adapter.send) return { skipped: "the adapter has no send" }
-          const error = await failureOf(adapter.send(chat, "hello", {}), `a send answered "${empty}"`)
-          assert.equal(error.code, "outcome_unknown", `a send answered "${empty}": ${error.message}`)
-        }
-        return undefined
+        if (!(await connected()).adapter.send) return { skipped: "the adapter has no send" }
+        const answers = { "an empty body": () => new Response(""), "{}": () => Response.json({}), ...options.unnamed }
+        return every(Object.entries(answers), async ([form, answer]) => {
+          const { adapter } = await connected(answer)
+          const what = `a send answered with ${form}`
+          const error = await failureOf((adapter as Required<BotAdapter>).send(chat, "hello", {}), what)
+          assert.equal(error.code, "outcome_unknown", `${what} failed as ${error.code}: ${error.message}`)
+        })
       },
     },
     {
@@ -259,10 +270,9 @@ export const botAdapterCases = (options: BotAdapterOptions): BotAdapterCase[] =>
         const { adapter } = await connected()
         if (!adapter.send) return { skipped: "the adapter has no send" }
         const text = await adapter.send(chat, "hello", {})
-        assert.ok(text.id, "the sent message has no id")
-        assert.deepEqual([text.text, text.outgoing], ["hello", true])
         const { attachments } = await adapter.send(chat, "hello", { attachments: [FILE] })
-        assert.equal(attachments.length, 1, "the sent message came back without its file")
+        const facts = { id: Boolean(text.id), text: text.text, outgoing: text.outgoing, files: attachments.length }
+        assert.deepEqual(facts, { id: true, text: "hello", outgoing: true, files: 1 })
         return undefined
       },
     },
@@ -303,15 +313,15 @@ export const botAdapterCases = (options: BotAdapterOptions): BotAdapterCase[] =>
       run: async () => {
         const ids = Array.from({ length: deletedAtOnce + 1 }, (_, at) => message(at + 1))
         const stops = { ...refusals, "a 502": () => new Response("<html>Bad gateway</html>", { status: 502 }) }
-        for (const [form, stopped] of Object.entries(stops)) {
+        if (!(await connected()).adapter.delete) return { skipped: "the adapter has no delete" }
+        return every(Object.entries(stops), async ([form, stopped]) => {
           const { adapter, written } = await connected((n) => (n === 2 ? stopped() : undefined))
-          if (!adapter.delete) return { skipped: "the adapter has no delete" }
-          const error = await failureOf(adapter.delete(chat, ids), `a delete stopped by ${form}`)
-          assert.equal(written.length, 2, "the delete did not go in the batches `deletedAtOnce` says")
-          assert.deepEqual(error.details.deleted, ids.slice(0, deletedAtOnce), `stopped by ${form}: ${error.message}`)
-          assert.notEqual(error.details.sent, false, "`sent: false` says nothing went, and the first batch did")
-        }
-        return undefined
+          const what = `a delete stopped by ${form}`
+          const error = await failureOf((adapter as Required<BotAdapter>).delete(chat, ids), what)
+          assert.equal(written.length, 2, `${what} did not go in the batches \`deletedAtOnce\` says`)
+          assert.deepEqual(error.details.deleted, ids.slice(0, deletedAtOnce), `${what} said: ${error.message}`)
+          assert.notEqual(error.details.sent, false, `${what} says nothing went, and the first batch did`)
+        })
       },
     },
     {

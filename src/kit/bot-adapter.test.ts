@@ -123,6 +123,7 @@ const cases = (faults: Faults = {}, more: Partial<BotAdapterOptions> = {}) =>
       "a 403": () => Response.json({ success: false }, { status: 403 }),
       "success: false in a 200": () => Response.json({ success: false }),
     },
+    unnamed: { "success alone": () => Response.json({ success: true }) },
     chat: "-100",
     person: "5",
     message: String,

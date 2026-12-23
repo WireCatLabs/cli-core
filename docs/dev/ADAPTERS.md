@@ -435,6 +435,8 @@ for (const one of botAdapterCases({
 - `writes` — whether a request changes something. A read, a file's upload and asking where to upload do not. When every
   request is a `POST`, tell them apart by the method in the path.
 - `refusals` — each form in which this service says no. Name the one inside a 200, when it has one.
+- `unnamed` — this service's own ways to accept a send and not name the message, such as Telegram's `{"ok": true}`
+  alone. An empty body and `{}` are always tried.
 - `deletedAtOnce` — how many messages one request deletes, when it is more than 1.
 - `received` — give the adapter one incoming message of each kind the service documents, and return its events. Without
   it the last case is skipped.
