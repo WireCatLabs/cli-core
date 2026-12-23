@@ -77,6 +77,19 @@ describe("putting one store in place of another", () => {
     writer.close()
   })
 
+  it("refuses a new store whose rows are still in its log", async () => {
+    const { path, incoming, kept } = await fresh()
+    const reader = await openCache(incoming)
+    const writer = await openCache(incoming)
+    reader.exec("BEGIN; SELECT * FROM words")
+    writer.exec("UPDATE words SET word = 'only in the log'")
+
+    expect(() => swapStore(incoming, path, kept)).toThrow("write-ahead log")
+    expect(await wordIn(path)).toBe("old")
+    reader.close()
+    writer.close()
+  })
+
   it("lets the old store go when it is not kept", async () => {
     const { folder, path, incoming } = await fresh()
 

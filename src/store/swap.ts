@@ -7,6 +7,8 @@ export const removeParts = (base: string): void => {
   for (const suffix of STORE_PARTS) rmSync(`${base}${suffix}`, { force: true })
 }
 
+const framesIn = (path: string): boolean => (statSync(`${path}-wal`, { throwIfNoEntry: false })?.size ?? 0) > 0
+
 const giveSecondName = (from: string, to: string): void => {
   try {
     linkSync(from, to)
@@ -37,9 +39,10 @@ export const swapStore = (
   kept: string | null,
   step: (done: "kept" | "swapped") => void = () => {},
 ): void => {
+  if (framesIn(incoming)) throw new Error(`${incoming} still has a write-ahead log, so it is not whole on its own`)
   try {
     if (kept !== null) giveSecondName(path, kept)
-    if ((statSync(`${path}-wal`, { throwIfNoEntry: false })?.size ?? 0) > 0) {
+    if (framesIn(path)) {
       if (kept !== null) giveSecondName(`${path}-wal`, `${kept}-wal`)
       // The index first: a -shm left without its -wal reads as a lost journal at the next open.
       for (const suffix of ["-shm", "-wal"]) rmSync(`${path}${suffix}`, { force: true })
