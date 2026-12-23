@@ -167,6 +167,24 @@ describe("mail store", () => {
     expect(await found("bob@example.com")).toEqual(["<other@example.com>"])
   })
 
+  it("**a deleted email takes the summary a model wrote of it**, with its piece and vector, in the same write", async () => {
+    const { database, mail } = await seeded()
+    await mail.saveThread(thread([email()]))
+    database.exec(`
+      INSERT INTO enrichments (subject_type, subject_id, source_hash, provider, model, text, tokens, created_at)
+        VALUES ('email', 1, 'h', 'p', 'm', 'a summary of the roadmap', 5, 1);
+      INSERT INTO chunks (chunkable_type, chunkable_id, position, start_offset, end_offset, content_hash, account_id,
+        created_at, updated_at) VALUES ('email_enrichment', 1, 0, 0, 9, 'summary', 1, 1, 1);
+      INSERT INTO embeddings (content_hash, model, dims, vector, created_at, updated_at)
+        VALUES ('summary', 'm', 2, zeroblob(8), 1, 1)`)
+
+    await mail.markDeleted(1, ["<first@example.com>"], 3000)
+
+    expect(database.prepare("SELECT text FROM enrichments").all()).toEqual([])
+    expect(database.prepare("SELECT id FROM chunks WHERE chunkable_type = 'email_enrichment'").all()).toEqual([])
+    expect(database.prepare("SELECT model FROM embeddings WHERE content_hash = 'summary'").all()).toEqual([])
+  })
+
   it("keeps a sender's score per account and shows it on that sender's email hits", async () => {
     const { database, mail } = await seeded()
     await mail.saveThread(

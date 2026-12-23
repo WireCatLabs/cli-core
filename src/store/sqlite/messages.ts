@@ -21,6 +21,7 @@ import { and, eq, isNull, type Placeholder, sql } from "./drizzle/core.js"
 import { forgetEvidenceToRow } from "./evidence-signature.js"
 import { folded } from "./folded.js"
 import { identityPk } from "./identities.js"
+import { dropChunksOf, emptyAttachments, forgetReplacedFiles, heldAttachments } from "./message-attachments.js"
 import type { Orm, StoreContext } from "./open.js"
 import { attachments, chats, messageRevisions, messages, messageTranscripts } from "./schema.js"
 import { intoVoiceAttachment } from "./transcripts.js"
@@ -102,18 +103,12 @@ const prepare = (orm: Orm) => ({
     })
     .onConflictDoUpdate({
       target: [attachments.attachableType, attachments.attachableId, attachments.position],
-      // A later copy without the keys — an edit event, a second push — must not erase the ones that fetch the file.
+      // A later copy that knows less of the same file must not erase what we had: its keys, its name, its size. A
+      // file put in its place was emptied before (`forgetReplacedFiles`).
       set: Object.fromEntries(
         ATTACHMENT_FIELDS.map((name) => {
           const column = attachments[name].name
-          return [
-            name,
-            sql.raw(
-              name === "providerRef" || name === "contact"
-                ? `coalesce(excluded.${column}, ${column})`
-                : `excluded.${column}`,
-            ),
-          ]
+          return [name, sql.raw(`coalesce(excluded.${column}, ${column})`)]
         }),
       ) as Record<(typeof ATTACHMENT_FIELDS)[number], ReturnType<typeof sql.raw>>,
     })
@@ -148,6 +143,9 @@ const fieldsOf = (message: Message, sender: number | null): Fields => ({
   normalizedText: normalize(message.text),
   normalizerVersion: NORMALIZER_VERSION,
 })
+
+const countersOf = (metadata: Record<string, unknown>) =>
+  Object.fromEntries(["views", "comments"].flatMap((name) => (name in metadata ? [[name, metadata[name]]] : [])))
 
 /**
  * Points replies saved before their thread's root at it. Run once per page: no index covers `thread_external_id`,
@@ -192,6 +190,7 @@ export const upsertMessage = (
   // A deleted message leaves no text behind, and a sync that still carries it does not bring it back.
   if (found?.deletedAt != null && !revived) return false
   let pk: number
+  let files = message.attachments
   if (!found) {
     pk = Number(
       statements.insert.get({
@@ -209,7 +208,7 @@ export const upsertMessage = (
     pk = found.pk
     const edit = message.editedAt !== null
     // A copy from before the stored edit (a history page fetched before serve saw the edit, a late edit event)
-    // keeps the newer text; its reactions and counters may still be fresher.
+    // changes nothing an edit can; its reactions and counters may still be fresher.
     const stale =
       !revived &&
       found.editedAt !== null &&
@@ -219,6 +218,7 @@ export const upsertMessage = (
     if (stale) {
       fields.editedAt = null
       fields.normalizedText = null
+      fields.mentions = null
     }
     // An edit event may carry only the new text, stamped with the edit's time: a send time never moves later,
     // and an edit that counts no reactions has not seen them.
@@ -236,12 +236,25 @@ export const upsertMessage = (
           for (const field of ["views", "comments"])
             if (!validCounter(incoming[field]) && validCounter(previous[field])) incoming[field] = previous[field]
           // A server search hit is a partial copy: what it leaves out (a thread's reply count) is not gone.
-          fields.metadata = JSON.stringify(edit || via === "search" ? { ...previous, ...incoming } : incoming)
+          fields.metadata = JSON.stringify(
+            stale
+              ? { ...previous, ...countersOf(incoming) }
+              : edit || via === "search"
+                ? { ...previous, ...incoming }
+                : incoming,
+          )
         }
       } catch {
         /* Malformed old metadata remains untrusted. */
       }
     }
+    const held = heldAttachments(context.database, pk)
+    if (stale && held.length > 0) files = []
+    else if (edit && via !== "search")
+      forgetReplacedFiles(context.database, held, files, {
+        newer: found.editedAt === null || Number(fields.editedAt) > found.editedAt,
+        now: now(),
+      })
     statements.update.run({ ...fields, pk })
     // A tombstone emptied the text: there is no earlier version to keep.
     if (found.text !== message.text && !revived && !stale) {
@@ -249,7 +262,12 @@ export const upsertMessage = (
         .insert(messageRevisions)
         .values({ messageId: pk, text: found.text, editedAt: found.editedAt, createdAt: now() })
         .run()
-      orm.update(messages).set({ text: message.text }).where(eq(messages.id, pk)).run()
+      // The people the old text named are not named by the new one, unless this copy says so.
+      orm
+        .update(messages)
+        .set({ text: message.text, mentions: fields.mentions as string | null })
+        .where(eq(messages.id, pk))
+        .run()
       purgeVectorsOf(context, pk)
     }
     // Saved anew for `changes`: a reader told it was deleted must hear that it is back.
@@ -295,7 +313,7 @@ export const upsertMessage = (
       "UPDATE message_transcripts SET message_id=? WHERE chat_id=? AND message_external_id=? AND message_id IS NULL",
     )
     .run(pk, chatKey, message.id).changes
-  message.attachments.forEach((attachment, position) => {
+  files.forEach((attachment, position) => {
     statements.attachment.run({
       attachableId: pk,
       createdAt: now(),
@@ -335,22 +353,29 @@ export const countUnread = ({ database }: StoreContext, chatKey: number, message
 
 /**
  * The owner's ruling: a deleted message keeps its row, so a later sync cannot bring it
- * back, and leaves no text — not in the row, the search copy, the edit history, a transcript or a vector.
+ * back, and leaves no content — not in the row, the search copy, the edit history, a transcript, a file's name or a
+ * vector. Ids, times and who sent it stay.
  */
 export const tombstone = (context: StoreContext, pk: number): number => {
   const { orm, now } = context
   const row = orm
     .update(messages)
-    .set({ deletedAt: now(), text: "", normalizedText: null })
+    .set({
+      deletedAt: now(),
+      text: "",
+      normalizedText: null,
+      replyTo: null,
+      forward: null,
+      metadata: null,
+      mentions: null,
+      reactions: null,
+    })
     .where(and(eq(messages.id, pk), isNull(messages.deletedAt)))
     .returning({ chatId: messages.chatId, externalId: messages.externalId })
     .get()
   if (!row) return 0
-  context.database
-    .prepare(
-      "UPDATE attachments SET extraction=NULL, extractor=NULL, extraction_error=NULL, content_sha256=NULL, extracted_at=NULL, updated_at=? WHERE attachable_type='message' AND attachable_id=?",
-    )
-    .run(now(), pk)
+  emptyAttachments(context.database, pk, now())
+  dropChunksOf(context.database, "message", [pk])
   orm.delete(messageRevisions).where(eq(messageRevisions.messageId, pk)).run()
   forgetEvidenceToRow(context.database, { type: "message", id: pk }, now(), { keepPointer: true })
   context.database

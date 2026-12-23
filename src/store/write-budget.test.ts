@@ -73,13 +73,22 @@ it("no write of a sync, an embed or a sweep over a large account changes more th
       )
       after = last.messagePk
     }
-    for (const from of pages(MESSAGES))
+    for (const from of pages(MESSAGES / 2))
       await store.messages.markDeleted(
         account,
         Array.from({ length: PAGE }, (_, n) => `m${from + n}`),
         { chatId: "room" },
       )
-    expect(await store.vectors.dropGoneMessages(account)).toBe(MESSAGES)
+    // A version before a deletion took the message's chunk left the rest to the sweep.
+    const database = await openCache(path)
+    const mark = database.prepare("UPDATE messages SET deleted_at = 1 WHERE deleted_at IS NULL AND id <= ?")
+    for (const from of pages(MESSAGES)) {
+      mark.run(from + PAGE)
+      // The store's next write settles what the marks queued, as each deletion's own write does.
+      await store.sync.setSyncState(account, "page", String(from))
+    }
+    database.close()
+    expect(await store.vectors.dropGoneMessages(account)).toBe(MESSAGES / 2)
   } finally {
     unwatch()
   }
