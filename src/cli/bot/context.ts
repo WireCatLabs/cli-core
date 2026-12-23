@@ -13,7 +13,7 @@ import { terminalAsker } from "../messenger/ask.js"
 import { refuseUnknownPermissionKeys } from "../permission-keys.js"
 import { asFirstWord } from "../profile.js"
 import type { ResolveOptions, Settings } from "../settings.js"
-import { botCopy } from "./copy.js"
+import { botCopy, isStoredChat } from "./copy.js"
 import type { BotAdapter, BotChatRef, BotConnectOptions, BotMessenger } from "./port.js"
 import { botFiles, ChatRegistry } from "./registry.js"
 import { BotTokenStore } from "./token.js"
@@ -76,7 +76,7 @@ export const botContext = (
     recipients,
     journal,
     /** What this bot has read, sent and received, in the shared store. */
-    copy: botCopy(bot.provider),
+    copy: botCopy(bot.provider, { userChats: bot.userChats }),
     /**
      * The profile's guard with this bot's recipient list and journal. `profile` reads as the words
      * a fix is typed with — `max sales bot recipients add …` — and a bot has no hourly limit unless
@@ -108,7 +108,7 @@ export const botContext = (
         if (own === undefined || own !== named.account) throw wrongAccount(named, { account: own, profile })
         return named.chat
       }
-      if (/^-?\d+$/.test(trimmed) || /^user:\d+$/.test(trimmed)) return trimmed
+      if (isStoredChat(trimmed, bot.userChats) || /^user:\d+$/.test(trimmed)) return trimmed
       const known = registry.list()
       // A bot that never had a token has seen no chat, and its missing token is what needs fixing.
       if (known.length === 0 && !tokens.read()) throw noToken()

@@ -17,6 +17,7 @@ import { readAll } from "../messenger/stdin.js"
 import { positiveCount } from "../paging.js"
 import { parseButtons } from "./buttons.js"
 import { type BotContext, botContext } from "./context.js"
+import { isStoredChat } from "./copy.js"
 import { botExamples } from "./examples.js"
 import { BOT_MESSAGES_QUERY, botMessageWindow } from "./list-queries.js"
 import type { BotAdapter, BotMessenger } from "./port.js"
@@ -94,9 +95,9 @@ const marks = (md: boolean | undefined, html: boolean | undefined) => {
   if (md && html) throw new CliError("validation_error", "--md and --html mark up the text two ways; use one")
 }
 
-/** Wrote somewhere real — a numeric chat — so the bot has seen that chat. */
-const seen = (context: BotContext, message: Message) => {
-  if (/^-?\d+$/.test(message.chatId)) context.registry.observe([{ id: message.chatId }])
+/** Wrote somewhere real — a chat the store keeps, not only an address — so the bot has seen that chat. */
+const seen = (bot: BotMessenger, context: BotContext, message: Message) => {
+  if (isStoredChat(message.chatId, bot.userChats)) context.registry.observe([{ id: message.chatId }])
 }
 
 const sendCommand = (bot: BotMessenger): Command =>
@@ -192,7 +193,7 @@ const sendCommand = (bot: BotMessenger): Command =>
             }),
           (sent) => ({ messageId: sent.id }),
         )
-        seen(context, message)
+        seen(bot, context, message)
         if (message.senderId) context.registry.rememberBot(message.senderId)
         const botId = message.senderId ?? (await botIdOf(context, adapter))
         await context.copy.keep(botId, [message], "send", context.renderer.warn, adapter.senders?.())

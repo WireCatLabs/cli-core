@@ -4,12 +4,13 @@ import { request } from "node:http"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { captureStreams, memoryKeyring } from "@wirecat/cli-base"
+import { CliError, captureStreams, memoryKeyring } from "@wirecat/cli-base"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { Message } from "../../domain/models.js"
 import { run } from "../program.js"
 import { settingsFor } from "../settings.js"
 import { botCommand } from "./command.js"
+import { botCopy } from "./copy.js"
 import type { BotAdapter, BotEvent, BotMessenger, BotWebhookRequest } from "./port.js"
 import { ChatRegistry } from "./registry.js"
 import { BotTokenStore } from "./token.js"
@@ -25,6 +26,7 @@ let keyring: ReturnType<typeof memoryKeyring>
 let stop: AbortController
 let failKeep: number
 let kept: (readonly BotEvent[])[]
+let failRead: Error | undefined
 
 const freePort = (): Promise<number> =>
   new Promise((resolve, reject) => {
@@ -70,9 +72,15 @@ const adapter = (): BotAdapter => ({
     const wanted = Buffer.from(sign(Buffer.from(request.body).toString("utf8")))
     return given.length === wanted.length && timingSafeEqual(given, wanted)
   },
-  webhookEvents: (request: BotWebhookRequest) => {
-    const { id, text } = JSON.parse(Buffer.from(request.body).toString("utf8")) as { id: string; text: string }
-    return [{ event: "message", message: { ...message(id, text), chatTitle: null }, update: { id, kind: "messages" } }]
+  webhookEvents: async (request: BotWebhookRequest) => {
+    if (failRead) throw failRead
+    const { id, text, chat } = JSON.parse(Buffer.from(request.body).toString("utf8")) as {
+      id: string
+      text: string
+      chat?: string
+    }
+    const sent = { ...message(id, text), ...(chat ? { chatId: chat } : {}), chatTitle: null }
+    return [{ event: "message", message: sent, update: { id, kind: "messages" } }]
   },
 })
 
@@ -93,7 +101,7 @@ const bot: BotMessenger = {
   },
 }
 
-const receiver = async (more: string[] = []) => {
+const receiver = async (more: string[] = [], messenger = bot) => {
   const port = await freePort()
   const streams = captureStreams()
   const done = run(
@@ -108,7 +116,7 @@ const receiver = async (more: string[] = []) => {
       String(port),
       ...more,
     ],
-    { app, commands: () => [botCommand(bot)] },
+    { app, commands: () => [botCommand(messenger)] },
     { streams, tty: false, env, signal: stop.signal },
   )
   await vi.waitFor(() => expect(streams.stderr.join("\n")).toContain("receiving at"), { interval: 5 })
@@ -128,6 +136,7 @@ beforeEach(() => {
   keyring = memoryKeyring()
   stop = new AbortController()
   failKeep = 0
+  failRead = undefined
   kept = []
   new BotTokenStore({ app, profile: "sales", env: {}, configDir: join(root, "config"), keyring }).write("token")
   new ChatRegistry(app, "sales", env).observe([{ id: "70000000001", title: "Ann", kind: "dialog" }])
@@ -181,6 +190,38 @@ describe("bot watch --public-url", () => {
 
     expect([refused.status, retried.status]).toEqual([503, 200])
     expect(finished.stdout).toHaveLength(1)
+  })
+
+  it("**has a delivery sent again when reading it failed here**, and refuses one that is not the messenger's", async () => {
+    const { deliver, end } = await receiver()
+    const body = JSON.stringify({ id: "wamid.5", text: "hello" })
+    failRead = new Error("the store is locked")
+    const failed = await deliver(body)
+    failRead = new CliError("invalid_response", "not JSON")
+    const unreadable = await deliver(body)
+    failRead = undefined
+    const read = await deliver(body)
+    const finished = await end()
+
+    expect([failed.status, unreadable.status, read.status]).toEqual([503, 400, 200])
+    expect(finished.stdout).toHaveLength(1)
+  })
+
+  it("**keeps a chat named by user id** where the messenger has such chats, and nowhere else", async () => {
+    const chat = "user:US.13491208655302741918"
+    const storedAfter = async (messenger: BotMessenger, id: string) => {
+      stop = new AbortController()
+      const { deliver, end } = await receiver([], messenger)
+      const delivered = await deliver(JSON.stringify({ id, text: "hello", chat }))
+      await end()
+      const page = await botCopy("chat-bot").read((store) =>
+        store.messages.messages({ provider: "chat-bot", account: "bot1" }, chat, { limit: 5 }),
+      )
+      return { status: delivered.status, ids: page.items.map((one) => one.id) }
+    }
+
+    expect(await storedAfter(bot, "wamid.6")).toEqual({ status: 200, ids: [] })
+    expect(await storedAfter({ ...bot, userChats: true }, "wamid.7")).toEqual({ status: 200, ids: ["wamid.7"] })
   })
 
   it("**refuses a request for another path, or for a host that is neither the tunnel nor this machine**", async () => {

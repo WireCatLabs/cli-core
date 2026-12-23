@@ -121,11 +121,11 @@ const bot: BotMessenger = {
     new BotTokenStore({ app, profile, env: {}, configDir: join(root, "config"), keyring }),
 }
 
-const call = async (argv: string[], stdin = "") => {
+const call = async (argv: string[], stdin = "", messenger = bot) => {
   const streams = captureStreams()
   const code = await run(
     argv,
-    { app, commands: () => [botCommand(bot)] },
+    { app, commands: () => [botCommand(messenger)] },
     { streams, tty: false, env, stdin: Object.assign(Readable.from([stdin]), { isTTY: false }) },
   )
   const answer = streams.stdout[0] ? JSON.parse(streams.stdout[0]) : undefined
@@ -174,6 +174,18 @@ describe("bot messages send", () => {
     expect(sent).toMatchObject([{ chat: "user:7", text: "big", options: { formatting: [expect.any(Object)] } }])
 
     expect((await call(["sales", "bot", "messages", "send", "-100", "x", "--md", "--html"])).code).toBe(2)
+  })
+
+  it("**sends to a person by a user id with letters** only where `user:<id>` is a chat, and keeps the message there", async () => {
+    const chat = "user:US.13491208655302741918"
+    adapter = { ...adapterFor(), send: async (ref, text) => message(ref, "s-1", text) }
+    const typed = ["sales", "bot", "messages", "send", chat, "hi"]
+    expect((await call(typed)).code).not.toBe(0)
+    expect((await call(typed, "", { ...bot, userChats: true })).code).toBe(0)
+    const page = await botCopy("chat-bot").read((store) =>
+      store.messages.messages({ provider: "chat-bot", account: botId }, chat, { limit: 5 }),
+    )
+    expect(page.items.map(({ id }) => id)).toEqual(["s-1"])
   })
 
   it("**sends inline buttons in one row**, and refuses data over 64 bytes or a malformed button before anything goes", async () => {

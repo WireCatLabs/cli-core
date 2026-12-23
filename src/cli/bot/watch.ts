@@ -8,6 +8,7 @@ import { environmentOf } from "../context.js"
 import { FETCH } from "../effects.js"
 import { withoutProviderRefs } from "../provider-refs.js"
 import { type BotContext, botContext, online } from "./context.js"
+import { isStoredChat } from "./copy.js"
 import { botExamples } from "./examples.js"
 import { botCan, botIdOf } from "./messages.js"
 import type { BotEvent, BotMessenger, BotNotice } from "./port.js"
@@ -21,7 +22,6 @@ const FIRST_RETRY_MS = 1_000
 const LONGEST_RETRY_MS = 60_000
 /** Waiting cannot help these: the token, the profile's rules or the request itself is wrong. */
 const FINAL = new Set(["authentication_error", "permission_error", "validation_error", "configuration_error"])
-const CHAT_ID = /^-?\d+$/
 
 const pause = (ms: number, signal: AbortSignal) =>
   new Promise<void>((resolve) => {
@@ -215,7 +215,9 @@ export const botWatchCommand = (bot: BotMessenger): Command =>
               }
               for (const event of fresh) print(event)
               await context.copy.settle(botId, fresh, null, warn)
-              const seen = [...new Set(batch.flatMap((event) => chatOf(event) ?? []))].filter((id) => CHAT_ID.test(id))
+              const seen = [...new Set(batch.flatMap((event) => chatOf(event) ?? []))].filter((id) =>
+                isStoredChat(id, bot.userChats),
+              )
               if (seen.length > 0) context.registry.observe(seen.map((id) => ({ id })))
               return true
             }
