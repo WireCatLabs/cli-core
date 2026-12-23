@@ -59,7 +59,7 @@ const forget = (database: CacheDatabase, cutoff: number | null, now: number): Re
           ? cutoff
           : (database
               .prepare(
-                `SELECT max(CAST(external_id AS INTEGER)) AS k FROM messages WHERE chat_id = ? AND sent_at < ? AND ${integerId}`,
+                `SELECT max(CAST(external_id AS INTEGER)) AS k FROM messages WHERE chat_id = ? AND sent_at > 0 AND sent_at < ? AND ${integerId}`,
               )
               .get(chat, cutoff)?.k as number | null)
     if (keepTo !== null && top <= keepTo) continue

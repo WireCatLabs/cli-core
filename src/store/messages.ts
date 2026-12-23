@@ -91,7 +91,9 @@ export interface AccountMessages {
    * A tombstone, not a removal: the row stays, so a copy fetched before the deletion does not bring
    * the message back, and reads and search stop returning it. Its text goes — from the row, the
    * search copy, the edit history and the transcript. Only the messenger returning it again, when
-   * asked after the deletion, lifts the tombstone (`saveMessages`' `seenAt`).
+   * asked after the deletion, lifts the tombstone (`saveMessages`' `seenAt`). Answers how many held messages it took.
+   *
+   * With `chatId`, the deletion of a message not held is remembered too, uncounted: its copy may arrive later.
    *
    * Without `chatId`, a message is tombstoned only when exactly one live message with its id is left
    * in the chats `among` accepts. Without `among`, nothing is: only the messenger knows which of its
@@ -224,11 +226,17 @@ export const accountMessagesOver = (context: StoreContext): AccountMessages => {
     },
 
     markDeleted: async (key, messageIds, { chatId, among } = {}) => {
-      const accountKey = findAccountPk(key)
-      if (accountKey === undefined || messageIds.length === 0) return 0
+      if (messageIds.length === 0) return 0
       let changed = 0
       write(database, () => {
-        changed = messageWrites.markDeleted(context, accountKey, messageIds, chatId, among)
+        if (chatId !== undefined) {
+          const accountKey = accountPk(key)
+          changed = messageWrites.markDeletedIn(context, accountKey, chatPkFor(accountKey, chatId), messageIds)
+          return
+        }
+        const accountKey = findAccountPk(key)
+        if (accountKey !== undefined && among)
+          changed = messageWrites.markDeletedAmong(context, accountKey, messageIds, among)
       })
       return changed
     },

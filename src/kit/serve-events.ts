@@ -39,9 +39,9 @@ const PUSHED = 101
 
 /**
  * What `serve` promises: a message, an edit and a deletion it receives are in the store, whoever else listens, and an
- * old copy pushed again undoes nothing (max-cli#1089). It drives `serve` and not the adapter, because a `serve` of the
- * CLI's own can pass every adapter case and still save nothing. Each case but the first stops `serve` and then reads
- * the store, so what was received before the stop must be saved too. Run it as
+ * old copy pushed again undoes nothing (max-cli#1089), nor does a message its own deletion overtook. It drives `serve`
+ * and not the adapter, because a `serve` of the CLI's own can pass every adapter case and still save nothing. Each case
+ * but the first stops `serve` and then reads the store, so what was received before the stop must be saved too. Run it as
  * `for (const { name, run } of serveEventCases(…)) it(name, run)`.
  *
  * @experimental
@@ -139,6 +139,7 @@ export const serveEventCases = ({ start, ids = wordIds, waitMs = 5_000 }: ServeE
     leaves("a deletion serve receives takes the message out of the store's answers", [[create, edit, remove]], []),
     leaves("an old copy pushed again does not undo an edit", [[create, edit, create]], ["second words"]),
     leaves("an old copy pushed again does not bring a deleted message back", [[create, remove, create]], []),
+    leaves("a deletion received before its message keeps the late copy out", [[remove, create]], []),
     leaves(
       "everything pushed again after a restart changes nothing",
       [
