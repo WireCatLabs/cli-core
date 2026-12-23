@@ -29,9 +29,9 @@ import { pathToFileURL } from "node:url"
  * lane's titles read once a search, then 12.226 MB with a document dated by its own lines in a `date:` window and a
  * hit's `text_length`. 2026-12-18: 12.228 MB with every line of a named period in the excerpt, a heading's day on a
  * line dated by it. 2026-12-23: 12.229 MB with serve's catch-up reading back to the last held stretch, then
- * 12.235 MB with serve's longer shutdown, one takeover of stale locks and the causes a schedule's run now keeps.
+ * 12.237 MB with serve's longer shutdown, one takeover of stale locks and the causes a schedule's run now keeps.
  */
-export const ENTRY_BYTES = { index: 12_235_000, start: 200_000 }
+export const ENTRY_BYTES = { index: 12_237_000, start: 200_000 }
 
 const HOOK = (bundle: string) => `import { registerHooks } from "node:module"
 let bytes = 0
