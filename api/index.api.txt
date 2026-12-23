@@ -39,6 +39,10 @@ AccountRemoval · interface · files?: string[];
 AccountRemoval · interface · };
 AccountRemoval · interface · stateFiles?(profile: string, context: AccountRemovalContext): string[];
 AccountRemoval · interface · dataFiles?(profile: string, context: AccountRemovalContext): string[];
+AccountRemoval · interface · sharedData?(account: AccountKey, context: AccountRemovalContext): {
+AccountRemoval · interface · path: string;
+AccountRemoval · interface · forget(): Promise<void>;
+AccountRemoval · interface · }[];
 AccountRemoval · interface · forgetConfig?(profile: string, context: AccountRemovalContext): string[];
 AccountRemoval · interface · busy?(profile: string, context: AccountRemovalContext): string | undefined;
 AccountRemoval · interface · ownFolders?(context: AccountRemovalContext): string[];
