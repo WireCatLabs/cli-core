@@ -172,6 +172,20 @@ it("a first pull with a failure leaves a cursor the next one retries it from", a
   expect(await store.cursor(1)).toBe(new Date(now).toISOString())
 })
 
+it("a first pull keeps its retry cursor inside the range it was asked for", async () => {
+  const store = memoryMeetingStore()
+  const base = fakeMeetingSource()
+  const [meeting] = await base.meetings("1970-01-01T00:00:00.000Z")
+  const since = new Date(Date.parse(meeting?.occurrence.startedAt ?? "") + 3600000).toISOString()
+  const source = fakeMeetingSource({
+    summary: async () => {
+      throw new Error("Unavailable example summary")
+    },
+  })
+  await pull(source, store, { accountId: 1, since, lookbackMs: 86400000, now: Date.parse(since) + 86400000 })
+  expect(await store.cursor(1)).toBe(since)
+})
+
 it("pulls that each stop at their budget get through more meetings than one budget holds, inside the overlap too", async () => {
   const store = memoryMeetingStore()
   const day = 86400000

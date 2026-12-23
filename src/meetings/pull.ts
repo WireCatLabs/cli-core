@@ -342,6 +342,8 @@ export const pull = async (source: MeetingSource, store: MeetingStore, options: 
   // A failed occurrence must remain inside the next pull's retry window.
   if (failures.size === 0) await moveCursor(now)
   // Without a cursor that window is the last 30 days, which may not reach what failed.
-  else if (cursor === null) await moveCursor(Number.isFinite(firstFailed) ? (firstFailed as number) : timestamp(since))
+  // A meeting from the overlap may start before `since`: the next pull adds the overlap again and still reaches it.
+  else if (cursor === null)
+    await moveCursor(Math.max(timestamp(since), Number.isFinite(firstFailed) ? (firstFailed as number) : 0))
   return report
 }
