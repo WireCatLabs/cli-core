@@ -1383,6 +1383,30 @@ describe("the stored chats a pushing messenger is told as feed starts", () => {
     expect(answers).toEqual([true, false])
   })
 
+  it.each(["watch", "listen"] as const)(
+    "tells the messenger whether each event `%s` hears reached the store",
+    async (method) => {
+      const { store } = await setUp()
+      const event: MessageEvent = { event: "star", chatId: "7", chatTitle: null, messageId: "1", starred: true }
+      const answers: (boolean | void)[] = []
+      const messenger = {
+        self: () => account.account,
+        [method]: async (onEvent: (event: MessageEvent) => Promise<boolean>) => void answers.push(await onEvent(event)),
+      } as unknown as MessengerAdapter
+      const broken = async (): Promise<never> => {
+        throw new Error("database is locked")
+      }
+
+      for (const open of [async () => store, broken])
+        await stored(messenger, { account, store: open, warn: () => {}, events: () => {} })[method]?.(
+          () => {},
+          new AbortController().signal,
+        )
+
+      expect(answers).toEqual([true, false])
+    },
+  )
+
   it.each([
     ["rejects", async () => Promise.reject(new Error("engine not ready"))],
     [

@@ -307,13 +307,15 @@ Some messengers push history to the client instead of answering a request for it
   a connection opened without `{ listen: true }`, until `signal` aborts. It only listens: it must not connect or wait
   for the connection, since it starts as soon as the command has connected. Resolve once nothing more will be handed
   on. A command that does not watch (`messages send`, `doctor --online`, an MCP session) then saves those events to
-  the store. A connection opened with `{ listen: true }` is never asked to `listen`: its `watch` saves them, and a
-  command serve runs for a client borrows a connection without `listen`.
+  the store. On a connection opened with `{ listen: true }` its `watch` saves them, and `listen` starts only as the
+  connection closes, after `watch` ended: hand on then what arrived since. A command serve runs for a client borrows a
+  connection without `listen`.
+- The handler `watch` and `listen` get resolves `true` once the event is in the store and `false` when it could not be
+  written. A messenger that delivers an event once keeps it until then and hands it on again.
 - When the messenger also pushes history to any connection once, give `PassiveUpdates` `listenHistory(onBatch,
   signal)` too. It hands on the same `HistoryBatch`es as `feed`, re-keys included, under the same rules as `listen`:
-  only on a connection opened without `{ listen: true }`, never connecting or waiting for the connection, resolving
-  once nothing more will be handed on after `signal` aborts. Each batch is saved as `feed`'s is. A connection that
-  watches leaves it to `feed`, and a borrowed connection has no `listenHistory`. A logout or close that ends the
+  never connecting or waiting for the connection, resolving once nothing more will be handed on after `signal` aborts.
+  Each batch is saved as `feed`'s is. A connection that watches leaves it to `feed` until it closes, and a borrowed connection has no `listenHistory`. A logout or close that ends the
   connection must end `listenHistory` without an error, as it ends `listen`, or the command warns `listen_failed`.
 
 ## Running the contract cases
