@@ -61,6 +61,7 @@ export interface BotMessaging {
     text: string,
     options: { markup?: Markup[]; formatting?: TextSpan[]; html?: boolean; buttons?: BotButton[][] },
   ): Promise<Message>
+  /** When it stops part way, the error's `details.deleted` has the ids that are gone, so the local copy drops them too. */
   delete(chat: BotChatRef, messageIds: Id[]): Promise<void>
 }
 
