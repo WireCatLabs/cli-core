@@ -67,8 +67,9 @@ describe("serve's catch-up on start", () => {
     expect(asked).toEqual([
       ["new", "2026-10-26T12:00:00.000Z"],
       ["behind", "2026-11-01T06:00:00.001Z"],
+      ["quiet", "2026-10-26T12:00:00.000Z"],
     ])
-    expect(sync.summary()).toEqual({ chats: 2, fetched: 6, failed: 0, stopped: false })
+    expect(sync.summary()).toEqual({ chats: 3, fetched: 9, failed: 0, stopped: false })
     expect(notes.map(({ code }) => code)).toEqual(["start_sync"])
   })
 
