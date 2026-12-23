@@ -69,7 +69,7 @@ const options = (
   to: "2026-02-28",
   recheckFrom: "2026-01-01",
   archive: async (item) => report(item),
-  now: () => 1000,
+  now: () => Date.UTC(2027, 0, 1),
   checkpoint: { store, jobId: "AliceExample-backup", configKey: "configuration-v1" },
   ...change,
 })
@@ -121,6 +121,28 @@ it("refetches active windows without persisting cursors and checkpoints before d
   expect(await collect(syncRecordingArchive(catalog, opts))).toHaveLength(1)
   expect(requested).toEqual([undefined, undefined, "opaque-page"])
   expect((await read(store))?.entries).toHaveLength(2)
+})
+it("finds a recording that appears after the range was read on its last day, and leaves settled days alone", async () => {
+  const store = memoryRecordingSyncCheckpointStore()
+  let now = Date.UTC(2026, 1, 28, 12)
+  const listed: string[] = []
+  const items = [occurrence("example-early")]
+  const catalog = source(async ({ from, to }) => {
+    listed.push(`${from}/${to}`)
+    return { items: from === "2026-02-01" ? items : [], nextCursor: null }
+  })
+  const sync = () => collect(syncRecordingArchive(catalog, options(store, { now: () => now, recheckFrom: undefined })))
+  expect(await sync()).toMatchObject([{ occurrence: { externalId: "example-early" } }])
+  items.push(occurrence("example-late"))
+  now += 6 * 3600000
+  listed.length = 0
+  expect(await sync()).toMatchObject([{ occurrence: { externalId: "example-late" } }])
+  expect(listed).toEqual(["2026-02-01/2026-02-28"])
+  now = Date.UTC(2026, 2, 5)
+  await sync()
+  listed.length = 0
+  expect(await sync()).toEqual([])
+  expect(listed).toEqual([])
 })
 it("retries unavailable assets without blocking later months and discovers changed and late assets", async () => {
   const store = memoryRecordingSyncCheckpointStore()
