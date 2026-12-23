@@ -412,6 +412,7 @@ BotMessenger · interface · app: AppIdentity;
 BotMessenger · interface · provider: Provider;
 BotMessenger · interface · name?: string;
 BotMessenger · interface · adminRights?: readonly AdminRight[];
+BotMessenger · interface · userChats?: boolean;
 BotMessenger · interface · manyWebhooks?: boolean;
 BotMessenger · interface · secrets?: readonly BotSecret[];
 BotMessenger · interface · identity?: boolean;
@@ -516,7 +517,7 @@ BotWebhook · interface · }
 BotWebhookIntake · interface · export interface BotWebhookIntake {
 BotWebhookIntake · interface · webhookHandshake(request: BotWebhookRequest): BotWebhookAnswer | undefined;
 BotWebhookIntake · interface · webhookAuthentic(request: BotWebhookRequest): boolean;
-BotWebhookIntake · interface · webhookEvents(request: BotWebhookRequest): BotEvent[];
+BotWebhookIntake · interface · webhookEvents(request: BotWebhookRequest): BotEvent[] | Promise<BotEvent[]>;
 BotWebhookIntake · interface · }
 BotWebhooks · interface · export interface BotWebhooks {
 BotWebhooks · interface · webhooks(): Promise<BotWebhook[]>;
@@ -4024,7 +4025,9 @@ botContext · const · readSecret: (prompt: string) => Promise<string>;
 botContext · const · connect: (token: string, options?: BotConnectOptions) => Promise<BotAdapter>;
 botContext · const · authenticated: (options?: BotConnectOptions) => Promise<BotAdapter>;
 botContext · const · };
-botCopy · const · export declare const botCopy: (provider: Provider) => {
+botCopy · const · export declare const botCopy: (provider: Provider, { userChats }?: {
+botCopy · const · userChats?: boolean | undefined;
+botCopy · const · }) => {
 botCopy · const · accountOf: (botId: string) => AccountKey;
 botCopy · const · keep: (botId: string, messages: readonly Message[], via: IngestedVia, warn: (message: string) => void, senders?: readonly PersonFacts[]) => Promise<boolean>;
 botCopy · const · keepChat: (botId: string, chat: Chat, warn: (message: string) => void) => Promise<void>;
