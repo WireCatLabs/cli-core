@@ -1,14 +1,5 @@
 import { execFileSync, spawn } from "node:child_process"
-import {
-  existsSync,
-  readFileSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  statfsSync,
-  statSync,
-  writeFileSync,
-} from "node:fs"
+import { existsSync, readFileSync, realpathSync, rmSync, statfsSync, statSync, writeFileSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
 import { Transform } from "node:stream"
 import { CliError } from "@wirecat/cli-base"
@@ -36,11 +27,11 @@ import { fillStems, resetStems } from "./sqlite/stems-fill.js"
 import { resetTrackerItemWords } from "./sqlite/tracker.js"
 import { fillVectorIndexes } from "./sqlite/vector-index.js"
 import { fillSourceTerms } from "./sqlite/words.js"
+import { STORE_PARTS, swapStore } from "./swap.js"
 
 /** `contentless_delete`, which every word index uses, came in SQLite 3.43. */
 export const SQLITE3_MINIMUM = [3, 43, 0] as const
 
-const STORE_PARTS = ["", "-wal", "-shm"]
 const RECOVER_LOCK = ".recover-lock"
 /** The start of a row `.recover` writes; a value's own lines cannot start a line with it, its quotes are doubled. */
 const INSERTED = /^INSERT OR IGNORE INTO '([^']+)'/
@@ -865,10 +856,7 @@ const recoverLocked = async ({
       )
     }
     const keptAt = `${path}.before-recover-${stamp}`
-    for (const suffix of STORE_PARTS)
-      if (existsSync(`${path}${suffix}`)) renameSync(`${path}${suffix}`, `${keptAt}${suffix}`)
-    for (const suffix of STORE_PARTS)
-      if (existsSync(`${target}${suffix}`)) renameSync(`${target}${suffix}`, `${path}${suffix}`)
+    swapStore(target, path, keptAt)
 
     recordDeepCheck(path, health, { cli: command, ...(version ? { version } : {}), schema, now })
 
