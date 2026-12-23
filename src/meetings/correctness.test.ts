@@ -1,9 +1,11 @@
+import * as v from "valibot"
 import { expect, it } from "vitest"
 import { linkEvent } from "./events.js"
 import { callMeetingTool } from "./mcp/index.js"
 import type { SourceMeeting } from "./model.js"
 import { type PullOptions, pull } from "./pull.js"
 import { meetingsList, meetingsSearch } from "./reads.js"
+import { MEETING_RESULT_ENTITIES } from "./result-items.js"
 import { fakeMeetingSource, memoryMeetingStore, sampleEvent, sampleMeeting } from "./testing/index.js"
 
 it("does not expose arbitrary store exception text through MCP", async () => {
@@ -224,4 +226,41 @@ it("keeps the stored participant count when the participants read fails", async 
   const report = await pull(source, store, { accountId: 1, since: "1970-01-01T00:00:00Z", now: 3000 })
   expect(report.warnings).toHaveLength(1)
   expect((await store.meetings())[0]?.participantsCount).toBe(2)
+})
+
+it("counts the meetings that failed apart from the notes, and saves the rest of a page with an unreadable record", async () => {
+  const store = memoryMeetingStore()
+  const [good] = await fakeMeetingSource().meetings("")
+  const other = (id: string): SourceMeeting => ({
+    ...(good as SourceMeeting),
+    occurrence: { ...(good as SourceMeeting).occurrence, id },
+  })
+  const source = fakeMeetingSource({
+    async meetings() {
+      return [good as SourceMeeting, { ...other("odd"), unreadable: "unknown shape: direction" }, other("part")]
+    },
+    async summary(id) {
+      if (id === "part") throw new Error("Unavailable example summary")
+      return null
+    },
+    async files(id) {
+      if (id === "part") throw new Error("Unavailable example files")
+      return null
+    },
+  })
+  const report = await pull(source, store, { accountId: 1, since: "1970-01-01T00:00:00Z", now: 5000 })
+  expect(report).toMatchObject({ meetings: 2, failed: 2 })
+  expect(report.warnings).toContainEqual({ externalId: "odd", message: "unknown shape: direction" })
+  expect((await store.meetings()).map(({ externalId }) => externalId).sort()).toEqual(["example-occurrence", "part"])
+  expect(await store.cursor(1)).toBe("1970-01-01T00:00:01.000Z")
+  const answered = {
+    meetings: 2,
+    participants: 0,
+    transcript_rows: 0,
+    summaries: 0,
+    warnings: [],
+    failed: report.failed,
+  }
+  expect(v.parse(MEETING_RESULT_ENTITIES.meeting_ingestion, answered)).toEqual(answered)
+  expect((await pull(fakeMeetingSource(), store, { accountId: 1, now: 6000 })).failed).toBeUndefined()
 })

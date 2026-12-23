@@ -18,6 +18,8 @@ export interface RunReport {
   transcriptRows: number
   summaries: number
   warnings: { externalId: string; message: string }[]
+  /** How many meetings were not saved, or saved without a part that could not be read; absent when none was. */
+  failed?: number
   /** An import whose files all read their start time in one zone names it; files carry no zone of their own. */
   timezone?: string
   /** A pull stopped by its budget before every meeting it listed: why, and how many it did not reach. */
@@ -250,7 +252,6 @@ export const pull = async (source: MeetingSource, store: MeetingStore, options: 
     await store.setCursor(options.accountId, new Date(to).toISOString(), now)
   }
   const report: RunReport = { meetings: 0, participants: 0, transcriptRows: 0, summaries: 0, warnings: [] }
-  let failed = false
   /** The start of the first meeting that failed: the cursor of a stopped pull goes no further. */
   let firstFailed: number | undefined
   const callers = new Set<string>()
@@ -270,6 +271,7 @@ export const pull = async (source: MeetingSource, store: MeetingStore, options: 
     (a, b) => startOf(a) - startOf(b),
   )
   store.countSync?.({ expected: meetings.length })
+  const failures = new Set<string>()
   for (const [index, m] of meetings.entries()) {
     const stop = options.budget?.take() ?? null
     if (stop) {
@@ -282,7 +284,8 @@ export const pull = async (source: MeetingSource, store: MeetingStore, options: 
     }
     const id = m.occurrence.id
     const failedHere = () => {
-      failed = true
+      failures.add(id)
+      report.failed = failures.size
       firstFailed ??= startOf(m)
     }
     const read = async <T>(part: string, call: () => Promise<T | null>): Promise<T | null | undefined> => {
@@ -296,6 +299,7 @@ export const pull = async (source: MeetingSource, store: MeetingStore, options: 
       }
     }
     try {
+      if (m.unreadable !== undefined) throw new Error(m.unreadable)
       const sourceParticipants = await read("participants", () => source.participants(id))
       const participants = participantInputs(source.provider, id, sourceParticipants ?? [], options.accountId)
       const names = new Map<string, Set<string>>()
@@ -334,7 +338,7 @@ export const pull = async (source: MeetingSource, store: MeetingStore, options: 
   await linkCallers()
   await indexSaved(store, [options.accountId], report)
   // A failed occurrence must remain inside the next pull's retry window.
-  if (!failed) await moveCursor(now)
+  if (failures.size === 0) await moveCursor(now)
   // Without a cursor that window is the last 30 days, which may not reach what failed.
   else if (cursor === null) await moveCursor(Number.isFinite(firstFailed) ? (firstFailed as number) : timestamp(since))
   return report
