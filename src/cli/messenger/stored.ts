@@ -314,8 +314,7 @@ export const stored = (
     if (chatId !== undefined) {
       // Even when the caller saves the page: `save` records the profile too.
       await save(operation, async (opened) => {
-        if (saved !== false)
-          await opened.messages.saveMessages(account, chatId, page.items, { via: "history", seenAt })
+        if (saved !== false) await opened.messages.saveMessages(account, chatId, page.items, { via: "history", seenAt })
       })
     }
     return page
