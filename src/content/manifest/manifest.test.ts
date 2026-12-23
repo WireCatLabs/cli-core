@@ -1,6 +1,7 @@
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { CliError } from "@wirecat/cli-base"
 import { Command } from "commander"
 import { afterEach, describe, expect, it } from "vitest"
 import { WORDPRESS_CONTENT, wordpressApi, wordpressFake } from "../../../test/fixtures/wordpress-content.js"
@@ -32,6 +33,7 @@ const wordpress = (options: Parameters<typeof wordpressFake>[0] = {}) => {
     write: fake.write,
     command: new Command("wp"),
     source,
+    now: () => siteNow,
   })
   const skewed = (skew: number) =>
     contentSourceFromManifest(WORDPRESS_CONTENT, { api, call: fake.call, site: SITE, now: () => siteNow + skew })
@@ -254,6 +256,65 @@ describe("WordPress from configuration", () => {
       ["posts.publish", "posts.update", "pages.publish", own],
       ["posts.update", own],
     ])
+  })
+
+  // BUG-3052: WordPress keeps the date of a scheduled post, and schedules it again when published without a new one.
+  it("publishes now a post that is scheduled, or was before it became a draft again", async () => {
+    const { fake, source, writer } = wordpress()
+    const ahead = Date.UTC(2027, 0, 1)
+    for (const back of [false, true]) {
+      const made = await writer.createDraft({ title: "Launch", body: "Soon." }, { operationId: "a" })
+      expect(await writer.schedule(made.externalId, ahead, { operationId: "b" })).toMatchObject({ status: "scheduled" })
+      if (back) await writer.unpublish(made.externalId, { operationId: "c" })
+      const post = await writer.publish(made.externalId, { operationId: "d" })
+      expect(post).toMatchObject({ status: "published" })
+      expect(post.publishedAt).toBeLessThan(Date.UTC(2026, 10, 18))
+      expect(await source.get("post", made.externalId)).toMatchObject({ status: "published" })
+    }
+    const plain = await writer.createDraft({ title: "Plain" }, { operationId: "e" })
+    const before = fake.writes.length
+    await writer.publish(plain.externalId, { operationId: "f" })
+    expect(fake.writes.length - before).toBe(1)
+  })
+
+  it("does not call a post published while the service still holds it as scheduled", async () => {
+    const { fake, source, writer } = wordpress()
+    const made = await writer.createDraft({ title: "Launch" }, { operationId: "a" })
+    await writer.schedule(made.externalId, Date.UTC(2027, 0, 1), { operationId: "b" })
+    const ahead = contentWriterFromManifest(WORDPRESS_CONTENT, {
+      api,
+      write: fake.write,
+      command: new Command("wp"),
+      source,
+      now: () => Date.UTC(2026, 11, 1),
+    })
+    await expect(ahead.publish(made.externalId, { operationId: "c" })).rejects.toMatchObject({
+      code: "outcome_unknown",
+      details: { reason: "content.still-scheduled" },
+    })
+  })
+
+  it("says a draft became scheduled when the write that dates it now is refused", async () => {
+    const { fake, source, writer } = wordpress()
+    const made = await writer.createDraft({ title: "Launch" }, { operationId: "a" })
+    await writer.schedule(made.externalId, Date.UTC(2027, 0, 1), { operationId: "b" })
+    await writer.unpublish(made.externalId, { operationId: "c" })
+    let sent = 0
+    const throttled = contentWriterFromManifest(WORDPRESS_CONTENT, {
+      api,
+      write: async (command, operation, input) => {
+        sent += 1
+        if (sent === 2) throw new CliError("rate_limited", "slow down", { status: 429, sent: false })
+        return fake.write(command, operation, input)
+      },
+      command: new Command("wp"),
+      source,
+    })
+    await expect(throttled.publish(made.externalId, { operationId: "d" })).rejects.toMatchObject({
+      code: "outcome_unknown",
+      details: { reason: "content.still-scheduled" },
+    })
+    expect(await source.get("post", made.externalId)).toMatchObject({ status: "scheduled" })
   })
 
   // FIND-2816: one `writes` named the posts route, and a page could only be read.
