@@ -473,6 +473,7 @@ headings.
 | `proposal.wrong-state` | `validation_error` | the proposal is not in a state that allows this |  |
 | `proposals.agent-decisions-off` | `permission_error` | agent decisions are turned off; the owner decides |  |
 | `provider.failed` | `provider_error` | a read from the provider failed |  |
+| `provider.unsuccessful` | `provider_error` | the provider answered that it did not make the change |  |
 | `provider.usage-limit` | `rate_limited` | the account's usage limit at the provider is reached; wait, do not retry |  |
 | `push.too-many-files` | `validation_error` | the folder holds more files than one push takes |  |
 | `push.unreadable` | `validation_error` | the folder to push could not be read |  |
