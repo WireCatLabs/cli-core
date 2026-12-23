@@ -1,6 +1,7 @@
-name: Schedules on macOS and Windows
+name: Schedules and store files on macOS and Windows
 
 # `schedule` registers launchd agents and Task Scheduler tasks; this runs them for real on both.
+# Replacing the store's file (`store restore`, `reset`, `compact`) depends on how the system treats an open file.
 # Manual: a platform suite, so it stays off ordinary pull requests (community standard, CI and hooks).
 on:
   workflow_dispatch:
@@ -28,3 +29,5 @@ jobs:
       - run: pnpm exec vitest run src/background/schedules.os.test.ts src/cli/messenger/schedule.test.ts
         env:
           SCHEDULE_OS_TEST: "1"
+      - run: pnpm exec vitest run src/cli/messenger/store-maintenance.test.ts src/store/swap.test.ts src/store/compact.test.ts
+        if: always()
