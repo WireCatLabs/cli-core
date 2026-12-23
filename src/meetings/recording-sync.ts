@@ -227,6 +227,15 @@ export function parseRecordingSyncCheckpoint(value: unknown, maxEntries = 10000)
 }
 const covered = (windows: RecordingWindow[], selected: RecordingWindow): boolean =>
   windows.some((item) => item.from <= selected.from && item.to >= selected.to)
+/** A service lists a recording up to a day after its meeting, and dates it in a zone of its own. */
+const LATE_RECORDINGS = 2 * 86400000
+/** A window read when its last days were still going on is read whole only up to `LATE_RECORDINGS` before that. */
+const settledWindows = (windows: RecordingWindow[], readAt: number): RecordingWindow[] => {
+  const settled = label(new Date(readAt - LATE_RECORDINGS))
+  return windows
+    .filter(({ from }) => from <= settled)
+    .map(({ from, to }) => ({ from, to: to < settled ? to : settled }))
+}
 const compactWindows = (windows: RecordingWindow[], from: string): RecordingWindow[] => {
   const result: RecordingWindow[] = []
   for (const item of windows.filter((item) => item.to >= from).sort((a, b) => a.from.localeCompare(b.from))) {
@@ -332,6 +341,7 @@ export async function* syncRecordingArchive(
       state.configKey !== (checkpoint?.configKey ?? "ephemeral")
     )
       return fail("archive checkpoint belongs to another account or configuration", "configuration_error")
+    state.windows = settledWindows(state.windows, state.updatedAt)
     const save = async (next: RecordingSyncCheckpoint): Promise<void> => {
       const updated = { ...next, revision: state.revision + 1, updatedAt: clock() }
       if (
