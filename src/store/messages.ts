@@ -18,11 +18,20 @@ import { laterSharingRare } from "./sqlite/follow-ups.js"
 import * as messageWrites from "./sqlite/messages.js"
 import type { StoreContext } from "./sqlite/open.js"
 import * as personLinks from "./sqlite/person-links.js"
+import * as ranges from "./sqlite/ranges.js"
 import * as reads from "./sqlite/reads.js"
 import * as search from "./sqlite/search.js"
 import { write } from "./sqlite/transaction.js"
 import * as transcripts from "./sqlite/transcripts.js"
-import type { AccountKey, DeletionScope, IngestedVia, MessageFilter, SenderChatStats, StoredHit } from "./types.js"
+import type {
+  AccountKey,
+  DeletionScope,
+  IngestedVia,
+  MessageFilter,
+  Range,
+  SenderChatStats,
+  StoredHit,
+} from "./types.js"
 
 /** @experimental */
 export interface AccountMessages {
@@ -55,6 +64,17 @@ export interface AccountMessages {
       countUnread?: boolean
     },
   ): Promise<void>
+  /**
+   * A page of history with the stretch it covers, in one transaction, so a stretch is never held without its
+   * messages. `held` is inclusive, by ordering key; answers the stretch as merged with the ones it overlaps or
+   * touches. Without `held`, the messages alone are saved.
+   */
+  saveHistoryPage(
+    key: AccountKey,
+    chatId: Id,
+    messages: Message[],
+    options: { seenAt: number; held?: Range },
+  ): Promise<Range | undefined>
   /** Oldest to newest, like a provider's history page. */
   /**
    * `threadId` keeps one forum topic's; `outgoing` only the owner's (true) or only the others' (false); `starred`
@@ -166,6 +186,23 @@ export const accountMessagesOver = (context: StoreContext): AccountMessages => {
   const { database } = context
   const { accountPk, findAccountPk, findChatPk, chatKeyOf, chatPkFor, answeredChatPk, upsertMessage } =
     keysOver(context)
+  const saveIn = (
+    key: AccountKey,
+    accountKey: number,
+    chatKey: number,
+    messages: Message[],
+    via: IngestedVia,
+    seenAt?: number,
+    onNew?: (message: Message) => void,
+  ) => {
+    const kept = messages.filter((message) => message.scheduledFor === undefined)
+    for (const message of kept) if (upsertMessage(key, accountKey, chatKey, message, via, seenAt)) onNew?.(message)
+    messageWrites.linkThreadChildren(
+      context,
+      chatKey,
+      kept.map((message) => message.id),
+    )
+  }
   return {
     saveMessages: async (
       key,
@@ -177,22 +214,26 @@ export const accountMessagesOver = (context: StoreContext): AccountMessages => {
         const accountKey = accountPk(key)
         const chatKey =
           typedChatId === undefined ? chatPkFor(accountKey, chatId) : answeredChatPk(accountKey, chatId, typedChatId)
-        for (const message of messages) {
-          if (message.scheduledFor !== undefined) continue
-          if (upsertMessage(key, accountKey, chatKey, message, via, seenAt) && countUnread)
-            messageWrites.countUnread(context, chatKey, message)
-        }
-        messageWrites.linkThreadChildren(
-          context,
-          chatKey,
-          messages.filter((message) => message.scheduledFor === undefined).map((message) => message.id),
-        )
+        saveIn(key, accountKey, chatKey, messages, via, seenAt, (message) => {
+          if (countUnread) messageWrites.countUnread(context, chatKey, message)
+        })
         for (const { messageId, vote } of votes)
           messageWrites.saveVote(context, accountKey, key.provider, chatKey, messageId, vote)
         for (const { messageId, reaction } of reactions)
           messageWrites.saveReaction(context, accountKey, key.provider, chatKey, messageId, reaction)
         for (const { messageId, starred } of stars) messageWrites.saveStar(context, chatKey, messageId, starred)
       }),
+
+    saveHistoryPage: async (key, chatId, messages, { seenAt, held }) => {
+      let merged: Range | undefined
+      write(database, () => {
+        const accountKey = accountPk(key)
+        const chatKey = chatPkFor(accountKey, chatId)
+        saveIn(key, accountKey, chatKey, messages, "history", seenAt)
+        if (held) merged = ranges.markRange(context, chatKey, held.from, held.to)
+      })
+      return merged
+    },
 
     messages: async (key, chatId, window) => {
       const chatKey = chatKeyOf(key, chatId)

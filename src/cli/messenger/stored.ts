@@ -378,14 +378,16 @@ export const stored = (
       : {}),
     ...(history
       ? {
-          history: async (reference, options) => {
+          history: async (reference, { save: saved, ...options }) => {
             const seenAt = Date.now()
             const page = await history.call(messenger, reference, options)
             const chatId = page.items[0]?.chatId
             if (chatId !== undefined) {
-              await save("messages.list", (opened) =>
-                opened.messages.saveMessages(account, chatId, page.items, { via: "history", seenAt }),
-              )
+              // Even when the caller saves the page: `save` records the profile too.
+              await save("messages.list", async (opened) => {
+                if (saved !== false)
+                  await opened.messages.saveMessages(account, chatId, page.items, { via: "history", seenAt })
+              })
             }
             return page
           },
