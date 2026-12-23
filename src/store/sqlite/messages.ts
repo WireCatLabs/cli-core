@@ -15,7 +15,6 @@ import type { CacheDatabase, CacheStatement } from "../driver.js"
 import { NORMALIZER_VERSION, normalize } from "../normalize.js"
 import type { AccountKey, DeletionScope } from "../types.js"
 import { withoutBotTokensIn } from "./bot-tokens.js"
-import { findChatPk } from "./chats.js"
 import { applyCounterObservations } from "./counters.js"
 import { and, eq, isNull, type Placeholder, sql } from "./drizzle/core.js"
 import { forgetEvidenceToRow } from "./evidence-signature.js"
@@ -402,31 +401,50 @@ export const saveDelivery = ({ orm }: StoreContext, chatKey: number, messageId: 
     .returning({ pk: messages.id })
     .all().length > 0
 
-export const markDeleted = (
+/**
+ * A deletion can arrive before its message, so a message not held gets a tombstone of its own for the late copy to
+ * meet. Its send time is unknown (0), and it goes through `tombstone` for the transcript, votes and reactions that
+ * may have come first.
+ */
+const deleteUnheld = (context: StoreContext, accountKey: number, chatKey: number, messageId: Id): void => {
+  const at = context.now()
+  const { pk } = context.orm
+    .insert(messages)
+    .values({
+      chatId: chatKey,
+      accountId: accountKey,
+      externalId: messageId,
+      sentAt: 0,
+      text: "",
+      source: "update",
+      createdAt: at,
+      updatedAt: at,
+    })
+    .returning({ pk: messages.id })
+    .get()
+  tombstone(context, pk)
+}
+
+export const markDeletedIn = (context: StoreContext, accountKey: number, chatKey: number, messageIds: Id[]): number => {
+  let changed = 0
+  for (const messageId of messageIds) {
+    const found = statementsOf(context.orm).find.get({ chatId: chatKey, externalId: messageId })
+    if (found) changed += tombstone(context, found.pk)
+    else deleteUnheld(context, accountKey, chatKey, messageId)
+  }
+  return changed
+}
+
+export const markDeletedAmong = (
   context: StoreContext,
   accountKey: number,
   messageIds: Id[],
-  chatId: Id | undefined,
-  among?: DeletionScope,
+  among: DeletionScope,
 ): number => {
   const { orm } = context
-  const chatKey = chatId === undefined ? undefined : findChatPk(context, accountKey, chatId)
   let changed = 0
   for (const messageId of messageIds) {
     const live = and(eq(messages.accountId, accountKey), eq(messages.externalId, messageId), isNull(messages.deletedAt))
-    if (chatId !== undefined) {
-      const found =
-        chatKey === undefined
-          ? undefined
-          : orm
-              .select({ pk: messages.id })
-              .from(messages)
-              .where(and(live, eq(messages.chatId, chatKey)))
-              .get()
-      if (found) changed += tombstone(context, found.pk)
-      continue
-    }
-    if (!among) continue
     // Two candidates left means the id is ambiguous, and a missed tombstone is better than a wrong one.
     const candidates = orm
       .select({ pk: messages.id, id: chats.externalId, kind: chats.kind, providerMetadata: chats.metadata })

@@ -109,6 +109,18 @@ describe.each(["id", "time"] as const)("forgetting what a chat held after a time
 })
 
 describe("forgetting what a chat held", () => {
+  it("is not misled by a deletion that came before its message, whose send time is not known", async () => {
+    const path = newStore()
+    const store = await openStore({ path })
+    await sync(store, [1, 2, 3].map(messageAt), "id")
+    await store.messages.markDeleted(account, ["9"], { chatId: "7" })
+    await store.close()
+
+    await withDatabase(path, (database) => forgetCoverageSince(database, at(2)))
+
+    expect((await held(path)).ranges).toMatchObject([{ from: 1, to: 1 }])
+  })
+
   it("drops the start mark when no stretch reaching the start is left, and every stretch without a cutoff", async () => {
     const path = newStore()
     const store = await openStore({ path })

@@ -62,7 +62,7 @@ export const storeContents = (database: CacheDatabase) => {
     const rows = database
       .prepare(
         `SELECT account_id, CAST(strftime('%Y', sent_at / 1000, 'unixepoch') AS INTEGER) AS year, count(*) AS n
-         FROM messages GROUP BY account_id, year`,
+         FROM messages WHERE sent_at > 0 GROUP BY account_id, year`,
       )
       .all()
     for (const row of rows) {

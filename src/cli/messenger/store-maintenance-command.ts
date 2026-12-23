@@ -521,7 +521,7 @@ const chatsBehind = (database: CacheDatabase) =>
   database
     .prepare(
       `SELECT a.provider, a.external_id AS account, c.external_id AS chat, c.title, c.last_message_at AS newest,
-         (SELECT max(m.sent_at) FROM messages m WHERE m.chat_id = c.id) AS held, c.updated_at AS refreshed
+         (SELECT nullif(max(m.sent_at), 0) FROM messages m WHERE m.chat_id = c.id) AS held, c.updated_at AS refreshed
        FROM chats c JOIN accounts a ON a.id = c.account_id
        WHERE c.last_message_at IS NOT NULL
        ORDER BY c.last_message_at DESC`,
