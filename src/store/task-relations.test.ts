@@ -77,9 +77,6 @@ it("keeps related and follow-up links informational, normalizes related pairs, a
   await expect(store.tasks.linkTask(a.id, a.id, "related-to", "owner")).rejects.toMatchObject({
     code: "validation_error",
   })
-  await expect(store.tasks.linkTask(a.id, b.id, "blocked-by", { bot: "planner" })).rejects.toMatchObject({
-    code: "permission_error",
-  })
   await expect(store.notes.addLink({ by: "owner", from: a.ref, to: b.ref, kind: "blocked-by" })).rejects.toMatchObject({
     code: "validation_error",
   })
@@ -112,6 +109,30 @@ it("records link changes once and keeps dismissed blockers unresolved", async ()
   await store.tasks.unlinkTask(b.id, a.id, "blocked-by", "owner")
   await store.tasks.unlinkTask(b.id, a.id, "blocked-by", "owner")
   expect((await store.tasks.events(b.id)).map((e) => e.kind)).toEqual(["created", "linked", "unlinked"])
+})
+it("keeps an agent's link and unlink as the agent's, and leaves a link the owner made as it is", async () => {
+  const { store, path, a, b, c } = await fixture()
+  const planner = { bot: "planner" }
+  expect(await store.tasks.linkTask(b.id, a.id, "blocked-by", planner)).toMatchObject({ changed: true })
+  expect((await store.tasks.taskReadiness(b.id)).ready).toBe(false)
+  await store.tasks.linkTask(c.id, a.id, "blocked-by", "owner")
+  expect(await store.tasks.linkTask(c.id, a.id, "blocked-by", planner)).toMatchObject({ changed: false })
+  const db = await openCache(path)
+  try {
+    expect(db.prepare("SELECT source, author, confirmed FROM links WHERE kind='blocked-by' ORDER BY id").all()).toEqual(
+      [
+        { source: "suggested", author: "planner", confirmed: 1 },
+        { source: "owner", author: "owner", confirmed: 1 },
+      ],
+    )
+  } finally {
+    db.close()
+  }
+  expect(await store.tasks.unlinkTask(b.id, a.id, "blocked-by", planner)).toEqual({ changed: true })
+  expect((await store.tasks.events(b.id)).slice(-2)).toMatchObject([
+    { kind: "linked", actor: { type: "agent", name: "planner" } },
+    { kind: "unlinked", actor: { type: "agent", name: "planner" } },
+  ])
 })
 it("rolls back failed creation without consuming a project task number", async () => {
   const { store, path } = await fixture()

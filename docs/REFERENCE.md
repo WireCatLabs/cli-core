@@ -99,6 +99,7 @@ not accept a synonym, mutate tags or load a model. Semantic detection and review
 `store.knowledge.linkMeetingProject(account, meetingId, projectId, options)` records one `member-of`
 link in the shared relationship table. Meetings are checked against the explicit provider/account;
 projects must be live owner projects. `by: "agent"` creates a proposed link; it cannot confirm one.
+`by: { bot }` is an agent that links the meeting itself: the link is confirmed and its `author` is the bot's name.
 An owner accepts a proposal by passing its `expectedFingerprint`, preserving its recorded provenance.
 Replaying an existing link returns `changed: false`; stale review fails before writing.
 
@@ -128,11 +129,11 @@ leaves the task package's reads and may then become a bug, feature or chore. `bo
 tasks beside project tasks; `project:*` still means the owner's projects only, and the project choices leave the
 inboxes out. An account's read of `open` tasks includes its `todo` and `in_progress` ones.
 
-`store.tasks.linkTask(from, to, kind, "owner")` and `unlinkTask` manage `blocked-by`, `follow-up-of`,
+`store.tasks.linkTask(from, to, kind, by)` and `unlinkTask` manage `blocked-by`, `follow-up-of`,
 `related-to`, `duplicate-of` and `discovered-from`. `RES-2 blocked-by RES-1` means RES-1 must finish first. Informational follow-up and
 related links do not affect readiness; related pairs are symmetric. Cycles and self-links fail before
 writing, replays return `changed: false`, and actual changes append linked/unlinked task events.
-Agents propose changes for owner review. Targets must be live tasks in owner projects; inbox tasks
+An agent (`by: { bot }`) links and unlinks itself: the link and its event keep the bot's name. Targets must be live tasks in owner projects; inbox tasks
 need their separate account-scoped service, except `duplicate-of`, which joins any two live tasks of one project or
 account. Parent hierarchy remains a separate field.
 

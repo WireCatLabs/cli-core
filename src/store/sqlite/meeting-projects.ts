@@ -10,15 +10,26 @@ export interface MeetingProjectLink {
   meeting: string
   project: string
   confirmed: boolean
+  /** `owner`, the agent that linked it, or `null` for a proposal, which names nobody. */
+  author: string | null
   provenance: string | null
   fingerprint: string
 }
 export interface MeetingProjectsStore {
+  /**
+   * `by: "agent"` proposes; `{ bot }` is an agent that links the meeting itself, or confirms a proposal by its
+   * fingerprint, and the link keeps its name.
+   */
   linkMeetingProject(
     key: AccountKey,
     meetingId: string,
     projectId: string,
-    options?: { by?: "owner" | "agent"; provenance?: string; expectedFingerprint?: string; signal?: AbortSignal },
+    options?: {
+      by?: "owner" | "agent" | { bot: string }
+      provenance?: string
+      expectedFingerprint?: string
+      signal?: AbortSignal
+    },
   ): Promise<{ link: MeetingProjectLink; changed: boolean }>
   meetingProjects(
     key: AccountKey,
@@ -35,7 +46,7 @@ export interface MeetingProjectsStore {
 
 type Row = Record<string, unknown>
 const fields =
-  "id,from_id,to_id,source,confirmed,updated_at,length(evidence) AS evidenceLength,substr(evidence,1,2000) AS evidence"
+  "id,from_id,to_id,source,confirmed,author,updated_at,length(evidence) AS evidenceLength,substr(evidence,1,2000) AS evidence"
 const id = (value: string) => {
   if (typeof value !== "string" || !/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(Number(value)))
     throw new CliError("validation_error", "a meeting or project needs a positive stored id")
@@ -63,6 +74,7 @@ export const meetingProjectsStoreOver = ({ database, now }: StoreContext): Meeti
       meeting: formatMeetingReference({ type: "meeting", accountId, meetingId: Number(row.from_id) }),
       project: `project:${row.to_id}`,
       confirmed: Number(row.confirmed) === 1,
+      author: row.author == null ? null : String(row.author),
       provenance: row.evidence == null ? null : String(row.evidence),
       fingerprint: createHash("sha256")
         .update(
@@ -77,7 +89,11 @@ export const meetingProjectsStoreOver = ({ database, now }: StoreContext): Meeti
       const meeting = id(meetingId)
       const project = id(projectId)
       const by = options.by ?? "owner"
-      if (by !== "owner" && by !== "agent") throw new CliError("validation_error", "choose owner or agent provenance")
+      const bot = typeof by === "object" ? by?.bot?.trim() : undefined
+      if (by !== "owner" && by !== "agent" && (!bot || bot.length > 100))
+        throw new CliError("validation_error", "choose owner or agent provenance, or name the agent that links")
+      const source = by === "owner" ? "owner" : "suggested"
+      const author = by === "owner" ? "owner" : (bot ?? null)
       if (
         options.provenance !== undefined &&
         (typeof options.provenance !== "string" || options.provenance.length > 2000)
@@ -111,31 +127,22 @@ export const meetingProjectsStoreOver = ({ database, now }: StoreContext): Meeti
           })
         if (held && (Number(held.confirmed) === 1 || by === "agent"))
           return { link: linkOf(held, accountId), changed: false }
-        // Confirmation is an owner review of a specific proposal, never an implicit retry upgrade.
+        // Confirmation is a review of a specific proposal, never an implicit retry upgrade.
         if (held && options.expectedFingerprint === undefined)
           throw new CliError("validation_error", "confirm the proposed membership with its preview fingerprint")
         const at = now()
         if (held)
           database
             .prepare(
-              "UPDATE links SET confirmed=1,source='owner',author='owner',evidence=COALESCE(?,evidence),updated_at=? WHERE id=?",
+              "UPDATE links SET confirmed=1,source=?,author=?,evidence=COALESCE(?,evidence),updated_at=? WHERE id=?",
             )
-            .run(options.provenance ?? null, at, Number(held.id))
+            .run(source, author, options.provenance ?? null, at, Number(held.id))
         else
           database
             .prepare(
               "INSERT INTO links (from_type,from_id,to_type,to_id,kind,source,confirmed,evidence,author,created_at,updated_at) VALUES ('meeting',?,'project',?,'member-of',?,?,?,?,?,?)",
             )
-            .run(
-              meeting,
-              project,
-              by === "owner" ? "owner" : "suggested",
-              by === "owner" ? 1 : 0,
-              options.provenance ?? null,
-              by === "owner" ? "owner" : null,
-              at,
-              at,
-            )
+            .run(meeting, project, source, by === "agent" ? 0 : 1, options.provenance ?? null, author, at, at)
         const row = database
           .prepare(
             `SELECT ${fields} FROM links WHERE from_type='meeting' AND from_id=? AND to_type='project' AND to_id=? AND kind='member-of' AND anchor IS NULL`,
@@ -165,7 +172,7 @@ export const meetingProjectsStoreOver = ({ database, now }: StoreContext): Meeti
       const project = options.projectId === undefined ? null : id(options.projectId)
       const rows = database
         .prepare(
-          "SELECT l.id,l.from_id,l.to_id,l.source,l.confirmed,l.updated_at,length(l.evidence) AS evidenceLength,substr(l.evidence,1,2000) AS evidence FROM links l JOIN meetings m ON m.id=l.from_id JOIN projects p ON p.id=l.to_id WHERE l.from_type='meeting' AND l.to_type='project' AND l.kind='member-of' AND l.anchor IS NULL AND m.account_id=? AND m.deleted_at IS NULL AND p.account_id IS NULL AND p.deleted_at IS NULL AND (? IS NULL OR m.id=?) AND (? IS NULL OR p.id=?) AND (? IS NULL OR l.confirmed=?) ORDER BY l.id LIMIT ? OFFSET ?",
+          "SELECT l.id,l.from_id,l.to_id,l.source,l.confirmed,l.author,l.updated_at,length(l.evidence) AS evidenceLength,substr(l.evidence,1,2000) AS evidence FROM links l JOIN meetings m ON m.id=l.from_id JOIN projects p ON p.id=l.to_id WHERE l.from_type='meeting' AND l.to_type='project' AND l.kind='member-of' AND l.anchor IS NULL AND m.account_id=? AND m.deleted_at IS NULL AND p.account_id IS NULL AND p.deleted_at IS NULL AND (? IS NULL OR m.id=?) AND (? IS NULL OR p.id=?) AND (? IS NULL OR l.confirmed=?) ORDER BY l.id LIMIT ? OFFSET ?",
         )
         .all(
           accountId,

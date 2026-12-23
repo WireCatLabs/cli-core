@@ -134,8 +134,6 @@ export const taskRelationsStoreOver = (
   return {
     linkTask: async (from, to, kind, by) =>
       write(database, () => {
-        if (by !== "owner")
-          throw new CliError("permission_error", "an agent proposes task relationships; only the owner applies them")
         const [a, b] = pair(from, to, kind)
         validateTaskRelation(database, a, b, kind)
         const held = lookup(a, b, kind)
@@ -143,16 +141,14 @@ export const taskRelationsStoreOver = (
         const at = now()
         database
           .prepare(
-            "INSERT INTO links (from_type,from_id,to_type,to_id,kind,source,confirmed,author,created_at,updated_at) VALUES ('task',?,'task',? ,?,'owner',1,'owner',?,?)",
+            "INSERT INTO links (from_type,from_id,to_type,to_id,kind,source,confirmed,author,created_at,updated_at) VALUES ('task',?,'task',? ,?,?,1,?,?,?)",
           )
-          .run(a, b, kind, at, at)
-        record(a, authorActor(context, "owner").actor, "linked", { relation: [null, { kind, to: ref(b) }] }, at)
+          .run(a, b, kind, by === "owner" ? "owner" : "suggested", by === "owner" ? "owner" : by.bot.trim(), at, at)
+        record(a, authorActor(context, by).actor, "linked", { relation: [null, { kind, to: ref(b) }] }, at)
         return { relation: relationOf(lookup(a, b, kind) as Record<string, unknown>), changed: true }
       }),
     unlinkTask: async (from, to, kind, by) =>
       write(database, () => {
-        if (by !== "owner")
-          throw new CliError("permission_error", "an agent proposes task relationships; only the owner applies them")
         const [a, b] = pair(from, to, kind)
         const changed =
           database
@@ -161,7 +157,7 @@ export const taskRelationsStoreOver = (
             )
             .run(kind, a, b, kind, b, a).changes > 0
         if (changed)
-          record(a, authorActor(context, "owner").actor, "unlinked", { relation: [{ kind, to: ref(b) }, null] }, now())
+          record(a, authorActor(context, by).actor, "unlinked", { relation: [{ kind, to: ref(b) }, null] }, now())
         return { changed }
       }),
     taskRelations: async (task) =>

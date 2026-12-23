@@ -106,9 +106,11 @@ it("**links two project tasks as a relation when a target is task:**, a bare id 
     )
     await expect(link([`task:${b.id}`, "https://example.com/plan"], "related-to")).rejects.toThrow("call of their own")
     await expect(link(["https://example.com/plan"], "blocked-by")).rejects.toThrow("is for a task: target")
-    await expect(
-      tasks.link(a.id, { references: [`task:${b.id}`] }, { kind: "blocked-by", by: "agent" }),
-    ).rejects.toMatchObject({ code: "permission_error" })
+    await tasks.link(c.id, { references: [`task:${b.id}`] }, { kind: "blocked-by", by: "agent", agent: "planner" })
+    expect((await store.tasks.events(c.id)).at(-1)).toMatchObject({
+      kind: "linked",
+      actor: { type: "agent", name: "planner" },
+    })
   } finally {
     await store.close()
   }
