@@ -1,5 +1,33 @@
 # @wirecat/cli-core "./testing": the stable API, written by cli-dev api-report. Do not edit.
 ARGV_LOG · const · export declare const ARGV_LOG: string;
+BotAdapterCase · interface · export interface BotAdapterCase {
+BotAdapterCase · interface · name: string;
+BotAdapterCase · interface · run(): Promise<undefined | {
+BotAdapterCase · interface · skipped: string;
+BotAdapterCase · interface · }>;
+BotAdapterCase · interface · }
+BotAdapterOptions · interface · export interface BotAdapterOptions {
+BotAdapterOptions · interface · connect(at: {
+BotAdapterOptions · interface · fetch: FetchLike;
+BotAdapterOptions · interface · signal: AbortSignal;
+BotAdapterOptions · interface · }): BotAdapter | Promise<BotAdapter>;
+BotAdapterOptions · interface · answer(request: BotRequest): Response | Promise<Response>;
+BotAdapterOptions · interface · writes(request: BotRequest): boolean;
+BotAdapterOptions · interface · refusals: Record<string, () => Response>;
+BotAdapterOptions · interface · unnamed?: Record<string, () => Response>;
+BotAdapterOptions · interface · chat: BotChatRef;
+BotAdapterOptions · interface · person: Id;
+BotAdapterOptions · interface · message(n: number): Id;
+BotAdapterOptions · interface · webhook: string;
+BotAdapterOptions · interface · right?: AdminRight;
+BotAdapterOptions · interface · deletedAtOnce?: number;
+BotAdapterOptions · interface · received?: (adapter: BotAdapter) => BotEvent[] | Promise<BotEvent[]>;
+BotAdapterOptions · interface · }
+BotRequest · interface · export interface BotRequest {
+BotRequest · interface · method: string;
+BotRequest · interface · url: URL;
+BotRequest · interface · body: string;
+BotRequest · interface · }
 ContractCase · interface · export interface ContractCase {
 ContractCase · interface · name: string;
 ContractCase · interface · needs?: string;
