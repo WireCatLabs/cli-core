@@ -19,7 +19,7 @@ const settle = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 const passOver = (
   listed: Chat[],
   held: Record<string, string>,
-  fetch: (chatId: string, sinceMs: number, stop: AbortSignal) => Promise<{ fetched: number; cut?: boolean }>,
+  fetch: (chatId: string, sinceMs: number, stop: AbortSignal) => ReturnType<Parameters<typeof startSync>[0]["fetch"]>,
   budgetMs = 60_000,
 ) => {
   const notes: ServeNotice[] = []
@@ -121,6 +121,41 @@ describe("serve's catch-up on start", () => {
 
     expect(sync.summary()).toEqual({ chats: 1, fetched: 2, failed: 1, stopped: false })
     expect(warnings).toEqual([expect.objectContaining({ code: "start_sync_chat_failed", chatId: "7" })])
+  })
+
+  it("**counts a chat whose later page failed as failed**, not as caught up", async () => {
+    const { sync, notes, warnings } = passOver(
+      [chat("broken", "2026-11-02T10:00:00.000Z"), chat("calm", "2026-11-02T09:00:00.000Z")],
+      { broken: "2026-11-01T06:00:00.000Z" },
+      async (chatId) => (chatId === "broken" ? { fetched: 100, errorCode: "network_error" } : { fetched: 2 }),
+    )
+
+    sync.start()
+    await settle(30)
+    await sync.stop()
+
+    expect(sync.summary()).toEqual({ chats: 1, fetched: 102, failed: 1, stopped: false })
+    expect(warnings).toMatchObject([{ code: "start_sync_chat_failed", chatId: "broken", errorCode: "network_error" }])
+    expect(notes[0]?.text).toContain("in 1 chat(s)")
+  })
+
+  it("a chat the time limit cut short is left, not caught up", async () => {
+    const { sync, notes } = passOver(
+      [chat("cut", "2026-11-02T10:00:00.000Z")],
+      { cut: "2026-11-01T06:00:00.000Z" },
+      async (_chatId, _sinceMs, stop) => {
+        await new Promise((resolve) => stop.addEventListener("abort", resolve, { once: true }))
+        return { fetched: 7, stopped: true }
+      },
+      10,
+    )
+
+    sync.start()
+    await settle(60)
+    await sync.stop()
+
+    expect(sync.summary()).toEqual({ chats: 0, fetched: 7, failed: 0, stopped: true })
+    expect(notes[0]?.text).toContain("1 left")
   })
 
   it("stops at its time budget and says how many chats are left", async () => {

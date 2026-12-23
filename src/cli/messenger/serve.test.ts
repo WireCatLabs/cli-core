@@ -517,7 +517,12 @@ describe("serve's catch-up over a gap a later message hides", () => {
   const account = { provider: "chat", account: "500" }
   type Held = { chat: string; messages: MessageHit[]; read?: [number, number] }
 
-  const caughtUp = async (server: Record<string, MessageHit[]>, held: Held[], pushed: MessageHit[] = []) => {
+  const caughtUp = async (
+    server: Record<string, MessageHit[]>,
+    held: Held[],
+    pushed: MessageHit[] = [],
+    failsAfterFirstPage = false,
+  ) => {
     const { env } = setup()
     const before = await openStore({ path: env.MESSAGING_STORE })
     for (const { chat, messages, read } of held) {
@@ -542,8 +547,10 @@ describe("serve's catch-up over a gap a later message hides", () => {
       }),
       history: async (chat: string, window: { limit: number; before?: string }) => {
         asked.push(chat)
+        if (failsAfterFirstPage && window.before !== undefined) throw new CliError("invalid_response", "broken page")
         const older = (server[chat] ?? []).filter(({ id }) => Number(id) < Number(window.before ?? Infinity))
-        return { items: older.slice(0, window.limit), hasMore: older.length > window.limit }
+        const limit = failsAfterFirstPage ? 1 : window.limit
+        return { items: older.slice(0, limit), hasMore: older.length > limit }
       },
       watch: async (onEvent: (event: MessageEvent) => void, stop: AbortSignal, onReady?: () => void) => {
         onReady?.()
@@ -559,11 +566,13 @@ describe("serve's catch-up over a gap a later message hides", () => {
       chatArgument: "a chat",
     }
     const stop = new AbortController()
-    setTimeout(() => stop.abort(), 600)
+    // Long enough for the pause between two pages.
+    setTimeout(() => stop.abort(), failsAfterFirstPage ? 4_000 : 600)
+    const streams = captureStreams()
     const code = await run(
       ["serve", "--json"],
       { app, commands: () => [serveCommand(messenger)] },
-      { streams: captureStreams(), tty: false, env, signal: stop.signal, startSyncDelayMs: 100 },
+      { streams, tty: false, env, signal: stop.signal, startSyncDelayMs: 100 },
     )
     expect(code).toBe(0)
     const after = await openStore({ path: env.MESSAGING_STORE })
@@ -572,6 +581,7 @@ describe("serve's catch-up over a gap a later message hides", () => {
         (await after.messages.messages(account, chat, { limit: 100 })).items.map(({ id }) => Number(id)).sort()
       return {
         asked,
+        summary: JSON.parse(streams.stdout[0] ?? "{}").item.caught_up,
         held: Object.fromEntries(await Promise.all(Object.keys(server).map(async (c) => [c, await ids(c)]))),
       }
     } finally {
@@ -618,6 +628,13 @@ describe("serve's catch-up over a gap a later message hides", () => {
 
     expect(held["7"]).toEqual([1, 2, 3, 4])
     expect(asked).toEqual(["7"])
+  })
+
+  it("**a chat whose second page fails is not caught up**, and keeps what the first one brought", async () => {
+    const { held, summary } = await caughtUp({ "7": night }, [{ chat: "7", messages: [old], read: [1, 1] }], [], true)
+
+    expect(summary).toEqual({ chats: 0, fetched: 1, failed: 1, stopped: false })
+    expect(held["7"]).toEqual([1, 4])
   })
 
   it("asks nothing of a chat read to its newest message", async () => {

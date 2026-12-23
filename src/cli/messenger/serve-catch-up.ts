@@ -52,7 +52,12 @@ export const startSync = ({
   chats: (stop: AbortSignal) => Promise<Chat[]>
   /** `any`: a message from before this serve started is held. `until`: `heldUntil` from the window's start. */
   held: (chatId: string, floorMs: number) => Promise<{ any: boolean; until: number | undefined }>
-  fetch: (chatId: string, sinceMs: number, stop: AbortSignal) => Promise<{ fetched: number; cut?: boolean }>
+  /** `errorCode`: a page after the first failed, and `fetched` is what came before it. */
+  fetch: (
+    chatId: string,
+    sinceMs: number,
+    stop: AbortSignal,
+  ) => Promise<{ fetched: number; cut?: boolean; stopped?: boolean; errorCode?: string }>
   note: (notice: ServeNotice) => void
   warn: (notice: ServeNotice) => void
   /** A pass that found chats behind writes `sync.started` and its end; one with nothing to fetch writes none. */
@@ -88,11 +93,25 @@ export const startSync = ({
     const summary: StartSyncSummary = { chats: 0, fetched: 0, failed: 0, stopped: false }
     done = summary
     await events?.started()
+    const failed = (chatId: string, errorCode: string) => {
+      summary.failed += 1
+      warn({
+        code: "start_sync_chat_failed",
+        chatId,
+        errorCode,
+        text: `not everything ${chatId} received since it was last read was fetched: ${errorCode}`,
+      })
+    }
     for (const { chat, sinceMs } of behind) {
       if (stop.aborted) break
       try {
-        const { fetched, cut } = await fetch(chat.id, sinceMs, stop)
+        const { fetched, cut, stopped, errorCode } = await fetch(chat.id, sinceMs, stop)
         summary.fetched += fetched
+        if (errorCode !== undefined) {
+          failed(chat.id, errorCode)
+          continue
+        }
+        if (stopped) break
         summary.chats += 1
         if (!cut) continue
         summary.cut = (summary.cut ?? 0) + 1
@@ -105,14 +124,7 @@ export const startSync = ({
         })
       } catch (error) {
         if (stop.aborted) break
-        summary.failed += 1
-        const errorCode = failureKey(error)
-        warn({
-          code: "start_sync_chat_failed",
-          chatId: chat.id,
-          errorCode,
-          text: `what ${chat.id} received since it was last read was not fetched: ${errorCode}`,
-        })
+        failed(chat.id, failureKey(error))
       }
     }
     summary.stopped = stop.aborted && summary.chats + summary.failed < behind.length

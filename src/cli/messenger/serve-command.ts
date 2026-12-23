@@ -202,7 +202,9 @@ export const serveCommand = (messenger: Messenger): Command => {
               })
               return {
                 fetched: read.fetched,
-                cut: !(read.complete || read.reachedSince || read.stopped || read.limited),
+                cut: !(read.complete || read.reachedSince || read.stopped || read.limited || read.issue),
+                ...(read.stopped ? { stopped: true } : {}),
+                ...(read.issue ? { errorCode: read.issue.code } : {}),
               }
             },
             { name: "serve catch-up" },
