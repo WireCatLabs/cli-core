@@ -29,6 +29,15 @@ const withRows = async (cacheSize?: number) => {
   return database
 }
 
+it("writes past a row id above the safe integers, and still reads numbers", async () => {
+  const database = await open(scratchFile())
+  database.exec("CREATE TABLE t (a INTEGER PRIMARY KEY, b INTEGER)")
+
+  expect(database.prepare("INSERT INTO t VALUES (9007336693694464, 1)").run()).toEqual({ changes: 1 })
+  expect(database.prepare("UPDATE t SET b = 2").run()).toEqual({ changes: 1 })
+  expect(database.prepare("SELECT b FROM t").get()).toEqual({ b: 2 })
+})
+
 describe("the node:sqlite statement cache", () => {
   it("hands back the same statement for the same SQL text", async () => {
     const database = await withRows()

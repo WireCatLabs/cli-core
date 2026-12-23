@@ -1,5 +1,5 @@
 // biome-ignore-all lint/plugin/no-sqlite-driver: cli-core owns the store, so it opens the driver itself
-import { DatabaseSync } from "node:sqlite"
+import { DatabaseSync, type StatementResultingChanges } from "node:sqlite"
 import {
   beforeTimeLimit,
   type CacheDatabase,
@@ -17,11 +17,34 @@ import { loadVectorExtension, vectorExtension } from "../vector-extension.js"
 export const openWithNodeSqlite = async (path: string): Promise<CacheDatabase> =>
   cacheOverNodeSqlite(await nodeClient(path))
 
+/**
+ * Node 26.14 throws from `run` when the connection's last row id is above `Number.MAX_SAFE_INTEGER`, after the statement
+ * has already run. FTS5 leaves such an id behind when it deletes a row, so the result is read as `bigint`.
+ */
+const safeRowids = (client: DatabaseSync): DatabaseSync => {
+  const shared = Object.getPrototypeOf(client) as DatabaseSync
+  client.prepare = (...input) => {
+    const statement = shared.prepare.apply(client, input)
+    const run = statement.run.bind(statement) as (...parameters: unknown[]) => StatementResultingChanges
+    statement.run = (...parameters: unknown[]) => {
+      statement.setReadBigInts(true)
+      try {
+        const { changes, lastInsertRowid } = run(...parameters)
+        return { changes: Number(changes), lastInsertRowid: Number(lastInsertRowid) }
+      } finally {
+        statement.setReadBigInts(false)
+      }
+    }
+    return statement
+  }
+  return client
+}
+
 /** A connection with the vector extension loaded; it closes again when the extension does not load. */
 export const nodeClient = async (path: string, { readOnly = false }: { readOnly?: boolean } = {}) => {
   refuseOwnerStoreInTests(path)
   const extension = await vectorExtension()
-  const client = new DatabaseSync(path, { readOnly, allowExtension: true })
+  const client = safeRowids(new DatabaseSync(path, { readOnly, allowExtension: true }))
   try {
     loadVectorExtension(client, extension)
     return client
