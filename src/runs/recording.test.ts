@@ -104,6 +104,27 @@ describe("a recorded run", () => {
     expect(kept).not.toContain(BODY)
   })
 
+  it("**never fails finished work, or hides why it failed, when it cannot be written**", async () => {
+    // A file where the runs folder belongs: every write of the run fails, whoever runs the test.
+    const blocked = () => {
+      const state = mkdtempSync(join(tmpdir(), "runs-blocked-"))
+      writeFileSync(join(state, "runs"), "")
+      return { APP_STATE_DIR: state }
+    }
+    const send = ["messages", "send", TITLE, BODY, "--json"]
+
+    const sent = await call(send, undefined, undefined, blocked())
+    expect(sent.code).toBe(0)
+    expect(JSON.parse(sent.streams.stdout[0] ?? "")).toEqual({ sent: true })
+    expect(sent.streams.stderr.join("\n").match(/this run is not recorded/g)).toHaveLength(1)
+
+    const fails = async () => {
+      throw new CliError("not_found", "no such chat")
+    }
+    const failed = await call(send, fails, undefined, blocked())
+    expect(failed.streams.stderr.join("\n")).toContain('"code":"not_found"')
+  })
+
   it("is kept when it succeeds without being asked, and only when it fails under record: false", async () => {
     expect(listRuns((await call(["messages", "send", TITLE, BODY])).runsDir)).toMatchObject([{ status: "success" }])
     const off = JSON.stringify({ defaults: { record: false } })

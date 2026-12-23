@@ -21,6 +21,7 @@ import { backfillSchedule } from "../../background/backfill.js"
 import {
   AGENT_INPUT_MAX_CHARS,
   type AgentInput,
+  lastRun,
   runSchedule,
   type Schedule,
   scheduleFile,
@@ -1241,6 +1242,37 @@ describe("a run", () => {
       expect(ran.filter((one) => one.argv[0] === "notify-send")).toEqual([])
     })
 
+    it("**keeps a one-off stopped while it waits for the keyring**, off its timer, for a run by hand", async () => {
+      const { env, root } = setup()
+      const { system } = machine("linux", [process.execPath, "-e", child(root, 1)])
+      const file = scheduled(env.CHAT_STATE_DIR, {
+        name: "once",
+        kind: "command",
+        argv: [],
+        when: { once: "2026-11-02T03:49:00.000Z" },
+      })
+      const removed: string[] = []
+      const timer = {
+        install: async () => {},
+        remove: async (name: string) => void removed.push(name),
+        where: () => "",
+      }
+      const stop = new AbortController()
+
+      await runSchedule(app, system, env, file, {
+        untilUnlocked: true,
+        now: clock().now,
+        wait: async () => stop.abort(),
+        signal: stop.signal,
+        timer,
+      })
+      expect(existsSync(file)).toBe(true)
+      expect(removed).toEqual(["once"])
+
+      expect((await runSchedule(app, system, env, file, { timer })).exitCode).toBe(0)
+      expect(existsSync(file)).toBe(false)
+    })
+
     it("gives up after twelve hours with the failure as it is", async () => {
       const { env, root } = setup()
       const { system, ran } = machine("linux", [process.execPath, "-e", child(root, 1000)])
@@ -1309,6 +1341,32 @@ describe("a run", () => {
       expect((await runSchedule(app, other, env, daily, { untilUnlocked: true, now, wait })).exitCode).toBe(4)
       expect(waits).toEqual([])
     })
+  })
+
+  it("**ends with its command, whatever that left running with its output open**", async () => {
+    const { env } = setup()
+    const left = `const { spawn } = require("child_process"); console.log("done"); spawn(process.execPath, ["-e", "setTimeout(() => {}, 15000)"], { stdio: "inherit", detached: true }).unref()`
+    const { system } = machine("linux", [process.execPath, "-e", left])
+    const file = scheduled(env.CHAT_STATE_DIR, { name: "sync", kind: "command", argv: [], when: { every: 5 } })
+    const began = Date.now()
+
+    const last = await runSchedule(app, system, env, file, { outputGraceMs: 100 })
+
+    expect(Date.now() - began).toBeLessThan(10_000)
+    expect(last.exitCode).toBe(0)
+    expect(readFileSync(last.output, "utf8")).toBe("done\n")
+  })
+
+  it("**records a run whose program is not there**, with the cause in its log", async () => {
+    const { env } = setup()
+    const { system } = machine("linux", ["/no/such/program"])
+    const file = scheduled(env.CHAT_STATE_DIR, { name: "sync", kind: "command", argv: [], when: { every: 5 } })
+
+    const last = await runSchedule(app, system, env, file)
+
+    expect(last).toMatchObject({ exitCode: 127, reason: "exit 127" })
+    expect(readFileSync(last.output, "utf8")).toContain("ENOENT")
+    expect(lastRun(file)).toMatchObject({ exitCode: 127 })
   })
 
   it("kills a child that ignores SIGTERM once its grace is over", async () => {

@@ -5,12 +5,13 @@ import { join } from "node:path"
 /**
  * A stand-in for `<tool> <profile> mcp`: answers the handshake, lists one tool and echoes each call with the profile
  * it was started for. It writes `start <words>` and `end <words>` to `log`, the words it was started with.
+ * With `stays` it goes on after its input ends.
  */
-export const fakeProfileServer = (): { script: string; log: string } => {
+export const fakeProfileServer = ({ stays = false } = {}): { script: string; log: string } => {
   const dir = mkdtempSync(join(tmpdir(), "fake-mcp-"))
   const script = join(dir, "fake.cjs")
   const log = join(dir, "log")
-  writeFileSync(script, SCRIPT)
+  writeFileSync(script, stays ? SCRIPT.replace(/process\.exit\(0\)/, "setInterval(() => {}, 1000)") : SCRIPT)
   writeFileSync(log, "")
   return { script, log }
 }

@@ -11,6 +11,8 @@ import { answeredWire } from "./stdio-wire.js"
 const PROTOCOL = "2025-06-18"
 const START_MS = 30_000
 export const CHILD_IDLE_MS = 10 * 60 * 1000
+// Both signals come within the 5 s the command itself gets once it is stopped.
+const CLOSE_GRACE_MS = 2_000
 
 /** How to start the one-profile server for a profile: `<node> <script> <profile> mcp`. @experimental */
 export interface ChildSpec {
@@ -39,6 +41,8 @@ export interface AllProfilesOptions {
   setup?: string
   instructions: string
   idleMs?: number
+  /** How long a profile's server has to end after its input does, before SIGTERM; SIGKILL comes as long after that. */
+  closeGraceMs?: number
   /** A child's stderr, line by line; never this process's stdout, which carries the protocol. */
   note?: (line: string) => void
   /** This server's environment, which names the agent that started it on stdio; `process.env` when left out. */
@@ -51,7 +55,12 @@ interface Child {
 }
 
 /** A JSON-RPC client over one child's stdin and stdout, as `probeStdio` in cli-base talks to a server. */
-const startChild = (spec: ChildSpec, note: (line: string) => void, onExit: () => void): Promise<Child> => {
+const startChild = (
+  spec: ChildSpec,
+  note: (line: string) => void,
+  onExit: () => void,
+  closeGraceMs: number,
+): Promise<Child> => {
   const child: ChildProcessWithoutNullStreams = spawn(spec.command, spec.args, {
     env: spec.env,
     stdio: "pipe",
@@ -131,8 +140,15 @@ const startChild = (spec: ChildSpec, note: (line: string) => void, onExit: () =>
     })
   const close = () =>
     new Promise<void>((resolve) => {
-      if (child.exitCode !== null || child.signalCode !== null) return resolve()
-      child.once("exit", () => resolve())
+      if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return resolve()
+      const kills = [
+        setTimeout(() => child.kill("SIGTERM"), closeGraceMs),
+        setTimeout(() => child.kill("SIGKILL"), closeGraceMs * 2),
+      ]
+      child.once("exit", () => {
+        for (const kill of kills) clearTimeout(kill)
+        resolve()
+      })
       // Ending stdin is how a stdio server is told to finish: it answers what is pending, then exits.
       child.stdin.end()
     })
@@ -146,8 +162,8 @@ const startChild = (spec: ChildSpec, note: (line: string) => void, onExit: () =>
       send({ method: "notifications/initialized" })
       return { request, close }
     })
-    .catch(async (error: Error) => {
-      await close()
+    .catch((error: Error) => {
+      void close()
       throw error
     })
     .finally(() => clearTimeout(timer))
@@ -157,7 +173,7 @@ const startChild = (spec: ChildSpec, note: (line: string) => void, onExit: () =>
 const pool = (options: AllProfilesOptions) => {
   const idleMs = options.idleMs ?? CHILD_IDLE_MS
   const note = options.note ?? (() => {})
-  const running = new Map<string, { child: Promise<Child>; timer?: NodeJS.Timeout }>()
+  const running = new Map<string, { child: Promise<Child>; calls: number; timer?: NodeJS.Timeout }>()
   const forget = (profile: string, child: Promise<Child>) => {
     const one = running.get(profile)
     if (one?.child !== child) return
@@ -171,17 +187,20 @@ const pool = (options: AllProfilesOptions) => {
         options.child(profile),
         (line) => note(`${profile}: ${line}`),
         () => forget(profile, child),
+        options.closeGraceMs ?? CLOSE_GRACE_MS,
       )
       child.catch(() => forget(profile, child))
-      one = { child }
+      one = { child, calls: 0 }
       running.set(profile, one)
     }
     clearTimeout(one.timer)
     const entry = one
+    entry.calls += 1
     try {
       return await work(await entry.child)
     } finally {
-      if (running.get(profile) === entry) {
+      entry.calls -= 1
+      if (entry.calls === 0 && running.get(profile) === entry) {
         entry.timer = setTimeout(() => {
           forget(profile, entry.child)
           void entry.child.then((child) => child.close()).catch(() => undefined)
