@@ -55,6 +55,8 @@ export interface TrackerSyncResult {
   state: "partial" | "complete"
   /** Rows that changed in the copy: new, different, or deleted or back again. A row read again as it was is not. */
   saved: number
+  /** Rows the tracker gave that have no place in the copy, when there were any: a comment on a project, not an issue. */
+  left_out?: number
   /** Rows a complete id pass did not list, now marked deleted. */
   unlisted: number
   /**

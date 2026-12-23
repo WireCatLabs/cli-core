@@ -158,6 +158,20 @@ describe("tracker commands", () => {
     expect(ids(await cli("projects", "list"))).toEqual(["project-1"])
   })
 
+  it("sync says how many rows of a kind have no place in the copy, and nothing where all have one", async () => {
+    const { cli } = await setup((source) => ({
+      ...source,
+      changes: (async (kind, cursor, page, context) => {
+        const changes = await source.changes(kind, cursor, page, context)
+        return kind === "comment" ? { ...changes, leftOut: 2 } : changes
+      }) as typeof source.changes,
+    }))
+    const synced = (await cli("sync")).item.synced as Record<string, unknown>[]
+    expect(synced.filter((one) => "left_out" in one || "leftOut" in one)).toEqual([
+      expect.objectContaining({ kind: "comment", left_out: 2 }),
+    ])
+  })
+
   it("lists sprints, narrows issues by sprint, and says when deletions are next looked for", async () => {
     const { cli } = await setup()
     const synced = await cli("sync")

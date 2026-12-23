@@ -89,6 +89,8 @@ export interface RoundResult {
   round: "full" | "changes"
   reset: boolean
   saved: number
+  /** Rows the source gave that have no place in the copy, when there were any. */
+  left_out?: number
   unlisted: number
   pass?: "complete" | "partial" | "held"
   held?: string
@@ -151,6 +153,8 @@ export const syncRound = async <T>(
       result.reset = true
       round = { from: null, page: null }
       pages.clear()
+      // A source may ask for the full list once only: an error on its first page must not lose the request.
+      await keep({ round })
       continue
     }
     const broken = !page.hasMore
@@ -175,6 +179,7 @@ export const syncRound = async <T>(
       run.progress.saved += changed
       syncSaved(changed)
     } else if (state) await store.sync.setSyncState(account, name, state[name] as string)
+    if (page.leftOut) result.left_out = (result.left_out ?? 0) + page.leftOut
     run.progress.steps += 1
     if (broken) throw new CliError("invalid_response", broken)
     if (!page.hasMore) return null
