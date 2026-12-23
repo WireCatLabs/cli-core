@@ -454,8 +454,17 @@ export const writeSchedule = async (
   const text = `${JSON.stringify(schedule, null, 2)}\n`
   writeSecurely(file, text, 0o600)
   const timer = timerFor(app, system, env)
-  if (schedule.paused) await timer.remove(schedule.name)
-  else await timer.install(schedule, [...system.entry, "schedule", "exec", file, sealOf(text)])
+  try {
+    if (schedule.paused) await timer.remove(schedule.name)
+    else await timer.install(schedule, [...system.entry, "schedule", "exec", file, sealOf(text)])
+  } catch (error) {
+    // Left behind, a new schedule would be listed with a next run and refuse a second add, and never run.
+    if (!replaced) {
+      await timer.remove(schedule.name).catch(() => {})
+      rmSync(file, { force: true })
+    }
+    throw error
+  }
   return { file, timer: timer.where(schedule.name), replaced }
 }
 
