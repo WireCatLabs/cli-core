@@ -267,6 +267,26 @@ describe("server without a unit", () => {
     expect((await call(["status"], env, machine("linux").system, true)).text).toContain("is gone and left its lock")
   })
 
+  it.runIf(process.platform === "linux")(
+    "**a crashed serve's PID that went to another process is no serve**: status, stop and start all see that",
+    async () => {
+      const { env } = setup()
+      const stranger = sleeper()
+      const lock = { pid: stranger.pid, startedAt: "2026-12-22T10:00:00.000Z", listeningAt: "2026-12-22T10:00:01.000Z" }
+      hold(env, { ...lock, process: "00000000-0000-0000-0000-000000000000:1" })
+      const { system } = machine("linux")
+
+      expect((await call(["status", "--json"], env, system)).answer).toMatchObject({
+        running: false,
+        stale: { pid: stranger.pid },
+      })
+      expect(servingProfiles(app, env)).toEqual([])
+      expect((await call(["stop", "--json"], env, system)).answer).toMatchObject({ stopped: false })
+      expect((await call(["start", "--json"], env, system)).answer).toMatchObject({ started: true })
+      expect(stranger.signalCode).toBeNull()
+    },
+  )
+
   it("**status says when the store was last current**, from the stamp serve leaves", async () => {
     const { env } = setup()
     mkdirSync(dirname(lockFile(env)), { recursive: true })

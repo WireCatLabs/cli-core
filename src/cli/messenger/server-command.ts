@@ -4,7 +4,7 @@ import { CliError, EXIT_CODES, exitCodeFor, resolvePaths, writeSecurely } from "
 import { annotate } from "@wirecat/cli-base/commands"
 import type { NextStep } from "@wirecat/cli-base/standards"
 import { Command } from "commander"
-import { lockPath, readCurrent, readLock } from "../../background/lock.js"
+import { holderRuns, lockPath, readCurrent, readLock } from "../../background/lock.js"
 import { alive, carries, endsWithin } from "../../background/processes.js"
 import { type ServerSystem, thisMachine } from "../../background/system.js"
 import {
@@ -91,7 +91,7 @@ const lockProcess =
   (context: MessengerContext, system: ServerSystem, logPath: string): ServerProcess => ({
     probe: async () => {
       const held = readLock(lockPath(app, context.profile, context.env))
-      if (!held || !alive(held.pid)) return undefined
+      if (!held || !holderRuns(held)) return undefined
       return {
         pid: held.pid,
         startedAt: held.startedAt,

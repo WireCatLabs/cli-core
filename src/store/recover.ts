@@ -12,8 +12,9 @@ import {
 import { basename, dirname, join } from "node:path"
 import { Transform } from "node:stream"
 import { CliError } from "@wirecat/cli-base"
-import { holdersOf } from "../background/processes.js"
+import { alive, holdersOf } from "../background/processes.js"
 import { isStoreDamage } from "../errors/failures.js"
+import { clearStaleLock } from "../files/stale-lock.js"
 import { fileSchemaOf } from "./compatibility.js"
 import type { CacheDatabase } from "./driver.js"
 import { fts5Tables, type InvalidJson, invalidJson, type StoreHealth, storeHealth } from "./health.js"
@@ -91,42 +92,47 @@ export const activeTimers = (): string[] | undefined => {
   }
 }
 
-const alive = (pid: number) => {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM"
-  }
-}
-
 /** The process recovering the store now, from the lock file it keeps beside it; a lock whose process ended is none. */
 export const runningRecovery = (path: string): number | null => {
-  let pid: number
   try {
-    pid = Number(readFileSync(`${path}${RECOVER_LOCK}`, "utf8").trim())
+    return recovererIn(readFileSync(`${path}${RECOVER_LOCK}`, "utf8"))
   } catch {
     return null
   }
+}
+
+const recovererIn = (text: string): number | null => {
+  const pid = Number(text.trim())
   return Number.isInteger(pid) && pid > 0 && alive(pid) ? pid : null
 }
+
+/** A lock is created empty and then written; one still empty after this was left by a crash between the two. */
+const WRITTEN_WITHIN_MS = 5_000
 
 /** Between its copy and its swap a recovery holds none of the store's files, so only its lock shows it. */
 const takeRecoverLock = (path: string): (() => void) => {
   const lock = `${path}${RECOVER_LOCK}`
-  const take = () => writeFileSync(lock, String(process.pid), { flag: "wx", mode: 0o600 })
-  try {
-    take()
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
-    const pid = runningRecovery(path)
-    if (pid === null) {
-      rmSync(lock, { force: true })
-      take()
-    } else {
-      throw new CliError("validation_error", `the store is being recovered by process ${pid} — wait for it to finish`, {
-        reason: "store.recovering",
-      })
+  const take = (): boolean => {
+    try {
+      writeFileSync(lock, String(process.pid), { flag: "wx", mode: 0o600 })
+      return true
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
+      return false
+    }
+  }
+  if (!take()) {
+    clearStaleLock(
+      lock,
+      (text, writtenAt) => recovererIn(text) === null && (text !== "" || Date.now() - writtenAt > WRITTEN_WITHIN_MS),
+    )
+    if (!take()) {
+      const pid = runningRecovery(path)
+      throw new CliError(
+        "validation_error",
+        `the store is being recovered by ${pid === null ? "another process" : `process ${pid}`} — wait for it to finish`,
+        { reason: "store.recovering" },
+      )
     }
   }
   return () => rmSync(lock, { force: true })

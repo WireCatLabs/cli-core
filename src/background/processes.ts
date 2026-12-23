@@ -44,6 +44,23 @@ export const carries = (pid: number, marker: string): boolean => {
 }
 
 /**
+ * What tells a process from a later one with its number: this boot, and when in it the process started. `undefined`
+ * where neither can be read cheaply and surely: only Linux has it.
+ */
+export const processIdentity = (pid: number): string | undefined => {
+  if (process.platform !== "linux") return undefined
+  try {
+    const boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim()
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8")
+    // The name, field 2, may hold spaces and brackets; the start time is field 22.
+    const started = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]
+    return started ? `${boot}:${started}` : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
  * The other processes that have any of `paths` open, whichever app they belong to — a `serve` keeps
  * its lock under its own app's directory, where the other CLI cannot look. `undefined` when this
  * system cannot tell: no `/proc`, no `lsof`. `paths` must be real paths, as the kernel reports them.

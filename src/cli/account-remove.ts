@@ -13,8 +13,7 @@ import {
 import { annotate, sharedCommand } from "@wirecat/cli-base/commands"
 import type { Effects } from "@wirecat/cli-base/standards"
 import { Command } from "commander"
-import { lockPath, readLock, servingProfiles } from "../background/lock.js"
-import { alive } from "../background/processes.js"
+import { holderRuns, lockPath, readLock, servingProfiles } from "../background/lock.js"
 import { listSchedules, type Schedule, scheduleFile, scheduleProfile, timerFor } from "../background/schedules.js"
 import { type ServerSystem, thisMachine } from "../background/system.js"
 import { locationVariables, platformFor, type Unit } from "../background/units.js"
@@ -336,7 +335,7 @@ const accountRemoveCommandDefinition = (
       const httpLock = readLock(httpLockFile(join(state, "mcp-http", `${profile}.json`)))
       const holder = servingProfiles(app, env).includes(profile)
         ? `\`${app.command} serve\``
-        : httpLock && alive(httpLock.pid)
+        : httpLock && holderRuns(httpLock)
           ? `\`${app.command} mcp serve --http\``
           : removal.busy?.(profile, hooks)
       if (holder)
@@ -369,7 +368,7 @@ const accountRemoveCommandDefinition = (
       const stateFiles = theRun([
         accountFile,
         ...profileFiles(app, profile, env, listSchedules(state)),
-        ...(staleLock && !alive(staleLock.pid) ? [serveLock] : []),
+        ...(staleLock && !holderRuns(staleLock) ? [serveLock] : []),
         ...(removal.stateFiles?.(profile, hooks) ?? []),
       ])
       const dataFiles = theRun(removal.dataFiles?.(profile, hooks) ?? [])

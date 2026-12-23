@@ -3,8 +3,7 @@ import { dirname, join, sep } from "node:path"
 import { CliError, Credentials, resolvePaths, saveConfigFile } from "@wirecat/cli-base"
 import { annotate } from "@wirecat/cli-base/commands"
 import { Command } from "commander"
-import { lockPath, readLock, servingProfiles } from "../background/lock.js"
-import { alive } from "../background/processes.js"
+import { holderRuns, lockPath, readLock, servingProfiles } from "../background/lock.js"
 import { listSchedules } from "../background/schedules.js"
 import { type ServerSystem, thisMachine } from "../background/system.js"
 import { httpLockFile } from "../mcp/http/state.js"
@@ -137,7 +136,7 @@ export const accountRenameCommand = (
       )
       const holder = servingProfiles(app, env).includes(profile)
         ? `\`${app.command} serve\` is running for ${profile} — stop it first (\`${app.command} ${profile} server stop\`)`
-        : httpLock && alive(httpLock.pid)
+        : httpLock && holderRuns(httpLock)
           ? `\`${app.command} mcp serve --http\` is running for ${profile} — stop it first`
           : unit
             ? `${profile} has a background service — remove it first (\`${app.command} ${profile} server uninstall\`)`
