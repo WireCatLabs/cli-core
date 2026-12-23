@@ -102,6 +102,16 @@ describe("an edit that replaces a message's files", () => {
     expect((await holding([{ copy: { ...less, editedAt: EDITED, text: "a new caption" } }])).files).toEqual(HELD)
   })
 
+  it("a photo measured differently by two copies of one edit stays the same photo, and another one does not", async () => {
+    const photo = (size: number): Attachment => ({ kind: "photo", size, width: size, height: size })
+    const edit = message({ editedAt: EDITED, attachments: [photo(10)] })
+    const first = { attachments: [photo(10)], editedAt: EDITED }
+    const files = async (copy: Message) => (await holding([{ copy, via: "history" }], first)).files
+
+    expect((await files({ ...edit, attachments: [photo(12)] }))[0]?.sha).toBe("aa")
+    expect((await files({ ...edit, editedAt: LATER, attachments: [photo(12)] }))[0]?.sha).toBeNull()
+  })
+
   it("a search hit with one file does not drop the others", async () => {
     const hit = message({ editedAt: EDITED, attachments: [A] })
 
