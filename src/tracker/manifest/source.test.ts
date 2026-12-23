@@ -291,6 +291,15 @@ describe("trackerSourceFromManifest over a Linear-shaped GraphQL fake", () => {
   })
 })
 
+it("counts the rows with no place in the copy, as a comment on a project has", async () => {
+  const one = tracker()
+  const listed = await one.sourceAt().changes("comment", null)
+  expect(listed).not.toHaveProperty("leftOut")
+  const [first] = one.rows.comment
+  if (first) first.issue = null
+  expect(await one.sourceAt().changes("comment", null)).toMatchObject({ items: [{ externalId: "c2" }], leftOut: 1 })
+})
+
 describe("an optional kind", () => {
   const refused = () => ({ errors: [{ message: "Forbidden", extensions: { code: "FORBIDDEN" } }] })
   const optional = {

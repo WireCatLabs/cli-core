@@ -172,6 +172,8 @@ const trackerSync = v.strictObject({
       reset: v.boolean(),
       state: v.picklist(["partial", "complete"]),
       saved: count,
+      /** Rows the tracker gave that the copy has no place for: a comment on a project, not on an issue. */
+      left_out: v.optional(count),
       unlisted: count,
       pass: v.optional(v.picklist(["complete", "partial", "held"])),
       held: v.optional(text),

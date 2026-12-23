@@ -16,6 +16,8 @@ export interface TrackerPage<T> {
   /** More pages in this round, read from `nextCursor`. */
   hasMore: boolean
   nextCursor?: string
+  /** Rows of this page the copy has no place for: a comment on something other than an issue. */
+  leftOut?: number
   /** On the last page: the cursor the next run reads changes after; `null` when the tracker keeps none. */
   cursor?: string | null
 }

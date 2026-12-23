@@ -107,6 +107,36 @@ describe("syncTracker", () => {
     expect(await store.tracker.count(account, "issue")).toBe(3)
   })
 
+  it.each([1, 2])(
+    "goes on with a full list its source asked for once, after an error on page %i of it",
+    async (failing) => {
+      const store = await storeOf()
+      const source = fakeTrackerSource({ rows: exampleTrackerRows(), pageSize: 1 })
+      const now = Date.UTC(2026, 10, 17)
+      await syncTracker(source, store, account, { now })
+      let asked = false
+      let full = 0
+      const once = {
+        ...source,
+        changes: (async (kind, cursor, page, context) => {
+          if (kind !== "issue") return source.changes(kind, cursor, page, context)
+          if (cursor !== null && !asked) {
+            asked = true
+            return { reset: true as const }
+          }
+          if (cursor === null && ++full === failing) throw new Error("rate limit")
+          return source.changes(kind, cursor, page, context)
+        }) as typeof source.changes,
+      }
+      const issues = async () =>
+        (await syncTracker(once, store, account, { now })).synced.find((one) => one.kind === "issue")
+      expect(await issues()).toMatchObject({ round: "full", reset: true, state: "partial", error: "rate limit" })
+      expect(await issues()).toMatchObject({ round: "full", state: "complete" })
+      expect(full).toBe(4)
+      expect(await issues()).toMatchObject({ round: "changes", state: "complete" })
+    },
+  )
+
   it("names a kind that fails and still syncs the others", async () => {
     const store = await storeOf()
     const source = fakeTrackerSource({ rows: exampleTrackerRows() })
