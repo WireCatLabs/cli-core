@@ -111,10 +111,11 @@ const authCommand = (bot: BotMessenger, tokenVariable: string): Command => {
     .action(async function (this: Command) {
       const context = botContext(this, bot)
       await context.run(async () => {
-        const removed = context.tokens.remove()
         const secrets = Object.fromEntries(
           (bot.secrets ?? []).map((one) => [one.name, context.tokens.removeSecret(one.name)]),
         )
+        // Last, because it fails when the keyring does not answer.
+        const removed = context.tokens.end()
         renderAnswer(
           this,
           context,

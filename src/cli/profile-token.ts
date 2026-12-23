@@ -138,11 +138,19 @@ export class ProfileTokenStore {
   }
 
   /**
-   * The token and every named secret: the whole entry, as `session end` wants. An empty list means there was none; a
-   * keyring that did not answer throws `credentials.unreachable`, since the token may still be in it.
+   * The token and every named secret: the whole entry. An empty list means none was found, also when the keyring did
+   * not answer: a sign-in another way drops an old token with this, and must not fail where there is no keyring.
    */
   remove(profile: string): CredentialSource[] {
-    const removed = this.#credentials.remove(accountOf(profile))
+    return this.#credentials.remove(accountOf(profile))
+  }
+
+  /**
+   * `remove` for `session end`: an empty list means that there was none, and a keyring that did not answer throws
+   * `credentials.unreachable`, since the token may still be in it.
+   */
+  end(profile: string): CredentialSource[] {
+    const removed = this.remove(profile)
     if (removed.length === 0) this.#stored.read(accountOf(profile))
     return removed
   }

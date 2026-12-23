@@ -8,6 +8,7 @@ import { Command } from "commander"
 import { afterEach, describe, expect, it } from "vitest"
 import { baseContext } from "./context.js"
 import { accountFileFor } from "./messenger/accounts.js"
+import { ProfileTokenStore } from "./profile-token.js"
 import { run } from "./program.js"
 import { hostsFetch } from "./service-api-call.js"
 import type { ServiceApiManifest } from "./service-api-manifest.js"
@@ -112,6 +113,15 @@ it("session end removes a token kept in the file while the keyring does not answ
   const ended = await cli(["personal", "session", "end", "--json"])
   expect(ended.code).toBe(0)
   expect(ended.json.item).toEqual({ profile: "personal", ended: ["file"] })
+})
+
+it("drops an old token after another sign-in where there is no keyring, and only `end` fails there", () => {
+  const { env } = setup()
+  const tokens = new ProfileTokenStore({ app, env, keyring: brokenKeyring() })
+  expect(tokens.remove("personal")).toEqual([])
+  expect(() => tokens.end("personal")).toThrow(
+    expect.objectContaining({ details: expect.objectContaining({ reason: "credentials.unreachable" }) }),
+  )
 })
 
 it("session list names every profile when the keyring cannot be reached", async () => {

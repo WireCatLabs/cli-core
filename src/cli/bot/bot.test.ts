@@ -99,11 +99,11 @@ describe("a bot's token", () => {
       details: expect.objectContaining({ reason: "credentials.unreachable" }),
     })
 
-    expect(() => at({}).remove()).toThrow(unreachable)
-    expect(() => at({ TG_BOT_TOKEN: "from-ci" }).remove()).toThrow(unreachable)
-    expect(at({}, memoryKeyring()).remove()).toEqual([])
+    expect(() => at({}).end()).toThrow(unreachable)
+    expect(() => at({ TG_BOT_TOKEN: "from-ci" }).end()).toThrow(unreachable)
+    expect(at({}, memoryKeyring()).end()).toEqual([])
     at({}).write("in-the-file")
-    expect(at({}).remove()).toEqual(["file"])
+    expect(at({}).end()).toEqual(["file"])
   })
 
   it("stores returned credentials only in the keyring and never falls back or exposes a keyring error", () => {

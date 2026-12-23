@@ -84,9 +84,13 @@ export class BotTokenStore {
     }
   }
 
-  /** Empty when no token was stored; throws `credentials.unreachable` when the keyring did not answer. */
   remove(): CredentialSource[] {
-    const removed = this.#credentials.remove(this.#account)
+    return this.#credentials.remove(this.#account)
+  }
+
+  /** `remove`, where an empty list means that no token was stored: it throws `credentials.unreachable` when the keyring did not answer. */
+  end(): CredentialSource[] {
+    const removed = this.remove()
     if (removed.length === 0) this.#keyringCredentials.read(this.#account)
     return removed
   }
