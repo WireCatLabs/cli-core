@@ -1,6 +1,7 @@
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { CliError } from "@wirecat/cli-base"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { Message, MessageEvent } from "../../domain/models.js"
 import { countedPoll } from "../../domain/polls.js"
@@ -238,9 +239,28 @@ describe("what the other reads and a scheduled send leave in the store", () => {
   })
 })
 
+describe("a delete that stops part way", () => {
+  it("takes what went out of the copy, and still fails", async () => {
+    const { store } = await setUp()
+    await store.messages.saveMessages(account, "8", [message("1", "one", "8"), message("2", "two", "8")], {
+      via: "history",
+    })
+    const refusal = new CliError("permission_error", "not yours", { deleted: ["1"] })
+    const wrapped = stored({ self: () => "500", delete: async () => Promise.reject(refusal) } as never, {
+      account,
+      store: async () => store,
+      warn: () => {},
+      events: () => {},
+    })
+    await expect(wrapped.delete?.("8", ["1", "2"], { forEveryone: true })).rejects.toBe(refusal)
+    expect((await store.messages.messages(account, "8", { limit: 5 })).items.map((one) => one.id)).toEqual(["2"])
+  })
+})
+
 describe("what a chat list leaves in the store", () => {
+  let listedInFull = false
   const listing = async (
-    pages: { items: string[]; hasMore: boolean },
+    { omits, ...pages }: { items: string[]; hasMore: boolean; omits?: string[] },
     window: { limit?: number; offset: number },
     left: string[] = [],
   ) => {
@@ -259,14 +279,18 @@ describe("what a chat list leaves in the store", () => {
       account,
       left.map((id) => ({ ...chat(id), membershipState: "left" as const })),
     )
-    const adapter = { self: () => "500", chats: async () => ({ items: pages.items.map(chat), hasMore: pages.hasMore }) }
+    const adapter = {
+      self: () => "500",
+      chats: async () => ({ ...pages, items: pages.items.map(chat), ...(omits ? { omits } : {}) }),
+    }
     const wrapped = stored(adapter as unknown as MessengerAdapter, {
       account,
       store: async () => store,
       warn: () => {},
       events: () => {},
     })
-    await wrapped.chats?.(window)
+    expect(await wrapped.chats?.(window)).not.toHaveProperty("omits")
+    listedInFull = (await store.sync.syncState(account, "chat_list_complete")) !== undefined
     return (await store.chats.chats(account, {})).items.map((one) => one.id).sort()
   }
 
@@ -278,6 +302,15 @@ describe("what a chat list leaves in the store", () => {
     expect(await listing({ items: ["7"], hasMore: false }, { offset: 20 })).toEqual(["7", "8"])
     expect(await listing({ items: ["7"], hasMore: true }, { limit: 1, offset: 0 })).toEqual(["7", "8"])
     expect(await listing({ items: [], hasMore: false }, { offset: 0 })).toEqual(["7", "8"])
+  })
+
+  it("a list that says it leaves chats out marks nothing, takes the mark off those it knows, and was read in full", async () => {
+    expect(await listing({ items: ["7"], hasMore: false, omits: [] }, { offset: 0 })).toEqual(["7", "8"])
+    expect(listedInFull).toBe(true)
+    expect(await listing({ items: ["7"], hasMore: false, omits: ["8"] }, { offset: 0 }, ["8"])).toEqual(["7", "8"])
+    expect(await listing({ items: ["7"], hasMore: false, omits: [] }, { offset: 0 }, ["8"])).toEqual(["7"])
+    await listing({ items: ["7"], hasMore: true, omits: [] }, { limit: 1, offset: 0 })
+    expect(listedInFull).toBe(false)
   })
 
   it("any page rejoins the chats it names marked left, and leaves the rest", async () => {
