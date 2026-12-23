@@ -95,6 +95,30 @@ const call = async (argv: string[], env: NodeJS.ProcessEnv, system: ServerSystem
   return { code, out: streams.stdout.join(""), err: streams.stderr.join("") }
 }
 
+it("**leaves no schedule behind when its timer cannot be turned on**, and keeps one it was to replace", async () => {
+  const { env } = setup()
+  const file = join(env.CHAT_STATE_DIR, "schedules", "sync", "schedule.json")
+  const units = join(env.XDG_CONFIG_HOME, "systemd", "user")
+  const add = (system: ServerSystem, every: string) =>
+    call(["command", "sync", "--every", every, "--json", "--", "messages", "list", "42"], env, system)
+  const { system } = machine("linux")
+  const broken: ServerSystem = {
+    ...system,
+    run: async (argv) =>
+      argv.includes("enable")
+        ? { code: 1, stdout: "", stderr: "Failed to connect to bus" }
+        : { code: 0, stdout: "", stderr: "" },
+  }
+
+  expect((await add(broken, "15m")).code).not.toBe(0)
+  expect(existsSync(file)).toBe(false)
+  expect(existsSync(join(units, "chat-schedule-sync.timer"))).toBe(false)
+
+  expect((await add(system, "15m")).code).toBe(0)
+  expect((await add(broken, "30m")).code).not.toBe(0)
+  expect(existsSync(file)).toBe(true)
+})
+
 describe("the schedule agent prompt example", () => {
   const exampleFor = (identity: typeof app & { messenger?: boolean }) => {
     const command = scheduleCommandFor({ app: identity, context: () => ({}) as never })
