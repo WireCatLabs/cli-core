@@ -48,6 +48,7 @@ export const profileFiles = (
     join(state, "serve", `${profile}.log`),
     join(state, "serve", `${profile}.current`),
     join(state, "checkpoints", profile),
+    join(state, "transcribe", `${profile}.json`),
     ...pointFolders(schedules).map((folder) => join(state, folder, `${profile}.json`)),
   ]
 }
