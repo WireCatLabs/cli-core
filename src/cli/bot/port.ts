@@ -178,7 +178,14 @@ export type BotNotice =
   | { event: "joined" | "left" | "added" | "removed"; chatId: Id; person: Member | null; at?: string }
   | { event: "started"; chatId: Id | null; person: Member | null }
   /** An update this adapter does not decode, under the messenger's own type name. */
-  | { event: "other"; type: string; chatId: Id | null }
+  | { event: "other"; type: string; chatId: Id | null; messageId?: Id; errors?: BotNoticeError[] }
+
+/** Why the messenger says something failed, in its own words. */
+export interface BotNoticeError {
+  code: number | null
+  title: string | null
+  details: string | null
+}
 
 /** The messenger's own id for the update an event came in, so `bot watch` can recognise a redelivery. */
 export interface BotUpdateRef {

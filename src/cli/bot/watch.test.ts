@@ -231,6 +231,58 @@ describe("bot watch", () => {
     expect(watched.stdout).toHaveLength(1)
   }, 10_000)
 
+  it("**keeps a receipt and a person's reaction on the stored message**, and says why a send failed", async () => {
+    const about = { chatId: "-100", chatTitle: null, messageId: "20" }
+    const ann = { id: "42", name: "Ann", username: null }
+    const reacted = (reaction: string | null, reactedAt: string): BotEvent => ({
+      event: "person_reaction",
+      ...about,
+      reaction: { person: ann, own: false, reaction, reactedAt },
+    })
+    pages = [
+      {
+        events: [
+          { event: "message", message: { ...message("20", "ours"), outgoing: true, chatTitle: null } },
+          { event: "delivery", ...about, delivery: "read", at: "2026-10-02T10:01:00.000Z" },
+          { event: "delivery", ...about, messageId: "not-held", delivery: "read", at: "2026-10-02T10:01:00.000Z" },
+          reacted("👍", "2026-10-02T10:02:00.000Z"),
+          {
+            event: "other",
+            type: "status:failed",
+            chatId: "-100",
+            messageId: "21",
+            errors: [{ code: 131047, title: "Re-engagement message", details: "More than 24 hours have passed" }],
+          },
+        ],
+        cursor: "c-20",
+      },
+    ]
+    const stored = async () => {
+      const store = await openStore()
+      try {
+        const key = { provider: "chat-bot", account: "bot1" }
+        const page = await store.messages.messages(key, "-100", { limit: 50 })
+        return { held: page.items, reactors: await store.messages.reactors(key, "-100", "20") }
+      } finally {
+        await store.close()
+      }
+    }
+    const watched = await call(["sales", "bot", "watch", "--events"], botWith(), true)
+
+    expect(polled).toEqual([undefined, "c-20"])
+    expect(watched.stdout.join("")).toContain(
+      "status:failed in Team on message 21: 131047 — Re-engagement message — More than 24 hours have passed",
+    )
+    const kept = await stored()
+    expect(kept.held.find(({ id }) => id === "20")).toMatchObject({ delivery: "read" })
+    expect(kept.reactors).toMatchObject([{ person: { id: "42" }, reaction: "👍" }])
+
+    pages = [{ events: [reacted(null, "2026-10-02T10:03:00.000Z")], cursor: "c-21" }]
+    stop = new AbortController()
+    await call(["sales", "bot", "watch", "--events"], botWith(), true)
+    expect((await stored()).reactors).toEqual([])
+  })
+
   it("**skips an update handled before** when the messenger delivers it again", async () => {
     const page: BotUpdatesPage = {
       events: [
