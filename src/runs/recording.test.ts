@@ -15,7 +15,7 @@ import { settingsFor } from "../cli/settings.js"
 import { openStoreContext } from "../store/sqlite/open-store.js"
 import { write } from "../store/sqlite/transaction.js"
 import { CORE_LOG_EVENTS } from "./log-events.js"
-import { EVENTS_AT_MOST, STORE_EVENTS_AT_MOST } from "./recording.js"
+import { EVENTS_AT_MOST, recorded, STORE_EVENTS_AT_MOST } from "./recording.js"
 import { findRun, listRuns, readEvents, runsDirFor } from "./run.js"
 import { secretInput } from "./run-context.js"
 import { runEvent, withAttempt } from "./scope.js"
@@ -117,6 +117,28 @@ describe("a recorded run", () => {
     expect(sent.code).toBe(0)
     expect(JSON.parse(sent.streams.stdout[0] ?? "")).toEqual({ sent: true })
     expect(sent.streams.stderr.join("\n").match(/this run is not recorded/g)).toHaveLength(1)
+
+    // A long run is written as it starts, so its id can be handed over: that write fails no command either.
+    const { APP_STATE_DIR: state } = blocked()
+    const handed: unknown[] = []
+    const streams = captureStreams()
+    const answer = await recorded(
+      {
+        app,
+        command: "sync",
+        record: true,
+        keepFailed: true,
+        trace: false,
+        format: "json",
+        streams,
+        env: { APP_STATE_DIR: state },
+        opened: (runId) => handed.push(runId),
+      },
+      async () => "done",
+    )
+    expect(answer).toBe("done")
+    expect(handed).toEqual([undefined])
+    expect(streams.stderr.join("\n").match(/this run is not recorded/g)).toHaveLength(1)
 
     const fails = async () => {
       throw new CliError("not_found", "no such chat")

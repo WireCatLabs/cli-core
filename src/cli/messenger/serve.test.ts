@@ -517,7 +517,12 @@ describe("serve's catch-up over a gap a later message hides", () => {
   const account = { provider: "chat", account: "500" }
   type Held = { chat: string; messages: MessageHit[]; read?: [number, number] }
 
-  const caughtUp = async (server: Record<string, MessageHit[]>, held: Held[], pushed: MessageHit[] = []) => {
+  const caughtUp = async (
+    server: Record<string, MessageHit[]>,
+    held: Held[],
+    pushed: MessageHit[] = [],
+    listensMs = 600,
+  ) => {
     const { env } = setup()
     const before = await openStore({ path: env.MESSAGING_STORE })
     for (const { chat, messages, read } of held) {
@@ -559,11 +564,12 @@ describe("serve's catch-up over a gap a later message hides", () => {
       chatArgument: "a chat",
     }
     const stop = new AbortController()
-    setTimeout(() => stop.abort(), 600)
+    setTimeout(() => stop.abort(), listensMs)
+    const streams = captureStreams()
     const code = await run(
       ["serve", "--json"],
       { app, commands: () => [serveCommand(messenger)] },
-      { streams: captureStreams(), tty: false, env, signal: stop.signal, startSyncDelayMs: 100 },
+      { streams, tty: false, env, signal: stop.signal, startSyncDelayMs: 100 },
     )
     expect(code).toBe(0)
     const after = await openStore({ path: env.MESSAGING_STORE })
@@ -572,6 +578,7 @@ describe("serve's catch-up over a gap a later message hides", () => {
         (await after.messages.messages(account, chat, { limit: 100 })).items.map(({ id }) => Number(id)).sort()
       return {
         asked,
+        caughtUp: JSON.parse(streams.stdout[0] ?? "{}").item.caught_up,
         held: Object.fromEntries(await Promise.all(Object.keys(server).map(async (c) => [c, await ids(c)]))),
       }
     } finally {
@@ -582,11 +589,12 @@ describe("serve's catch-up over a gap a later message hides", () => {
   const night = [message(4, 200), message(3, 400), message(2, 600), old]
 
   it("**reads the night a `watch` run before it hides** (BUG-3038)", async () => {
-    const { held } = await caughtUp({ "7": [message(5, 30), ...night] }, [
+    const { held, caughtUp: summary } = await caughtUp({ "7": [message(5, 30), ...night] }, [
       { chat: "7", messages: [old, message(5, 30)], read: [1, 1] },
     ])
 
     expect(held["7"]).toEqual([1, 2, 3, 4, 5])
+    expect(summary).toEqual({ chats: 1, fetched: expect.any(Number), failed: 0, stopped: false })
   })
 
   it("reads a message whose save failed before a later one was saved", async () => {
@@ -605,9 +613,12 @@ describe("serve's catch-up over a gap a later message hides", () => {
 
   it("reads a chat never held although another chat holds something newer", async () => {
     const other = [message(12, 300, "8"), message(11, 500, "8")]
-    const { held } = await caughtUp({ "7": [message(5, 30)], "8": other }, [{ chat: "7", messages: [message(5, 30)] }])
+    const { held, caughtUp: summary } = await caughtUp({ "7": [message(5, 30)], "8": other }, [
+      { chat: "7", messages: [message(5, 30)] },
+    ])
 
     expect(held["8"]).toEqual([11, 12])
+    expect(summary).not.toHaveProperty("cut")
   })
 
   it("goes on with a gap an earlier pass left between two stretches it read", async () => {
@@ -618,6 +629,23 @@ describe("serve's catch-up over a gap a later message hides", () => {
 
     expect(held["7"]).toEqual([1, 2, 3, 4])
     expect(asked).toEqual(["7"])
+  })
+
+  it("**counts a chat that received more than a start reads back**, and none that ends at the window", async () => {
+    const many = Array.from({ length: 520 }, (_, index) => message(521 - index, 10 + index))
+    const cut = await caughtUp({ "7": [...many, old] }, [{ chat: "7", messages: [old], read: [1, 1] }], [], 8000)
+    expect(cut.caughtUp).toEqual({ chats: 1, fetched: 500, failed: 0, stopped: false, cut: 1 })
+
+    const beyond = Array.from({ length: 200 }, (_, index) => message(200 - index, 60 + index * 120))
+    const windowed = await caughtUp(
+      { "7": beyond, "8": [message(5, 30, "8")] },
+      [{ chat: "8", messages: [message(5, 30, "8")] }],
+      [],
+      4000,
+    )
+    expect(windowed.caughtUp).toMatchObject({ failed: 0, stopped: false })
+    expect(windowed.caughtUp).not.toHaveProperty("cut")
+    expect(windowed.asked).toContain("7")
   })
 
   it("asks nothing of a chat read to its newest message", async () => {

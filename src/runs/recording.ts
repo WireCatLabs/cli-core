@@ -143,7 +143,16 @@ export const startRecording = (options: RecordingOptions): Recording => {
       ...extra,
     })
 
-  const run = options.record ? open({ startedAt, lazy: !options.opened }) : undefined
+  const begin = (): Run | undefined => {
+    refuseRealStateInTests(runsDir)
+    try {
+      return open({ startedAt, lazy: !options.opened })
+    } catch (error) {
+      warn(error)
+      return undefined
+    }
+  }
+  const run = options.record ? begin() : undefined
   options.opened?.(run ? runId : undefined)
   // Unrecorded, the newest events are held until the outcome is known, so a failure can still be kept.
   const held: DiagnosticEvent[] | undefined = !run && options.keepFailed ? [] : undefined

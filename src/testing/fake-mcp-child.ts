@@ -34,8 +34,12 @@ process.stdin.on("data", (chunk) => {
       send({ id: message.id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "chat", version: "1" } } })
     if (message.method === "tools/list")
       send({ id: message.id, result: { tools: [{ name: "chat_read", inputSchema: { type: "object", properties: { command: { type: "string" } }, required: ["command"] } }] } })
-    if (message.method === "tools/call")
-      send({ id: message.id, result: { content: [{ type: "text", text: JSON.stringify({ profile, ...message.params }) }] } })
+    if (message.method === "tools/call") {
+      const answer = () =>
+        send({ id: message.id, result: { content: [{ type: "text", text: JSON.stringify({ profile, ...message.params }) }] } })
+      if (message.params.arguments.command === "slow") setTimeout(answer, 500)
+      else answer()
+    }
   }
 })
 process.stdin.on("end", () => {
