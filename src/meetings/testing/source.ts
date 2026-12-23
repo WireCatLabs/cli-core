@@ -3,6 +3,7 @@ import type { MeetingSource } from "../source.js"
 export const fakeMeetingSource = (overrides: Partial<MeetingSource> = {}): MeetingSource => ({
   provider: "example",
   name: "api",
+  overlapMs: 0,
   async participants() {
     return null
   },

@@ -164,6 +164,7 @@ export const mailMeetingSource = ({
   return {
     provider,
     name: "mail",
+    overlapMs: 0,
     createsEvents: false,
     async meetings(since) {
       if (kind === undefined || ruling.length === 0) return []
