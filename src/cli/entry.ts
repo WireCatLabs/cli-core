@@ -7,8 +7,9 @@ import { ensureSqlite } from "../sqlite-runtime.js"
 import { logVersion } from "./argv-log.js"
 import { isCommandServer } from "./command-server-argv.js"
 import { keepOffOwnersStore } from "./moved-run-store.js"
+import { CANCEL_GRACE_MS, stopGrace } from "./stop-grace.js"
 
-export type { AppIdentity }
+export { type AppIdentity, CANCEL_GRACE_MS }
 
 /** What `startCli` hands the CLI's own program: the process, wired once. */
 export interface EntryContext {
@@ -49,9 +50,6 @@ export interface EntryIo {
   exit: (code: number) => void
   spawn: (command: string, args: readonly string[], options: SpawnOptions) => ChildProcess
 }
-
-/** How long a cancelled command may take to stop on its own before the process ends anyway. */
-export const CANCEL_GRACE_MS = 5000
 
 export interface CliEntry {
   app: AppIdentity
@@ -114,6 +112,7 @@ export const startCli = async (entry: CliEntry): Promise<void> => {
     target: io.signals,
   })
   const controller = new AbortController()
+  stopGrace.reset()
   let closed = false
   let unwritable = false
   let settled = false
@@ -138,7 +137,7 @@ export const startCli = async (entry: CliEntry): Promise<void> => {
     if (controller.signal.aborted) return forceEnd(reason, code)
     controller.abort(reason)
     if (waitsForSafePoint) return
-    forced = setTimeout(() => forceEnd(reason, code), CANCEL_GRACE_MS)
+    forced = setTimeout(() => forceEnd(reason, code), stopGrace.ms())
     forced.unref?.()
   }
   const interrupted = (signal: "SIGINT" | "SIGTERM") => () =>

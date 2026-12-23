@@ -11,6 +11,12 @@ export const alive = (pid: number): boolean => {
   }
 }
 
+/** Whether the process is gone within `looks` looks, a pause apart. Only this says that a stop worked. */
+export const endsWithin = async (pid: number, looks: number, pause: () => Promise<void>): Promise<boolean> => {
+  for (let look = 0; look < looks && alive(pid); look++) await pause()
+  return !alive(pid)
+}
+
 /**
  * Whether `pid` is alive **and** carries `marker` (`NAME=value`) in its environment. A PID is handed
  * out again once its process is gone — after a crash or a reboot a recorded number may belong to

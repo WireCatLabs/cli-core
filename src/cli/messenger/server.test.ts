@@ -221,6 +221,30 @@ describe("server without a unit", () => {
     expect((await call(["status", "--json"], env, machine("linux").system)).answer).toMatchObject({ by: "hand" })
   })
 
+  it("**stop and restart fail while serve still runs**, and restart starts no second one", async () => {
+    const { env } = setup()
+    const { system, spawned } = machine("linux")
+    system.pause = () => sleep(1)
+    // Ignores SIGTERM, as a serve whose store compact blocks its event loop does.
+    const busy = spawn(
+      process.execPath,
+      ["-e", "process.on('SIGTERM', () => {}); console.log('up'); setInterval(() => {}, 1000)"],
+      { env: { ...env, CHAT_SERVER: "default" } },
+    )
+    onTestFinished(() => void busy.kill("SIGKILL"))
+    await new Promise((resolve) => busy.stdout.once("data", resolve))
+    hold(env, { pid: busy.pid, startedAt: "2026-12-23T10:00:00.000Z", listeningAt: "2026-12-23T10:00:01.000Z" })
+
+    for (const verb of ["stop", "restart"]) {
+      const { code, stderr, body } = await call([verb, "--json"], env, system)
+      expect(code).toBe(9)
+      expect(body).toBeUndefined()
+      expect(stderr).toContain(`PID ${busy.pid}`)
+    }
+    expect(spawned).toEqual([])
+    expect(busy.exitCode).toBeNull()
+  })
+
   it("logs reads serve's log file", async () => {
     const { env } = setup()
     await call(["start"], env, machine("linux").system)
@@ -502,6 +526,25 @@ describe("server with a systemd unit", () => {
       `chat-serve-${unitScope(app, "default", env)}.service`,
     ])
     expect(existsSync(unitPath(env))).toBe(false)
+  })
+
+  it("**stop and uninstall see a unit systemd is about to start again**", async () => {
+    const { env } = setup()
+    const { system, ran } = machine("linux", {
+      answers: {
+        "systemctl --user show": {
+          stdout: "LoadState=loaded\nActiveState=activating\nSubState=auto-restart\nMainPID=0\n",
+        },
+      },
+    })
+    await call(["install"], env, system)
+
+    const uninstalled = await call(["uninstall"], env, system)
+    expect(uninstalled.code).not.toBe(0)
+    expect(existsSync(unitPath(env))).toBe(true)
+
+    expect((await call(["stop", "--json"], env, system)).answer).toMatchObject({ stopped: true, by: "unit" })
+    expect(ran).toContainEqual(["systemctl", "--user", "stop", `chat-serve-${unitScope(app, "default", env)}.service`])
   })
 
   it("logs asks the journal for the unit's last lines", async () => {

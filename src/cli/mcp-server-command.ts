@@ -1,7 +1,7 @@
 import { CliError, writeSecurely } from "@wirecat/cli-base"
 import { annotate } from "@wirecat/cli-base/commands"
 import { Command } from "commander"
-import { alive, carries } from "../background/processes.js"
+import { alive, carries, endsWithin } from "../background/processes.js"
 import { type ServerSystem, thisMachine } from "../background/system.js"
 import { readableLog, tail } from "../background/units.js"
 import { mcpUrlOf, portOf, publicUrlOf } from "../http/public-url.js"
@@ -242,8 +242,8 @@ export const mcpServerCommand = ({
       }
       process.kill(lock.pid, "SIGTERM")
       const sys = machine(this)
-      for (let look = 0; look < LOOKS && alive(lock.pid); look++) await sys.pause()
-      if (alive(lock.pid)) throw new CliError("timeout", `mcp serve --http (PID ${lock.pid}) has not stopped yet`)
+      if (!(await endsWithin(lock.pid, LOOKS, sys.pause)))
+        throw new CliError("timeout", `mcp serve --http (PID ${lock.pid}) has not stopped yet`)
       answer(this, { ...named(one), stopped: true, pid: lock.pid }, [
         `Stopped serving ${shown(one)} over HTTP (PID ${lock.pid}).`,
       ])
