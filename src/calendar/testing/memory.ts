@@ -449,6 +449,13 @@ export const memoryEventStore = (): EventStore => {
       )
       return removed.length
     },
+    async moveEntry(from, externalId, to, now) {
+      // Saved first: what a save refuses then leaves the old copy as it was, as the transaction does in SQLite.
+      calendarOf(from)
+      await store.saveEntries(to.calendarId, [to.entry], now)
+      await store.removeEntries(from, [externalId], now)
+      return (await store.entry(to.calendarId, to.entry.externalId)) as StoredEntry
+    },
     async markUnseen(calendarId, seenBefore, window, now, { keep = [], dryRun = false } = {}) {
       const kept = new Set(keep)
       const marked = entries.filter(

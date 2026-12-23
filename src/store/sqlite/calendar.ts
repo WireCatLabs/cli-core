@@ -767,6 +767,11 @@ export const eventStoreOver = (context: StoreContext): EventStore => {
     saveEntries: async (calendarId, entries, now) => write(database, () => saveAll(calendarId, entries, now)),
     removeEntries: async (calendarId, externalIds, now) =>
       write(database, () => removeAll(calendarId, externalIds, now)),
+    moveEntry: async (from, externalId, to, now) =>
+      write(database, () => {
+        removeAll(from, [externalId], now)
+        return saveAll(to.calendarId, [to.entry], now)[0] as StoredEntry
+      }),
     markUnseen: async (calendarId, seenBefore, window, now, { keep = [], dryRun = false } = {}) =>
       write(database, () => {
         const kept = new Set(keep)

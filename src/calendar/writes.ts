@@ -4,6 +4,7 @@ import { zonedMoment } from "@wirecat/cli-base/query"
 import type { EntryInput, EventStore, StoredCalendar, StoredEntry, StoredParticipant } from "../meetings/index.js"
 import type { AppIdentity } from "../ports/app.js"
 import type { Warn } from "../runs/events.js"
+import { afterWrite, madeDetails } from "../sends/after-write.js"
 import { type Asker, type GuardSettings, guardFor, type SendGuard } from "../sends/guard.js"
 import { guardedWrite } from "../sends/guarded.js"
 import { keyedGuard } from "../sends/keyed-guard.js"
@@ -257,22 +258,20 @@ const retryable = async <T>(context: WriteContext, id: string, write: () => Prom
   }
 }
 
-/**
- * The store's save of what the provider already made. A failure here names the id: without it the owner's retry makes
- * the event a second time.
- */
-const savedAfterCreate = async <T>(context: WriteContext, id: string, save: () => Promise<T>): Promise<T> => {
-  try {
-    return await save()
-  } catch (error) {
-    throw new CliError(
-      isCliError(error) ? error.code : "invalid_response",
-      `the provider made event ${id}, but the local store did not save it (${error instanceof Error ? error.message : String(error)}); ` +
-        `sync to store it — do not create it again: a create repeated with ${context.names.id} ${id} finds it`,
-      { ...(isCliError(error) ? error.details : {}), operation_id: id, id },
-    )
-  }
-}
+/** The save of a new event. A failure names its id: a create repeated with it finds the event. */
+const savedAfterCreate = <T>(context: WriteContext, id: string, save: () => Promise<T>): Promise<T> =>
+  afterWrite(
+    {
+      operationId: id,
+      made: `the provider made event ${id}`,
+      next: `sync to store it — do not create it again: a create repeated with ${context.names.id} ${id} finds it`,
+      details: { id },
+    },
+    save,
+  )
+
+const savedAfterChange = <T>(reference: string, operationId: string, save: () => Promise<T>): Promise<T> =>
+  afterWrite({ operationId, made: `the provider changed ${reference}` }, save)
 
 const READ_ONLY = new Set(["reader", "free-busy"])
 
@@ -403,10 +402,12 @@ export const createEventFromText = async (
 
 /** The most events one import sends: a file of more is refused before anything goes. */
 export const IMPORT_MAX = 500
+const IMPORT_AGAIN = "Running the import again sends every event again under its UID"
 
 /**
  * The events of an iCalendar text into a calendar, one provider call each, in the file's order. The whole import is
- * one write for the guard: one question, one journal line. A failure part way names the UIDs already imported.
+ * one write for the guard: one question, one journal line. A failure part way names the UIDs already imported, the one
+ * the provider did not take (`failed`) or the store did not keep (`unsaved`), and is journaled as sent once any was made.
  */
 export const importEvents = async (context: WriteContext, calendarReference: string, text: string) => {
   const writer = context.writes.writer
@@ -434,32 +435,40 @@ export const importEvents = async (context: WriteContext, calendarReference: str
     guard,
     { chatId: null, kind: "edit", key: COMMAND_KEY.import, operationId: id, sendId: id, notify: false },
     async () => {
+      const done = () => imported.map(({ uid }) => uid)
       for (const event of events) {
+        let entry: EntryInput
         try {
-          const entry = await writer.importEvent?.call(writer, calendar, event)
-          if (!entry) throw new CliError("invalid_response", "the provider returned no event")
-          const [saved] = await context.store.saveEntries(calendar.id, [entry], context.now)
-          imported.push({
-            uid: event.uid,
-            event: saved?.eventId == null ? null : `event:${saved.eventId}`,
-            entry: saved ? entryItem(saved) : null,
-          })
+          const answered = await writer.importEvent?.call(writer, calendar, event)
+          if (!answered) throw new CliError("invalid_response", "the provider returned no event")
+          entry = answered
         } catch (error) {
-          const done = imported.map(({ uid }) => uid)
           throw new CliError(
             isCliError(error) ? error.code : "provider_error",
             `${error instanceof Error ? error.message : String(error)} — at the event with UID ${event.uid}; ` +
-              `${done.length} of ${events.length} were imported before it (details.imported). Running the import ` +
-              "again sends every event again under its UID",
+              `${imported.length} of ${events.length} were imported before it (details.imported). ${IMPORT_AGAIN}`,
             {
               ...(isCliError(error) ? error.details : {}),
-              operation_id: id,
-              imported: done,
+              ...(imported.length ? madeDetails(error, id) : { operation_id: id, retryable: false }),
+              imported: done(),
               failed: event.uid,
-              retryable: false,
             },
           )
         }
+        const [saved] = await afterWrite(
+          {
+            operationId: id,
+            made: `the provider imported the event with UID ${event.uid}, ${imported.length + 1} of ${events.length}`,
+            next: `sync to store it. ${IMPORT_AGAIN}`,
+            details: { imported: [...done(), event.uid], unsaved: event.uid },
+          },
+          () => context.store.saveEntries(calendar.id, [entry], context.now),
+        )
+        imported.push({
+          uid: event.uid,
+          event: saved?.eventId == null ? null : `event:${saved.eventId}`,
+          entry: saved ? entryItem(saved) : null,
+        })
       }
     },
   )
@@ -598,7 +607,9 @@ export const updateEvent = async (
     () =>
       context.writes.writer.update(calendar, target.externalId, patch, { scope, etag: target.etag as string, notify }),
   )
-  const [saved] = await context.store.saveEntries(calendar.id, [entry], context.now)
+  const [saved] = await savedAfterChange(reference, operationId, () =>
+    context.store.saveEntries(calendar.id, [entry], context.now),
+  )
   return answerOf(operationId, saved, patch.recurrence !== undefined || (switching && scope === "series"))
 }
 
@@ -623,7 +634,9 @@ export const deleteEvent = async (
     },
     () => context.writes.writer.remove(calendar, target.externalId, { scope, etag: target.etag as string, notify }),
   )
-  const removed = await context.store.removeEntries(calendar.id, [target.externalId], context.now)
+  const removed = await savedAfterChange(reference, operationId, () =>
+    context.store.removeEntries(calendar.id, [target.externalId], context.now),
+  )
   return {
     operation_id: operationId,
     event: entry.eventId === null ? null : `event:${entry.eventId}`,
@@ -648,7 +661,9 @@ export const respondToEvent = async (
     { chatId: null, kind: "edit", key: COMMAND_KEY.respond, operationId, notify },
     () => context.writes.writer.respond(calendar, target.externalId, response, { etag: target.etag as string, notify }),
   )
-  const [saved] = await context.store.saveEntries(calendar.id, [entry], context.now)
+  const [saved] = await savedAfterChange(reference, operationId, () =>
+    context.store.saveEntries(calendar.id, [entry], context.now),
+  )
   return answerOf(operationId, saved)
 }
 
@@ -697,17 +712,15 @@ const afterCreate = async <T>(context: WriteContext, id: string, write: () => Pr
   try {
     return await write()
   } catch (error) {
-    if (!isCliError(error)) throw error
+    const code = isCliError(error) ? error.code : "provider_error"
     // A lost answer may have ended the old series: after a sync this occurrence is gone, and a retry finds nothing.
     const next =
-      error.code === "outcome_unknown"
+      code === "outcome_unknown"
         ? `sync: if the series now ends before this occurrence, the split is done; if not, repeat with ` +
           `${context.names.id} ${id}, which finds the new series instead of making it again`
         : `repeat with ${context.names.id} ${id}: the new series is found, not made again, and the old one ends`
-    throw new CliError(error.code, `${error.message}; the new series ${id} is made — ${next}`, {
-      ...error.details,
-      operation_id: id,
-    })
+    const why = error instanceof Error ? error.message : String(error)
+    throw new CliError(code, `${why}; the new series ${id} is made — ${next}`, madeDetails(error, id))
   }
 }
 
@@ -859,8 +872,10 @@ const deleteFollowing = async (context: WriteContext, reference: string, options
         { scope: "series", etag: target.etag as string, notify },
       ),
   )
-  const [ended] = await context.store.saveEntries(calendar.id, [written], context.now)
-  const removed = await context.store.removeEntries(calendar.id, [entry.externalId], context.now)
+  const { ended, removed } = await savedAfterChange(reference, operationId, async () => {
+    const [ended] = await context.store.saveEntries(calendar.id, [written], context.now)
+    return { ended, removed: await context.store.removeEntries(calendar.id, [entry.externalId], context.now) }
+  })
   return {
     operation_id: operationId,
     event: entry.eventId === null ? null : `event:${entry.eventId}`,
@@ -915,12 +930,10 @@ export const moveEvent = async (
     { chatId: null, kind: "edit", key: COMMAND_KEY.move, operationId, notify },
     () => move(calendar, target.externalId, destination, { etag: target.etag as string, notify }),
   )
-  await context.store.removeEntries(calendar.id, [target.externalId], context.now)
   // The shared UID joins the new copy to the same event as the cancelled one; a provider may leave it out of a move.
-  const [saved] = await context.store.saveEntries(
-    destination.id,
-    [{ ...moved, icalUid: moved.icalUid ?? target.icalUid }],
-    context.now,
+  const entry = { ...moved, icalUid: moved.icalUid ?? target.icalUid }
+  const saved = await savedAfterChange(reference, operationId, () =>
+    context.store.moveEntry(calendar.id, target.externalId, { calendarId: destination.id, entry }, context.now),
   )
   return {
     ...answerOf(operationId, saved, target.kind === "series"),

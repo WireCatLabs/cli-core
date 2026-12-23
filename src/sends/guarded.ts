@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import { CliError, isCliError } from "@wirecat/cli-base"
 import type { Id } from "../domain/models.js"
+import { madeDetails } from "./after-write.js"
 import type { SendGuard } from "./guard.js"
 import type { SendEntry } from "./journal.js"
 import type { PermissionKey } from "./permissions.js"
@@ -68,7 +69,8 @@ export const currentOperation = (): string | undefined => current.getStore()
 /**
  * **Checked before it goes, recorded after, on every outcome** — the shape of every write. The chat
  * must already be resolved and the adapter's method found: a throw between `check` and `record`
- * would leave a reservation counted against the hourly limit.
+ * would leave a reservation counted against the hourly limit. An error with `sent: true` is of a write that was made,
+ * whole or in part: it is recorded as sent, and never answered as one to try again.
  */
 export const guardedWrite = async <T>(
   guard: SendGuard,
@@ -132,7 +134,13 @@ export const guardedWrite = async <T>(
     return done
   } catch (error) {
     const code = codeOf(error)
-    once({ ...attempt, outcome: code === "outcome_unknown" ? "outcome_unknown" : "failed", errorCode: code })
+    const made = code !== "outcome_unknown" && isCliError(error) && error.details.sent === true
+    once({
+      ...attempt,
+      outcome: code === "outcome_unknown" ? "outcome_unknown" : made ? "sent" : "failed",
+      errorCode: code,
+    })
+    if (made) throw new CliError(error.code, error.message, madeDetails(error, attempt.operationId))
     if (code === "outcome_unknown" && error instanceof Error)
       throw new CliError("outcome_unknown", error.message, {
         ...(error as CliError).details,
