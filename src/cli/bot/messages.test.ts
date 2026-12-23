@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Readable } from "node:stream"
-import { captureStreams, memoryKeyring } from "@wirecat/cli-base"
+import { CliError, captureStreams, memoryKeyring } from "@wirecat/cli-base"
 import { itemEnvelopeSchema } from "@wirecat/cli-base/standards"
 import * as v from "valibot"
 import { beforeEach, describe, expect, it } from "vitest"
@@ -253,6 +253,20 @@ describe("bot messages edit, delete, pin", () => {
     expect(deleted.answer.item).toMatchObject({ chat_id: "-100", deleted: ["100"] })
     expect(calls).toEqual(["delete -100 100"])
     expect((await call(["sales", "bot", "messages", "show", "Team", "100", "--offline", "--json"])).code).toBe(6)
+  })
+
+  it("**forgets the messages that went when a delete stops part way**, and still fails", async () => {
+    await call(["sales", "bot", "messages", "send", "Team", "went"])
+    await call(["sales", "bot", "messages", "send", "Team", "stayed"])
+    adapter.delete = async () => {
+      throw new CliError("permission_error", "deleted 1 of 2 messages (100), then refused", { deleted: ["100"] })
+    }
+
+    const stopped = await call(["sales", "bot", "messages", "delete", "Team", "100", "101", "--json"])
+    expect(stopped.code).not.toBe(0)
+    expect(stopped.stderr).toContain("deleted 1 of 2 messages")
+    expect((await call(["sales", "bot", "messages", "show", "Team", "100", "--offline", "--json"])).code).toBe(6)
+    expect((await call(["sales", "bot", "messages", "show", "Team", "101", "--offline", "--json"])).code).toBe(0)
   })
 
   it("pins quietly unless --notify, unpins, and says which bot cannot edit", async () => {

@@ -1,4 +1,4 @@
-import { CliError } from "@wirecat/cli-base"
+import { CliError, isCliError } from "@wirecat/cli-base"
 import { annotate } from "@wirecat/cli-base/commands"
 import { Command } from "commander"
 import { validateFormattedText } from "../../domain/formatting.js"
@@ -338,6 +338,10 @@ const editCommand = (bot: BotMessenger): Command =>
       })
     })
 
+/** What a delete that stopped part way had already deleted, as `BotMessaging.delete` gives it. */
+const goneBefore = (error: unknown): string[] =>
+  isCliError(error) && Array.isArray(error.details.deleted) ? error.details.deleted.map(String) : []
+
 const deleteCommand = (bot: BotMessenger): Command =>
   annotate(new Command("delete"), { effects: REMOTE_WRITE, examples: botExamples(bot, "messages delete Team 101") })
     .description("delete messages in a chat the bot can delete in; it cannot be undone")
@@ -351,12 +355,19 @@ const deleteCommand = (bot: BotMessenger): Command =>
         const adapter = await context.authenticated({ events })
         const remove = botCan(adapter, "delete", bot, "delete messages")
         const operationId = newOperationId()
+        const forget = async (ids: string[]) =>
+          context.copy.forget(await botIdOf(context, adapter), ref, ids, context.renderer.warn)
         await guardedWrite(
           context.guard(),
           { operationId, chatId: ref, kind: "delete", key: "bot.messages.delete", count: messageIds.length },
           () => remove(ref, messageIds),
-        )
-        await context.copy.forget(await botIdOf(context, adapter), ref, messageIds, context.renderer.warn)
+        ).catch(async (error: unknown) => {
+          const gone = goneBefore(error)
+          // The refusal is what the caller must see, even when asking who the bot is fails too.
+          if (gone.length > 0) await forget(gone).catch(() => false)
+          throw error
+        })
+        await forget(messageIds)
         renderAnswer(this, context, itemOf({ operation_id: operationId, chat_id: ref, deleted: messageIds }))
       })
     })
