@@ -351,7 +351,7 @@ describe("ranking services and drilldown selection", () => {
     await store.messages.saveMessages(
       account,
       "room",
-      messages.map((message) => ({ ...message, text: "\u0000".repeat(710_000) })),
+      messages.map((message) => ({ ...message, text: "\u0001".repeat(710_000) })),
       { via: "history" },
     )
     const row = (await service.top("contacts", { measure: "messages", limit: 10 })).items[0]
