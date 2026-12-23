@@ -2664,6 +2664,7 @@ ServerReads · interface · history(chat: string, window: {
 ServerReads · interface · limit: number;
 ServerReads · interface · before?: string;
 ServerReads · interface · reactions?: false;
+ServerReads · interface · save?: false;
 ServerReads · interface · }): Promise<Page<Message>>;
 ServerReads · interface · contact(person: string): Promise<PersonCard>;
 ServerReads · interface · fetchCounters?(chat: string, messageId: Id, fields: readonly CounterField[], signal?: AbortSignal): Promise<CounterObservations>;
