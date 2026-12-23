@@ -77,6 +77,11 @@ export interface AccountRemoval {
   signOut(profile: string, context: AccountRemovalContext): Promise<SignedOut>
   /** The profile's account in the shared store. Unset: the account `rememberAccount` recorded for it. */
   account?(profile: string, context: AccountRemovalContext): AccountKey | undefined
+  /**
+   * The profile's further accounts in the shared store, such as the Google Meet calls beside a calendar. Those the store
+   * holds are kept or deleted with the profile's account, each under its own name.
+   */
+  otherAccounts?(account: AccountKey, context: AccountRemovalContext): AccountKey[]
   /** Keyring entries of this profile the sign-out leaves: app keys, a bot token. Removing a missing one is fine. */
   secrets?(profile: string, context: AccountRemovalContext): AccountSecrets[]
   /**
@@ -250,8 +255,9 @@ const storedProfiles = async (app: AppIdentity, env: NodeJS.ProcessEnv): Promise
   }
 }
 
+type Holdings = Record<"chats" | "messages" | "emails" | "documents" | "meetings", number>
 /** What the store holds of one account, so the owner sees what `--delete-data` deletes before it does. */
-const holdingsOf = async (app: AppIdentity, env: NodeJS.ProcessEnv, key: AccountKey) => {
+const holdingsOf = async (app: AppIdentity, env: NodeJS.ProcessEnv, key: AccountKey): Promise<Holdings | undefined> => {
   const store = await openStore({ env, command: app.command })
   let id: number
   try {
@@ -452,6 +458,15 @@ const accountRemoveCommandDefinition = (
             ...one.entry,
             reason: one.owners ? ownersReason : "--keep-data keeps what the tool recorded for it",
           })
+      const others: { key: AccountKey; entry: Entry; holds: Holdings }[] = []
+      for (const key of account && storeHere ? (removal.otherAccounts?.(account, hooks) ?? []) : []) {
+        const holds = await holdingsOf(app, env, key)
+        if (holds) others.push({ key, entry: { kind: "store", target: `${key.provider}:${key.account}` }, holds })
+      }
+      const purgesOthers = data === "deleted" && !ownersStore
+      for (const { entry } of others)
+        if (purgesOthers) removed.push(entry)
+        else kept.push({ ...entry, reason: data === "deleted" ? ownersReason : "--keep-data: it stays in the store" })
       if (data === "deleted") {
         for (const file of dataFiles.filter(present)) removed.push({ kind: "file", target: file })
         if (accountName && storeHere && ownersStore)
@@ -547,6 +562,7 @@ const accountRemoveCommandDefinition = (
           const store = await openStore({ env, command: app.command })
           try {
             if (purges) await store.accounts.purge(account)
+            if (purgesOthers) for (const { key } of others) await store.accounts.purge(key)
             await store.accounts.forgetProfile(storeKeyOf(app), profile)
           } finally {
             await store.close()
