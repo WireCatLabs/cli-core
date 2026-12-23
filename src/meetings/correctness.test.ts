@@ -172,6 +172,33 @@ it("a first pull with a failure leaves a cursor the next one retries it from", a
   expect(await store.cursor(1)).toBe(new Date(now).toISOString())
 })
 
+it("pulls that each stop at their budget get through more meetings than one budget holds, inside the overlap too", async () => {
+  const store = memoryMeetingStore()
+  const day = 86400000
+  const times = Array.from({ length: 6 }, (_, index) => new Date(100 * day + index * 3600000).toISOString())
+  const source = fakeMeetingSource({
+    overlapMs: 2 * day,
+    async meetings(since) {
+      return times
+        .filter((startedAt) => startedAt >= since)
+        .map((startedAt) => ({
+          series: null,
+          occurrence: { id: startedAt, seriesId: startedAt, title: "Example", startedAt, endedAt: null },
+        }))
+    },
+  })
+  await store.setCursor(1, new Date(100 * day).toISOString(), 0)
+  for (let runs = 0; runs < 3; runs++) {
+    let left = 2
+    await pull(source, store, {
+      accountId: 1,
+      now: 110 * day,
+      budget: { take: () => (left-- > 0 ? null : "deadline") },
+    })
+  }
+  expect((await store.meetings()).map(({ externalId }) => externalId).sort()).toEqual(times)
+})
+
 it("a source's overlap widens every pull's look-back, and a bad one is refused", async () => {
   const store = memoryMeetingStore()
   await store.setCursor(1, "1970-01-01T00:00:10.000Z", 10_000)

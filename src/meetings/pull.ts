@@ -278,7 +278,9 @@ export const pull = async (source: MeetingSource, store: MeetingStore, options: 
       report.stopped = stop
       report.remaining = meetings.length - index
       const reached = Math.min(startOf(m), firstFailed ?? Number.POSITIVE_INFINITY)
-      if (Number.isFinite(reached) && reached > timestamp(since)) await moveCursor(reached)
+      // The next pull starts the source's overlap before its cursor: without it here, it would read the same meetings again.
+      const next = Math.min(reached + (source.overlapMs ?? 0), now)
+      if (Number.isFinite(reached) && next > timestamp(since)) await moveCursor(next)
       await linkCallers()
       return report
     }

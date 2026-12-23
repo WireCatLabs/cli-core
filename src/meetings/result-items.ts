@@ -1,4 +1,5 @@
 import * as v from "valibot"
+import type { RunReport } from "./pull.js"
 
 const text = v.string()
 const identifier = v.pipe(text, v.minLength(1))
@@ -6,6 +7,11 @@ const nullableText = v.nullable(text)
 const count = v.pipe(v.number(), v.integer(), v.minValue(0))
 const flag = v.boolean()
 const scope = v.strictObject({ provider: text, account: text })
+
+type SnakeKey<Key extends string> = Key extends `${infer First}${infer Rest}`
+  ? `${First extends Lowercase<First> ? First : `_${Lowercase<First>}`}${SnakeKey<Rest>}`
+  : Key
+const stopped = v.picklist(["requests", "deadline", "cancelled"])
 
 const run = v.strictObject({
   meetings: count,
@@ -15,7 +21,9 @@ const run = v.strictObject({
   warnings: v.array(v.strictObject({ external_id: text, message: text })),
   failed: v.optional(count),
   timezone: v.optional(text),
-})
+  stopped: v.optional(stopped),
+  remaining: v.optional(count),
+} satisfies Record<SnakeKey<keyof RunReport>, v.GenericSchema>)
 const exported = v.union([
   v.strictObject({
     meeting_id: identifier,
@@ -117,6 +125,7 @@ const embedding = v.union([
     saved: count,
     skipped: count,
     has_more: flag,
+    stopped: v.optional(stopped),
     next_hash: v.optional(text),
     applied: v.literal(true),
     rebuild: v.strictObject({
