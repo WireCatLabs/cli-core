@@ -5,6 +5,24 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.22.15 — 23.12.2026
+
+### Added
+
+- **`serveEventCases` in `./testing`: a CLI's `serve` saves what it receives.** The cases start the CLI's real `serve`
+  over its fake service with no `watch` attached, push a message, an edit and a deletion, and read the store. They also
+  push old copies again, before and after a restart (max-cli#1089).
+- `saveMessageEvent` saves one live event the way `watch` and `listen` do, for a CLI whose `serve` is its own.
+
+### Fixed
+
+- **An old copy of a message that a messenger pushes again no longer undoes an edit or brings a deleted message back.**
+  `watch`, `listen` and `serve` took every push for a fresh read. A message the store marked deleted by mistake now
+  comes back only when it is read again (`messages list`), not when it is pushed.
+- **Deleting a message works on Node 26.14.** That Node throws when SQLite's last row id is above JavaScript's safe
+  integers, which the word index leaves behind on a deletion, so the store undid the write and the message stayed.
+  Nothing changes on Node 22 and 24.
+
 ## 3.22.14 — 18.12.2026
 
 ### Fixed
