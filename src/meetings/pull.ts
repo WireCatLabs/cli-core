@@ -241,9 +241,14 @@ export const pull = async (source: MeetingSource, store: MeetingStore, options: 
     if (!Number.isSafeInteger(ms) || ms < 0 || ms > 31 * 86400000)
       throw new Error(`${name} must be an integer from 0 through 31 days`)
   const lookbackMs = Math.max(options.lookbackMs ?? 0, source.overlapMs ?? 0)
-  const cursor = options.rescan ? undefined : await store.cursor(options.accountId)
-  const since = options.since ?? cursor ?? new Date(now - 30 * 86400000).toISOString()
-  timestamp(since)
+  const cursor = await store.cursor(options.accountId)
+  const since = options.since ?? (options.rescan ? null : cursor) ?? new Date(now - 30 * 86400000).toISOString()
+  const from = timestamp(since) - lookbackMs
+  // A pull that starts after the cursor did not read what lies between them, so the cursor stays for the next one.
+  const moveCursor = async (to: number) => {
+    if (cursor !== null && from > Date.parse(cursor)) return
+    await store.setCursor(options.accountId, new Date(to).toISOString(), now)
+  }
   const report: RunReport = { meetings: 0, participants: 0, transcriptRows: 0, summaries: 0, warnings: [] }
   let failed = false
   /** The start of the first meeting that failed: the cursor of a stopped pull goes no further. */
@@ -260,7 +265,6 @@ export const pull = async (source: MeetingSource, store: MeetingStore, options: 
       })
     }
   }
-  const from = timestamp(since) - lookbackMs
   // Oldest first, so a stopped pull leaves everything before its cursor done.
   const meetings = (await source.meetings(lookbackMs === 0 ? since : new Date(from).toISOString())).toSorted(
     (a, b) => startOf(a) - startOf(b),
@@ -272,8 +276,7 @@ export const pull = async (source: MeetingSource, store: MeetingStore, options: 
       report.stopped = stop
       report.remaining = meetings.length - index
       const reached = Math.min(startOf(m), firstFailed ?? Number.POSITIVE_INFINITY)
-      if (Number.isFinite(reached) && reached > timestamp(since))
-        await store.setCursor(options.accountId, new Date(reached).toISOString(), now)
+      if (Number.isFinite(reached) && reached > timestamp(since)) await moveCursor(reached)
       await linkCallers()
       return report
     }
@@ -331,6 +334,8 @@ export const pull = async (source: MeetingSource, store: MeetingStore, options: 
   await linkCallers()
   await indexSaved(store, [options.accountId], report)
   // A failed occurrence must remain inside the next pull's retry window.
-  if (!failed) await store.setCursor(options.accountId, new Date(now).toISOString(), now)
+  if (!failed) await moveCursor(now)
+  // Without a cursor that window is the last 30 days, which may not reach what failed.
+  else if (cursor === null) await moveCursor(Number.isFinite(firstFailed) ? (firstFailed as number) : timestamp(since))
   return report
 }

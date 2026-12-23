@@ -2,7 +2,7 @@ import { expect, it } from "vitest"
 import { linkEvent } from "./events.js"
 import { callMeetingTool } from "./mcp/index.js"
 import type { SourceMeeting } from "./model.js"
-import { pull } from "./pull.js"
+import { type PullOptions, pull } from "./pull.js"
 import { meetingsList, meetingsSearch } from "./reads.js"
 import { fakeMeetingSource, memoryMeetingStore, sampleEvent, sampleMeeting } from "./testing/index.js"
 
@@ -118,6 +118,56 @@ it("a pull stopped by its budget keeps what it saved, oldest first, and the next
 
   await pull(source, store, { accountId: 1, now: 60_000, rescan: true })
   expect(asked.at(-1)).toBe(new Date(60_000 - 30 * 86400000).toISOString())
+})
+
+it("a pull that starts after the cursor leaves it, so the next plain one still reads the gap", async () => {
+  const day = 86400000
+  const cursor = new Date(100 * day).toISOString()
+  const asked: string[] = []
+  const source = fakeMeetingSource({
+    async meetings(since) {
+      asked.push(since)
+      return []
+    },
+  })
+  const starts: PullOptions[] = [
+    { accountId: 1, since: new Date(120 * day).toISOString(), now: 140 * day },
+    { accountId: 1, rescan: true, now: 140 * day },
+  ]
+  for (const options of starts) {
+    const store = memoryMeetingStore()
+    await store.setCursor(1, cursor, 100 * day)
+    await pull(source, store, options)
+    expect(await store.cursor(1)).toBe(cursor)
+    await pull(source, store, { accountId: 1, now: 141 * day })
+    expect(asked.at(-1)).toBe(cursor)
+    expect(await store.cursor(1)).toBe(new Date(141 * day).toISOString())
+  }
+  const covered = memoryMeetingStore()
+  await covered.setCursor(1, cursor, 100 * day)
+  await pull(source, covered, { ...(starts[0] as PullOptions), lookbackMs: 20 * day })
+  expect(await covered.cursor(1)).toBe(new Date(140 * day).toISOString())
+})
+
+it("a first pull with a failure leaves a cursor the next one retries it from", async () => {
+  const store = memoryMeetingStore()
+  let broken = true
+  const base = fakeMeetingSource()
+  const source = fakeMeetingSource({
+    async meetings(since) {
+      return (await base.meetings(since)).filter(({ occurrence }) => occurrence.startedAt >= since)
+    },
+    async summary(id) {
+      if (broken) throw new Error("Unavailable example summary")
+      return base.summary(id)
+    },
+  })
+  const now = 90 * 86400000
+  const first = await pull(source, store, { accountId: 1, since: "1970-01-01T00:00:00.000Z", now })
+  expect(first.warnings).toHaveLength(1)
+  broken = false
+  expect(await pull(source, store, { accountId: 1, now })).toMatchObject({ meetings: 1, warnings: [] })
+  expect(await store.cursor(1)).toBe(new Date(now).toISOString())
 })
 
 it("a source's overlap widens every pull's look-back, and a bad one is refused", async () => {
