@@ -25,6 +25,14 @@ const triggersOf = (migration: string, names: string[]): string[] =>
 
 // What a migration created that replaying it would create again; a migration that only updates rows needs nothing.
 const UNDO: Record<number, string | ((database: RollbackDatabase) => void)> = {
+  96: (database) => {
+    for (const { name, sql } of database
+      .prepare("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND sql LIKE '%ON CONFLICT DO NOTHING%'")
+      .all()) {
+      const before = String(sql).replace(/( WHERE true)? ON CONFLICT DO NOTHING/g, "")
+      database.exec(`DROP TRIGGER "${String(name)}"; ${before}`)
+    }
+  },
   // The int8 tables stay, with no trigger, as a build before 95 leaves them; their extension may not be loaded here.
   95: (database) => {
     for (const { name } of database
