@@ -33,8 +33,9 @@ import { pathToFileURL } from "node:url"
  * with the owner's reaction and a group's new title saved, results of made writes, bot updates held until recorded,
  * serve's longer shutdown, one takeover of stale locks and the causes a schedule's run now keeps, then
  * 12.265 MB with the store's half of the correctness audit and the meeting, tracker, list and file text fixes.
+ * 2026-12-29: 12.301 MB with store version 96, which creates 85 triggers again (36 KB of SQL).
  */
-export const ENTRY_BYTES = { index: 12_265_000, start: 200_000 }
+export const ENTRY_BYTES = { index: 12_301_000, start: 200_000 }
 
 const HOOK = (bundle: string) => `import { registerHooks } from "node:module"
 let bytes = 0

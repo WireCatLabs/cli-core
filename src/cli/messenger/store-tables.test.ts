@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
 import { captureStreams } from "@wirecat/cli-base"
 import * as v from "valibot"
 import { describe, expect, it } from "vitest"
@@ -131,7 +132,10 @@ describe("store info, about the file", () => {
     expect(code).toBe(0)
     v.parse(ENTITIES.store_info, body.item)
     expect(body.item.journal_mode).toBe("wal")
-    expect(body.item.pages).toMatchObject({ size: 4096, free: 0 })
+    const file = new DatabaseSync(String(env.MESSAGING_STORE), { readOnly: true })
+    const free = file.prepare("PRAGMA freelist_count").get()?.freelist_count
+    file.close()
+    expect(body.item.pages).toMatchObject({ size: 4096, free })
     expect(body.item.migrations).toHaveLength(MIGRATIONS.length)
     expect(withoutLocal(body.item.migrations[0])).toEqual({
       version: 1,
