@@ -5,6 +5,14 @@ Notable changes to `@wirecat/cli-core` (`@wirecat/cli-messaging` up to 0.261.0, 
 minor version may break callers, and says how under "Changed — may break callers". `pnpm docs:check` checks the
 shape of this file.
 
+## 3.23.1 — 29.12.2026
+
+### Fixed
+
+- Saving a row again no longer fails with `UNIQUE constraint failed: involvement_pending…` when that row is still
+  queued for processing: a tracker sync could not save comments. Store version 96 recreates the queue triggers;
+  older builds keep reading and writing the store, and get the fix too.
+
 ## 3.23.0 — 23.12.2026
 
 ### Added
